@@ -13,6 +13,38 @@ import (
 	"testing"
 )
 
+func TestAgentNarrationUsesTemplateAndNoShotPlan(t *testing.T) {
+	rules := object{"narrationOnly": true, "overall": "顺着买家的生活习惯来聊"}
+	rule := agentNarrationRule(object{"scriptRules": rules})
+	if rule != rules["overall"] || !strings.Contains(agentNarrationRule(object{"config": object{"sceneTemplate": "老模板的讲解句式"}}), "老模板的讲解句式") {
+		t.Fatal("expected the configured script version")
+	}
+	property := object{"title": "房源", "priceCents": float64(425000000), "sellingPoints": []any{"厨房带窗"}, "images": []any{"forbidden-image"}, "details": object{"floorPlanUrl": "forbidden-plan", "floor": "低楼层"}, "scenes": []any{"forbidden-label"}}
+	input, err := narrationTextInput(property, "开场原文")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"房源卡片", "楼层：低楼层", "开场原话：开场原文", "挂牌总价：425 万元", "房源特点：厨房带窗"} {
+		if !strings.Contains(input, want) {
+			t.Errorf("missing card field %q", want)
+		}
+	}
+	if strings.Contains(input, "forbidden") || strings.Contains(input, rule) || json.Valid([]byte(input)) {
+		t.Fatal("expected plain text facts only")
+	}
+}
+
+func TestNarrationLengthUsesSelectedShotsAndVoiceRate(t *testing.T) {
+	lo, hi, aim, _ := narrationLength(4, 1.1, "zh-CN")
+	if lo != 96 || hi != 140 || aim != 115 || spokenLength("家里 53 平。\n好吗？", "zh-CN") != 7 {
+		t.Fatal("incorrect Chinese narration budget", lo, hi)
+	}
+	lo, hi, aim, _ = narrationLength(4, 0.55, "en-US")
+	if lo != 32 || hi != 40 || aim != 36 || spokenLength("An open kitchen.", "en-US") != 3 {
+		t.Fatal("incorrect English narration budget", lo, hi)
+	}
+}
+
 func TestVisionScriptProviderPayload(t *testing.T) {
 	var catalog []object
 	if err := json.Unmarshal(videoTemplateSeeds, &catalog); err != nil {
@@ -62,7 +94,7 @@ func TestVisionScriptProviderPayload(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"content": response}}}})
 	}))
 	defer provider.Close()
-	value, err := completionWithContent(t.Context(), provider.Client(), provider.URL, "vision-model", "test-key", parts, visionInstruction)
+	value, err := completionWithContent(t.Context(), provider.Client(), provider.URL, "vision-model", "test-key", parts, visionInstruction, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +169,15 @@ func TestShortTourScriptPacing(t *testing.T) {
 	var mixedInput object
 	if err = json.Unmarshal([]byte(str(mixedParts[0]["text"])), &mixedInput); err != nil || obj(mixedInput["rules"])["overall"] != "按我的讲解节奏逐室介绍。" {
 		t.Fatal("edit replaced the selected script's voice or pacing")
+	}
+	bridged, ids, err := visionContent(mixed, object{"title": "测试房源"}, images, true, "今天看复式")
+	if err != nil || ids[0] != "room" || !strings.Contains(str(bridged[0]["text"]), "今天看复式") || !strings.Contains(str(bridged[0]["text"]), "建筑面积") {
+		t.Fatal("missing opening context", err)
+	}
+	obj(obj(mixed["production"])["scriptRules"])["continuation"] = "用买家的问题承接开场"
+	bridged, ids, err = visionContent(mixed, object{"title": "测试房源"}, images, true, "今天看复式")
+	if err != nil || !slices.Equal(ids, []string{"room", "closing"}) || !strings.Contains(str(bridged[0]["text"]), "用买家的问题承接开场") || strings.Contains(str(bridged[0]["text"]), "补全 openingText") {
+		t.Fatal("custom continuation should replace the default room introduction", err)
 	}
 	for _, id := range []string{"short-tour-vision", "short-tour-avatar"} {
 		t.Run(id, func(t *testing.T) {

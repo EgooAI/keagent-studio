@@ -171,9 +171,41 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 		}
 		config := obj(obj(template["production"])["config"])
 		omitOpening := input["omitOpening"] == true && config["videoMode"] == "avatar"
+		var narrationRule string
+		var shotCount int
+		if _, requested := input["agentNarration"]; requested {
+			if !omitOpening || config["design"] != "short-tour" || config["cameraMode"] == "spatial" {
+				return nil, fail(422, "整篇口播适用于短视频全景带看的本机经纪人开场")
+			}
+			narrationRule = agentNarrationRule(obj(template["production"]))
+			if count, ok := input["shotCount"]; ok {
+				n := number(count)
+				if n < 1 || n > 20 || n != float64(int(n)) {
+					return nil, fail(422, "选图数量无效")
+				}
+				shotCount = int(n)
+			} else {
+				// Older desktops supplied pictures. Read only their count for the length budget.
+				for _, entry := range rows(input["images"]) {
+					if kind := str(obj(entry)["kind"]); kind == "photo" || kind == "panorama" {
+						shotCount++
+					}
+				}
+				if shotCount < 1 || shotCount > 20 {
+					return nil, fail(422, "选图数量无效")
+				}
+			}
+		}
 		return s.chargedScript(ctx, a, input, func(chargeCtx context.Context) (any, error) {
 			chargeCtx = s.withProviderUsage(chargeCtx, a.UserID, "script_vision")
-			return generateVisionScript(chargeCtx, template, obj(input["property"]), rows(input["images"]), omitOpening)
+			if narrationRule != "" {
+				rate := number(input["narrationRate"])
+				if rate < 0.5 || rate > 2 {
+					rate = number(config["rate"])
+				}
+				return generateAgentNarration(chargeCtx, template, obj(input["property"]), shotCount, str(input["openingText"]), narrationRule, rate)
+			}
+			return generateVisionScript(chargeCtx, template, obj(input["property"]), rows(input["images"]), omitOpening, str(input["openingText"]))
 		})
 	case "script":
 		expected := rows(input["segments"])

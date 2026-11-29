@@ -75,7 +75,7 @@ export interface PanoramaScene {
 }
 export interface PanoramaSegment {
   id: string;
-  kind: "opening" | "scene" | "closing";
+  kind: "opening" | "scene" | "closing" | "narration";
   sceneId: string;
   text: string;
 }
@@ -91,6 +91,7 @@ export interface PanoramaProperty {
   sample?: boolean;
 }
 export interface PanoramaDraft {
+  sceneTiming?: "equal";
   coverReason?: string;
   confirmation?: "whole";
   templateVersion?: string;

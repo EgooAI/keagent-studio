@@ -13,7 +13,8 @@ function selectScenes(scenes, ids) {
       new Set(ids).size === ids.length,
     "每套房源请选择 2–7 张不重复的 VR 全景图",
   );
-  const selected = scenes.filter((scene) => ids.includes(scene.id));
+  const byId = new Map(scenes.map((scene) => [scene.id, scene]));
+  const selected = ids.map((id) => byId.get(id)).filter(Boolean);
   domain.ensure(
     selected.length === ids.length,
     "所选图片已失效或不属于当前房源，请重新选择图片",
@@ -113,7 +114,34 @@ async function load(
     workflow.previews.delete(controller);
   }
 }
-async function scriptImages(workflow, owner, scenes, references, signal) {
+async function framedScene(workflow, owner, scene, signal) {
+  const meta = workflow.store(owner).assetMetadata[scene.asset];
+  if (!meta || (scene.kind && scene.kind !== "panorama")) return scene;
+  if (!meta.shortTourFrame) {
+    const cwd = workflow.directory(owner);
+    const frame = await media.cameraFraming(
+      path.join(cwd, "assets", scene.asset),
+      cwd,
+      signal,
+    );
+    signal?.throwIfAborted();
+    meta.shortTourFrame = frame;
+  }
+  const frame = meta.shortTourFrame;
+  const auto = !scene.direction && (scene.yaw === 0 || scene.spatial);
+  return {
+    ...scene,
+    ...(auto ? { yaw: frame.yaw, direction: frame.direction } : {}),
+  };
+}
+async function scriptImages(
+  workflow,
+  owner,
+  scenes,
+  references,
+  signal,
+  config,
+) {
   const images = [];
   const cwd = workflow.directory(owner);
   for (const scene of [...scenes, ...references]) {
@@ -136,7 +164,7 @@ async function scriptImages(workflow, owner, scenes, references, signal) {
         scene.kind === "panorama" || scene.kind === "reference"
           ? scene.kind
           : "photo",
-      jpeg: await media.scriptImage(file, cwd, signal),
+      jpeg: await media.scriptImage(file, cwd, signal, scene, config),
     });
   }
   return images;
@@ -193,4 +221,10 @@ async function importProperty(workflow, owner, property, input, assertCurrent) {
   workflow.persist(owner);
   return { count: count + added.length };
 }
-module.exports = { load, importProperty, scriptImages, selectScenes };
+module.exports = {
+  framedScene,
+  load,
+  importProperty,
+  scriptImages,
+  selectScenes,
+};

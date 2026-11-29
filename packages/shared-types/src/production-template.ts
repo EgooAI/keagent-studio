@@ -41,6 +41,8 @@ export type ProductionTemplateRecipe =
       opening?: ProductionOpening;
       scriptRules: {
         overall: string;
+        continuation?: string;
+        narrationOnly?: boolean;
         opening: string;
         scene: string;
         closing: string;

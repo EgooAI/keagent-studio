@@ -355,17 +355,24 @@ function validateSegments(input, expected) {
     return { ...s, text: text(input[i].text, "分段文案", 2000) };
   });
 }
-function sentences(value) {
-  // Bound subtitle length without estimating speech duration; every chunk gets its own audio.
+function sentences(value, wholeSentences = false) {
   const sentenceSplitter = new Intl.Segmenter("zh-CN", {
     granularity: "sentence",
   });
+  const phrases = [...sentenceSplitter.segment(value)]
+    .map(({ segment }) => segment.trim())
+    .filter(Boolean);
+  if (wholeSentences) return phrases;
   const wordSplitter = new Intl.Segmenter("zh-CN", { granularity: "word" });
-  return [...sentenceSplitter.segment(value)].flatMap(({ segment }) => {
+  return phrases.flatMap((segment) => {
     const chunks = [];
     let current = "";
     for (const { segment: word } of wordSplitter.segment(segment.trim())) {
-      if (current && Array.from(current + word).length > 32) {
+      if (
+        current &&
+        Array.from(current + word).length > 32 &&
+        /[\p{L}\p{N}]/u.test(word)
+      ) {
         chunks.push(current.trim());
         current = "";
       }
@@ -386,6 +393,7 @@ function motion(start, duration, c) {
 function audioKey(segment, c) {
   return hash([
     c.ttsProvider === "system" ? "tts-v2" : "qwen-audio-3.1-tts-plus",
+    ...(segment.kind === "narration" ? ["sentence-pacing-v1"] : []),
     segment.text,
     c.ttsProvider,
     c.voice,

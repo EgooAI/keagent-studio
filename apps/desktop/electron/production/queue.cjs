@@ -1,6 +1,6 @@
 const { randomUUID } = require("node:crypto");
 const factory = require("./factory.cjs");
-const coverReasons = require("./cover-reasons.json");
+const { coverHooks } = require("./cover-hooks.mjs");
 const { listingCoverError } = require("./presentation.cjs");
 const media = require("../panorama/media.cjs");
 const {
@@ -212,6 +212,22 @@ class ProductionQueue {
       }
       return { ...saved, backgroundMusic: music };
     }
+    if (method === "scene-preview") {
+      const draft = state.drafts.find((d) => d.id === input.draftId);
+      const scene = draft?.scenes.find((s) => s.id === input.sceneId);
+      ensure(
+        scene && Number.isFinite(input.yaw) && Math.abs(input.yaw) <= 180,
+        "镜头预览无效",
+      );
+      const image = await media.previewCoverImage(
+        this.workflow.directory(owner),
+        { ...scene, yaw: input.yaw },
+        true,
+        true,
+      );
+      assertCurrent();
+      return image;
+    }
     if (method === "cover-image") {
       const selected = factory.selectScenes(
         state.imports[input.propertyId]?.scenes?.filter(
@@ -264,11 +280,18 @@ class ProductionQueue {
     }
     if (method === "materials") {
       ensure(validID(input.propertyId), "请选择房源");
-      const result = await this.workflow.factoryProperties({
-        ids: [input.propertyId],
-      });
+      let property;
+      try {
+        const result = await this.workflow.factoryProperties({
+          ids: [input.propertyId],
+        });
+        property = result.rows.find((p) => p.id === input.propertyId);
+      } catch (error) {
+        const cached = state.imports[input.propertyId];
+        if (!cached?.property || !cached.scenes?.length) throw error;
+        property = cached.property;
+      }
       assertCurrent();
-      const property = result.rows.find((p) => p.id === input.propertyId);
       ensure(property, "房源已移除，请重新选择");
       const scenes = await factory.load(
         this.workflow,
@@ -483,7 +506,10 @@ class ProductionQueue {
           validID(pair.templateId) &&
           validID(pair.version) &&
           (pair.coverReason === undefined ||
-            coverReasons.includes(pair.coverReason)),
+            (typeof pair.coverReason === "string" &&
+              pair.coverReason.trim().length > 0 &&
+              pair.coverReason.length <= 24 &&
+              !/[\r\n\t]/.test(pair.coverReason))),
         "房源或模板引用无效",
       );
     const mixes = input.mixes;
@@ -582,6 +608,11 @@ class ProductionQueue {
         : undefined;
     assertCurrent();
     const selectedMaterials = new Map();
+    const propertyHooks = new Map(
+      input.pairs
+        .filter((pair) => pair.coverReason)
+        .map((pair) => [pair.propertyId, pair.coverReason]),
+    );
     const items = [];
     const issues = [];
     const seen = new Set();
@@ -652,7 +683,8 @@ class ProductionQueue {
       const pub = publicVoices.filter((v) => v.language === recipe.language);
       const personal =
         own.find((v) => v.id === voiceId) ||
-        (!input.voiceId && recipe.ttsProvider === "personal"
+        (!voiceId &&
+        (recipe.videoMode === "avatar" || recipe.ttsProvider === "personal")
           ? own[0]
           : undefined);
       const publicVoice =
@@ -747,6 +779,13 @@ class ProductionQueue {
       }
       const production = { ...template.production };
       delete production.opening;
+      const hooks = coverHooks(property);
+      const hook =
+        pair.coverReason ||
+        propertyHooks.get(property.id) ||
+        hooks.find((h) => ![...propertyHooks.values()].includes(h)) ||
+        hooks[0];
+      propertyHooks.set(property.id, hook);
       items.push({
         id: randomUUID(),
         batchId: input.requestId,
@@ -754,11 +793,16 @@ class ProductionQueue {
         property,
         scenes: structuredClone(scenes),
         config: resolved,
+        ...(resolved.design === "short-tour" &&
+        resolved.openingVideo &&
+        resolved.cameraMode !== "spatial"
+          ? { agentNarration: true }
+          : {}),
         templateVersion: template.version,
         templateName: template.name,
         templateSnapshot: { ...template, production },
-        ...(template.cover?.imageSource === "listing-frame" && pair.coverReason
-          ? { coverReason: pair.coverReason }
+        ...(template.cover?.imageSource === "listing-frame"
+          ? { coverReason: hook }
           : {}),
         phase: "pending",
         createdAt,

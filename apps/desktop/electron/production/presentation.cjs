@@ -1,3 +1,5 @@
+const { openingCaptionText } = require("./opening-caption-lines.mjs");
+const captionStyle = require("./opening-caption-style.json");
 const domain = require("../panorama/domain.cjs");
 const subtitleFont =
   process.platform === "darwin" ? "PingFang SC" : "Microsoft YaHei";
@@ -141,8 +143,8 @@ function captionWords(text) {
 }
 
 function captionChunks(text) {
-  const targetWidth = 12;
-  const maxWidth = 16;
+  const targetWidth = 10;
+  const maxWidth = 13;
   const words = captionWords(text);
   const widths = [0];
   for (const word of words) {
@@ -190,7 +192,8 @@ function captionChunks(text) {
 function shortCaptions(captions, pauses = []) {
   return captions.flatMap((caption) => {
     const chunks = captionChunks(caption.text);
-    if (chunks.length < 2) return [caption];
+    if (chunks.length < 2)
+      return [{ ...caption, text: openingCaptionText(caption.text) }];
     const weights = chunks.map((text) =>
       Math.max(1, Array.from(text.replace(/[\s\p{P}]/gu, "")).length),
     );
@@ -229,7 +232,7 @@ function shortCaptions(captions, pauses = []) {
     }
     return chunks.map((text, index) => ({
       ...caption,
-      text,
+      text: openingCaptionText(text),
       start: times[index],
       end: times[index + 1],
     }));
@@ -251,8 +254,8 @@ function decorate(ass, segment, width, height, theme = {}) {
     const fit = (size, text) =>
       Math.min(size * scale, (width * 0.92) / Math.max(1, units(text)));
     const titleSize = Math.min(...headings.map((text) => fit(70, text)));
-    const top = Math.round(height * 0.105);
-    const step = Math.round(97 * scale);
+    const top = Math.round(height * 0.095);
+    const step = Math.round(92 * scale);
     return (
       ass +
       theme.rows
@@ -260,8 +263,8 @@ function decorate(ass, segment, width, height, theme = {}) {
           const size =
             i < 2 ? titleSize : Math.min(fit(49, text), titleSize * 0.82);
           const fill = i < 2 ? "00D7FF" : "FFFFFF";
-          const outline = Math.max(1, Math.round(size * 0.085));
-          return `Dialogue: 1,0:00:00.00,0:00:01.00,Caption,,0,0,0,,{\\an8\\q2\\pos(${width / 2},${top + i * step})\\b1\\fs${Math.round(size)}\\bord${outline}\\shad0\\1c&H${fill}&\\3c&H000000&}${text}\n`;
+          const outline = Math.max(2, Math.round(size * 0.11));
+          return `Dialogue: 2,0:00:00.00,${theme.end || "0:00:01.00"},Caption,,0,0,0,,{\\an8\\q2\\pos(${width / 2},${top + i * step})\\b1\\fs${Math.round(size)}\\bord${outline}\\shad0\\1c&H${fill}&\\3c&H000000&}${text}\n`;
         })
         .join("")
     );
@@ -310,12 +313,17 @@ function decorate(ass, segment, width, height, theme = {}) {
   if (theme.design === "short-tour") {
     const scale = Math.min(width, height) / 720;
     const captionSize = Math.round(
-      34 * scale * (theme.subtitleSize === "large" ? 1.15 : 1),
+      ((captionStyle.fontSize * scale * 720) / 1080) *
+        (theme.subtitleSize === "large" ? 1.12 : 1),
     );
-    const outline = Math.max(2, Math.round(3 * scale));
+    const outline = (captionStyle.outline * scale * 720) / 1080;
     ass = ass.replace(
       /^Style: Caption,.*$/m,
-      `Style: Caption,${subtitleFont},${captionSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,${outline},0,2,40,40,${Math.round(height * 0.28)},1`,
+      `Style: Caption,${subtitleFont},${captionSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,${outline},0,2,40,40,${Math.round(height * captionStyle.bottom)},1`,
+    );
+    ass = ass.replace(
+      "WrapStyle: 0",
+      "ScaledBorderAndShadow: yes\nWrapStyle: 2",
     );
     if (!theme.title) return ass;
     const titleLines = /\r?\n/.test(theme.title)

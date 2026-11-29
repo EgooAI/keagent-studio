@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { mkdirSync, readFileSync } from "node:fs";
 const require = createRequire(import.meta.url);
 const domain = require("../apps/desktop/electron/panorama/domain.cjs");
-const catalog = require("../services/cloud/video_templates.json");
+const catalog = require("../services/cloud/video_templates_legacy.json");
 const templates = catalog.map((t) => ({
   ...t,
   opening: t.production.config.openingTemplate,

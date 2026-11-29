@@ -7,7 +7,7 @@ const { PanoramaWorkflow } = require("../panorama/workflow.cjs");
 const domain = require("../panorama/domain.cjs");
 const media = require("../panorama/media.cjs");
 const providers = require("../panorama/providers.cjs");
-const catalog = require("../../../../services/cloud/video_templates.json");
+const catalog = require("../../../../services/cloud/video_templates_legacy.json");
 const roots: string[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
@@ -46,6 +46,11 @@ async function fixture() {
   };
   const bytes = (value: number) =>
     Buffer.concat([Buffer.from([255, 216, 255]), Buffer.alloc(100, value)]);
+  vi.spyOn(media, "cameraFraming").mockResolvedValue({
+    yaw: 45,
+    direction: -1,
+    score: 60,
+  });
   vi.spyOn(media, "probe").mockResolvedValue({
     streams: [{ codec_name: "mjpeg", width: 2048, height: 1024 }],
   });
@@ -122,7 +127,7 @@ async function fixture() {
   };
 }
 describe("simple video factory", () => {
-  it("requires 2–7 owned images and sends only the selection in original material order", async () => {
+  it("requires 2–7 owned images and sends only the selection in the selected playback order", async () => {
     const { workflow, owner, property, config, scenes, bytes } =
       await fixture();
     for (let i = 3; i <= 9; i++)
@@ -159,7 +164,7 @@ describe("simple video factory", () => {
         { propertyId: property.id, config, sceneIds },
         property,
       );
-      const expected = ids.filter((id) => sceneIds.includes(id));
+      const expected = sceneIds;
       expect(draft.scenes.map((scene: { id: string }) => scene.id)).toEqual(
         expected,
       );

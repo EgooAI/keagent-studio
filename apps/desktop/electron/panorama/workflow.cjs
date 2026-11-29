@@ -10,7 +10,7 @@ const {
 } = require("../production/opening-caption-lines.mjs");
 const music = require("./music.cjs");
 const sources = require("../production/sources.cjs");
-const coverReasons = require("../production/cover-reasons.json");
+const { coverHooks } = require("../production/cover-hooks.mjs");
 const templateLibrary = require("../production/templates.cjs");
 const factory = require("../production/factory.cjs");
 const spatialSource = require("../production/spatial-source.cjs");
@@ -1059,8 +1059,11 @@ class PanoramaWorkflow {
           draft.templateSnapshot?.cover?.imageSource === "listing-frame",
           "该封面没有售卖原因",
         );
-        coverReason = domain.text(input.coverReason, "封面售卖原因", 24);
-        domain.ensure(!/[\r\n\t]/.test(coverReason), "封面售卖原因请写在一行");
+        coverReason = domain.text(input.coverReason, "封面第二行短句", 24);
+        domain.ensure(
+          !/[\r\n\t]/.test(coverReason),
+          "封面第二行短句请写在一行",
+        );
       }
       const previous = {
         coverReason: draft.coverReason,
@@ -1110,6 +1113,7 @@ class PanoramaWorkflow {
         id: crypto.randomUUID(),
         draftId: draft.id,
         draftRevision: draft.revision,
+        sceneTiming: draft.sceneTiming,
         coverReason: draft.coverReason,
         property: structuredClone(draft.property),
         sample: draft.sample,
@@ -1190,9 +1194,10 @@ class PanoramaWorkflow {
       const output = await this.dialogs.save("全景讲解.mp4");
       assertCurrent();
       if (output)
-        await fsp.copyFile(
-          path.join(this.directory(owner), "jobs", job.id, "final.mp4"),
+        await media.exportVideo(
+          path.join(this.directory(owner), "jobs", job.id),
           output,
+          job.templateSnapshot?.cover?.imageSource === "listing-frame",
         );
       return !!output;
     }
@@ -1324,14 +1329,36 @@ class PanoramaWorkflow {
         c.leadSceneId = "";
         c.coverSceneId = "";
         c.coverTitle = "";
-        for (const scene of scenes) scene.direction = c.direction;
+        for (const scene of scenes) {
+          if (
+            c.design === "short-tour" &&
+            c.cameraMode !== "spatial" &&
+            !scene.direction &&
+            !property.sample
+          ) {
+            const framed = await factory.framedScene(
+              this,
+              owner,
+              scene,
+              signal,
+            );
+            scene.yaw = framed.yaw;
+            scene.direction = framed.direction;
+          }
+          scene.direction =
+            c.design === "short-tour"
+              ? (scene.direction ?? c.direction)
+              : c.direction;
+        }
       }
       for (const key of ["leadSceneId", "coverSceneId"])
         domain.ensure(
           !c[key] || scenes.some((scene) => scene.id === c[key]),
           "开场或封面空间已移除，请重新选择",
         );
-      const expected = domain.segments(property, scenes, c);
+      const expected = item?.agentNarration
+        ? [{ id: "narration", kind: "narration", sceneId: scenes[0].id }]
+        : domain.segments(property, scenes, c);
       const segments =
         preparing && !property.sample
           ? domain.validateSegments(
@@ -1339,35 +1366,73 @@ class PanoramaWorkflow {
                 "script-vision",
                 {
                   billingContext,
-                  property: Object.fromEntries(
-                    [
-                      "title",
-                      "propertyNumber",
-                      "city",
-                      "district",
-                      "community",
-                      "layout",
-                      "areaSqm",
-                      "priceCents",
-                      "description",
-                      "sellingPoints",
-                      "details",
-                      "lastVerifiedAt",
-                      "source",
-                    ].map((key) => [key, property[key]]),
-                  ),
+                  ...(item?.agentNarration
+                    ? {
+                        agentNarration: item.agentNarration,
+                        narrationRate: c.rate,
+                        shotCount: scenes.length,
+                      }
+                    : {}),
+                  property: {
+                    ...Object.fromEntries(
+                      [
+                        "title",
+                        "propertyNumber",
+                        "city",
+                        "district",
+                        "community",
+                        "layout",
+                        "areaSqm",
+                        "priceCents",
+                        "description",
+                        "sellingPoints",
+                        "lastVerifiedAt",
+                        ...(!item?.agentNarration ? ["details", "source"] : []),
+                      ].map((key) => [key, property[key]]),
+                    ),
+                    ...(item?.agentNarration && property.details
+                      ? {
+                          details: Object.fromEntries(
+                            [
+                              "floor",
+                              "orientation",
+                              "elevator",
+                              "buildingAge",
+                              "transactionAttributes",
+                              "listingStatus",
+                            ].map((key) => [key, property.details[key]]),
+                          ),
+                        }
+                      : {}),
+                  },
                   templateId: templateSnapshot.id,
                   templateVersion: templateSnapshot.version,
                   openingRecipe:
                     !!c.openingVideo || !!templateSnapshot.production.opening,
-                  ...(c.openingVideo ? { omitOpening: true } : {}),
-                  images: await factory.scriptImages(
-                    this,
-                    owner,
-                    scenes,
-                    state.imports[property.id]?.references || [],
-                    signal,
-                  ),
+                  ...(c.openingVideo
+                    ? {
+                        omitOpening: true,
+                        openingText: Array.from(
+                          (c.openingCaptions || [])
+                            .map((cue) => cue.text)
+                            .join(" "),
+                        )
+                          .slice(0, 300)
+                          .join(""),
+                      }
+                    : {}),
+                  ...(item?.agentNarration
+                    ? {}
+                    : {
+                        images: await factory.scriptImages(
+                          this,
+                          owner,
+                          scenes,
+                          state.imports[property.id]?.references || [],
+                          signal,
+                          c,
+                        ),
+                      }),
                 },
                 AbortSignal.any([signal, AbortSignal.timeout(65000)]),
               ),
@@ -1406,11 +1471,14 @@ class PanoramaWorkflow {
       const draft = {
         id: draftId,
         revision: 1,
+        ...(c.design === "short-tour" &&
+        c.openingVideo &&
+        c.cameraMode !== "spatial"
+          ? { sceneTiming: "equal" }
+          : {}),
         ...(templateSnapshot?.cover?.imageSource === "listing-frame"
           ? {
-              coverReason:
-                item?.coverReason ??
-                coverReasons[crypto.randomInt(coverReasons.length)],
+              coverReason: item?.coverReason ?? coverHooks(property)[0],
             }
           : {}),
         property: structuredClone(property),
@@ -1450,7 +1518,7 @@ class PanoramaWorkflow {
   }
   async preflight(draft, owner, reviewOnly = false, checks = {}) {
     if (draft.templateSnapshot?.cover?.imageSource === "listing-frame")
-      domain.text(draft.coverReason, "封面售卖原因", 24);
+      domain.text(draft.coverReason, "封面第二行短句", 24);
     domain.ensure(
       draft.config.cameraMode !== "spatial" ||
         draft.scenes.every((scene) => scene.spatial),
@@ -1635,13 +1703,12 @@ class PanoramaWorkflow {
         dir,
         jobDir,
         signal,
-        (index, fraction) => {
+        (index, fraction, count = audio.length) => {
           if (Date.now() - last > 1000) {
             last = Date.now();
             update(
               "render",
-              renderStart +
-                ((index + fraction) / audio.length) * (98 - renderStart),
+              renderStart + ((index + fraction) / count) * (98 - renderStart),
             );
           }
         },

@@ -101,7 +101,7 @@ describe("short tour presentation", () => {
     ];
     const output = presentation.shortCaptions(input);
     expect(output.map((v: { text: string }) => v.text).join("")).toBe(
-      input.map((v) => v.text).join(""),
+      input.map((v) => v.text.replace(/[，。]/g, "")).join(""),
     );
     expect(output[0].start).toBe(1.2);
     expect(output.at(-1).end).toBe(8);
@@ -113,7 +113,7 @@ describe("short tour presentation", () => {
       expect(caption.start).toBeGreaterThanOrEqual(sentence.start);
       expect(caption.end).toBeLessThanOrEqual(sentence.end);
     }
-    expect(output.at(-1).text).toBe("abcdefghijklmnopqrstuvwx。");
+    expect(output.at(-1).text).toBe("abcdefghijklmnopqrstuvwx");
     expect(input[0].text).toBe("这是朝南的客厅，连接阳台，窗外的视野很开阔。");
   });
 
@@ -127,8 +127,8 @@ describe("short tour presentation", () => {
       { start: 3.172125, end: 3.345458 },
     ]);
     expect(output.map((caption: { text: string }) => caption.text)).toEqual([
-      "卫生间也有窗，",
-      "热水器和淋浴喷头都齐。",
+      "卫生间也有窗",
+      "热水器和淋浴喷头都齐",
     ]);
     expect(output[0].end).toBeCloseTo(1.497333, 5);
     expect(output[1].start).toBe(output[0].end);
@@ -142,7 +142,7 @@ describe("short tour presentation", () => {
     const lines: string[] = captions.map(
       (caption: { text: string }) => caption.text,
     );
-    expect(lines.join("")).toBe(text);
+    expect(lines.join("")).toBe(text.slice(0, -1));
     for (const phrase of ["123.5平方米", "425 万", "洗衣机", "抽油烟机"])
       expect(lines.some((line) => line.includes(phrase))).toBe(true);
     expect(captions[0].start).toBe(2);
@@ -184,8 +184,8 @@ describe("short tour presentation", () => {
     const decorated = presentation.decorate(ass, segment, 720, 1280, opening);
     const font =
       process.platform === "darwin" ? "PingFang SC" : "Microsoft YaHei";
-    expect(decorated).toContain(`Style: Caption,${font},34`);
-    expect(decorated).toContain(",3,0,2,40,40,358,1");
+    expect(decorated).toContain(`Style: Caption,${font},47`);
+    expect(decorated).toContain(",5,0,2,40,40,320,1");
     expect(decorated).toContain("&H0047D4FF");
     expect(decorated).toContain("独立测试场景，非在售房源");
     expect(decorated).toContain("\\pos(360,166)");
@@ -244,4 +244,18 @@ describe("short tour presentation", () => {
       ),
     ).toEqual({});
   });
+});
+
+it("suggests factual cover hooks and scores the detail in a camera view", () => {
+  const { coverHooks } = require("./cover-hooks.mjs");
+  const { scoreView } = require("./camera-framing.cjs");
+  expect(coverHooks({ layout: "两室一厅", areaSqm: 89.5 })).toContain(
+    "两居空间怎么用",
+  );
+  expect(coverHooks({ areaSqm: 89.5 })).toContain("89.5㎡实景带看");
+  const blank = Buffer.alloc(64 * 64, 128),
+    edges = Buffer.from(
+      blank.map((_, i) => (Math.floor(i / 8) % 2 ? 120 : 180)),
+    );
+  expect(scoreView(edges, 64, 64)).toBeGreaterThan(scoreView(blank, 64, 64));
 });

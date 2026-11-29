@@ -29,13 +29,14 @@ export function FactoryImagePicker({
   const [selection, setSelection] = useState(value);
   const property = properties[index];
   const materials = useQuery({
-    queryKey: ["factory-materials", property.id],
+    queryKey: ["factory-image-materials", property.id],
     queryFn: () =>
-      factoryRequest<{ scenes: { id: string; room: string; url: string }[] }>(
-        "materials",
-        { propertyId: property.id },
-      ),
+      factoryRequest<{
+        scenes: { id: string; room: string; url: string }[];
+      }>("materials", { propertyId: property.id }),
     retry: false,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
   const scenes = materials.data?.scenes || [];
   const selected = selection[property.id] || [];
@@ -44,7 +45,7 @@ export function FactoryImagePicker({
     const ids = new Set(materials.data.scenes.map((scene) => scene.id));
     setSelection((current) => ({
       ...current,
-      [property.id]: (current[property.id] || []).filter((id) => ids.has(id)),
+      [property.id]: (current[property.id] ?? []).filter((id) => ids.has(id)),
     }));
   }, [materials.data, property.id]);
   const ready = properties.filter(
@@ -91,7 +92,7 @@ export function FactoryImagePicker({
     >
       <p className="factory-image-intro">
         每套房源选择 2–7 张 VR
-        全景图，按素材原顺序生成文案和视频。同一房源的不同模板共用所选图片。
+        全景图，按选中的顺序展示。同一房源的不同模板共用所选图片。
       </p>
       <Select
         aria-label="选图房源"
@@ -193,6 +194,30 @@ export function FactoryImagePicker({
                     >
                       {i + 1}. {scene.room}
                     </Checkbox>
+                    {selected.includes(scene.id) && (
+                      <Space>
+                        <b>第 {selected.indexOf(scene.id) + 1} 镜</b>
+                        {[-1, 1].map((delta) => {
+                          const pos = selected.indexOf(scene.id),
+                            to = pos + delta;
+                          return (
+                            <Button
+                              key={delta}
+                              aria-label={delta < 0 ? "前移" : "后移"}
+                              size="small"
+                              disabled={to < 0 || to >= selected.length}
+                              onClick={() => {
+                                const next = [...selected];
+                                [next[pos], next[to]] = [next[to], next[pos]];
+                                update(next);
+                              }}
+                            >
+                              {delta < 0 ? "前移" : "后移"}
+                            </Button>
+                          );
+                        })}
+                      </Space>
+                    )}
                   </div>
                 ))}
               </div>

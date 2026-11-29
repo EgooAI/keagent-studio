@@ -53,6 +53,11 @@ export function ProductionTemplateEditor({
   const editFields = section !== "script";
   const scriptFields = section !== "edit";
   const legacy = Form.useWatch(["production", "schemaVersion"]) === 1;
+  const narrationOnly = Form.useWatch([
+    "production",
+    "scriptRules",
+    "narrationOnly",
+  ]);
   const videoMode = Form.useWatch(field("videoMode"));
   const shortTour = Form.useWatch(field("design")) === "short-tour";
   const spatial = Form.useWatch(field("cameraMode")) === "spatial";
@@ -127,6 +132,15 @@ export function ProductionTemplateEditor({
           ，必须包含 {"{room}"}。不要写入具体房源事实或未经核实的承诺。
         </p>
       )}
+      {scriptFields && !legacy && (
+        <Form.Item
+          name={["production", "scriptRules", "narrationOnly"]}
+          label="经纪人整篇口播"
+          valuePropName="checked"
+        >
+          <Switch />
+        </Form.Item>
+      )}
       {scriptFields &&
         (legacy
           ? [
@@ -135,7 +149,8 @@ export function ProductionTemplateEditor({
               ["closingTemplate", "结尾文案"],
             ]
           : [
-              ["overall", "整片文案规则"],
+              ["overall", narrationOnly ? "经纪人口播风格" : "整片文案规则"],
+              ["continuation", "已有真人开场时的承接规则（选填）"],
               ["opening", "开场文案规则"],
               ["scene", "逐图文案规则"],
               ["closing", "结尾文案规则"],
@@ -145,7 +160,19 @@ export function ProductionTemplateEditor({
             key={key}
             name={legacy ? field(key) : ["production", "scriptRules", key]}
             label={label}
-            rules={[{ required: true, whitespace: true, max: 1500 }]}
+            hidden={!!narrationOnly && key !== "overall"}
+            normalize={
+              key === "continuation"
+                ? (value) => (value?.trim() ? value : undefined)
+                : undefined
+            }
+            rules={[
+              {
+                required: key !== "continuation",
+                whitespace: true,
+                max: 1500,
+              },
+            ]}
           >
             <Input.TextArea rows={2} maxLength={1500} showCount />
           </Form.Item>
@@ -455,11 +482,13 @@ export function ProductionPreview({
       {value.segments.map((segment, index) => (
         <div key={segment.id} className="admin-preview-segment">
           <Tag color="blue">
-            {segment.id === "opening"
-              ? "开场"
-              : segment.id === "closing"
-                ? "结尾"
-                : `图片 ${index}`}
+            {segment.id === "narration"
+              ? "整篇口播"
+              : segment.id === "opening"
+                ? "开场"
+                : segment.id === "closing"
+                  ? "结尾"
+                  : `图片 ${index}`}
           </Tag>
           {segment.id.startsWith("preview-") && (
             <img
@@ -473,7 +502,9 @@ export function ProductionPreview({
       ))}
       {showScript && (
         <p className="admin-secondary">
-          按原图顺序逐张生成文案，用户确认整条文案后才开始制作。配音和形象使用用户自己的设置。
+          {value.segments.some((s) => s.id === "narration")
+            ? "口播根据房源文字资料和当前选择的文案模板生成。"
+            : "按原图顺序逐张生成文案，用户确认整条文案后才开始制作。配音和形象使用用户自己的设置。"}
         </p>
       )}
     </>

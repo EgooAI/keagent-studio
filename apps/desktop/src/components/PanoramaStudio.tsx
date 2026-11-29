@@ -55,7 +55,7 @@ import { PageHeader, formatDate } from "./common";
 import { OpeningCaptions, openingCaptionQuery } from "./OpeningCaptions";
 import { FactoryPicker } from "./FactoryPicker";
 import { FactoryImagePicker } from "./FactoryImagePicker";
-import coverReasons from "../../electron/production/cover-reasons.json";
+import { coverHooks } from "../../electron/production/cover-hooks.mjs";
 import { FactoryMixComposer } from "./FactoryMixComposer";
 import { MusicPreview, useMusicTracks } from "./MusicLibrary";
 import {
@@ -72,7 +72,7 @@ import {
   mixRequest,
   mixTemplate,
   partFor,
-  partKinds,
+  scriptOptions,
   pairKey,
   phaseLabel,
   templateKey,
@@ -93,9 +93,7 @@ import {
 import { request, stageNames } from "./panoramaClient";
 import "./video-factory.css";
 
-const randomCoverReason = () =>
-  coverReasons[Math.floor(Math.random() * coverReasons.length)];
-const newPreviewReasons = () => new Map([["", randomCoverReason()]]);
+const newPreviewReasons = () => new Map<string, string>();
 
 function isOrdinaryShortTour(template?: FactoryTemplate) {
   return (
@@ -403,24 +401,21 @@ export function PanoramaStudio() {
     setIssues([]);
     setPairPage(1);
   }, [library, chosenMix, chosenAvailable]);
-  if (
-    library &&
-    !currentMix &&
-    partKinds.every((k) =>
-      library.parts.some((p) => p.available && p.kind === k),
-    )
-  ) {
-    currentMix = {
-      id: "free-mix",
-      name: "自由搭配",
-      version: "1.0.0",
-      parts: Object.fromEntries(
-        partKinds.map((k) => {
-          const part = library.parts.find((p) => p.available && p.kind === k)!;
-          return [k, { id: part.id, version: part.version, name: part.name }];
-        }),
-      ) as FactoryBundle["parts"],
-    };
+  if (library && !currentMix) {
+    const edit = library.parts.find(
+      (p) =>
+        p.available && p.kind === "edit" && scriptOptions(library, p).length,
+    );
+    const script = edit && scriptOptions(library, edit)[0];
+    const cover = library.parts.find((p) => p.available && p.kind === "cover");
+    if (edit && script && cover) {
+      currentMix = {
+        id: "free-mix",
+        name: "自由搭配",
+        version: "1.0.0",
+        parts: { edit, script, cover },
+      };
+    }
   }
   const additionalBundles = bundles.filter(
     (bundle) => bundle.id !== currentMix?.id,
@@ -506,15 +501,16 @@ export function PanoramaStudio() {
           version: currentMix.version,
         })
       : "";
+  const firstProperty = workspace?.properties.find(
+    (p) => p.id === propertyIds[0],
+  );
+  const hooks = coverHooks(firstProperty);
   const previewReason =
     previewReasons.get(previewKey) ??
-    (previewReasons.size === 1 ? previewReasons.get("")! : randomCoverReason());
-  if (!previewReasons.has(previewKey)) {
+    hooks.find((h) => ![...previewReasons.values()].includes(h)) ??
+    hooks[0];
+  if (previewKey && firstProperty && !previewReasons.has(previewKey))
     setPreviewReasons(new Map(previewReasons).set(previewKey, previewReason));
-  }
-  const firstProperty = propertyIds.length
-    ? workspace?.properties.find((property) => property.id === propertyIds[0])
-    : undefined;
   const propertyName =
     firstProperty?.community ||
     knownProperties[propertyIds[0]]?.title ||
@@ -554,11 +550,6 @@ export function PanoramaStudio() {
   );
   const hasExcludedPairs =
     pairs.length < propertyIds.length * templateIds.length;
-  const voiceSummary = voiceId
-    ? voiceOptions.find((voice) => voice.value === voiceId)?.label || voiceId
-    : hasExcludedPairs
-      ? "已调整组合"
-      : "沿用默认配置";
   const activeTemplateKeys = new Set(
     pairs.map((pair) =>
       templateKey({ id: pair.templateId, version: pair.version }),
@@ -593,6 +584,28 @@ export function PanoramaStudio() {
   const needsOpeningForBatch = selectedTemplates.some(
     (template) => template.config.videoMode === "avatar",
   );
+  const hasAgentNarration = selectedTemplates.some(
+    ({ config }) =>
+      config.videoMode === "avatar" &&
+      config.design === "short-tour" &&
+      config.cameraMode !== "spatial",
+  );
+  const avatarTemplate = selectedTemplates.find(
+    (template) => template.config.videoMode === "avatar",
+  );
+  const preferredVoice =
+    defaults.data?.defaults?.voiceId ||
+    (avatarTemplate && voices.data?.cloneEnabled
+      ? voices.data.voices.find(
+          (v) =>
+            v.status === "ready" &&
+            v.language === avatarTemplate.config.language,
+        )?.id
+      : undefined);
+  const voiceSummary =
+    voiceOptions.find((v) => v.value === (voiceId || preferredVoice))?.label ||
+    voiceId ||
+    (hasExcludedPairs ? "已调整组合" : "使用模板默认音色");
   const openingVideos = useQuery({
     queryKey: ["opening-videos"],
     queryFn: () => request<FactoryOpeningClip[]>("opening-videos"),
@@ -754,6 +767,7 @@ export function PanoramaStudio() {
       imageProperties.map(({ id }) => [id, sceneIdsByProperty[id]]),
     );
     const openingClipId = needsOpeningForBatch ? openingClip?.id : undefined;
+    const agentNarration = hasAgentNarration;
     let openingCaptions;
     if (openingClipId && openingClip) {
       const options = openingCaptionQuery(openingClip);
@@ -776,6 +790,7 @@ export function PanoramaStudio() {
       voiceId,
       openingClipId,
       openingCaptions,
+      agentNarration,
       backgroundMusic,
       overrides,
       mixes,
@@ -793,6 +808,7 @@ export function PanoramaStudio() {
       voiceId,
       openingVideo: openingClipId,
       openingCaptions,
+      ...(agentNarration ? { agentNarration } : {}),
       ...(backgroundMusic ? { backgroundMusic } : {}),
       ...(costEstimate && pricing.data
         ? {
@@ -936,7 +952,7 @@ export function PanoramaStudio() {
               确认后将按顺序自动制作视频。
               {selected.some((item) => item.coverReason) && (
                 <>
-                  <p>请核对这些视频的封面售卖原因。</p>
+                  <p>请核对这些视频的封面第二行短句。</p>
                   <ul className="factory-errors">
                     {selected
                       .filter((item) => item.coverReason)
@@ -996,7 +1012,7 @@ export function PanoramaStudio() {
       allowClear
       showSearch
       optionFilterProp="label"
-      placeholder="使用默认配置"
+      placeholder={voiceSummary}
       value={voiceId}
       disabled={busy}
       onChange={(value) => {
@@ -1191,7 +1207,7 @@ export function PanoramaStudio() {
         description={
           creating && library
             ? undefined
-            : "选择房源、模板和图片生成文案，审核后进入视频制作队列。"
+            : "选择房源、模板和展示图片，确认文案后制作视频。"
         }
         actions={
           <Space>
@@ -1305,8 +1321,8 @@ export function PanoramaStudio() {
                 <div className="compose-intro">
                   <h2>新建一批视频</h2>
                   <p className="muted">
-                    每套房源按所选模板生成独立任务。先选 2–7
-                    张图片生成文案，确认后再制作视频。
+                    每套房源按所选模板生成独立任务。选择 2–7
+                    张图片用于画面展示，确认文案后制作视频。
                   </p>
                 </div>
                 <div className="factory-compose-picks">

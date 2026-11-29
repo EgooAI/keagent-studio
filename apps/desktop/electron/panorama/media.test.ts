@@ -16,8 +16,8 @@ it("renders uploaded opening captions at the original timestamps without a scene
     1920,
   );
   expect(ass).toContain("0:00:00.80,0:00:02.45,Caption");
-  expect(ass).toContain(",68,&H00FFFFFF,&H00FFFFFF,&H00000000");
-  expect(ass).toContain(",1,5,0,2,40,40,307,1");
+  expect(ass).toContain(",70,&H00FFFFFF,&H00FFFFFF,&H00000000");
+  expect(ass).toContain(",1,7.5,0,2,40,40,480,1");
   expect(ass).not.toMatch(/^Dialogue: .*?,Label,/m);
 });
 

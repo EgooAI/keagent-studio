@@ -55,6 +55,7 @@ export type FactoryBundle = {
   backgroundMusic?: BackgroundMusicSelection;
 };
 export type FactoryPart = TemplatePartOption & {
+  narration?: boolean;
   available: boolean;
   description?: string;
   cover?: CoverTemplate;
@@ -66,6 +67,37 @@ export type FactoryLibrary = {
   personal: FactoryBundle[];
   parts: FactoryPart[];
 };
+export function usesAgentScript(edit?: FactoryPart) {
+  const config = edit?.config;
+  return (
+    config?.videoMode === "avatar" &&
+    config.design === "short-tour" &&
+    config.cameraMode !== "spatial"
+  );
+}
+export function scriptOptions(
+  library: FactoryLibrary,
+  edit?: FactoryPart,
+  base?: FactoryBundle,
+) {
+  const scripts = library.parts.filter(
+    (part) => part.kind === "script" && part.available,
+  );
+  if (!usesAgentScript(edit) || !edit)
+    return scripts.filter((p) => !p.narration);
+  const matching = library.recommended.filter(
+    (bundle) => templateKey(bundle.parts.edit) === templateKey(edit),
+  );
+  const recommended =
+    matching.find(
+      (bundle) => base && templateKey(bundle) === templateKey(base),
+    ) || matching[0];
+  const preferred =
+    recommended && partFor(library.parts, recommended, "script");
+  return preferred?.available
+    ? [preferred, ...scripts.filter((part) => part !== preferred)]
+    : scripts;
+}
 export const partKinds: TemplatePartKind[] = ["edit", "cover", "script"];
 export const partLabel = {
   edit: "剪辑模板",

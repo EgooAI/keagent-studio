@@ -8,7 +8,7 @@ const sample = {
 
 export function ListingCoverPreview({
   property = sample,
-  reason = "为孩子安家 卖房变现",
+  reason = "五居空间怎么用",
   landscape = false,
 }: {
   property?: Pick<Property, "community" | "areaSqm" | "layout">;
@@ -64,11 +64,11 @@ export function ListingCoverPreview({
             <text
               key={i}
               x={width / 2}
-              y={height * 0.105 + i * 97 + size * 0.85}
+              y={height * 0.095 + i * 92 + size * 0.85}
               fontSize={size}
               fill={i < 2 ? "#ffd700" : "white"}
               stroke="black"
-              strokeWidth={size * 0.17}
+              strokeWidth={Math.max(2, Math.round(size * 0.11)) * 2}
               strokeLinejoin="round"
               paintOrder="stroke"
             >

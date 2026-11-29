@@ -277,3 +277,132 @@ func TestListingFrameRecommendedBundles(t *testing.T) {
 		}
 	}
 }
+
+func TestShortTourQualityRevision(t *testing.T) {
+	ctx, db := t.Context(), productionTestDB(t)
+	for _, step := range []func(context.Context, *sql.DB) error{seedVideoTemplates, migrateTemplateLibrary, simplifyShortTourCatalog, publishListingFrameCover, publishShortTourQuality, publishShortTourQuality} {
+		if err := step(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, seed := range []string{shortTourDefaultID, shortTourLocalOpeningID} {
+		for _, revision := range []string{":listing-frame", ":listing-frame:quality"} {
+			var data []byte
+			if err := db.QueryRowContext(ctx, `SELECT payload FROM keagent_resource WHERE id=$1`, "bundle:"+seed+revision).Scan(&data); err != nil {
+				t.Fatal(err)
+			}
+			var bundle object
+			if err := json.Unmarshal(data, &bundle); err != nil {
+				t.Fatal(err)
+			}
+			def := obj(bundle["definition"])
+			if _, err := bundleParts(ctx, db, def, false); err != nil {
+				t.Fatal(err)
+			}
+			var speed, resolution string
+			edit := obj(obj(def["parts"])["edit"])
+			if err := db.QueryRowContext(ctx, `SELECT payload#>>'{definition,config,speed}',payload#>>'{definition,config,resolution}' FROM keagent_resource WHERE id=$1`, edit["id"]).Scan(&speed, &resolution); err != nil {
+				t.Fatal(err)
+			}
+			if revision == ":listing-frame:quality" {
+				if speed != "10" || resolution != "1080p" || bundle["published"] != true {
+					t.Fatal("quality defaults missing")
+				}
+			} else if speed != "36" || resolution != "720p" {
+				t.Fatal("old version changed")
+			}
+		}
+	}
+}
+
+func TestAgentBuyerScriptRevision(t *testing.T) {
+	ctx, db := t.Context(), productionTestDB(t)
+	for _, step := range []func(context.Context, *sql.DB) error{seedVideoTemplates, migrateTemplateLibrary, simplifyShortTourCatalog, publishListingFrameCover, publishShortTourQuality, publishAgentBuyerScript, publishAgentBuyerScript} {
+		if err := step(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldID := "bundle:" + shortTourLocalOpeningID + ":listing-frame:quality"
+	read := func(id string, published bool) object {
+		t.Helper()
+		var raw []byte
+		if err := db.QueryRowContext(ctx, "SELECT payload FROM keagent_resource WHERE id=$1", id).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var bundle object
+		if err := json.Unmarshal(raw, &bundle); err != nil || bundle["published"] != published {
+			t.Fatalf("unexpected publication state for %s: %v", id, err)
+		}
+		if _, err := bundleParts(ctx, db, obj(bundle["definition"]), false); err != nil {
+			t.Fatal(err)
+		}
+		return obj(obj(bundle["definition"])["parts"])
+	}
+	old, fresh := read(oldID, false), read(oldID+":buyer:v2:dialogue", true)
+	read(oldID+":buyer", false)
+	read(oldID+":buyer:v2", false)
+	normal := read("bundle:"+shortTourDefaultID+":listing-frame:quality", true)
+	if !samePartVersion(obj(old["edit"]), obj(fresh["edit"])) || !samePartVersion(obj(old["cover"]), obj(fresh["cover"])) ||
+		samePartVersion(obj(old["script"]), obj(fresh["script"])) || !samePartVersion(obj(old["script"]), obj(normal["script"])) {
+		t.Fatal("only the agent opening script should change")
+	}
+}
+
+func TestAgentMixKeepsSelectedPublishedScript(t *testing.T) {
+	ctx, db := t.Context(), productionTestDB(t)
+	for _, step := range []func(context.Context, *sql.DB) error{seedVideoTemplates, migrateTemplateLibrary, simplifyShortTourCatalog, publishListingFrameCover, publishShortTourQuality, publishAgentBuyerScript, publishAgentSpeechPacing} {
+		if err := step(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := publishAgentNarrationTemplates(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	s, owner := &server{db: db}, actor{UserID: "agent-owner"}
+	library, err := s.factoryLibrary(ctx, owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bundle, alternative object
+	for _, b := range library["recommended"].([]object) {
+		if obj(obj(b["parts"])["script"])["name"] == "经纪人随口聊" {
+			bundle = b
+		}
+	}
+	for _, p := range library["parts"].([]object) {
+		if p["name"] == "帮买家拿个主意" && p["narration"] == true {
+			alternative = pickFields(p, "id", "version")
+		}
+	}
+	if bundle == nil || alternative == nil {
+		t.Fatal("narration templates were not published")
+	}
+	refs := maps.Clone(obj(bundle["parts"]))
+	refs["script"] = alternative
+	snapshot, err := s.factoryMix(ctx, owner, object{"id": bundle["id"], "version": bundle["version"], "parts": refs}, false)
+	if err != nil || !samePartVersion(obj(obj(snapshot["parts"])["script"]), alternative) || agentNarrationRule(obj(snapshot["production"])) != agentNarrationStyles["tradeoff"] {
+		t.Fatal("selected script was lost in the task snapshot", err)
+	}
+	_, err = s.factoryMix(ctx, owner, object{"id": bundle["id"], "version": bundle["version"], "parts": refs, "name": "我的口播"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	library, err = s.factoryLibrary(ctx, owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal := library["personal"].([]object)
+	if len(personal) != 1 || !samePartVersion(obj(obj(personal[0]["parts"])["script"]), alternative) {
+		t.Fatal("reopening a personal mix replaced its script")
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE keagent_resource SET payload=payload||'{"published":false}'::jsonb WHERE id=$1`, alternative["id"]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.factoryMix(ctx, owner, personal[0], false); err == nil {
+		t.Fatal("a new job accepted a retired script")
+	}
+	job, err := s.jobProductionTemplate(ctx, owner, object{"templateId": snapshot["id"], "templateVersion": snapshot["version"]}, false)
+	if err != nil || agentNarrationRule(obj(job["production"])) != agentNarrationStyles["tradeoff"] {
+		t.Fatal("existing job lost its selected script", err)
+	}
+}

@@ -422,6 +422,17 @@ describe("panorama domain", () => {
       domain.audioKey({ text: "介绍" }, { ...c, rate: 1.2 }),
     );
     expect(domain.sentences("一。二！三？")).toEqual(["一。", "二！", "三？"]);
+    const longSentence =
+      "北纬40度一期这套房是两居，厨房带窗还连着阳台，做完饭可以开窗透透气。";
+    expect(domain.sentences(longSentence + "想看看吗？", true)).toEqual([
+      longSentence,
+      "想看看吗？",
+    ]);
+    expect(
+      domain.audioKey({ text: longSentence, kind: "narration" }, c),
+    ).not.toBe(domain.audioKey({ text: longSentence }, c));
+    const atLimit = "房".repeat(32);
+    expect(domain.sentences(atLimit + "。")).toEqual([atLimit + "。"]);
     expect(domain.sentences("面积80.5平方米。总价280万元。")).toEqual([
       "面积80.5平方米。",
       "总价280万元。",
@@ -466,7 +477,7 @@ describe("persistent local workflow", () => {
     async (schemaVersion) => {
       const { workflow, owner, scenes, config } = fixture();
       const template = JSON.parse(
-        fs.readFileSync("services/cloud/video_templates.json", "utf8"),
+        fs.readFileSync("services/cloud/video_templates_legacy.json", "utf8"),
       ).find(
         (resource: any) =>
           resource.production.schemaVersion === schemaVersion &&
@@ -1006,7 +1017,7 @@ describe("production queue", () => {
         segments: draft.segments,
         coverReason,
       });
-    await expect(save(" ")).rejects.toThrow("封面售卖原因");
+    await expect(save(" ")).rejects.toThrow("封面第二行短句");
     await expect(save("理由一\n理由二")).rejects.toThrow("一行");
     const reviewed = await save("搬去和父母同住");
     await act("confirm", { id: item.id, revision: reviewed.revision });
@@ -1286,6 +1297,9 @@ describe("production queue", () => {
       room: "额外房间",
     };
     saved.scenes = [...scenes, extra];
+    saved.recommendation = {
+      data: { scenes: [{ id: extra.id, room: "旧推荐名称" }] },
+    };
     const materials = await call("materials", { propertyId });
     expect(materials.scenes.map((s: { id: string }) => s.id)).toEqual([
       ...scenes.map((s) => s.id),
@@ -1320,10 +1334,10 @@ describe("production queue", () => {
     const items = workflow.store(owner).production.items;
     for (const item of items) {
       expect(item.scenes.map((s: { id: string }) => s.id)).toEqual([
-        scenes[0].id,
         extra.id,
+        scenes[0].id,
       ]);
-      expect(item.scenes[1].room).toBe("额外房间");
+      expect(item.scenes[0].room).toBe("额外房间");
     }
     expect((await call("create", input)).batchId).toBe("selection-batch");
     await expect(
@@ -1670,82 +1684,96 @@ describe("production queue", () => {
     );
   });
 
-  it("sends only walkthrough information to the cloud and puts local opening audio before narration", async () => {
-    const { workflow, owner, call, act, pairs, scenes, templates, config } =
-      batchFixture();
-    const recipe = templates[0].production;
-    recipe.config.videoMode = "avatar";
-    Object.assign(recipe, {
-      opening: { prompt: "旧版开场提示词", location: { source: "fixed" } },
-    });
-    const id = domain.hash("opening");
-    const file = workflow.openingVideoFile(owner, id);
-    fs.mkdirSync(path.dirname(file));
-    fs.writeFileSync(file, Buffer.alloc(100));
-    const expected = domain.segments(property, scenes, {
-      ...config,
-      ...recipe.config,
-      openingVideo: id,
-    });
-    expect(expected.map((segment: { kind: string }) => segment.kind)).toEqual([
-      "scene",
-      "scene",
-      "closing",
-    ]);
-    workflow.remote = vi.fn(async (method, input) => {
-      if (method === "voice-list")
-        return { publicVoices: [{ id: "voice-1", language: "zh-CN" }] };
-      if (method === "script-vision") {
-        expect(input.omitOpening).toBe(true);
-        expect(JSON.stringify(input)).not.toContain(id);
-        expect(JSON.stringify(input)).not.toContain("旧版开场提示词");
-        return expected;
-      }
-      throw new Error("unexpected provider " + method);
-    });
-    const opening = vi
-      .spyOn(media, "openingAudio")
-      .mockResolvedValue({ duration: 4, audio: "opening.wav" });
-    const speak = vi
-      .spyOn(media, "synthesize")
-      .mockImplementation(async (segment: any) => ({
-        ...segment,
-        duration: 1,
-        audio: "tour.wav",
-      }));
-    const render = vi
-      .spyOn(media, "render")
-      .mockResolvedValue({ duration: 7, timeline: [] });
+  it.each([undefined, { style: "owner", prompt: "只写两句，不用邀约" }])(
+    "produces one unchanged agent voice track after the real opening (%j)",
+    async (options) => {
+      const { workflow, owner, call, act, pairs, scenes, templates } =
+        batchFixture();
+      const recipe = templates[0].production;
+      Object.assign(recipe.config, {
+        videoMode: "avatar",
+        design: "short-tour",
+      });
+      for (const scene of scenes) Object.assign(scene, { direction: 1 });
+      Object.assign(recipe, {
+        opening: { prompt: "旧版开场提示词", location: { source: "fixed" } },
+      });
+      const id = domain.hash("opening");
+      const file = workflow.openingVideoFile(owner, id);
+      fs.mkdirSync(path.dirname(file));
+      fs.writeFileSync(file, Buffer.alloc(100));
+      const expected = [
+        {
+          id: "narration",
+          kind: "narration",
+          sceneId: scenes[0].id,
+          text: "整篇口播原稿。",
+        },
+      ];
+      workflow.remote = vi.fn(async (method, input) => {
+        if (method === "voice-list")
+          return { publicVoices: [{ id: "voice-1", language: "zh-CN" }] };
+        if (method === "script-vision") {
+          expect(input.omitOpening).toBe(true);
+          expect(input.shotCount).toBe(scenes.length);
+          expect(input).not.toHaveProperty("images");
+          expect(
+            require("../production/factory.cjs").scriptImages,
+          ).not.toHaveBeenCalled();
+          expect(input.agentNarration).toBe(true);
+          expect(JSON.stringify(input)).not.toContain(id);
+          expect(JSON.stringify(input)).not.toContain("旧版开场提示词");
+          return expected;
+        }
+        throw new Error("unexpected provider " + method);
+      });
+      const opening = vi
+        .spyOn(media, "openingAudio")
+        .mockResolvedValue({ duration: 4, audio: "opening.wav" });
+      const speak = vi
+        .spyOn(media, "synthesize")
+        .mockImplementation(async (segment: any) => ({
+          ...segment,
+          duration: 1,
+          audio: "tour.wav",
+        }));
+      const render = vi
+        .spyOn(media, "render")
+        .mockResolvedValue({ duration: 7, timeline: [] });
 
-    await call("create", {
-      requestId: "local-only",
-      pairs: [pairs[0]],
-      openingVideo: id,
-    });
-    const item = workflow.store(owner).production.items[0];
-    await vi.waitFor(() => expect(item.phase).toBe("review"));
-    const { draft, openingVideoUrl } = await call("detail", { id: item.id });
-    expect(openingVideoUrl).toBe(workflow.openingVideoURL(owner, id));
-    expect(draft.segments).toEqual(expected);
-    expect(
-      await act("confirm", { id: item.id, revision: draft.revision }),
-    ).toMatchObject([{ ok: true }]);
-    await vi.waitFor(() => expect(render).toHaveBeenCalled());
-    expect(opening).toHaveBeenCalledWith(
-      file,
-      id,
-      expect.any(String),
-      expect.any(AbortSignal),
-    );
-    expect(speak.mock.calls.map(([segment]: any[]) => segment.id)).toEqual(
-      expected.map((segment: { id: string }) => segment.id),
-    );
-    expect(render.mock.calls[0][1]).toMatchObject([
-      { kind: "opening", audio: "opening.wav", duration: 4, captions: [] },
-      ...expected,
-    ]);
-    await vi.waitFor(() => expect(item.phase).toBe("archiving"));
-  });
+      await call("create", {
+        requestId: "local-only",
+        pairs: [pairs[0]],
+        openingVideo: id,
+        agentNarration: options,
+      });
+      const item = workflow.store(owner).production.items[0];
+      await vi.waitFor(() => expect(item.phase).toBe("review"));
+      const { draft, openingVideoUrl } = await call("detail", { id: item.id });
+      expect(openingVideoUrl).toBe(workflow.openingVideoURL(owner, id));
+      expect(draft.sceneTiming).toBe("equal");
+      expect(draft.segments).toEqual(expected);
+      expect(
+        await act("confirm", { id: item.id, revision: draft.revision }),
+      ).toMatchObject([{ ok: true }]);
+      await vi.waitFor(() => expect(render).toHaveBeenCalled());
+      expect(opening).toHaveBeenCalledWith(
+        file,
+        id,
+        expect.any(String),
+        expect.any(AbortSignal),
+      );
+      expect(speak.mock.calls.map(([segment]: any[]) => segment.id)).toEqual(
+        expected.map((segment: { id: string }) => segment.id),
+      );
+      expect(render.mock.calls[0][0]).toMatchObject({ sceneTiming: "equal" });
+      expect(render.mock.calls[0][1]).toMatchObject([
+        { kind: "opening", audio: "opening.wav", duration: 4, captions: [] },
+        ...expected,
+      ]);
+      await vi.waitFor(() => expect(item.phase).toBe("archiving"));
+    },
+  );
 
   it("persists a 20 × 3 batch exactly once and pages large history as summaries", async () => {
     const { workflow, owner, call, pairs } = batchFixture();

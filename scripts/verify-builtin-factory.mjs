@@ -13,7 +13,7 @@ const {
   PanoramaWorkflow,
 } = require("../apps/desktop/electron/panorama/workflow.cjs");
 const domain = require("../apps/desktop/electron/panorama/domain.cjs");
-const catalog = require("../services/cloud/video_templates.json");
+const catalog = require("../services/cloud/video_templates_legacy.json");
 const root = path.resolve("output/builtin-factory-run");
 await mkdir(root, { recursive: true });
 const recipe = structuredClone(catalog[0]);

@@ -14,7 +14,7 @@ async function fixture(
   cachedBundles = false,
 ) {
   const catalog = JSON.parse(
-    readFileSync("services/cloud/video_templates.json", "utf8"),
+    readFileSync("services/cloud/video_templates_legacy.json", "utf8"),
   );
   await page.addInitScript(
     ({
@@ -67,7 +67,11 @@ async function fixture(
           name: "经纪人开场测试模板",
           production: {
             ...source.production,
-            config: { ...source.production.config, videoMode: "avatar" },
+            config: {
+              ...source.production.config,
+              videoMode: "avatar",
+              design: "short-tour",
+            },
             opening: { prompt: "自然中景", location: { source: "property" } },
           },
         });
@@ -131,13 +135,19 @@ async function fixture(
         ),
       };
       const mixParts = (["edit", "cover", "script"] as const).flatMap((kind) =>
-        [0, 1].map((i) => ({
+        (kind === "script" ? [0, 1, 2, 3, 4] : [0, 1]).map((i) => ({
           id: kind + i,
           version: "1.0.0",
           name: {
             edit: ["短视频带看", "经纪人开场"],
             cover: ["醒目大标题", "品牌信息栏"],
-            script: ["短视频带看口播", "逐室讲解"],
+            script: [
+              "短视频带看口播",
+              "逐室讲解",
+              "经纪人随口聊",
+              "聊聊业主为什么卖",
+              "帮买家拿个主意",
+            ],
           }[kind][i],
           kind,
           available: true,
@@ -163,7 +173,9 @@ async function fixture(
                 },
               }
             : {}),
-          ...(kind === "script" ? { language: "zh-CN" } : {}),
+          ...(kind === "script"
+            ? { language: "zh-CN", narration: i >= 2 }
+            : {}),
         })),
       );
       const ref = (id: string) => {
@@ -177,7 +189,7 @@ async function fixture(
         parts: {
           edit: ref("edit" + i),
           cover: ref("cover0"),
-          script: ref("script0"),
+          script: ref(i ? "script2" : "script0"),
         },
       }));
       Object.assign(window, {
@@ -674,28 +686,37 @@ async function fixture(
                         },
                       ]
                     : [],
-                  segments: [
-                    ...(input.openingVideo
-                      ? []
-                      : [
-                          {
-                            id: "opening",
-                            kind: "opening",
-                            sceneId: withRoomFixture ? "room-1" : undefined,
-                            text: "请确认这条房源文案。",
-                          },
-                        ]),
-                    ...(withRoomFixture
-                      ? [
-                          {
-                            id: "room-1",
-                            kind: "scene",
-                            sceneId: "room-1",
-                            text: "这里是客厅。",
-                          },
-                        ]
-                      : []),
-                  ],
+                  segments: input.agentNarration
+                    ? [
+                        {
+                          id: "narration",
+                          kind: "narration",
+                          sceneId: "room-1",
+                          text: "整篇房源口播。",
+                        },
+                      ]
+                    : [
+                        ...(input.openingVideo
+                          ? []
+                          : [
+                              {
+                                id: "opening",
+                                kind: "opening",
+                                sceneId: withRoomFixture ? "room-1" : undefined,
+                                text: "请确认这条房源文案。",
+                              },
+                            ]),
+                        ...(withRoomFixture
+                          ? [
+                              {
+                                id: "room-1",
+                                kind: "scene",
+                                sceneId: "room-1",
+                                text: "这里是客厅。",
+                              },
+                            ]
+                          : []),
+                      ],
                 };
                 return {
                   id,
@@ -874,6 +895,17 @@ test("推荐同款独立换三项，保存后重新打开并跨房源批量使�
   await expect(
     page.getByRole("button", { name: "更换剪辑模板" }),
   ).toContainText("经纪人开场");
+  const scriptPicker = page.getByRole("button", { name: "更换文案模板" });
+  await expect(scriptPicker).toContainText("经纪人随口聊");
+  await scriptPicker.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^帮买家拿个主意/ })
+    .click();
+  await expect(scriptPicker).toContainText("帮买家拿个主意");
+  await expect(
+    page.getByRole("textbox", { name: "自定义口播提示词" }),
+  ).toHaveCount(0);
   for (const [kind, name] of [
     ["剪辑", "短视频带看"],
     ["封面", "品牌信息栏"],
@@ -1254,6 +1286,9 @@ test("经纪人开场每批必选，可选择本机视频库或临时上传，�
   await expect(create).toBeDisabled();
   await choose(page, "选择已保存的开场视频", "保存的开场2.mp4 · 3.0 秒");
   await expect(
+    page.getByRole("textbox", { name: "自定义口播提示词" }),
+  ).toHaveCount(0);
+  await expect(
     page.getByRole("textbox", { name: "第 1 句字幕" }),
   ).toBeVisible();
   await page.getByRole("textbox", { name: "第 1 句字幕" }).fill("今天看这套房");
@@ -1267,8 +1302,19 @@ test("经纪人开场每批必选，可选择本机视频库或临时上传，�
     page.getByRole("textbox", { name: "开场介绍", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("textbox", { name: "1 · 客厅", exact: true }),
+    page.getByRole("textbox", { name: "整篇口播", exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("spinbutton", { name: "1 · 客厅镜头起始角度" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () =>
+        (window as any).factorySettingsTest.calls.find(
+          (c: any) => c.method === "panorama.factory-create",
+        ).input.agentNarration,
+    ),
+  ).toBe(true);
   const submitted = () =>
     page.evaluate(() =>
       (window as any).factorySettingsTest.calls
@@ -1303,16 +1349,13 @@ test("经纪人开场每批必选，可选择本机视频库或临时上传，�
   );
 });
 
-test("封面预览随机文案沿用到审核，可换一句并保存", async ({ page }) => {
+test("房源封面短句沿用到审核，可换一句并保存", async ({ page }) => {
   await fixture(page, false, false, true);
   await page.goto("/#/studio/create?propertyId=user-property");
   const preview = page.locator(".mix-preview svg[role=img] text").nth(1);
   await expect(preview).toBeVisible();
   const previewReason = (await preview.textContent())!;
-  const reasons: string[] = JSON.parse(
-    readFileSync("apps/desktop/electron/production/cover-reasons.json", "utf8"),
-  );
-  expect(reasons).toContain(previewReason);
+  expect(previewReason.length).toBeGreaterThanOrEqual(6);
   await page.getByRole("button", { name: "选择图片", exact: true }).click();
   const images = page.getByRole("dialog", { name: "选择视频图片" });
   await images.getByRole("button", { name: "选择全部", exact: true }).click();
@@ -1320,7 +1363,7 @@ test("封面预览随机文案沿用到审核，可换一句并保存", async ({
   await expect(preview).toHaveText(previewReason);
   await page.getByRole("button", { name: "生成 1 条文案" }).click();
   await page.getByRole("button", { name: "审核", exact: true }).click();
-  const reason = page.getByRole("textbox", { name: "封面售卖原因" });
+  const reason = page.getByRole("textbox", { name: "封面第二行短句" });
   await expect(reason).toHaveValue(previewReason);
   await page.getByRole("button", { name: "换一句", exact: true }).click();
   await expect(reason).not.toHaveValue(previewReason);
@@ -2588,4 +2631,35 @@ test("房源卡片、列表和发布分类按真实成片去重并读取历史�
   const row = page.getByRole("row").filter({ hasText: "101140860601" });
   await expect(row).toContainText("已生成 2 条视频");
   await expect(row).toContainText("已发布过");
+});
+
+test("手动选图从空列表开始并按用户调序提交", async ({ page }) => {
+  await fixture(page, false, false, true);
+  await page.goto("/#/studio/create?propertyId=user-property");
+  await page.evaluate(() =>
+    Object.assign((window as any).factorySettingsTest, {
+      materialCount: 5,
+    }),
+  );
+  await page.getByRole("button", { name: "选择图片", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "选择视频图片" });
+  const third = dialog.locator(".factory-image-option").nth(2);
+  await expect(dialog.getByRole("button", { name: "确认选图" })).toBeDisabled();
+  const choices = dialog.getByRole("checkbox");
+  await choices.nth(0).check();
+  await choices.nth(2).check();
+  await choices.nth(1).check();
+  await third.getByRole("button", { name: "前移" }).click();
+  await expect(third).toContainText("第 1 镜");
+  await dialog.getByRole("button", { name: "确认选图" }).click();
+  await page.getByRole("button", { name: "生成 1 条文案" }).click();
+  const input = await page.evaluate(
+    () =>
+      (window as any).factorySettingsTest.calls.find(
+        (c: any) => c.method === "panorama.factory-create",
+      ).input,
+  );
+  expect(input.sceneIdsByProperty["user-property"]).toEqual(
+    [3, 1, 2].map((n) => `user-property-scene-${n}`),
+  );
 });

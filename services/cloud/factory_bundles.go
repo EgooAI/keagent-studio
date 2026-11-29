@@ -63,6 +63,7 @@ func (s *server) factoryLibrary(ctx context.Context, owner string) (object, erro
 		FROM keagent_resource WHERE payload->'definition'->>'kind' IN ('edit','cover','script'))
 		SELECT jsonb_strip_nulls(jsonb_build_object('id',id,'version',payload->>'version','name',payload->>'name','description',payload->>'description',
 		'kind',d->>'kind','available',available,'config',d->'config','language',d->'language',
+		'narration',d#>'{scriptRules,narrationOnly}',
 		'opening',CASE WHEN d ? 'opening' THEN 'minimax' END,'cover',CASE WHEN d->>'kind'='cover' THEN d END))
 		FROM parts WHERE available OR (payload->>'publishedOnce'='true' AND $1::jsonb ? id)
 		ORDER BY payload->>'name', id`, mustJSON(pinned))

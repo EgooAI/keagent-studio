@@ -151,8 +151,13 @@ function normalizeWork(raw, pageURL) {
         o.accessible_nodes.every(pointID),
       "VR 可达点位数据无效",
     );
+    const room = [o.room_name, o.roomName, o.room?.name, o.room, o.name]
+      .find((v) => typeof v === "string" && v.trim())
+      ?.trim()
+      .slice(0, 80);
     return {
       index: o.index,
+      ...(room ? { room } : {}),
       position: [...o.position],
       quaternion: { w: q.w, x: q.x, y: q.y, z: q.z },
       accessible_nodes: [...new Set(o.accessible_nodes)],
@@ -484,7 +489,8 @@ async function importProperty(
       const scene = await workflow.importBytes(
         owner,
         await fs.readFile(path.join(temp, pano.file)),
-        `点位 ${pano.index + 1}`,
+        work.observers.find((o) => o.index === pano.index)?.room ||
+          `点位 ${pano.index + 1}`,
         "panorama",
       );
       const targets = targetsFor(work.observers, pano.index);

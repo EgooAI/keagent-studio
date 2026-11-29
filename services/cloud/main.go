@@ -1074,6 +1074,9 @@ func generateWithInstruction(ctx context.Context, p object, instruction string) 
 	return generateWithContent(ctx, string(property), instruction)
 }
 func generateWithContent(ctx context.Context, content any, instruction string) (string, error) {
+	return generateWithTemperature(ctx, content, instruction, nil)
+}
+func generateWithTemperature(ctx context.Context, content any, instruction string, temperature *float64) (string, error) {
 	service := aiServicesFor(ctx)[0]
 	if aiSnapshotFrom(ctx).locked["script"] {
 		return "", fail(503, "生效的文案配置无法解密")
@@ -1083,7 +1086,7 @@ func generateWithContent(ctx context.Context, content any, instruction string) (
 	}
 	client, transport := providerClient()
 	defer transport.CloseIdleConnections()
-	return completionWithContent(ctx, client, service.Endpoint+"/chat/completions", aiValue(ctx, "AI_MODEL"), aiValue(ctx, "AI_API_KEY"), content, instruction)
+	return completionWithContent(ctx, client, service.Endpoint+"/chat/completions", aiValue(ctx, "AI_MODEL"), aiValue(ctx, "AI_API_KEY"), content, instruction, temperature)
 }
 func providerClient() (*http.Client, *http.Transport) {
 	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -1120,10 +1123,14 @@ func completion(ctx context.Context, client *http.Client, endpoint, model, key s
 }
 func completionWithInstruction(ctx context.Context, client *http.Client, endpoint, model, key string, p object, instruction string) (string, error) {
 	property, _ := json.Marshal(p)
-	return completionWithContent(ctx, client, endpoint, model, key, string(property), instruction)
+	return completionWithContent(ctx, client, endpoint, model, key, string(property), instruction, nil)
 }
-func completionWithContent(ctx context.Context, client *http.Client, endpoint, model, key string, content any, instruction string) (string, error) {
-	payload, _ := json.Marshal(object{"model": model, "messages": []any{object{"role": "system", "content": instruction}, object{"role": "user", "content": content}}})
+func completionWithContent(ctx context.Context, client *http.Client, endpoint, model, key string, content any, instruction string, temperature *float64) (string, error) {
+	body := object{"model": model, "messages": []any{object{"role": "system", "content": instruction}, object{"role": "user", "content": content}}}
+	if temperature != nil {
+		body["temperature"] = *temperature
+	}
+	payload, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return "", errors.New("AI 请求配置无效")
@@ -1199,6 +1206,18 @@ func main() {
 	}
 	if err = publishListingFrameCover(context.Background(), db); err != nil {
 		log.Fatalf("listing cover migration failed: %v", err)
+	}
+	if err = publishShortTourQuality(context.Background(), db); err != nil {
+		log.Fatalf("short tour quality migration failed: %v", err)
+	}
+	if err = publishAgentBuyerScript(context.Background(), db); err != nil {
+		log.Fatalf("agent buyer script migration failed: %v", err)
+	}
+	if err = publishAgentSpeechPacing(context.Background(), db); err != nil {
+		log.Fatalf("agent speech pacing migration failed: %v", err)
+	}
+	if err = publishAgentNarrationTemplates(context.Background(), db); err != nil {
+		log.Fatalf("agent narration template migration failed: %v", err)
 	}
 	if _, err = db.Exec(voiceSchema); err != nil {
 		log.Fatal("voice migration failed")

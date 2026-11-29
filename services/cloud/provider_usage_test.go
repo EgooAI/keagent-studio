@@ -19,7 +19,7 @@ func TestProviderUsageCapturesCompletionAndBackfillsRate(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	provider := providerHostname(upstream.URL)
 	ctx := s.withProviderUsageReference(t.Context(), "owner", "script", "video-1", "batch-1")
-	result, err := completionWithContent(ctx, upstream.Client(), upstream.URL, "alias", "not-a-real-key", "input", "prompt")
+	result, err := completionWithContent(ctx, upstream.Client(), upstream.URL, "alias", "not-a-real-key", "input", "prompt", nil)
 	if err != nil || result != "文案" {
 		t.Fatalf("fixture completion: %q %v", result, err)
 	}

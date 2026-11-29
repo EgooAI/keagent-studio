@@ -34,6 +34,8 @@ import {
   partFor,
   partKinds,
   partLabel,
+  scriptOptions,
+  usesAgentScript,
   templateKey,
   type FactoryBundle,
   type FactoryLibrary,
@@ -267,11 +269,15 @@ export function FactoryMixComposer({
   );
   const edit = current && partFor(library.parts, current, "edit");
   const cover = current && partFor(library.parts, current, "cover")?.cover;
+  const scripts = scriptOptions(library, edit);
   const options = kind
     ? library.parts.filter(
         (part) =>
           part.kind === kind &&
           part.available &&
+          (kind !== "edit" ||
+            scriptOptions(library, part, current).length > 0) &&
+          (kind !== "script" || scripts.includes(part)) &&
           (part.name + " " + part.version + " " + (part.description || ""))
             .toLowerCase()
             .includes(search.trim().toLowerCase()),
@@ -498,17 +504,32 @@ export function FactoryMixComposer({
                   aria-pressed={!!selected}
                   onClick={() => {
                     if (!kind || !current) return;
-                    onChange({
-                      ...current,
-                      parts: {
-                        ...current.parts,
-                        [kind]: {
-                          id: part.id,
-                          version: part.version,
-                          name: part.name,
-                        },
+                    const parts = {
+                      ...current.parts,
+                      [kind]: {
+                        id: part.id,
+                        version: part.version,
+                        name: part.name,
                       },
-                    });
+                    };
+                    if (kind === "edit") {
+                      const scripts = scriptOptions(library, part, current);
+                      if (
+                        usesAgentScript(edit) !== usesAgentScript(part) ||
+                        !scripts.some(
+                          (s) => templateKey(s) === templateKey(parts.script),
+                        )
+                      ) {
+                        const script = scripts[0];
+                        if (!script) return;
+                        parts.script = {
+                          id: script.id,
+                          version: script.version,
+                          name: script.name,
+                        };
+                      }
+                    }
+                    onChange({ ...current, parts });
                     setKind(undefined);
                   }}
                 >

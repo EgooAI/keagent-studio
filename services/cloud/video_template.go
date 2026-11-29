@@ -13,6 +13,9 @@ import (
 )
 
 //go:embed video_templates.json
+var shortTourQualityDefaults []byte
+
+//go:embed video_templates_legacy.json
 var videoTemplateSeeds []byte
 
 var recipeKeys = []string{"language", "videoMode", "rate", "speed", "direction", "maxSweep", "aspectRatio", "resolution", "subtitles", "design", "brandColor", "subtitleSize"}
@@ -93,7 +96,20 @@ func validateProduction(resource object) error {
 			}
 		}
 		rules := obj(recipe["scriptRules"])
-		if len(rules) != 4 {
+		expectedRules := 4
+		if value, ok := rules["narrationOnly"]; ok {
+			if _, valid := value.(bool); !valid {
+				return fail(422, "经纪人整篇口播选项无效")
+			}
+			expectedRules++
+		}
+		if continuation, ok := rules["continuation"]; ok {
+			if !validScriptRule(str(continuation)) {
+				return fail(422, "真人开场承接规则需为 1–1500 字纯文本")
+			}
+			expectedRules++
+		}
+		if len(rules) != expectedRules {
 			return fail(422, "请填写整片、开场、逐图和结尾文案规则")
 		}
 		for _, key := range []string{"overall", "opening", "scene", "closing"} {
@@ -284,7 +300,19 @@ func (s *server) previewProduction(ctx context.Context, a actor, input object, g
 	}
 	segments := []object{}
 	needsScript := kind != "cover" && kind != "edit"
-	if needsScript && number(recipe["schemaVersion"]) == 2 {
+	rules := obj(recipe["scriptRules"])
+	if (kind == "script" && rules["narrationOnly"] == true) || (kind == "bundle" && omitOpening && c["design"] == "short-tour" && c["cameraMode"] != "spatial") {
+		aiCtx, err := s.activeAI(ctx)
+		if err != nil {
+			return nil, err
+		}
+		property := object{"title": "示例小区两居室", "community": "示例小区", "layout": "两室一厅", "areaSqm": float64(80),
+			"sellingPoints": []string{"厨房带窗", "两间卧室都朝南"}}
+		segments, err = generateAgentNarration(aiCtx, sample, property, 2, "", agentNarrationRule(recipe), number(c["rate"]))
+		if err != nil {
+			return nil, err
+		}
+	} else if needsScript && number(recipe["schemaVersion"]) == 2 {
 		images := rows(input["images"])
 		if len(images) != 2 || obj(images[0])["id"] != "preview-1" || obj(images[1])["id"] != "preview-2" ||
 			obj(images[0])["kind"] != "photo" || obj(images[1])["kind"] != "photo" {

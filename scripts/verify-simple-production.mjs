@@ -14,7 +14,7 @@ const {
 } = require("../apps/desktop/electron/panorama/workflow.cjs");
 const media = require("../apps/desktop/electron/panorama/media.cjs");
 const domain = require("../apps/desktop/electron/panorama/domain.cjs");
-const catalog = require("../services/cloud/video_templates.json");
+const catalog = require("../services/cloud/video_templates_legacy.json");
 const root = path.resolve("output/factory-vr-selection-run");
 await mkdir(root, { recursive: true });
 const calls = [];

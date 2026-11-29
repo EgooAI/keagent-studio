@@ -8,7 +8,9 @@ import {
   Space,
   Tag,
 } from "antd";
-import coverReasons from "../../electron/production/cover-reasons.json";
+import { useQuery } from "@tanstack/react-query";
+import { factoryRequest } from "./factoryClient";
+import { coverHooks } from "../../electron/production/cover-hooks.mjs";
 import { Link } from "react-router-dom";
 import { Download, X } from "lucide-react";
 import type { PanoramaScene, PanoramaSegment } from "@keagent/shared-types";
@@ -42,6 +44,39 @@ export function FactoryPhaseTag({ phase }: { phase: FactoryPhase }) {
   return <Tag color={phaseColor[phase]}>{phaseLabel[phase]}</Tag>;
 }
 
+function FramedPreview({
+  draftId,
+  scene,
+  yaw,
+  label,
+}: {
+  draftId: string;
+  scene: PanoramaScene;
+  yaw: number;
+  label: string;
+}) {
+  const preview = useQuery({
+    queryKey: ["review-framing", draftId, scene.id, yaw],
+    queryFn: () =>
+      factoryRequest<string>("scene-preview", {
+        draftId,
+        sceneId: scene.id,
+        yaw,
+      }),
+    staleTime: Infinity,
+    retry: false,
+  });
+  return preview.data ? (
+    <img
+      alt={label}
+      title={label}
+      style={{ width: 54, height: 96, objectFit: "contain" }}
+      src={preview.data}
+    />
+  ) : (
+    <span>{preview.isError ? "预览不可用" : "取景中…"}</span>
+  );
+}
 export function FactoryTaskDetail({
   row,
   reviewing,
@@ -100,6 +135,16 @@ export function FactoryTaskDetail({
     segments.every((s) => s.text.trim()) &&
     !renderSettingsError(renderSettings, spatial);
   const finished = job?.status === "succeeded";
+  const reviewRows: { segment?: PanoramaSegment; index: number }[] =
+    segments.length === 1 && segments[0].kind === "narration"
+      ? [
+          { segment: segments[0], index: -1 },
+          ...scenes.map((_, index) => ({ index })),
+        ]
+      : segments.map((segment) => ({
+          segment,
+          index: scenes.findIndex((scene) => scene.id === segment.sceneId),
+        }));
   const templateDefaults = draft?.templateSnapshot?.production.config;
   return (
     <section className="factory-task-detail" aria-label="当前任务详情">
@@ -238,7 +283,7 @@ export function FactoryTaskDetail({
           {editable ? (
             <>
               <label>
-                <span>封面售卖原因</span>
+                <span>封面第二行短句</span>
                 <Input
                   value={coverReason}
                   maxLength={24}
@@ -251,12 +296,12 @@ export function FactoryTaskDetail({
                   size="small"
                   disabled={busy}
                   onClick={() => {
-                    const others = coverReasons.filter(
-                      (text) => text !== coverReason.trim(),
-                    );
+                    const hooks = coverHooks(draft?.property);
                     onEditCover({
                       coverReason:
-                        others[Math.floor(Math.random() * others.length)],
+                        hooks[
+                          (hooks.indexOf(coverReason.trim()) + 1) % hooks.length
+                        ],
                     });
                   }}
                 >
@@ -264,11 +309,11 @@ export function FactoryTaskDetail({
                 </Button>
               </div>
               <span className="muted">
-                本地随机推荐，用在封面第二行。请核对是否符合房源实际情况，也可直接改写。
+                根据房源资料推荐，可直接改写封面第二行。
               </span>
             </>
           ) : (
-            <p>封面售卖原因 · {coverReason}</p>
+            <p>封面第二行短句 · {coverReason}</p>
           )}
         </div>
       )}
@@ -317,40 +362,80 @@ export function FactoryTaskDetail({
         />
       ) : draft && segments.length ? (
         <div className="factory-review-list">
-          {segments.map((segment) => {
-            const index = scenes.findIndex(
-              (scene) => scene.id === segment.sceneId,
-            );
+          {reviewRows.map(({ segment, index }) => {
             const scene = scenes[index];
             const label =
-              segment.kind === "opening"
-                ? "开场介绍"
-                : segment.kind === "closing"
-                  ? "结束介绍"
-                  : index + 1 + " · " + scene?.room;
+              segment?.kind === "narration"
+                ? "整篇口播"
+                : segment?.kind === "opening"
+                  ? "开场介绍"
+                  : segment?.kind === "closing"
+                    ? "结束介绍"
+                    : index + 1 + " · " + scene?.room;
             return (
-              <div className="factory-review-segment" key={segment.id}>
-                {scene && (scene.originalUrl || scene.url) && (
-                  <img
-                    loading="lazy"
-                    alt=""
-                    src={scene.originalUrl || scene.url}
-                  />
+              <div
+                className="factory-review-segment"
+                key={segment ? "text:" + segment.id : "shot:" + scene.id}
+              >
+                {scene &&
+                editable &&
+                effectiveConfig?.design === "short-tour" &&
+                !spatial &&
+                !(
+                  segment?.kind === "opening" && effectiveConfig.openingVideo
+                ) ? (
+                  <Space>
+                    <FramedPreview
+                      draftId={draft.id}
+                      scene={scene}
+                      yaw={scene.yaw}
+                      label="镜头起始视野"
+                    />
+                    <FramedPreview
+                      draftId={draft.id}
+                      scene={scene}
+                      yaw={
+                        ((scene.yaw +
+                          (scene.direction || effectiveConfig.direction) *
+                            Number(
+                              renderSettings.maxSweep ??
+                                effectiveConfig.maxSweep,
+                            ) +
+                          540) %
+                          360) -
+                        180
+                      }
+                      label="最大转角视野"
+                    />
+                  </Space>
+                ) : (
+                  scene &&
+                  (scene.originalUrl || scene.url) && (
+                    <img
+                      loading="lazy"
+                      alt=""
+                      src={scene.originalUrl || scene.url}
+                    />
+                  )
                 )}
                 {editable ? (
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <label>
-                      <span>{label}</span>
-                      <Input.TextArea
-                        aria-label={label}
-                        autoSize={{ minRows: 2, maxRows: 6 }}
-                        maxLength={2000}
-                        disabled={busy}
-                        value={segment.text}
-                        onChange={(e) => onEdit(segment.id, e.target.value)}
-                      />
-                    </label>
-                    {scene && segment.kind === "scene" && (
+                    {segment ? (
+                      <label>
+                        <span>{label}</span>
+                        <Input.TextArea
+                          aria-label={label}
+                          autoSize={{ minRows: 2, maxRows: 6 }}
+                          maxLength={2000}
+                          disabled={busy}
+                          value={segment.text}
+                          onChange={(e) => onEdit(segment.id, e.target.value)}
+                        />
+                      </label>
+                    ) : (
+                      <strong>{label}</strong>
+                    )}
+                    {scene && (!segment || segment.kind === "scene") && (
                       <Space wrap style={{ marginTop: 8 }}>
                         <label>
                           <span>镜头起始角度</span>
@@ -415,7 +500,7 @@ export function FactoryTaskDetail({
                 ) : (
                   <div className="factory-read-segment">
                     <strong>{label}</strong>
-                    <p>{segment.text}</p>
+                    {segment && <p>{segment.text}</p>}
                   </div>
                 )}
               </div>
