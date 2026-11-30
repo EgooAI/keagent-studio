@@ -230,16 +230,7 @@ export function PanoramaSettings({
                 )}
                 <Form.Item
                   hidden={config.cameraMode === "spatial"}
-                  label={
-                    config.design === "short-tour"
-                      ? "全景旋转基准速度"
-                      : "全景旋转速度"
-                  }
-                  extra={
-                    config.design === "short-tour"
-                      ? "同图连续镜头受最大转角限制，较长镜头会降低实际速度。"
-                      : undefined
-                  }
+                  label="平移速度"
                 >
                   <InputNumber
                     min={0.5}
@@ -247,38 +238,7 @@ export function PanoramaSettings({
                     step={0.5}
                     value={config.speed}
                     onChange={(speed) => patch({ speed: speed ?? 4 })}
-                    addonAfter="°/秒"
-                  />
-                </Form.Item>
-                <Form.Item
-                  label="旋转方向"
-                  hidden={config.cameraMode === "spatial"}
-                >
-                  <Select
-                    value={config.direction}
-                    options={[
-                      { value: 1, label: "向右" },
-                      { value: -1, label: "向左" },
-                    ]}
-                    onChange={(direction) => patch({ direction })}
-                  />
-                </Form.Item>
-                <Form.Item
-                  hidden={config.cameraMode === "spatial"}
-                  label={
-                    config.design === "short-tour"
-                      ? "同图连续镜头最大转角"
-                      : "单段最大转角"
-                  }
-                >
-                  <InputNumber
-                    min={1}
-                    max={180}
-                    value={config.maxSweep}
-                    onChange={(maxSweep) =>
-                      patch({ maxSweep: maxSweep ?? 100 })
-                    }
-                    addonAfter="°"
+                    addonAfter="%/秒"
                   />
                 </Form.Item>
                 <Form.Item label="画幅">
@@ -307,9 +267,11 @@ export function PanoramaSettings({
                     onChange={(subtitles) => patch({ subtitles })}
                   />
                 </Form.Item>
-                <p className="muted panorama-span">
-                  配音决定镜头时长。达到最大转角后镜头停留，讲解继续完整播放。
-                </p>
+                {config.cameraMode !== "spatial" && (
+                  <p className="muted panorama-span">
+                    方向图从左向右平移，按选图顺序循环至配音结束。
+                  </p>
+                )}
               </div>
             ),
           },

@@ -34,12 +34,19 @@ func TestAgentNarrationUsesTemplateAndNoShotPlan(t *testing.T) {
 	}
 }
 
-func TestNarrationLengthUsesSelectedShotsAndVoiceRate(t *testing.T) {
-	lo, hi, aim, _ := narrationLength(4, 1.1, "zh-CN")
-	if lo != 96 || hi != 140 || aim != 115 || spokenLength("家里 53 平。\n好吗？", "zh-CN") != 7 {
-		t.Fatal("incorrect Chinese narration budget", lo, hi)
+func TestNarrationLength(t *testing.T) {
+	for _, shots := range []int{1, 4, 6, 20} {
+		for _, rate := range []float64{0.5, 1.1, 1.4, 2} {
+			lo, hi, aim, _ := narrationLength(shots, rate, "zh-CN")
+			if lo != 80 || hi != 120 || aim != 100 {
+				t.Fatal("incorrect Chinese narration budget", shots, rate, lo, hi, aim)
+			}
+		}
 	}
-	lo, hi, aim, _ = narrationLength(4, 0.55, "en-US")
+	if spokenLength(" 家里 53 平。\n好吗？ ", "zh-CN") != 12 {
+		t.Fatal("expected punctuation and internal whitespace to count")
+	}
+	lo, hi, aim, _ := narrationLength(4, 0.55, "en-US")
 	if lo != 32 || hi != 40 || aim != 36 || spokenLength("An open kitchen.", "en-US") != 3 {
 		t.Fatal("incorrect English narration budget", lo, hi)
 	}

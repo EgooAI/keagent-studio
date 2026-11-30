@@ -246,16 +246,10 @@ describe("short tour presentation", () => {
   });
 });
 
-it("suggests factual cover hooks and scores the detail in a camera view", () => {
+it("suggests factual cover hooks", () => {
   const { coverHooks } = require("./cover-hooks.mjs");
-  const { scoreView } = require("./camera-framing.cjs");
   expect(coverHooks({ layout: "两室一厅", areaSqm: 89.5 })).toContain(
     "两居空间怎么用",
   );
   expect(coverHooks({ areaSqm: 89.5 })).toContain("89.5㎡实景带看");
-  const blank = Buffer.alloc(64 * 64, 128),
-    edges = Buffer.from(
-      blank.map((_, i) => (Math.floor(i / 8) % 2 ? 120 : 180)),
-    );
-  expect(scoreView(edges, 64, 64)).toBeGreaterThan(scoreView(blank, 64, 64));
 });

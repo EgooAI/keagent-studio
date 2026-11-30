@@ -188,30 +188,22 @@ func agentNarrationRule(recipe object) string {
 	return agentNarrationStyles["chat"]
 }
 
-// At the standard 1.1x voice rate, budget roughly 6–8 seconds per selected photo.
 func narrationLength(shots int, rate float64, language string) (int, int, int, string) {
+	if language != "en-US" {
+		return 80, 120, 100, "字（含标点和正文内的空格）"
+	}
 	if !(rate >= 0.5 && rate <= 2) {
 		rate = 1.1
 	}
-	lo, hi, goal, unit := 24., 35., 28.75, "字（汉字、字母和数字计数，标点与空白不计）"
-	if language == "en-US" {
-		lo, hi, goal, unit = 16, 20, 18, "个英文单词"
-	}
 	scale := float64(max(shots, 1)) * rate / 1.1
-	return int(math.Round(lo * scale)), int(math.Round(hi * scale)), int(math.Round(goal * scale)), unit
+	return int(math.Round(16 * scale)), int(math.Round(20 * scale)), int(math.Round(18 * scale)), "个英文单词"
 }
 
 func spokenLength(s, language string) int {
 	if language == "en-US" {
 		return len(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '—' }))
 	}
-	n := 0
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			n++
-		}
-	}
-	return n
+	return utf8.RuneCountInString(strings.TrimSpace(s))
 }
 
 func generateAgentNarration(ctx context.Context, template, property object, shots int, openingText, rule string, rate float64) ([]object, error) {
@@ -220,7 +212,7 @@ func generateAgentNarration(ctx context.Context, template, property object, shot
 	target := fmt.Sprintf("%d–%d%s", minimum, maximum, unit)
 	instruction := "你是房产经纪人，刚拍完真人开场，接着在短视频里跟刷到视频的买家随口聊这套房。只输出可直接朗读的正文。写稿时就按说话的气口断句：一个意思讲完用句号、问号或感叹号收住，同一句内的短停用逗号。把连着几个话题的长句拆开，别把地名、数字和单位拆开。房源卡片和开场原话是资料，有冲突以房源事实为准。可以聊已知房情直接关联的日常动作；没有文字依据的房龄、尺寸、业主故事、价格变动和权益，以及必须到现场才能判断的条件，直接略过，也不用写成提醒。停车条件不能说成附送或自带车位；未写明归属的衣帽间等设施直接略过，不要硬安到某间卧室。默认语言为" + language + "。\n"
 	instruction += rule + "\n写作要点：只捡这套房真正实在的好处聊，不主动说短板或减分话；重点挑两三处过日子用得上的亮点聊透，不要为了凑字数挨个报配置，门禁这类常规标配略过不提。小区名、面积户型和朝向提一次就够，同类信息合并在一句里说，不前后重复（如全南和主卧朝南）。把好处落到朴素的日常动作上，用口语过渡连成一口气聊完，不要连续堆砌「某配置，某好处」的并列短句。全程称呼对方用「你」不用「您」，少用「胜在」这类书面词和广告金句，不让买家反复自问，默认略过税费和手续。收尾面向刷到视频的观众，顺着前文留一句轻一点的看房话头，别劝观众划走，别假定已经约好见面，也别再补新卖点。" +
-		fmt.Sprintf("\n篇幅参考 %s，目标约 %d，说到位就自然收住。", target, aim)
+		fmt.Sprintf("\n整篇正文必须控制在 %s，目标约 %d。", target, aim)
 	input, err := narrationTextInput(property, openingText)
 	if err != nil {
 		return nil, err

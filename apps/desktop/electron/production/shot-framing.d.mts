@@ -1,0 +1,23 @@
+export type Face = "front" | "right" | "back" | "left";
+export type Ratio = "3:4" | "9:16" | "16:9";
+export type Shot = {
+  id: string;
+  stationId: string;
+  face?: Face;
+  yaw: number;
+  pitch: number;
+  framing: "custom" | "preset";
+};
+export const lenses: Record<
+  Ratio | "thumb",
+  { width: number; height: number; hFov: number; sweep: number }
+>;
+export const headings: Record<Face, number>;
+export function wrapYaw(n: number): number;
+export function formatCustomShotId(
+  stationId: string,
+  yaw: number,
+  pitch: number,
+): string;
+export function parseShotId(id: string): Shot;
+export function closeShots(a: Shot, b: Shot): boolean;

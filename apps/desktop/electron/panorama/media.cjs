@@ -1,3 +1,5 @@
+const { source, projection } = require("../production/station-projection.cjs");
+const { lenses } = require("../production/shot-framing.mjs");
 const { execFile } = require("node:child_process");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -64,17 +66,13 @@ async function scriptImage(file, cwd, signal, scene, config = {}) {
       "-frames:v",
       "1",
       "-vf",
-      scene && (scene.kind || "panorama") === "panorama"
+      scene && !scene.viewAsset && (scene.kind || "panorama") === "panorama"
         ? coverProjection(
             576,
             1024,
             75,
             fieldOfView(576, 1024, true).vFov,
-            wrapYaw(
-              (scene.yaw || 0) +
-                (scene.direction || config.direction || 1) *
-                  Math.min((config.maxSweep ?? 40) / 2, 20),
-            ),
+            config.cameraMode === "spatial" ? scene.yaw : 0,
           )
         : "scale=1280:1280:force_original_aspect_ratio=decrease",
       "-c:v",
@@ -466,85 +464,63 @@ function subtitles(segment, width, height, label, offset) {
   const size = Math.round(width / (width < height ? 22 : 38));
   return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,${presentation.subtitleFont},${size},&H00FFFFFF,&H00FFFFFF,&H00202020,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,${Math.round(height * 0.08)},1\nStyle: Label,${presentation.subtitleFont},${Math.round(size * 0.8)},&H00FFFFFF,&H00FFFFFF,&H00202020,&H80000000,0,0,0,0,100,100,0,0,1,2,1,8,35,35,45,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,${assTime(segment.duration)},Label,,0,0,0,,${escapeASS(label)}\n${segment.captions.map((s) => `Dialogue: 0,${assTime(s.start + offset)},${assTime(s.end + offset)},Caption,,0,0,0,,${escapeASS(s.text)}`).join("\n")}\n`;
 }
-// Narration cues stay on the speech clock even when a photo changes mid-sentence.
-function equalSceneShots(scenes, [opening, ...indoor], tail) {
+// The panorama clock advances across narration segments and restarts on each image.
+function panoramaShots(scenes, audio, config) {
+  const shotDuration = 100 / config.speed;
+  const { sweep } = lenses[config.aspectRatio || "9:16"];
+  const angularSpeed = sweep / shotDuration;
   ensure(
-    opening?.kind === "opening" && scenes.length && indoor.length,
-    "开场或室内素材不完整",
+    scenes.length && Number.isFinite(shotDuration) && shotDuration > 0,
+    "全景运镜参数无效",
   );
+  const shots = [];
   let elapsed = 0;
-  const cues = [];
-  for (const segment of indoor) {
-    for (const cue of segment.captions) {
-      cues.push({
-        text: cue.text,
-        start: elapsed + cue.start,
-        end: elapsed + cue.end,
-      });
-    }
-    elapsed += segment.duration;
-  }
-  const duration = (elapsed + tail) / scenes.length;
-  return [
-    opening,
-    ...scenes.map((scene, index) => {
-      const start = index * duration;
-      const end = (index + 1) * duration;
-      return {
-        id: scene.id,
-        sceneId: scene.id,
-        kind: "scene",
-        duration,
-        captions: cues
-          .filter((cue) => cue.start < end && cue.end > start)
-          .map((cue) => ({
-            text: cue.text,
-            start: Math.max(0, cue.start - start),
-            end: Math.min(duration, cue.end - start),
-          })),
-      };
-    }),
-  ];
-}
-function shortTourCameras(scenes, audio, config, hasOpeningVideo) {
-  const cameras = [];
-  const yaw = new Map();
-  const isVideo = (segment) => hasOpeningVideo && segment.kind === "opening";
-  for (let index = 0; index < audio.length;) {
-    if (isVideo(audio[index])) {
-      cameras.push(null);
-      index++;
+  let visit = 0;
+  for (const segment of audio) {
+    if (
+      segment.kind === "opening" &&
+      (config.openingVideo || config.openingClip)
+    ) {
+      shots.push(segment);
       continue;
     }
-    const scene = scenes.find((s) => s.id === audio[index].sceneId);
-    ensure(scene, "素材与文案关联丢失");
-    let end = index + 1;
-    let duration = audio[index].duration;
-    while (
-      end < audio.length &&
-      audio[end].sceneId === scene.id &&
-      !isVideo(audio[end])
-    ) {
-      duration += audio[end].duration;
-      end++;
-    }
-    // A room and its closing narration share one continuous, evenly paced turn.
-    const speed = Math.min(config.speed, config.maxSweep / duration);
-    for (; index < end; index++) {
-      const camera = motion(
-        yaw.get(scene.id) ?? scene.yaw,
-        audio[index].duration,
-        {
-          ...config,
-          speed,
-          direction: scene.direction || config.direction,
+    const end = elapsed + segment.duration;
+    for (let start = elapsed; start < end;) {
+      const cut = (visit + 1) * shotDuration;
+      const stop = Math.min(end, cut);
+      const offset = start - elapsed;
+      const duration = stop - start;
+      const scene = scenes[visit % scenes.length];
+      const panStart = (start - visit * shotDuration) / shotDuration;
+      const startYaw = wrapYaw(scene.yaw - sweep / 2 + panStart * sweep);
+      shots.push({
+        ...segment,
+        sceneId: scenes[visit % scenes.length].id,
+        duration,
+        panStart,
+        camera: {
+          ...motion(startYaw, duration, {
+            speed: angularSpeed,
+            maxSweep: sweep,
+            direction: 1,
+          }),
+          angularSpeed,
+          pitch: scene.pitch ?? 0,
         },
-      );
-      cameras.push(camera);
-      yaw.set(scene.id, camera.end);
+        captions: segment.captions
+          .filter((cue) => cue.start < offset + duration && cue.end > offset)
+          .map((cue) => ({
+            text: cue.text,
+            start: Math.max(0, cue.start - offset),
+            end: Math.min(duration, cue.end - offset),
+          })),
+      });
+      start = stop;
+      if (stop === cut) visit++;
     }
+    elapsed = end;
   }
-  return cameras;
+  return shots;
 }
 const wrapYaw = (angle) => ((((angle + 180) % 360) + 360) % 360) - 180;
 function cameraCommands(camera, frames, fps, speed) {
@@ -568,7 +544,11 @@ function spatialRuns(job, audio, hasOpeningVideo) {
   let current;
   for (const [index, segment] of audio.entries()) {
     const nextFrame = Math.round((elapsed + segment.duration) * fps);
-    const frames = Math.max(1, nextFrame - frame);
+    const frames = nextFrame - frame;
+    if (frames <= 0) {
+      elapsed += segment.duration;
+      continue;
+    }
     if (hasOpeningVideo && segment.kind === "opening") current = undefined;
     else {
       const scene = job.scenes.find((s) => s.id === segment.sceneId);
@@ -602,78 +582,19 @@ function fieldOfView(width, height, shortTour) {
 function coverProjection(width, height, hFov, vFov, yaw) {
   return `v360=input=e:output=flat:w=${width}:h=${height}:h_fov=${hFov}:v_fov=${vFov}:yaw=${yaw}`;
 }
-async function cameraFraming(file, cwd, signal) {
-  const width = 72,
-    height = 128;
-  const { hFov, vFov } = fieldOfView(width, height, true);
-  async function scores(angles) {
-    const split = angles.map((_, i) => `[in${i}]`).join("");
-    const filters = [
-      `[0:v]scale=1024:512,format=gray,split=${angles.length}${split}`,
-      ...angles.map(
-        (angle, i) =>
-          `[in${i}]${coverProjection(width, height, hFov, vFov, angle)}[v${i}]`,
-      ),
-      angles.map((_, i) => `[v${i}]`).join("") +
-        `vstack=inputs=${angles.length}[out]`,
-    ];
-    const buffer = await run(
-      ffmpeg(),
-      [
-        "-v",
-        "error",
-        "-i",
-        file,
-        "-filter_complex",
-        filters.join(";"),
-        "-map",
-        "[out]",
-        "-frames:v",
-        "1",
-        "-pix_fmt",
-        "gray",
-        "-f",
-        "rawvideo",
-        "pipe:1",
-      ],
-      cwd,
-      signal,
-      undefined,
-      "buffer",
-    );
-    ensure(
-      buffer.length === width * height * angles.length,
-      "取景分析未返回完整像素",
-    );
-    return angles.map((yaw, i) => ({
-      yaw,
-      score: require("../production/camera-framing.cjs").scoreView(
-        buffer.subarray(i * width * height),
-        width,
-        height,
-      ),
-    }));
-  }
-  const starts = await scores([0, -45, 45, -90, 90, -135, 135, -180]);
-  const best = starts.sort((a, b) => b.score - a.score)[0];
-  const [right, left] = await scores([
-    wrapYaw(best.yaw + 35),
-    wrapYaw(best.yaw - 35),
-  ]);
-  return { ...best, direction: right.score >= left.score ? 1 : -1 };
-}
 async function previewCoverImage(ownerDir, scene, portrait, shortTour) {
   const [w, h] = portrait ? [360, 640] : [640, 360];
-  const { hFov, vFov } = fieldOfView(w, h, shortTour);
+  const { hFov } = lenses[portrait ? "9:16" : "16:9"];
+  const src = await source(ownerDir, scene, 1024);
   const jpeg = await run(
     ffmpeg(),
     [
       "-v",
       "error",
       "-i",
-      path.join(ownerDir, "assets", scene.asset),
+      src.file,
       "-vf",
-      coverProjection(w, h, hFov, vFov, scene.yaw),
+      projection(src.input, w, h, hFov, scene.yaw, scene.pitch ?? 0),
       "-frames:v",
       "1",
       "-f",
@@ -717,9 +638,9 @@ async function render(
       : c.resolution === "720p"
         ? [1280, 720]
         : [1920, 1080];
-  const { hFov, vFov } = fieldOfView(width, height, shortTour);
+  const { hFov, sweep } = lenses[c.aspectRatio];
   const cache = path.join(ownerDir, "cache");
-  const roomTail = shortTour ? 0.5 : 0;
+  const roomTail = shortTour && spatial ? 0.5 : 0;
   const segments = [];
   for (const segment of audio) {
     if (
@@ -735,35 +656,20 @@ async function render(
       segments.push(segment);
     }
   }
-  const equalTiming =
-    job.sceneTiming === "equal" && shortTour && !spatial && c.openingVideo;
-  const shots = equalTiming
-    ? equalSceneShots(job.scenes, segments, roomTail)
-    : segments;
-  const cameras =
-    shortTour && !spatial
-      ? shortTourCameras(
-          job.scenes,
-          shots,
-          c,
-          Boolean(c.openingVideo || c.openingClip),
-        )
-      : null;
+  const shots = spatial ? segments : panoramaShots(job.scenes, segments, c);
   const clips = [];
   const timeline = [];
-  const yaw = new Map();
   let elapsed = 0;
   let frame = 0;
   for (const [index, segment] of shots.entries()) {
     const uploadedOpening = segment.kind === "opening" && c.openingVideo;
     const scene = job.scenes.find((s) => s.id === segment.sceneId);
     ensure(scene, "素材与文案关联丢失");
-    const direction = scene.direction || c.direction;
     ensure(
       !scene.kind || scene.kind === "panorama",
       "视频制作仅支持原始 VR 全景图",
     );
-    const tail = !equalTiming && index === shots.length - 1 ? roomTail : 0;
+    const tail = index === shots.length - 1 ? roomTail : 0;
     const clipDuration = segment.duration + tail;
     const coverCard =
       listingFrame && index === 0
@@ -777,16 +683,12 @@ async function render(
           }
         : null;
     const nextFrame = Math.round((elapsed + clipDuration) * fps);
-    const frames = Math.max(1, nextFrame - frame);
-    const camera = spatial
-      ? null
-      : shortTour
-        ? cameras[index]
-        : motion(yaw.get(scene.id) ?? scene.yaw, segment.duration, {
-            ...c,
-            direction,
-          });
-    // Wrap the start angle for FFmpeg while preserving continuous turns across segments.
+    const frames = nextFrame - frame;
+    if (frames <= 0) {
+      elapsed += clipDuration;
+      continue;
+    }
+    const camera = segment.camera;
     const start = wrapYaw(camera?.start ?? scene.yaw);
     const localOpening =
       uploadedOpening || (segment.kind === "opening" && c.openingClip);
@@ -798,27 +700,28 @@ async function render(
       !spatial || openingVideo || spatialClip,
       "空间走动镜头未完成，无法合成",
     );
-    if (!openingVideo && camera) yaw.set(scene.id, camera.end);
     const label = shortTour
       ? job.sample
         ? "独立测试场景，非在售房源"
         : ""
       : `${scene.room}${job.sample ? " · 独立测试场景，非在售房源" : ""}`;
     const key = hash([
-      "render-v7-listing-framing-audio",
-      ...(equalTiming && !uploadedOpening
-        ? ["equal-scenes-v1", elapsed - frame / fps]
-        : []),
+      "render-v8-360-station-pan",
+      scene.asset,
+      scene.cubeFaces,
+      scene.pitch,
+      hFov,
+      sweep,
+      elapsed - frame / fps,
       frames,
       clipDuration,
       c.subtitleSize,
       coverCard,
       scene.kind || "panorama",
-      scene.asset,
+      scene.viewAsset || scene.asset,
       segment,
       start,
       c.speed,
-      direction,
       c.maxSweep,
       width,
       height,
@@ -828,7 +731,7 @@ async function render(
       ...(uploadedOpening ? ["uploaded-opening-semantic-lines-v4"] : []),
 
       presentation.card(job, segment.kind),
-      ...(shortTour ? [camera, hFov, vFov] : []),
+      camera,
       ...(spatialClip
         ? [
             "spatial-v1",
@@ -844,14 +747,7 @@ async function render(
       const ass = `caption-${key}.ass`;
       await fs.writeFile(
         path.join(cache, cmd),
-        camera
-          ? cameraCommands(
-              camera,
-              frames,
-              fps,
-              shortTour ? Math.abs(camera.sweep) / camera.duration : c.speed,
-            )
-          : "",
+        camera ? cameraCommands(camera, frames, fps, camera.angularSpeed) : "",
       );
       const overlay = uploadedOpening
         ? openingSubtitles(segment, width, height, c.subtitleSize)
@@ -881,11 +777,20 @@ async function render(
           ? presentation.decorate(overlay, segment, width, height, coverCard)
           : overlay,
       );
+      const src =
+        openingVideo || spatialClip
+          ? null
+          : await source(
+              ownerDir,
+              scene,
+              c.resolution === "720p" ? 1024 : 1536,
+              signal,
+            );
       const base = spatialClip
         ? `trim=start_frame=${spatialClip.offsetFrames}:end_frame=${spatialClip.offsetFrames + frames},setpts=PTS-STARTPTS,scale=${width}:${height},setsar=1`
         : openingVideo
           ? `scale=${width}:${height}:force_original_aspect_ratio=${shortTour ? `increase,crop=${width}:${height}` : `decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`},setsar=1,tpad=stop_mode=clone:stop=-1`
-          : `scale=4096:2048,loop=loop=-1:size=1:start=0,${shortTour ? "settb=AVTB," : ""}setpts=N/(${fps}*TB),sendcmd=f=${cmd},v360@camera=input=e:output=flat:w=${width}:h=${height}:h_fov=${hFov}:v_fov=${vFov}:yaw=${start}:reset_rot=1,setsar=1`;
+          : `loop=loop=-1:size=1:start=0,settb=AVTB,setpts=N/(${fps}*TB),sendcmd=f=${cmd},${projection(src.input, width, height, hFov, start, scene.pitch ?? 0, "v360@camera")},setsar=1`;
       const temp = `clip-${key}.part.mp4`;
       await run(
         ffmpeg(),
@@ -895,9 +800,7 @@ async function render(
           "-y",
           ...(localOpening ? ["-f", "mov"] : []),
           "-i",
-          openingVideo ||
-            spatialClip?.file ||
-            path.join(ownerDir, "assets", scene.asset),
+          openingVideo || spatialClip?.file || src.file,
           ...(localOpening ? ["-map", "0:V:0"] : []),
           "-vf",
           base +
@@ -948,6 +851,7 @@ async function render(
       duration: clipDuration,
       audio: segment.audio,
       camera: openingVideo ? null : camera,
+      ...(segment.panStart !== undefined ? { panStart: segment.panStart } : {}),
       ...(spatialClip
         ? {
             spatial: {
@@ -975,7 +879,7 @@ async function render(
     );
     filters.push(
       audio.map((_, i) => `[a${i}]`).join("") +
-        `concat=n=${audio.length}:v=0:a=1,apad=pad_dur=0.5[voice]`,
+        `concat=n=${audio.length}:v=0:a=1${roomTail ? ",apad=pad_dur=" + roomTail : ""}[voice]`,
     );
     await run(
       ffmpeg(),
@@ -1157,9 +1061,24 @@ async function render(
             segment.sceneId === scene.id && segment.kind !== "opening",
         )
       ];
+    const coverSource = spatialCover
+      ? null
+      : await source(
+          ownerDir,
+          scene,
+          c.resolution === "720p" ? 1024 : 1536,
+          signal,
+        );
     const base = spatialCover
       ? `select=eq(n\\,0),scale=${width}:${height},setsar=1`
-      : coverProjection(width, height, hFov, vFov, scene.yaw);
+      : projection(
+          coverSource.input,
+          width,
+          height,
+          hFov,
+          scene.yaw,
+          scene.pitch ?? 0,
+        );
     await run(
       ffmpeg(),
       [
@@ -1167,7 +1086,7 @@ async function render(
         "error",
         "-y",
         "-i",
-        spatialCover?.file || path.join(ownerDir, "assets", scene.asset),
+        spatialCover?.file || coverSource.file,
         "-map",
         "0:V:0",
         "-vf",
@@ -1209,7 +1128,6 @@ async function render(
 }
 module.exports = {
   exportVideo,
-  cameraFraming,
   previewCoverImage,
   run,
   scriptImage,
@@ -1220,8 +1138,7 @@ module.exports = {
   openingDuration,
   openingAudio,
   render,
-  shortTourCameras,
-  equalSceneShots,
+  panoramaShots,
   cameraCommands,
   spatialRuns,
   exists,

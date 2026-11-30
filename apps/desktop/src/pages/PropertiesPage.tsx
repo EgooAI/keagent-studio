@@ -674,9 +674,9 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
         : "正在读取 VR 素材…";
     if (job?.phase === "converting")
       progress = `正在转换全景图 ${job.completed}/${job.total}`;
-    if (job?.phase === "saving") progress = "正在保存全景图…";
+    if (job?.phase === "saving") progress = "正在保存机位方向图…";
     if (job?.phase === "succeeded" && hasPanoramas)
-      progress = `已完成 ${job.completed} 张 VR 全景图`;
+      progress = `已保存 ${job.completed} 个 VR 机位`;
     if (job?.phase === "failed")
       progress = `链接已保存，全景图导入失败（${job.error}）。`;
     if (progress) materialNote = <span role="status">{progress}</span>;

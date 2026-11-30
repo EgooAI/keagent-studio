@@ -59,7 +59,6 @@ export function ProductionTemplateEditor({
     "narrationOnly",
   ]);
   const videoMode = Form.useWatch(field("videoMode"));
-  const shortTour = Form.useWatch(field("design")) === "short-tour";
   const spatial = Form.useWatch(field("cameraMode")) === "spatial";
   const brandColor = Form.useWatch(field("brandColor")) as string | undefined;
   return (
@@ -272,37 +271,16 @@ export function ProductionTemplateEditor({
           <Form.Item
             name={field("speed")}
             hidden={spatial}
-            label={shortTour ? "镜头基准速度（度/秒）" : "镜头速度（度/秒）"}
+            label="平移速度（%/秒）"
             rules={[{ required: true }]}
-            extra={
-              shortTour
-                ? "同图连续镜头受最大转角限制，较长镜头会降低实际速度。"
-                : undefined
-            }
           >
             <InputNumber min={0.5} max={45} step={0.5} />
           </Form.Item>
-          <Form.Item
-            name={field("direction")}
-            hidden={spatial}
-            label="镜头方向"
-            rules={[{ required: true }]}
-          >
-            <Select
-              options={choices([
-                [1, "向右"],
-                [-1, "向左"],
-              ])}
-            />
+          <Form.Item name={field("direction")} hidden>
+            <InputNumber />
           </Form.Item>
-          <Form.Item
-            name={field("maxSweep")}
-            hidden={spatial}
-            label="单镜头最大幅度（度）"
-            rules={[{ required: true }]}
-            extra="VR 全景使用旋转运镜，时长跟随配音，不强制拉伸。"
-          >
-            <InputNumber min={1} max={180} />
+          <Form.Item name={field("maxSweep")} hidden>
+            <InputNumber />
           </Form.Item>
         </div>
       )}
@@ -458,9 +436,7 @@ export function ProductionPreview({
                 children:
                   c.cameraMode === "spatial"
                     ? "真实三维空间中从起点走向目标拍摄点，时长跟随配音"
-                    : shortTour
-                      ? `${c.direction === 1 ? "向右" : "向左"}，基准 ${c.speed}°/秒，最大转角 ${c.maxSweep}°；长镜头会适当减速`
-                      : `${c.direction === 1 ? "向右" : "向左"} ${c.speed}°/秒，上限 ${c.maxSweep}°`,
+                    : `从左到右平移，每秒 ${c.speed}% 行程`,
               },
               {
                 key: "voice",

@@ -8,9 +8,8 @@ import {
   Space,
   Tag,
 } from "antd";
-import { useQuery } from "@tanstack/react-query";
-import { factoryRequest } from "./factoryClient";
 import { coverHooks } from "../../electron/production/cover-hooks.mjs";
+import { narrationLength } from "../../electron/production/narration-length.mjs";
 import { Link } from "react-router-dom";
 import { Download, X } from "lucide-react";
 import type { PanoramaScene, PanoramaSegment } from "@keagent/shared-types";
@@ -44,39 +43,6 @@ export function FactoryPhaseTag({ phase }: { phase: FactoryPhase }) {
   return <Tag color={phaseColor[phase]}>{phaseLabel[phase]}</Tag>;
 }
 
-function FramedPreview({
-  draftId,
-  scene,
-  yaw,
-  label,
-}: {
-  draftId: string;
-  scene: PanoramaScene;
-  yaw: number;
-  label: string;
-}) {
-  const preview = useQuery({
-    queryKey: ["review-framing", draftId, scene.id, yaw],
-    queryFn: () =>
-      factoryRequest<string>("scene-preview", {
-        draftId,
-        sceneId: scene.id,
-        yaw,
-      }),
-    staleTime: Infinity,
-    retry: false,
-  });
-  return preview.data ? (
-    <img
-      alt={label}
-      title={label}
-      style={{ width: 54, height: 96, objectFit: "contain" }}
-      src={preview.data}
-    />
-  ) : (
-    <span>{preview.isError ? "预览不可用" : "取景中…"}</span>
-  );
-}
 export function FactoryTaskDetail({
   row,
   reviewing,
@@ -132,7 +98,11 @@ export function FactoryTaskDetail({
     !!draft &&
     editable &&
     (!listingCover || !!coverReason.trim()) &&
-    segments.every((s) => s.text.trim()) &&
+    segments.every(
+      (s) =>
+        s.text.trim() &&
+        narrationLength(s, effectiveConfig?.language)?.valid !== false,
+    ) &&
     !renderSettingsError(renderSettings, spatial);
   const finished = job?.status === "succeeded";
   const reviewRows: { segment?: PanoramaSegment; index: number }[] =
@@ -258,18 +228,12 @@ export function FactoryTaskDetail({
                 : undefined
             }
           />
-          {draft.config.design === "short-tour" && !spatial && (
-            <p className="muted">
-              较长镜头受最大转角限制时，会适当降低实际旋转速度。
-            </p>
-          )}
         </div>
       ) : (
         effectiveConfig && (
           <p className="factory-detail-parameters" aria-label="任务制作参数">
             配音语速 {effectiveConfig.rate} 倍
-            {!spatial &&
-              ` · 镜头速度 ${effectiveConfig.speed}°/秒 · 最大转角 ${effectiveConfig.maxSweep}°`}
+            {!spatial && ` · 平移速度 ${effectiveConfig.speed}%/秒`}
           </p>
         )
       )}
@@ -364,6 +328,8 @@ export function FactoryTaskDetail({
         <div className="factory-review-list">
           {reviewRows.map(({ segment, index }) => {
             const scene = scenes[index];
+            const length =
+              segment && narrationLength(segment, effectiveConfig?.language);
             const label =
               segment?.kind === "narration"
                 ? "整篇口播"
@@ -377,46 +343,12 @@ export function FactoryTaskDetail({
                 className="factory-review-segment"
                 key={segment ? "text:" + segment.id : "shot:" + scene.id}
               >
-                {scene &&
-                editable &&
-                effectiveConfig?.design === "short-tour" &&
-                !spatial &&
-                !(
-                  segment?.kind === "opening" && effectiveConfig.openingVideo
-                ) ? (
-                  <Space>
-                    <FramedPreview
-                      draftId={draft.id}
-                      scene={scene}
-                      yaw={scene.yaw}
-                      label="镜头起始视野"
-                    />
-                    <FramedPreview
-                      draftId={draft.id}
-                      scene={scene}
-                      yaw={
-                        ((scene.yaw +
-                          (scene.direction || effectiveConfig.direction) *
-                            Number(
-                              renderSettings.maxSweep ??
-                                effectiveConfig.maxSweep,
-                            ) +
-                          540) %
-                          360) -
-                        180
-                      }
-                      label="最大转角视野"
-                    />
-                  </Space>
-                ) : (
-                  scene &&
-                  (scene.originalUrl || scene.url) && (
-                    <img
-                      loading="lazy"
-                      alt=""
-                      src={scene.originalUrl || scene.url}
-                    />
-                  )
+                {scene && (scene.originalUrl || scene.url) && (
+                  <img
+                    loading="lazy"
+                    alt={scene.room}
+                    src={scene.originalUrl || scene.url}
+                  />
                 )}
                 {editable ? (
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -427,32 +359,39 @@ export function FactoryTaskDetail({
                           aria-label={label}
                           autoSize={{ minRows: 2, maxRows: 6 }}
                           maxLength={2000}
+                          status={length && !length.valid ? "error" : undefined}
                           disabled={busy}
                           value={segment.text}
                           onChange={(e) => onEdit(segment.id, e.target.value)}
                         />
+                        {length && (
+                          <small aria-live="polite">
+                            {length.count} / 80–120 字（含标点和正文内的空格）
+                          </small>
+                        )}
                       </label>
                     ) : (
                       <strong>{label}</strong>
                     )}
-                    {scene && (!segment || segment.kind === "scene") && (
-                      <Space wrap style={{ marginTop: 8 }}>
-                        <label>
-                          <span>镜头起始角度</span>
-                          <InputNumber
-                            aria-label={`${label}镜头起始角度`}
-                            min={-180}
-                            max={180}
-                            suffix="°"
-                            value={scene.yaw}
-                            disabled={busy}
-                            onChange={(yaw) => {
-                              if (yaw !== null) onCamera(scene.id, { yaw });
-                            }}
-                          />
-                        </label>
-                        {spatial ? (
-                          scene.spatial && (
+                    {spatial &&
+                      scene &&
+                      (!segment || segment.kind === "scene") && (
+                        <Space wrap style={{ marginTop: 8 }}>
+                          <label>
+                            <span>镜头起始角度</span>
+                            <InputNumber
+                              aria-label={`${label}镜头起始角度`}
+                              min={-180}
+                              max={180}
+                              suffix="°"
+                              value={scene.yaw}
+                              disabled={busy}
+                              onChange={(yaw) => {
+                                if (yaw !== null) onCamera(scene.id, { yaw });
+                              }}
+                            />
+                          </label>
+                          {scene.spatial && (
                             <label>
                               <span>走向拍摄点</span>
                               <Select
@@ -476,26 +415,9 @@ export function FactoryTaskDetail({
                                 }
                               />
                             </label>
-                          )
-                        ) : (
-                          <label>
-                            <span>镜头方向</span>
-                            <Select
-                              aria-label={`${label}镜头方向`}
-                              value={scene.direction || draft.config.direction}
-                              disabled={busy}
-                              options={[
-                                { value: 1, label: "向右" },
-                                { value: -1, label: "向左" },
-                              ]}
-                              onChange={(direction) =>
-                                onCamera(scene.id, { direction })
-                              }
-                            />
-                          </label>
-                        )}
-                      </Space>
-                    )}
+                          )}
+                        </Space>
+                      )}
                   </div>
                 ) : (
                   <div className="factory-read-segment">

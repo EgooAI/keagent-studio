@@ -1,3 +1,7 @@
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { renderShotFrame } = require("./station-projection.cjs");
+const stationViews = require("./station-views.cjs");
 const { randomUUID } = require("node:crypto");
 const factory = require("./factory.cjs");
 const { coverHooks } = require("./cover-hooks.mjs");
@@ -229,11 +233,14 @@ class ProductionQueue {
       return image;
     }
     if (method === "cover-image") {
-      const selected = factory.selectScenes(
+      const selected = await stationViews.selectViews(
+        this.workflow,
+        owner,
         state.imports[input.propertyId]?.scenes?.filter(
           (s) => !s.kind || s.kind === "panorama",
         ) || [],
         input.sceneIds,
+        assertCurrent,
       );
       const scene = input.last ? selected.at(-1) : selected[0];
       const image = await media.previewCoverImage(
@@ -278,7 +285,11 @@ class ProductionQueue {
       }
       return withMixMusic(data, state.mixMusic);
     }
-    if (method === "materials") {
+    if (
+      ["materials", "shot-preview", "download-shot", "download-shots"].includes(
+        method,
+      )
+    ) {
       ensure(validID(input.propertyId), "请选择房源");
       let property;
       try {
@@ -300,8 +311,142 @@ class ProductionQueue {
         assertCurrent,
       );
       assertCurrent();
+      if (method !== "materials") {
+        const preview = method === "shot-preview",
+          batch = method === "download-shots";
+        const ids = batch ? input.shotIds : [input.shotId];
+        ensure(
+          Array.isArray(ids) && ids.length > 0 && ids.length <= 6,
+          "请选择一至六个镜头",
+        );
+        const ratio = preview ? "thumb" : input.ratio;
+        ensure(
+          preview || ["3:4", "9:16", "16:9"].includes(ratio),
+          "下载规格无效",
+        );
+        const shots = ids.map((id) => {
+          const shot = stationViews.parseShotId(id);
+          const station = scenes.find((s) => s.id === shot.stationId);
+          ensure(station, "机位已失效，请重新选图");
+          return { station, shot };
+        });
+        function filename({ station, shot }, index) {
+          const room = station.room
+            .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+            .slice(0, 64);
+          return (
+            String(index).padStart(2, "0") +
+            "_" +
+            room +
+            "_" +
+            shot.yaw +
+            "deg_" +
+            ratio.replace(":", "x") +
+            ".jpg"
+          );
+        }
+        const index =
+          Number.isInteger(input.index) && input.index >= 1 && input.index <= 6
+            ? input.index
+            : 1;
+        const output = preview
+          ? null
+          : batch
+            ? await this.workflow.dialogs.openDirectory()
+            : await this.workflow.dialogs.saveImage(filename(shots[0], index));
+        if (!preview && !output) return { saved: false };
+        const dir = this.workflow.directory(owner);
+        for (const [i, { station, shot }] of shots.entries()) {
+          assertCurrent();
+          await stationViews.resolveCubeFaces(
+            this.workflow,
+            owner,
+            station,
+            assertCurrent,
+          );
+          const file = await renderShotFrame(
+            dir,
+            { ...station, yaw: shot.yaw, pitch: shot.pitch },
+            ratio,
+          );
+          assertCurrent();
+          if (preview)
+            return {
+              url: this.workflow.url(owner, "cache/" + path.basename(file)),
+            };
+          if (!batch) await fs.copyFile(file, output);
+          else {
+            const name = filename(shots[i], i + 1);
+            for (let suffix = 0; ; suffix++) {
+              const dest = path.join(
+                output,
+                suffix ? name.slice(0, -4) + " (" + suffix + ").jpg" : name,
+              );
+              try {
+                await fs.copyFile(file, dest, fs.constants.COPYFILE_EXCL);
+                break;
+              } catch (error) {
+                if (error.code !== "EEXIST") throw error;
+              }
+            }
+          }
+        }
+        return batch
+          ? { saved: true, directory: output, count: shots.length }
+          : { saved: true, filePath: output };
+      }
+      if (input.stationId) {
+        const station = scenes.find((s) => s.id === input.stationId);
+        ensure(station, "机位已失效，请重新选图");
+        const views = await stationViews.resolveViews(
+          this.workflow,
+          owner,
+          station,
+          assertCurrent,
+        );
+        assertCurrent();
+        const cube = input.includeCube
+          ? await stationViews.resolveCubeFaces(
+              this.workflow,
+              owner,
+              station,
+              assertCurrent,
+            )
+          : null;
+        assertCurrent();
+        return {
+          ...(input.includeCube
+            ? {
+                pano: cube
+                  ? {
+                      kind: "cubemap",
+                      faces: Object.fromEntries(
+                        Object.entries(cube).map(([face, asset]) => [
+                          face,
+                          this.workflow.url(owner, "assets/" + asset),
+                        ]),
+                      ),
+                    }
+                  : {
+                      kind: "equirect",
+                      url: this.workflow.url(owner, "assets/" + station.asset),
+                    },
+              }
+            : {}),
+          views: stationViews.options(station).map((view) => ({
+            ...view,
+            url: this.workflow.url(owner, "assets/" + views[view.face]),
+          })),
+        };
+      }
       return {
         scenes: scenes.map((scene) => ({
+          views: stationViews.options(scene).map((v) => ({
+            ...v,
+            url: scene.views?.[v.face]
+              ? this.workflow.url(owner, "assets/" + scene.views[v.face])
+              : undefined,
+          })),
           id: scene.id,
           room: scene.room,
           url: this.workflow.url(owner, `assets/${scene.asset}`),
@@ -759,9 +904,12 @@ class ProductionQueue {
             property.id,
             this.workflow.scenes(
               owner,
-              factory.selectScenes(
+              await stationViews.selectViews(
+                this.workflow,
+                owner,
                 available,
                 input.sceneIdsByProperty?.[property.id],
+                assertCurrent,
               ),
             ),
           );
@@ -848,7 +996,7 @@ class ProductionQueue {
       if (item.approvedRevision === revision && item.phase !== "review") return;
       ensure(item.phase === "review", "任务已离开待审核状态");
       const draft = this.workflow.draft(owner, item.draftId, revision);
-      validateSegments(draft.segments, draft.segments);
+      validateSegments(draft.segments, draft.segments, draft.config.language);
       await this.workflow.preflight(draft, owner, true, checks);
       assertCurrent();
       if (item.approvedRevision === revision && item.phase !== "review") return;

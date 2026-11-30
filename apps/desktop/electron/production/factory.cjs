@@ -3,25 +3,6 @@ const fs = require("node:fs/promises");
 const domain = require("../panorama/domain.cjs");
 const media = require("../panorama/media.cjs");
 const providers = require("../panorama/providers.cjs");
-const maxSelectedScenes = 7;
-
-function selectScenes(scenes, ids) {
-  domain.ensure(
-    Array.isArray(ids) &&
-      ids.length >= 2 &&
-      ids.length <= maxSelectedScenes &&
-      new Set(ids).size === ids.length,
-    "每套房源请选择 2–7 张不重复的 VR 全景图",
-  );
-  const byId = new Map(scenes.map((scene) => [scene.id, scene]));
-  const selected = ids.map((id) => byId.get(id)).filter(Boolean);
-  domain.ensure(
-    selected.length === ids.length,
-    "所选图片已失效或不属于当前房源，请重新选择图片",
-  );
-  return selected;
-}
-
 async function load(
   workflow,
   owner,
@@ -114,26 +95,6 @@ async function load(
     workflow.previews.delete(controller);
   }
 }
-async function framedScene(workflow, owner, scene, signal) {
-  const meta = workflow.store(owner).assetMetadata[scene.asset];
-  if (!meta || (scene.kind && scene.kind !== "panorama")) return scene;
-  if (!meta.shortTourFrame) {
-    const cwd = workflow.directory(owner);
-    const frame = await media.cameraFraming(
-      path.join(cwd, "assets", scene.asset),
-      cwd,
-      signal,
-    );
-    signal?.throwIfAborted();
-    meta.shortTourFrame = frame;
-  }
-  const frame = meta.shortTourFrame;
-  const auto = !scene.direction && (scene.yaw === 0 || scene.spatial);
-  return {
-    ...scene,
-    ...(auto ? { yaw: frame.yaw, direction: frame.direction } : {}),
-  };
-}
 async function scriptImages(
   workflow,
   owner,
@@ -146,7 +107,7 @@ async function scriptImages(
   const cwd = workflow.directory(owner);
   for (const scene of [...scenes, ...references]) {
     signal.throwIfAborted();
-    const asset = scene.asset;
+    const asset = scene.viewAsset || scene.asset;
     domain.ensure(
       /^[a-f0-9]{64}\.(jpg|png)$/.test(asset || ""),
       "找不到用于编写文案的原图，请重新导入素材",
@@ -186,8 +147,7 @@ async function importProperty(workflow, owner, property, input, assertCurrent) {
     previous.filter((s) => !s.kind || s.kind === "panorama").length +
     references.length;
   const spatialPoints = previous.filter((scene) => scene.spatial).length;
-  const maxImages =
-    spatialPoints > 20 ? spatialPoints + (20 - maxSelectedScenes) : 20;
+  const maxImages = spatialPoints > 20 ? spatialPoints + (20 - 6) : 20;
   domain.ensure(
     count + files.length <= maxImages,
     `每套房源最多保存${maxImages}张图片（含参考图）`,
@@ -222,9 +182,7 @@ async function importProperty(workflow, owner, property, input, assertCurrent) {
   return { count: count + added.length };
 }
 module.exports = {
-  framedScene,
   load,
   importProperty,
   scriptImages,
-  selectScenes,
 };

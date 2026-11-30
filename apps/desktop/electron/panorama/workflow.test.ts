@@ -26,6 +26,13 @@ const property = {
   layout: "两室",
   sellingPoints: ["已核实的装修"],
 };
+function sixViews(scenes: { id: string }[]) {
+  return scenes
+    .flatMap((s) =>
+      ["front", "right", "back", "left"].map((f) => s.id + ":" + f),
+    )
+    .slice(0, 6);
+}
 function fixture() {
   const testRoot = path.resolve("output/workflow-unit-tests");
   fs.mkdirSync(testRoot, { recursive: true });
@@ -44,6 +51,7 @@ function fixture() {
     {
       id: "11111111-1111-4111-8111-111111111111",
       asset,
+      views: { front: asset, right: asset, left: asset, back: asset },
       room: "客厅",
       description: "白色墙面",
       yaw: -30,
@@ -487,11 +495,11 @@ describe("persistent local workflow", () => {
       vi.spyOn(
         require("../production/factory.cjs"),
         "scriptImages",
-      ).mockResolvedValue([]);
-      workflow.remote = vi.fn(async (method: string) => {
+      ).mockImplementation(async (...args: unknown[]) => args[2]);
+      workflow.remote = vi.fn(async (method: string, input: any) => {
         if (method === "template") return template;
         if (method === "script-vision")
-          return domain.segments(property, scenes, {
+          return domain.segments(property, input.images, {
             ...config,
             ...template.production.config,
           });
@@ -502,7 +510,7 @@ describe("persistent local workflow", () => {
         "prepare",
         {
           propertyId: property.id,
-          sceneIds: scenes.map((scene) => scene.id),
+          sceneIds: sixViews(scenes),
           templateVersion: template.version,
           config: { ...config, templateId: template.id, cameraMode: "spatial" },
         },
@@ -908,19 +916,21 @@ describe("production queue", () => {
       defaults: { voiceId: "voice-1" },
     }));
     const mediaFactory = require("../production/factory.cjs");
-    vi.spyOn(mediaFactory, "scriptImages").mockResolvedValue([]);
+    vi.spyOn(mediaFactory, "scriptImages").mockImplementation(
+      async (...args: unknown[]) => args[2],
+    );
     let releaseScripts: () => void = () => {};
     const scripts = new Promise<void>((resolve) => {
       releaseScripts = resolve;
     });
     let scriptCalls = 0;
-    workflow.remote = vi.fn(async (method: string) => {
+    workflow.remote = vi.fn(async (method: string, input: any) => {
       if (method === "voice-list")
         return { publicVoices: [{ id: "voice-1", language: "zh-CN" }] };
       if (method === "script-vision") {
         scriptCalls++;
         await scripts;
-        return domain.segments(property, scenes, {
+        return domain.segments(property, input.images, {
           ...config,
           ...templates[0].production.config,
         });
@@ -951,7 +961,7 @@ describe("production queue", () => {
         method === "create"
           ? {
               sceneIdsByProperty: Object.fromEntries(
-                properties.map((p) => [p.id, scenes.map((s) => s.id)]),
+                properties.map((p) => [p.id, sixViews(scenes)]),
               ),
               ...(input as object),
             }
@@ -1326,18 +1336,21 @@ describe("production queue", () => {
     const input = {
       requestId: "selection-batch",
       pairs: pairs.slice(0, 2),
-      sceneIdsByProperty: { [propertyId]: [extra.id, scenes[0].id] },
+      sceneIdsByProperty: { [propertyId]: sixViews([extra, scenes[0]]) },
     };
     await call("create", input);
     saved.scenes = scenes;
     extra.room = "之后修改的名称";
     const items = workflow.store(owner).production.items;
     for (const item of items) {
-      expect(item.scenes.map((s: { id: string }) => s.id)).toEqual([
-        extra.id,
-        scenes[0].id,
+      expect(item.scenes.map((s: { room: string }) => s.room)).toEqual([
+        "额外房间 · 前方",
+        "额外房间 · 右侧",
+        "额外房间 · 后方",
+        "额外房间 · 左侧",
+        "客厅 · 前方",
+        "客厅 · 右侧",
       ]);
-      expect(item.scenes[0].room).toBe("额外房间");
     }
     expect((await call("create", input)).batchId).toBe("selection-batch");
     await expect(
@@ -1706,8 +1719,16 @@ describe("production queue", () => {
         {
           id: "narration",
           kind: "narration",
-          sceneId: scenes[0].id,
-          text: "整篇口播原稿。",
+          sceneId: (
+            await require("../production/station-views.cjs").selectViews(
+              workflow,
+              owner,
+              scenes,
+              sixViews(scenes),
+              () => {},
+            )
+          )[0].id,
+          text: "整篇口播原稿。".repeat(14),
         },
       ];
       workflow.remote = vi.fn(async (method, input) => {
@@ -1715,7 +1736,7 @@ describe("production queue", () => {
           return { publicVoices: [{ id: "voice-1", language: "zh-CN" }] };
         if (method === "script-vision") {
           expect(input.omitOpening).toBe(true);
-          expect(input.shotCount).toBe(scenes.length);
+          expect(input.shotCount).toBe(6);
           expect(input).not.toHaveProperty("images");
           expect(
             require("../production/factory.cjs").scriptImages,
@@ -1751,7 +1772,6 @@ describe("production queue", () => {
       await vi.waitFor(() => expect(item.phase).toBe("review"));
       const { draft, openingVideoUrl } = await call("detail", { id: item.id });
       expect(openingVideoUrl).toBe(workflow.openingVideoURL(owner, id));
-      expect(draft.sceneTiming).toBe("equal");
       expect(draft.segments).toEqual(expected);
       expect(
         await act("confirm", { id: item.id, revision: draft.revision }),
@@ -1766,7 +1786,6 @@ describe("production queue", () => {
       expect(speak.mock.calls.map(([segment]: any[]) => segment.id)).toEqual(
         expected.map((segment: { id: string }) => segment.id),
       );
-      expect(render.mock.calls[0][0]).toMatchObject({ sceneTiming: "equal" });
       expect(render.mock.calls[0][1]).toMatchObject([
         { kind: "opening", audio: "opening.wav", duration: 4, captions: [] },
         ...expected,

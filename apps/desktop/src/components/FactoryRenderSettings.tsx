@@ -1,13 +1,12 @@
 import { Alert, Button, Input, Space } from "antd";
 import type { PanoramaConfig } from "@keagent/shared-types";
 
-export const renderKeys = ["speed", "rate", "maxSweep"] as const;
+export const renderKeys = ["speed", "rate"] as const;
 export type RenderSettings = Pick<PanoramaConfig, (typeof renderKeys)[number]>;
 export type RenderEdits = Partial<Record<keyof RenderSettings, string>>;
 const fields = {
-  speed: { label: "镜头速度", unit: "°/秒", min: 0.5, max: 45, step: 0.5 },
+  speed: { label: "平移速度", unit: "%/秒", min: 0.5, max: 45, step: 0.5 },
   rate: { label: "配音语速", unit: "倍", min: 0.5, max: 2, step: 0.1 },
-  maxSweep: { label: "最大转角", unit: "°", min: 1, max: 180, step: 1 },
 };
 
 export function renderSettingsError(edits: RenderEdits, spatial = false) {
@@ -102,9 +101,9 @@ export function FactoryRenderSettings({
         )}
       </Space>
       <p className="muted" style={{ marginTop: 8 }}>
-        {scope === "批次"
-          ? "语速会影响配音和镜头时长。"
-          : "语速影响配音和镜头时长；调整语速后重新制作可能需要重新生成配音和人物开场。"}
+        {spatial
+          ? "空间走动的时长跟随配音。"
+          : "平移速度按每秒走过的行程百分比计算。25%/秒即每张 4 秒，六张依次循环至配音结束。"}
       </p>
       {error && (
         <Alert showIcon type="error" title={error} style={{ marginTop: 8 }} />

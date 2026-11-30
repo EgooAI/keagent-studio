@@ -619,12 +619,31 @@ async function fixture(
             if (method === "panorama.factory-materials") {
               if ((state as any).materialError)
                 throw new Error("素材读取失败，请重试");
+              const views = (id: string) =>
+                ["前方", "后方", "左侧", "右侧"].map((label, i) => ({
+                  id: id + ":" + ["front", "back", "left", "right"][i],
+                  label,
+                  url: "/media/panoramas/hotel_room.jpg",
+                }));
+              if (input.stationId)
+                return {
+                  views: views(input.stationId),
+                  ...(input.includeCube
+                    ? {
+                        pano: {
+                          kind: "equirect",
+                          url: "/media/panoramas/hotel_room.jpg",
+                        },
+                      }
+                    : {}),
+                };
               return {
                 scenes: Array.from(
                   { length: (state as any).materialCount ?? 2 },
                   (_, i) => ({
                     id: `${input.propertyId}-scene-${i + 1}`,
                     room: `空间 ${i + 1}`,
+                    views: views(`${input.propertyId}-scene-${i + 1}`),
                     url:
                       i % 2
                         ? "/media/panoramas/hotel_room.jpg"
@@ -633,6 +652,13 @@ async function fixture(
                 ),
               };
             }
+            if (method === "panorama.factory-shot-preview")
+              return { url: "/media/panoramas/hotel_room.jpg" };
+            if (
+              method === "panorama.factory-download-shot" ||
+              method === "panorama.factory-download-shots"
+            )
+              return { saved: true, count: input.shotIds?.length ?? 1 };
             if (method === "panorama.factory-create") {
               state.rows = input.pairs.map((pair: any, i: number) => {
                 const p = state.workspace.properties.find(
@@ -973,9 +999,9 @@ test("推荐同款独立换三项，保存后重新打开并跨房源批量使�
   await homes.getByRole("button", { name: "确认选择（2）" }).click();
   await page.getByRole("button", { name: "选择图片", exact: true }).click();
   const images = page.getByRole("dialog", { name: "选择视频图片" });
-  await images.getByRole("button", { name: "选择全部", exact: true }).click();
+  await selectSixViews(page);
   await images.getByRole("button", { name: "下一套房源" }).click();
-  await images.getByRole("button", { name: "选择全部", exact: true }).click();
+  await selectSixViews(page);
   await images.getByRole("button", { name: "确认选图" }).click();
   await expect(page.locator(".mix-preview small")).toContainText(
     "末张视频素材",
@@ -1027,6 +1053,17 @@ async function selectTemplates(page: Page, names: string[]) {
     .click();
 }
 
+async function selectSixViews(page: Page) {
+  const dialog = page.getByRole("dialog", { name: "选择视频图片" });
+  for (const name of ["前方", "后方", "左侧", "右侧"])
+    await dialog.getByRole("checkbox", { name, exact: true }).check();
+  await dialog
+    .getByRole("button", { name: "机位 2 · 空间 2", exact: true })
+    .click();
+  for (const name of ["前方", "后方"])
+    await dialog.getByRole("checkbox", { name, exact: true }).check();
+}
+
 async function chooseImages(page: Page, count = 1) {
   await page.getByRole("button", { name: "选择视频图片", exact: true }).click();
   const dialog = page.getByRole("dialog", {
@@ -1034,14 +1071,14 @@ async function chooseImages(page: Page, count = 1) {
     exact: true,
   });
   for (let i = 0; i < count; i++) {
-    await dialog.getByRole("button", { name: "选择全部", exact: true }).click();
+    await selectSixViews(page);
     if (i < count - 1)
       await dialog.getByRole("button", { name: "下一套房源" }).click();
   }
   await dialog.getByRole("button", { name: "确认选图", exact: true }).click();
 }
 
-test("选图限制为 2–7 张，支持预览、重选、失败重试和窄窗口", async ({
+test("每个机位展示四个方向，选满六镜并按顺序提交", async ({
   page,
 }, testInfo) => {
   await fixture(page);
@@ -1062,57 +1099,78 @@ test("选图限制为 2–7 张，支持预览、重选、失败重试和窄窗�
     exact: true,
   });
   const confirm = dialog.getByRole("button", { name: "确认选图", exact: true });
-  await expect(dialog.getByRole("checkbox")).toHaveCount(14);
-  await expect(
-    dialog.getByRole("button", { name: "选择全部", exact: true }),
-  ).toBeDisabled();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(4);
   await expect(confirm).toBeDisabled();
-  await dialog
-    .getByRole("checkbox", { name: "1. 空间 1", exact: true })
-    .check();
-  await expect(confirm).toBeDisabled();
-  for (let i = 2; i <= 7; i++)
-    await dialog
-      .getByRole("checkbox", { name: `${i}. 空间 ${i}`, exact: true })
-      .check();
+  await selectSixViews(page);
   await expect(confirm).toBeEnabled();
-  await expect(
-    dialog.getByRole("checkbox", { name: "8. 空间 8", exact: true }),
-  ).toBeDisabled();
-  await dialog.getByRole("img", { name: "空间 1", exact: true }).click();
-  await expect(page.locator(".ant-image-preview")).toBeVisible();
-  await page.keyboard.press("Escape");
-  for (const width of [1440, 600]) {
-    await page.setViewportSize({ width, height: 900 });
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBeLessThanOrEqual(width);
-    await page.screenshot({
-      path: testInfo.outputPath(`image-selection-${width}.png`),
-      animations: "disabled",
-    });
-  }
-  await confirm.click();
-  await expect(create).toBeEnabled();
-  await page.getByRole("button", { name: "选择视频图片", exact: true }).click();
-  await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(7);
-  await dialog
-    .getByRole("checkbox", { name: "1. 空间 1", exact: true })
-    .uncheck();
-  await dialog
-    .getByRole("checkbox", { name: "8. 空间 8", exact: true })
-    .check();
+  await expect(dialog.getByRole("checkbox", { name: "左侧" })).toBeDisabled();
+  const order = dialog.getByRole("list", { name: "成片镜头顺序" });
+  await order
+    .getByRole("listitem")
+    .last()
+    .getByRole("button", { name: "前移" })
+    .click();
   await confirm.click();
   await create.click();
-  const input = await page.evaluate(
+  const ids = await page.evaluate(
     () =>
       (window as any).factorySettingsTest.calls.find(
         (c: any) => c.method === "panorama.factory-create",
-      ).input,
+      ).input.sceneIdsByProperty["user-property"],
   );
-  expect(input.sceneIdsByProperty["user-property"]).toEqual(
-    Array.from({ length: 7 }, (_, i) => `user-property-scene-${i + 2}`),
+  expect(ids).toEqual(
+    ["1:front", "1:back", "1:left", "1:right", "2:back", "2:front"].map(
+      (s) => "user-property-scene-" + s,
+    ),
   );
+});
+
+test("单机位自主取景、编辑与下载规格", async ({ page }) => {
+  await fixture(page);
+  await page.goto("/#/studio/create?propertyId=user-property");
+  await selectTemplates(page, ["标准房源带看 · 1.0.0"]);
+  await page.getByRole("button", { name: "选择视频图片", exact: true }).click();
+  const picker = page.getByRole("dialog", {
+    name: "选择视频图片",
+    exact: true,
+  });
+  await picker.getByText("16:9", { exact: true }).click();
+  await picker.getByRole("checkbox", { name: "前方", exact: true }).check();
+  await picker.getByRole("button", { name: "自主取景" }).first().click();
+  const modal = page.getByRole("dialog", { name: /空间 1 · 自主取景/ });
+  const save = modal.getByRole("button", { name: "确认选用" });
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(modal.getByText(/过于接近/)).toBeVisible();
+  const box = (await modal.locator("canvas").boundingBox())!;
+  const x = box.x + box.width * 0.7,
+    y = box.y + box.height * 0.5;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - box.width * 0.4, y + 10, { steps: 5 });
+  await page.mouse.up();
+  await modal.getByRole("button", { name: "试看横摇" }).click();
+  await modal.getByRole("button", { name: "停止试看" }).click();
+  await save.click();
+  await expect(modal).toBeHidden();
+  const cards = picker.getByRole("listitem");
+  await expect(cards).toHaveCount(2);
+  await cards.last().getByRole("button", { name: "重调取景" }).click();
+  await modal.getByRole("button", { name: "更新此镜头" }).click();
+  await expect(cards).toHaveCount(2);
+  await cards.last().getByRole("button", { name: "下载单张" }).click();
+  await picker.getByRole("button", { name: "一键下载已选 (2)" }).click();
+  const downloads = await page.evaluate(() =>
+    (window as any).factorySettingsTest.calls.filter((c: any) =>
+      c.method.startsWith("panorama.factory-download"),
+    ),
+  );
+  expect(downloads[0].input).toMatchObject({
+    ratio: "16:9",
+    index: 2,
+    shotId: expect.stringContaining(":custom:"),
+  });
+  expect(downloads[1].input.shotIds).toHaveLength(2);
 });
 
 test("素材不足或读取失败时不能确认选图", async ({ page }) => {
@@ -1140,10 +1198,8 @@ test("素材不足或读取失败时不能确认选图", async ({ page }) => {
     (window as any).factorySettingsTest.materialError = false;
   });
   await dialog.getByRole("button", { name: /重\s*试/ }).click();
-  await expect(
-    dialog.getByText("至少需要 2 张全景图，请先补充素材。", { exact: true }),
-  ).toBeVisible();
-  await dialog.getByRole("checkbox").check();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(4);
+  await dialog.getByRole("checkbox", { name: "前方", exact: true }).check();
   await expect(dialog.getByRole("button", { name: "确认选图" })).toBeDisabled();
   await dialog.getByRole("button", { name: /取\s*消/, exact: true }).click();
   await expect(
@@ -1312,7 +1368,7 @@ test("经纪人开场每批必选，可选择本机视频库或临时上传，�
   ).toBeVisible();
   await expect(
     page.getByRole("spinbutton", { name: "1 · 客厅镜头起始角度" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   expect(
     await page.evaluate(
       () =>
@@ -1364,7 +1420,7 @@ test("房源封面短句沿用到审核，可换一句并保存", async ({ page 
   expect(previewReason.length).toBeGreaterThanOrEqual(6);
   await page.getByRole("button", { name: "选择图片", exact: true }).click();
   const images = page.getByRole("dialog", { name: "选择视频图片" });
-  await images.getByRole("button", { name: "选择全部", exact: true }).click();
+  await selectSixViews(page);
   await images.getByRole("button", { name: "确认选图" }).click();
   await expect(preview).toHaveText(previewReason);
   await page.getByRole("button", { name: "生成 1 条文案" }).click();
@@ -1438,7 +1494,7 @@ test("短视频带看审核可单独保存两行开场封面标题", async ({ pa
   await expect(save).toBeDisabled();
 });
 
-test("制作参数默认跟随模板，清空或越界不能生成，恢复后省略覆盖参数", async ({
+test("新批次默认平移速度为 25，清空或越界不能生成，恢复后使用模板速度", async ({
   page,
 }) => {
   await fixture(page);
@@ -1446,7 +1502,7 @@ test("制作参数默认跟随模板，清空或越界不能生成，恢复后�
   await selectTemplates(page, ["短视频带看 · 1.1.0"]);
   await chooseImages(page);
   const speed = page.getByRole("spinbutton", {
-    name: "批次镜头速度",
+    name: "批次平移速度",
     exact: true,
   });
   const rate = page.getByRole("spinbutton", {
@@ -1454,16 +1510,16 @@ test("制作参数默认跟随模板，清空或越界不能生成，恢复后�
     exact: true,
   });
   const sweep = page.getByRole("spinbutton", {
-    name: "批次最大转角",
+    name: "批次转动角度",
     exact: true,
   });
   const create = page.getByRole("button", {
     name: "生成 1 条文案",
     exact: true,
   });
-  await expect(speed).toHaveValue("36");
+  await expect(speed).toHaveValue("25");
   await expect(rate).toHaveValue("1.1");
-  await expect(sweep).toHaveValue("180");
+  await expect(sweep).toHaveCount(0);
   await speed.fill("46");
   await rate.focus();
   await expect(speed).toHaveValue("46");
@@ -1487,7 +1543,7 @@ test("制作参数默认跟随模板，清空或越界不能生成，恢复后�
   });
 });
 
-test("批次只覆盖改过的制作参数，多模板仍保留各自默认值", async ({ page }) => {
+test("多模板批次统一按 25%/秒平移并接受自定义配音语速", async ({ page }) => {
   await fixture(page);
   await page.goto("/#/studio/create?propertyId=user-property");
   await selectTemplates(page, ["标准房源带看 · 1.0.0", "短视频带看 · 1.1.0"]);
@@ -1498,8 +1554,8 @@ test("批次只覆盖改过的制作参数，多模板仍保留各自默认值",
     ),
   ).toBeVisible();
   await expect(
-    page.getByRole("spinbutton", { name: "批次镜头速度", exact: true }),
-  ).toHaveValue("");
+    page.getByRole("spinbutton", { name: "批次平移速度", exact: true }),
+  ).toHaveValue("25");
   await page
     .getByRole("spinbutton", { name: "批次配音语速", exact: true })
     .fill("1.3");
@@ -1516,7 +1572,7 @@ test("批次只覆盖改过的制作参数，多模板仍保留各自默认值",
   expect(
     state.calls.find((call: any) => call.method === "panorama.factory-create")
       .input.renderOverrides,
-  ).toEqual({ rate: 1.3 });
+  ).toEqual({ speed: 25, rate: 1.3 });
   expect(
     state.rows.map((row: any) => ({
       speed: row.draft.config.speed,
@@ -1524,8 +1580,8 @@ test("批次只覆盖改过的制作参数，多模板仍保留各自默认值",
       maxSweep: row.draft.config.maxSweep,
     })),
   ).toEqual([
-    { speed: 4, rate: 1.3, maxSweep: 100 },
-    { speed: 36, rate: 1.3, maxSweep: 180 },
+    { speed: 25, rate: 1.3, maxSweep: 100 },
+    { speed: 25, rate: 1.3, maxSweep: 180 },
   ]);
   expect(
     state.rows.map(
@@ -1541,21 +1597,18 @@ test("审核制作参数支持保存、离开提醒、恢复模板与确认持�
   await page.goto("/#/studio/create?propertyId=user-property");
   await selectTemplates(page, ["短视频带看 · 1.1.0"]);
   await page
-    .getByRole("spinbutton", { name: "批次镜头速度", exact: true })
+    .getByRole("spinbutton", { name: "批次平移速度", exact: true })
     .fill("20");
   await page
     .getByRole("spinbutton", { name: "批次配音语速", exact: true })
     .fill("1.4");
-  await page
-    .getByRole("spinbutton", { name: "批次最大转角", exact: true })
-    .fill("120");
   await chooseImages(page);
   await page
     .getByRole("button", { name: "生成 1 条文案", exact: true })
     .click();
   await page.getByRole("button", { name: "审核", exact: true }).click();
   const speed = page.getByRole("spinbutton", {
-    name: "任务镜头速度",
+    name: "任务平移速度",
     exact: true,
   });
   const rate = page.getByRole("spinbutton", {
@@ -1563,7 +1616,7 @@ test("审核制作参数支持保存、离开提醒、恢复模板与确认持�
     exact: true,
   });
   const sweep = page.getByRole("spinbutton", {
-    name: "任务最大转角",
+    name: "任务转动角度",
     exact: true,
   });
   const save = page.getByRole("button", { name: "保存修改", exact: true });
@@ -1573,7 +1626,7 @@ test("审核制作参数支持保存、离开提醒、恢复模板与确认持�
   });
   await expect(speed).toHaveValue("20");
   await expect(rate).toHaveValue("1.4");
-  await expect(sweep).toHaveValue("120");
+  await expect(sweep).toHaveCount(0);
   await expect(save).toBeDisabled();
   await rate.fill("");
   await expect(save).toBeDisabled();
@@ -1591,7 +1644,7 @@ test("审核制作参数支持保存、离开提醒、恢复模板与确认持�
   await page.getByRole("button", { name: "恢复模板值", exact: true }).click();
   await expect(speed).toHaveValue("36");
   await expect(rate).toHaveValue("1.1");
-  await expect(sweep).toHaveValue("180");
+  await expect(sweep).toHaveCount(0);
   await page.screenshot({
     path: test.info().outputPath("task-pacing-review.png"),
   });
@@ -1601,19 +1654,18 @@ test("审核制作参数支持保存、离开提醒、恢复模板与确认持�
     page
       .getByRole("region", { name: "当前任务详情", exact: true })
       .getByLabel("任务制作参数", { exact: true }),
-  ).toHaveText("配音语速 1.1 倍 · 镜头速度 36°/秒 · 最大转角 180°");
+  ).toHaveText("配音语速 1.1 倍 · 平移速度 36%/秒");
   const state = await page.evaluate(() => (window as any).factorySettingsTest);
   expect(
     state.calls.find((call: any) => call.method === "panorama.factory-create")
       .input.renderOverrides,
-  ).toEqual({ speed: 20, rate: 1.4, maxSweep: 120 });
+  ).toEqual({ speed: 20, rate: 1.4 });
   const saves = state.calls.filter(
     (call: any) => call.method === "panorama.save",
   );
   expect(saves[0].input.config).toMatchObject({
     speed: 20,
     rate: 1.5,
-    maxSweep: 120,
   });
   expect(saves[0].input.config.coverTitle ?? "").toBe("");
   expect(saves[1].input.config).toMatchObject({
@@ -1651,10 +1703,10 @@ test("空间走动审核可单独保存目标拍摄点并隐藏旋转方向", as
     .check();
   await page.getByRole("button", { name: "确认选择（1）" }).click();
   await expect(
-    page.getByRole("spinbutton", { name: "批次镜头速度", exact: true }),
+    page.getByRole("spinbutton", { name: "批次平移速度", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("spinbutton", { name: "批次最大转角", exact: true }),
+    page.getByRole("spinbutton", { name: "批次转动角度", exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("spinbutton", { name: "批次配音语速", exact: true }),
@@ -1668,10 +1720,10 @@ test("空间走动审核可单独保存目标拍摄点并隐藏旋转方向", as
   await page.getByRole("button", { name: "生成 1 条文案" }).click();
   await page.getByRole("button", { name: "审核", exact: true }).click();
   await expect(
-    page.getByRole("spinbutton", { name: "任务镜头速度", exact: true }),
+    page.getByRole("spinbutton", { name: "任务平移速度", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("spinbutton", { name: "任务最大转角", exact: true }),
+    page.getByRole("spinbutton", { name: "任务转动角度", exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("spinbutton", { name: "任务配音语速", exact: true }),
@@ -2665,14 +2717,10 @@ test("手动选图从空列表开始并按用户调序提交", async ({ page }) 
   );
   await page.getByRole("button", { name: "选择图片", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "选择视频图片" });
-  const third = dialog.locator(".factory-image-option").nth(2);
   await expect(dialog.getByRole("button", { name: "确认选图" })).toBeDisabled();
-  const choices = dialog.getByRole("checkbox");
-  await choices.nth(0).check();
-  await choices.nth(2).check();
-  await choices.nth(1).check();
+  await selectSixViews(page);
+  const third = dialog.getByRole("listitem").nth(2);
   await third.getByRole("button", { name: "前移" }).click();
-  await expect(third).toContainText("第 1 镜");
   await dialog.getByRole("button", { name: "确认选图" }).click();
   await page.getByRole("button", { name: "生成 1 条文案" }).click();
   const input = await page.evaluate(
@@ -2682,6 +2730,8 @@ test("手动选图从空列表开始并按用户调序提交", async ({ page }) 
       ).input,
   );
   expect(input.sceneIdsByProperty["user-property"]).toEqual(
-    [3, 1, 2].map((n) => `user-property-scene-${n}`),
+    ["1:front", "1:left", "1:back", "1:right", "2:front", "2:back"].map(
+      (s) => "user-property-scene-" + s,
+    ),
   );
 });

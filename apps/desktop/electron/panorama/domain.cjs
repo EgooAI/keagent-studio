@@ -1,4 +1,5 @@
 const { createHash } = require("node:crypto");
+const { narrationLength } = require("../production/narration-length.mjs");
 
 const templates = [
   {
@@ -345,14 +346,18 @@ function segments(property, scenes, c) {
     },
   ];
 }
-function validateSegments(input, expected) {
+function validateSegments(input, expected, language) {
   ensure(
     Array.isArray(input) && input.length === expected.length,
     "文案段落数量已变化，请重新生成",
   );
   return expected.map((s, i) => {
     ensure(input[i].id === s.id, "文案与空间不匹配");
-    return { ...s, text: text(input[i].text, "分段文案", 2000) };
+    const segment = { ...s, text: text(input[i].text, "分段文案", 2000) };
+    const length = narrationLength(segment, language);
+    if (length)
+      ensure(length.valid, `配音文案须为 80–120 字，当前 ${length.count} 字`);
+    return segment;
   });
 }
 function sentences(value, wholeSentences = false) {

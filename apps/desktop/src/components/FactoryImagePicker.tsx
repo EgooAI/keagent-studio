@@ -1,64 +1,198 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
   Checkbox,
   Empty,
-  Image,
   Modal,
+  Segmented,
   Select,
   Space,
   Spin,
+  message,
 } from "antd";
 import { Link } from "react-router-dom";
 import { factoryRequest } from "./factoryClient";
+import { StationFramingModal } from "./StationFramingModal";
+import {
+  parseShotId,
+  formatCustomShotId,
+  closeShots,
+  type Shot,
+  type Ratio,
+} from "../../electron/production/shot-framing.mjs";
 
+type View = { id: string; label: string; url?: string };
+type Station = { id: string; room: string; views: View[] };
+const viewQuery = (propertyId: string, stationId: string) => ({
+  queryKey: ["factory-station-views", propertyId, stationId],
+  queryFn: () =>
+    factoryRequest<{ views: View[] }>("materials", { propertyId, stationId }),
+  staleTime: Infinity,
+  retry: false as const,
+});
+function thumbnailQuery(propertyId: string, shotId: string) {
+  return {
+    queryKey: ["factory-shot-preview", propertyId, shotId],
+    queryFn: () =>
+      factoryRequest<{ url: string }>("shot-preview", { propertyId, shotId }),
+    staleTime: Infinity,
+    retry: false as const,
+  };
+}
+function Thumbnail({
+  propertyId,
+  id,
+  url,
+}: {
+  propertyId: string;
+  id: string;
+  url?: string;
+}) {
+  const q = useQuery({ ...thumbnailQuery(propertyId, id), enabled: !url });
+  return url || q.data?.url ? (
+    <img alt="" src={url || q.data?.url} />
+  ) : (
+    <span>{q.error ? "预览失败" : "正在取景…"}</span>
+  );
+}
+function readShot(id: string) {
+  try {
+    return parseShotId(id);
+  } catch {
+    return null;
+  }
+}
 export function FactoryImagePicker({
   properties,
   value,
   onConfirm,
   onClose,
+  videoAspectRatio = "mixed",
 }: {
   properties: { id: string; title: string }[];
   value: Record<string, string[]>;
   onConfirm: (value: Record<string, string[]>) => void;
   onClose: () => void;
+  videoAspectRatio?: "9:16" | "16:9" | "mixed";
 }) {
-  const [index, setIndex] = useState(0);
-  const [selection, setSelection] = useState(value);
+  const client = useQueryClient();
+  const [index, setIndex] = useState(0),
+    [stationIndex, setStationIndex] = useState(0);
+  const [selection, setSelection] = useState(value),
+    [ratio, setRatio] = useState<Ratio>("3:4");
+  const [framing, setFraming] = useState<{
+    shot: Shot;
+    room: string;
+    slot?: number;
+  } | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [toast, holder] = message.useMessage();
   const property = properties[index];
   const materials = useQuery({
     queryKey: ["factory-image-materials", property.id],
     queryFn: () =>
-      factoryRequest<{
-        scenes: { id: string; room: string; url: string }[];
-      }>("materials", { propertyId: property.id }),
+      factoryRequest<{ scenes: Station[] }>("materials", {
+        propertyId: property.id,
+      }),
     retry: false,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 300000,
     refetchOnWindowFocus: false,
   });
   const scenes = materials.data?.scenes || [];
-  const selected = selection[property.id] || [];
+  const station = scenes[stationIndex];
+  const pictures = useQuery({
+    ...viewQuery(property.id, station?.id || ""),
+    enabled: !!station,
+  });
+  const nextStation = scenes[stationIndex + 1];
   useEffect(() => {
-    if (!materials.data) return;
-    const ids = new Set(materials.data.scenes.map((scene) => scene.id));
-    setSelection((current) => ({
-      ...current,
-      [property.id]: (current[property.id] ?? []).filter((id) => ids.has(id)),
-    }));
-  }, [materials.data, property.id]);
-  const ready = properties.filter(
-    ({ id }) => selection[id]?.length >= 2 && selection[id].length <= 7,
-  ).length;
+    if (nextStation)
+      void client.prefetchQuery(viewQuery(property.id, nextStation.id));
+  }, [client, property.id, nextStation]);
+  const selected = selection[property.id] || [];
   const update = (ids: string[]) =>
     setSelection((current) => ({ ...current, [property.id]: ids }));
+  useEffect(() => {
+    if (!materials.data) return;
+    const valid = new Set(materials.data.scenes.map((s) => s.id));
+    setSelection((current) => ({
+      ...current,
+      [property.id]: (current[property.id] || []).filter((id) =>
+        valid.has(readShot(id)?.stationId || ""),
+      ),
+    }));
+  }, [property.id, materials.data]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (
+        framing ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        (e.target instanceof HTMLElement &&
+          e.target.closest(
+            "input,select,textarea,[role=radiogroup],.ant-select",
+          ))
+      )
+        return;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      setStationIndex((i) =>
+        Math.max(
+          0,
+          Math.min(scenes.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)),
+        ),
+      );
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [framing, scenes.length]);
+  const ready = properties.filter((p) => selection[p.id]?.length === 6).length;
+  function addShot(id: string, slot?: number) {
+    if (slot === undefined && selected.length >= 6)
+      return "已选满六镜，请先移除一个镜头";
+    const shot = parseShotId(id);
+    if (
+      selected.some(
+        (s, i) => i !== slot && readShot(s) && closeShots(parseShotId(s), shot),
+      )
+    )
+      return "与同机位已选镜头过于接近，请将水平或俯仰拉开至少 5°";
+    if (slot === undefined) update([...selected, id]);
+    else update(selected.map((v, i) => (i === slot ? id : v)));
+  }
+  async function download(slot?: number) {
+    setDownloading(true);
+    try {
+      const r = await factoryRequest<{ saved: boolean; count?: number }>(
+        slot === undefined ? "download-shots" : "download-shot",
+        {
+          propertyId: property.id,
+          ratio,
+          ...(slot === undefined
+            ? { shotIds: selected }
+            : { shotId: selected[slot], index: slot + 1 }),
+        },
+      );
+      if (r.saved) void toast.success("已保存 " + (r.count ?? 1) + " 张图片");
+    } catch (e) {
+      void toast.error(e instanceof Error ? e.message : "下载失败");
+    } finally {
+      setDownloading(false);
+    }
+  }
+  function changeProperty(i: number) {
+    setIndex(i);
+    setStationIndex(0);
+  }
   return (
     <Modal
       open
       centered
       title="选择视频图片"
-      width={920}
+      width={1160}
       onCancel={onClose}
       className="factory-image-modal"
       classNames={{ body: "factory-image-picker" }}
@@ -67,19 +201,19 @@ export function FactoryImagePicker({
           <span role="status">
             已完成 {ready} / {properties.length} 套房源选图
           </span>
-          <Space wrap>
+          <Space>
             <Button onClick={onClose}>取消</Button>
             <Button
               type="primary"
               disabled={
                 ready !== properties.length ||
-                materials.isFetching ||
+                materials.isPending ||
                 !!materials.error
               }
               onClick={() =>
                 onConfirm(
                   Object.fromEntries(
-                    properties.map(({ id }) => [id, selection[id]]),
+                    properties.map((p) => [p.id, selection[p.id]]),
                   ),
                 )
               }
@@ -90,49 +224,35 @@ export function FactoryImagePicker({
         </div>
       }
     >
-      <p className="factory-image-intro">
-        每套房源选择 2–7 张 VR
-        全景图，按选中的顺序展示。同一房源的不同模板共用所选图片。
-      </p>
-      <Select
-        aria-label="选图房源"
-        className="factory-image-property"
-        value={index}
-        onChange={setIndex}
-        options={properties.map((p, i) => ({
-          value: i,
-          label: `${p.title} · 已选 ${selection[p.id]?.length || 0} 张`,
-        }))}
-      />
+      {holder}
       <div className="factory-image-toolbar">
-        <strong aria-live="polite">当前已选 {selected.length} / 7 张</strong>
         <Space wrap>
-          <Button
-            disabled={
-              materials.isFetching ||
-              !!materials.error ||
-              scenes.length < 2 ||
-              scenes.length > 7
-            }
-            onClick={() => update(scenes.map((s) => s.id))}
-          >
-            选择全部
-          </Button>
-          <Button disabled={!selected.length} onClick={() => update([])}>
-            清空选择
-          </Button>
-          <Link
-            to={`/properties/${encodeURIComponent(property.id)}`}
-            onClick={onClose}
-          >
-            补充全景素材
-          </Link>
+          {properties.length > 1 ? (
+            <Select
+              aria-label="选图房源"
+              value={index}
+              onChange={changeProperty}
+              options={properties.map((p, i) => ({ value: i, label: p.title }))}
+            />
+          ) : (
+            <strong>{property.title}</strong>
+          )}
+          <span>
+            视频成片：
+            {videoAspectRatio === "mixed" ? "按所选模板" : videoAspectRatio}
+          </span>
+        </Space>
+        <Space wrap title="仅影响静图下载">
+          <span>已选下载规格</span>
+          <Segmented<Ratio>
+            options={["3:4", "9:16", "16:9"]}
+            value={ratio}
+            onChange={setRatio}
+          />
         </Space>
       </div>
       {materials.isPending ? (
-        <Spin description="正在读取全景素材">
-          <div className="factory-image-loading" />
-        </Spin>
+        <Spin />
       ) : materials.error ? (
         <Alert
           type="error"
@@ -142,104 +262,231 @@ export function FactoryImagePicker({
             <Button onClick={() => void materials.refetch()}>重试</Button>
           }
         />
+      ) : !station ? (
+        <Empty
+          description={
+            <Link to={"/properties/" + property.id} onClick={onClose}>
+              补充全景素材
+            </Link>
+          }
+        />
       ) : (
         <>
-          {scenes.length < 2 && (
-            <Alert type="warning" title="至少需要 2 张全景图，请先补充素材。" />
-          )}
-          {selected.length === 7 && (
-            <p className="muted">已选满 7 张，如需更换请先取消一张。</p>
-          )}
-          {!scenes.length ? (
-            <Empty description="暂无 VR 全景图" />
+          <nav className="factory-stations" aria-label="选择机位">
+            {scenes.map((s, i) => (
+              <Button
+                key={s.id}
+                type={stationIndex === i ? "primary" : "default"}
+                aria-label={`机位 ${i + 1} · ${s.room}`}
+                aria-current={stationIndex === i}
+                onClick={() => setStationIndex(i)}
+              >
+                {String(i + 1).padStart(2, "0")}
+                {selected.some((id) => readShot(id)?.stationId === s.id) && (
+                  <i />
+                )}
+              </Button>
+            ))}
+          </nav>
+          <strong>
+            机位 {String(stationIndex + 1).padStart(2, "0")} · {station.room}
+          </strong>
+          {pictures.isPending ? (
+            <div className="factory-image-loading">
+              <Spin />
+            </div>
+          ) : pictures.error ? (
+            <Alert
+              type="error"
+              title={pictures.error.message}
+              action={
+                <Button onClick={() => void pictures.refetch()}>重试</Button>
+              }
+            />
           ) : (
-            <Image.PreviewGroup
-              classNames={{
-                popup: {
-                  root: "factory-scene-preview",
-                  mask: "factory-scene-preview-mask",
-                },
-              }}
-              preview={{
-                countRender: (current, total) => (
-                  <span className="factory-scene-caption">
-                    <span>{scenes[current - 1]?.room}</span>
-                    <bdi>
-                      {current} / {total}
-                    </bdi>
-                  </span>
-                ),
-              }}
-            >
-              <div className="factory-image-grid">
-                {scenes.map((scene, i) => (
-                  <div
-                    key={scene.id}
-                    className={`factory-image-option ${selected.includes(scene.id) ? "is-selected" : ""}`}
+            <div className="factory-image-grid">
+              {pictures.data.views.map((v) => {
+                const shot = parseShotId(v.id),
+                  checked = selected.includes(v.id);
+                return (
+                  <article
+                    key={v.id}
+                    className={
+                      "factory-image-option " + (checked ? "is-selected" : "")
+                    }
                   >
-                    <Image src={scene.url} alt={scene.room} loading="lazy" />
-                    <Checkbox
-                      checked={selected.includes(scene.id)}
-                      disabled={
-                        materials.isFetching ||
-                        (selected.length >= 7 && !selected.includes(scene.id))
-                      }
-                      onChange={(e) =>
-                        update(
-                          e.target.checked
-                            ? [...selected, scene.id]
-                            : selected.filter((id) => id !== scene.id),
-                        )
-                      }
-                    >
-                      {i + 1}. {scene.room}
-                    </Checkbox>
-                    {selected.includes(scene.id) && (
-                      <Space>
-                        <b>第 {selected.indexOf(scene.id) + 1} 镜</b>
-                        {[-1, 1].map((delta) => {
-                          const pos = selected.indexOf(scene.id),
-                            to = pos + delta;
-                          return (
-                            <Button
-                              key={delta}
-                              aria-label={delta < 0 ? "前移" : "后移"}
-                              size="small"
-                              disabled={to < 0 || to >= selected.length}
-                              onClick={() => {
-                                const next = [...selected];
-                                [next[pos], next[to]] = [next[to], next[pos]];
-                                update(next);
-                              }}
-                            >
-                              {delta < 0 ? "前移" : "后移"}
-                            </Button>
-                          );
-                        })}
-                      </Space>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Image.PreviewGroup>
+                    <div className="factory-view-photo">
+                      <img src={v.url} alt={v.label} />
+                      <i
+                        style={{
+                          aspectRatio:
+                            videoAspectRatio === "16:9" ? "16/9" : "9/16",
+                        }}
+                      />
+                      <Checkbox
+                        aria-label={v.label}
+                        checked={checked}
+                        disabled={!checked && selected.length >= 6}
+                        onChange={() => {
+                          if (checked)
+                            update(selected.filter((s) => s !== v.id));
+                          else {
+                            const issue = addShot(v.id);
+                            if (issue) void toast.warning(issue);
+                          }
+                        }}
+                      >
+                        {checked ? "已选" : "选为镜头"}
+                      </Checkbox>
+                    </div>
+                    <div className="factory-view-actions">
+                      <span>
+                        {v.label} · {shot.yaw}°
+                      </span>
+                      <Button
+                        size="small"
+                        disabled={selected.length >= 6}
+                        onClick={() => setFraming({ shot, room: station.room })}
+                      >
+                        自主取景
+                      </Button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
           )}
+          <Space wrap>
+            <Button
+              disabled={!stationIndex}
+              onClick={() => setStationIndex((i) => i - 1)}
+            >
+              ← 上一机位
+            </Button>
+            <Button
+              disabled={!nextStation}
+              onClick={() => setStationIndex((i) => i + 1)}
+            >
+              下一机位 →
+            </Button>
+            <Button
+              type="text"
+              disabled={!nextStation}
+              onClick={() => setStationIndex((i) => i + 1)}
+            >
+              跳过并看下一个
+            </Button>
+          </Space>
         </>
       )}
+      <div className="factory-image-toolbar factory-selected-title">
+        <strong>已选画面 {selected.length}/6 · 按成片顺序排列</strong>
+        <Space>
+          <Button
+            loading={downloading}
+            disabled={!selected.length}
+            onClick={() => void download()}
+          >
+            一键下载已选 ({selected.length})
+          </Button>
+          <Button disabled={!selected.length} onClick={() => update([])}>
+            清空选择
+          </Button>
+        </Space>
+      </div>
+      <ol className="factory-selected-shots" aria-label="成片镜头顺序">
+        {selected.map((id, i) => {
+          const shot = readShot(id);
+          if (!shot) return null;
+          const st = scenes.find((s) => s.id === shot.stationId);
+          const views =
+            client.getQueryData<{ views: View[] }>(
+              viewQuery(property.id, shot.stationId).queryKey,
+            )?.views || st?.views;
+          return (
+            <li key={id}>
+              <Thumbnail
+                propertyId={property.id}
+                id={id}
+                url={views?.find((v) => v.id === id)?.url}
+              />
+              <strong>
+                第 {i + 1} 镜 · {st?.room} · {shot.yaw}°{" "}
+                {shot.framing === "custom" ? "自取" : ""}
+              </strong>
+              <div>
+                <Button
+                  size="small"
+                  disabled={downloading}
+                  onClick={() => void download(i)}
+                >
+                  下载单张
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() =>
+                    setFraming({ shot, room: st?.room || "", slot: i })
+                  }
+                >
+                  重调取景
+                </Button>
+                {[-1, 1].map((d) => (
+                  <Button
+                    size="small"
+                    key={d}
+                    aria-label={d < 0 ? "前移" : "后移"}
+                    disabled={i + d < 0 || i + d >= selected.length}
+                    onClick={() => {
+                      const next = [...selected];
+                      [next[i], next[i + d]] = [next[i + d], next[i]];
+                      update(next);
+                    }}
+                  >
+                    {d < 0 ? "前移" : "后移"}
+                  </Button>
+                ))}
+                <Button
+                  size="small"
+                  onClick={() => update(selected.filter((s) => s !== id))}
+                >
+                  移除
+                </Button>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
       {properties.length > 1 && (
-        <div className="factory-template-pager">
-          <Button disabled={index === 0} onClick={() => setIndex(index - 1)}>
+        <Space>
+          <Button disabled={!index} onClick={() => changeProperty(index - 1)}>
             上一套房源
           </Button>
-          <span>
-            {index + 1} / {properties.length}
-          </span>
           <Button
-            disabled={index === properties.length - 1}
-            onClick={() => setIndex(index + 1)}
+            disabled={index + 1 >= properties.length}
+            onClick={() => changeProperty(index + 1)}
           >
             下一套房源
           </Button>
-        </div>
+        </Space>
+      )}
+      {framing && (
+        <StationFramingModal
+          room={framing.room}
+          initial={framing.shot}
+          propertyId={property.id}
+          video={videoAspectRatio}
+          ratio={ratio}
+          editing={framing.slot !== undefined}
+          onClose={() => setFraming(null)}
+          onSave={(yaw, pitch) => {
+            const issue = addShot(
+              formatCustomShotId(framing.shot.stationId, yaw, pitch),
+              framing.slot,
+            );
+            if (!issue) setFraming(null);
+            return issue;
+          }}
+        />
       )}
     </Modal>
   );

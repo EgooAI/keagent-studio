@@ -96,11 +96,11 @@ function fixture(work = rawWork()) {
   }));
   vi.spyOn(media, "run").mockImplementation(async (...input: unknown[]) => {
     const args = input[1] as string[];
-    const file = args.at(-1)!;
-    fs.writeFileSync(
-      path.join(String(input[2]), file),
-      Buffer.concat([bytes, Buffer.from(file)]),
-    );
+    expect(args).not.toContain("-filter_complex");
+    return Buffer.concat([
+      bytes,
+      Buffer.from(path.basename(args[args.indexOf("-i") + 1])),
+    ]);
   });
   vi.spyOn(spatial, "download").mockImplementation(async (url: unknown) =>
     url === pageURL
@@ -383,33 +383,40 @@ describe("Realsee spatial import", () => {
       "该 VR 有 201 个全景点位，最多支持导入 200 个",
     );
   });
-  it("runs only one panorama conversion at a time across simultaneous imports", async () => {
-    const { workflow, property } = fixture();
-    const run = vi.mocked(media.run);
-    const convert = run.getMockImplementation()!;
-    let active = 0;
-    run.mockImplementation(async (...args: unknown[]) => {
-      active++;
-      try {
-        expect(active).toBe(1);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        await convert(...args);
-      } finally {
-        active--;
-      }
-    });
-    await Promise.all(
-      ["p", "second"].map((id) =>
-        spatial.importProperty(
-          workflow,
-          workflow.owner(id),
-          { ...property, id },
-          { propertyId: id },
-          () => {},
-        ),
-      ),
+  it("saves four independent direction images without building a merged panorama", async () => {
+    const { workflow, owner, property } = fixture();
+    const { scenes, workId } = await spatial.importProperty(
+      workflow,
+      owner,
+      property,
+      { propertyId: "p" },
+      () => {},
     );
-    expect(run).toHaveBeenCalledTimes(4);
+    expect(Object.keys(scenes[0].views).sort()).toEqual([
+      "back",
+      "front",
+      "left",
+      "right",
+    ]);
+    expect(scenes[0].asset).toBe(scenes[0].views.front);
+    const dir = workflow.directory(owner);
+    expect(
+      fs.existsSync(path.join(dir, "spatial", workId, "panorama-0.jpg")),
+    ).toBe(false);
+    const { selectViews, options } = require("./station-views.cjs");
+    const ids = scenes
+      .flatMap((s: any) => options(s).map((v: any) => v.id))
+      .slice(1, 7)
+      .reverse();
+    const select = (ids: string[]) =>
+      selectViews(workflow, owner, scenes, ids, () => {});
+    const selected = await select(ids);
+    expect(
+      workflow.scenes(owner, selected).map((s: any) => s.viewAsset),
+    ).toEqual(selected.map((s: any) => s.viewAsset));
+    expect(selected[0].viewAsset).toBe(scenes[1].views.back);
+    await expect(select(ids.slice(1))).rejects.toThrow("6 张");
+    await expect(select([...ids, ids[0]])).rejects.toThrow("6 张");
   });
   it("imports all 200 gallery points and verifies the last point for spatial production", async () => {
     const { workflow, owner, property } = fixture(rawWork(200));
@@ -433,9 +440,6 @@ describe("Realsee spatial import", () => {
     expect(works.get(result.workId).assetsByFile.size).toBe(1202);
     const available = await factory.load(workflow, owner, property, () => {});
     expect(available).toHaveLength(200);
-    expect(factory.selectScenes(available, [available[0].id, last.id])).toEqual(
-      [available[0], available.at(-1)],
-    );
     vi.spyOn(workflow, "importFile").mockResolvedValue({ id: "floor-plan" });
     workflow.dialogs.open = async () => ["floor-plan.jpg"];
     await expect(

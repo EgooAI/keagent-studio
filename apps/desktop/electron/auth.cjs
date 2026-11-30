@@ -29,6 +29,19 @@ function registerAuth(
         });
         return result.canceled ? [] : result.filePaths;
       },
+      saveImage: async (defaultPath) => {
+        const result = await dialog.showSaveDialog({
+          defaultPath,
+          filters: [{ name: "JPEG 图片", extensions: ["jpg"] }],
+        });
+        return result.canceled ? null : result.filePath;
+      },
+      openDirectory: async () => {
+        const result = await dialog.showOpenDialog({
+          properties: ["openDirectory", "createDirectory"],
+        });
+        return result.canceled ? null : result.filePaths[0];
+      },
       openIntro: async () => {
         const result = await dialog.showOpenDialog({
           title: "导入真人开场视频",

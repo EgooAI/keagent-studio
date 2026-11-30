@@ -1,0 +1,239 @@
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { ensure, hash } = require("../panorama/domain.cjs");
+const media = require("../panorama/media.cjs");
+
+const { faces, renderShotFrame } = require("./station-projection.cjs");
+const {
+  parseShotId,
+  formatCustomShotId,
+  closeShots,
+} = require("./shot-framing.mjs");
+const directions = { front: "前方", right: "右侧", back: "后方", left: "左侧" };
+const assetName = /^[a-f0-9]{64}\.(jpg|png)$/;
+
+async function storeImage(dir, file, filter, signal) {
+  const original = !filter && /\.jpe?g$|\.png$/i.test(file);
+  const data = original
+    ? await fs.readFile(file)
+    : await media.run(
+        process.env.FFMPEG_PATH || "ffmpeg",
+        [
+          "-v",
+          "error",
+          "-i",
+          file,
+          ...(filter ? ["-vf", filter] : []),
+          "-frames:v",
+          "1",
+          "-q:v",
+          "2",
+          "-c:v",
+          "mjpeg",
+          "-f",
+          "image2pipe",
+          "pipe:1",
+        ],
+        dir,
+        signal,
+        undefined,
+        "buffer",
+      );
+  const ext = data[0] === 0x89 ? "png" : "jpg";
+  const asset = hash(data) + "." + ext;
+  const target = path.join(dir, "assets", asset);
+  if (!(await media.exists(target))) {
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    const temp = target + "." + randomUUID();
+    try {
+      await fs.writeFile(temp, data);
+      await fs.rename(temp, target);
+    } finally {
+      await fs.rm(temp, { force: true });
+    }
+  }
+  return asset;
+}
+
+function options(scene) {
+  return Object.entries(directions).map(([face, label]) => ({
+    id: scene.id + ":" + face,
+    face,
+    label,
+  }));
+}
+
+async function stationSource(dir, scene) {
+  let station, folder;
+  if (scene.spatial && /^[a-f0-9]{64}$/.test(scene.spatial.workId)) {
+    folder = path.join(dir, "spatial", scene.spatial.workId);
+    try {
+      const json = await fs.readFile(path.join(folder, "work.json"));
+      ensure(hash(json) === scene.spatial.workId, "VR 素材索引校验失败");
+      station = JSON.parse(json).panorama.list.find(
+        (p) => p.index === scene.spatial.panoIndex,
+      );
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  return { station, folder };
+}
+async function resolveCubeFaces(workflow, owner, scene, assertCurrent, signal) {
+  if (scene.cubeFaces) return scene.cubeFaces;
+  const cube = await readCubeFaces(
+    workflow.directory(owner),
+    scene,
+    assertCurrent,
+    signal,
+  );
+  if (cube) {
+    assertCurrent();
+    scene.cubeFaces = cube;
+    workflow.persist(owner);
+  }
+  return cube;
+}
+async function readCubeFaces(dir, scene, assertCurrent, signal) {
+  const { station, folder } = await stationSource(dir, scene);
+  if (!station) {
+    ensure(
+      !scene.spatial || !scene.views || scene.views.front !== scene.asset,
+      "此机位缺少原始六面图，请重新获取 VR 素材",
+    );
+    return null;
+  }
+  const cube = {};
+  for (const face of faces) {
+    assertCurrent();
+    const name = station[face];
+    if (
+      !name ||
+      path.basename(name) !== name ||
+      !(await media.exists(path.join(folder, name)))
+    ) {
+      ensure(
+        scene.asset !== scene.views?.front,
+        "此机位缺少原始六面图，请重新获取 VR 素材",
+      );
+      return null;
+    }
+    cube[face] =
+      scene.views?.[face] ||
+      (await storeImage(dir, path.join(folder, name), null, signal));
+  }
+  return cube;
+}
+async function resolveViews(workflow, owner, scene, assertCurrent, signal) {
+  if (scene.views) return scene.views;
+  const dir = workflow.directory(owner);
+  ensure(assetName.test(scene.asset), "机位素材无效");
+  const { station, folder } = await stationSource(dir, scene);
+  const views = {};
+  for (const face of Object.keys(directions)) {
+    assertCurrent();
+    const original = station?.[face];
+    if (
+      original &&
+      path.basename(original) === original &&
+      (await media.exists(path.join(folder, original)))
+    ) {
+      views[face] = await storeImage(
+        dir,
+        path.join(folder, original),
+        null,
+        signal,
+      );
+    } else {
+      // The cube layout matches the face order used by the original importer.
+      const column = ["right", "left", "up", "down", "front", "back"].indexOf(
+        face,
+      );
+      views[face] = await storeImage(
+        dir,
+        path.join(dir, "assets", scene.asset),
+        `v360=input=e:output=c6x1:out_forder=rludfb:w=6144:h=1024,crop=1024:1024:${column * 1024}:0`,
+        signal,
+      );
+    }
+  }
+  assertCurrent();
+  scene.views = views;
+  workflow.persist(owner);
+  return views;
+}
+
+async function selectViews(
+  workflow,
+  owner,
+  scenes,
+  ids,
+  assertCurrent,
+  signal,
+) {
+  ensure(
+    Array.isArray(ids) && ids.length === 6 && new Set(ids).size === 6,
+    "每套房源必须选满 6 张不同的方向图",
+  );
+  const byId = new Map(scenes.map((s) => [s.id, s]));
+  const selected = [];
+  const shots = ids.map(parseShotId);
+  for (const [index, shot] of shots.entries()) {
+    ensure(
+      !shots.slice(0, index).some((other) => closeShots(shot, other)),
+      "同一机位的镜头角度过于接近",
+    );
+    const { stationId, face, yaw, pitch, framing } = shot;
+    const scene = byId.get(stationId);
+    ensure(scene, "机位画面已失效，请重新选图");
+    await resolveCubeFaces(workflow, owner, scene, assertCurrent, signal);
+    const dir = workflow.directory(owner);
+    const viewAsset = face
+      ? (await resolveViews(workflow, owner, scene, assertCurrent, signal))[
+          face
+        ]
+      : await storeImage(
+          dir,
+          await renderShotFrame(dir, { ...scene, yaw, pitch }, "thumb", signal),
+          null,
+          signal,
+        );
+    assertCurrent();
+    const uuid = hash(["station-view", shot.id]);
+    const spatial = scene.spatial;
+    const hasModel =
+      spatial &&
+      /^[a-f0-9]{64}$/.test(spatial.workId) &&
+      (await media.exists(
+        path.join(
+          workflow.directory(owner),
+          "spatial",
+          spatial.workId,
+          "work.json",
+        ),
+      ));
+    selected.push({
+      ...scene,
+      spatial: hasModel ? spatial : undefined,
+      id: `${uuid.slice(0, 8)}-${uuid.slice(8, 12)}-5${uuid.slice(13, 16)}-8${uuid.slice(17, 20)}-${uuid.slice(20, 32)}`,
+      room: `${scene.room.slice(0, 72)} · ${face ? directions[face] : yaw + "°"}`,
+      viewAsset,
+      yaw,
+      pitch,
+      framing,
+    });
+  }
+  return selected;
+}
+module.exports = {
+  readCubeFaces,
+  parseShotId,
+  formatCustomShotId,
+  resolveCubeFaces,
+  directions,
+  options,
+  resolveViews,
+  selectViews,
+  storeImage,
+};

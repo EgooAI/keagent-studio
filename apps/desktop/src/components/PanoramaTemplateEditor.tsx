@@ -410,19 +410,7 @@ export function PanoramaTemplateEditor({
                             }
                           />
                         </Form.Item>
-                        <Form.Item label="镜头方向">
-                          <Select
-                            value={scene.direction || config.direction}
-                            options={[
-                              { value: 1, label: "向右" },
-                              { value: -1, label: "向左" },
-                            ]}
-                            onChange={(direction) =>
-                              editScene(scene.id, { direction })
-                            }
-                          />
-                        </Form.Item>
-                        {(!scene.kind || scene.kind === "panorama") && (
+                        {config.cameraMode === "spatial" && (
                           <Form.Item label="全景起始视角">
                             <InputNumber
                               min={-180}

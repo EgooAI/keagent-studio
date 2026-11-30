@@ -1,3 +1,4 @@
+const stationViews = require("../production/station-views.cjs");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
@@ -203,7 +204,7 @@ class PanoramaWorkflow {
         ...d,
         scenes: d.scenes.map((s) => ({
           ...s,
-          url: this.url(owner, `assets/${s.asset}`),
+          url: this.url(owner, `assets/${s.viewAsset || s.asset}`),
           originalUrl:
             s.kind === "expanded" && assetName.test(s.sourceAsset || "")
               ? this.url(owner, `assets/${s.sourceAsset}`)
@@ -620,7 +621,7 @@ class PanoramaWorkflow {
       );
       domain.ensure(
         kind === "panorama" &&
-          (!metadata || metadata.kinds.includes("panorama")),
+          (!metadata || metadata.kinds.includes("panorama") || s.spatial),
         "视频制作仅支持原始 VR 全景图，请到房源详情补充素材后重新生成文案",
       );
       domain.ensure(
@@ -634,7 +635,34 @@ class PanoramaWorkflow {
           Math.abs(s.yaw) <= 180,
         "初始视角应为 -180° 到 180°",
       );
+      if (s.pitch !== undefined)
+        domain.ensure(
+          Number.isFinite(s.pitch) && Math.abs(s.pitch) <= 18,
+          "取景俯仰角无效",
+        );
+      if (s.cubeFaces)
+        domain.ensure(
+          require("../production/station-projection.cjs").faces.every(
+            (f) =>
+              assetName.test(s.cubeFaces[f]) &&
+              fs.existsSync(
+                path.join(this.directory(owner), "assets", s.cubeFaces[f]),
+              ),
+          ),
+          "机位六面图已失效",
+        );
+      if (s.viewAsset)
+        domain.ensure(
+          assetName.test(s.viewAsset) &&
+            fs.existsSync(
+              path.join(this.directory(owner), "assets", s.viewAsset),
+            ),
+          "所选方向图不存在，请重新选图",
+        );
       return {
+        ...(s.cubeFaces ? { cubeFaces: s.cubeFaces } : {}),
+        ...(s.framing ? { framing: s.framing, pitch: s.pitch ?? 0 } : {}),
+        ...(s.viewAsset ? { viewAsset: s.viewAsset } : {}),
         kind,
         id: s.id,
         asset: s.asset,
@@ -1072,7 +1100,11 @@ class PanoramaWorkflow {
         config: draft.config,
         revision: draft.revision,
       };
-      draft.segments = domain.validateSegments(input.segments, draft.segments);
+      draft.segments = domain.validateSegments(
+        input.segments,
+        draft.segments,
+        c.language,
+      );
       draft.scenes = scenes;
       draft.coverReason = coverReason;
       draft.config = c;
@@ -1104,6 +1136,11 @@ class PanoramaWorkflow {
           input.confirmed === true,
         "请先确认整条视频的文案",
       );
+      domain.validateSegments(
+        draft.segments,
+        draft.segments,
+        draft.config.language,
+      );
       await this.preflight(draft, owner);
       this.draft(owner, input.id, input.revision);
       assertCurrent();
@@ -1113,7 +1150,6 @@ class PanoramaWorkflow {
         id: crypto.randomUUID(),
         draftId: draft.id,
         draftRevision: draft.revision,
-        sceneTiming: draft.sceneTiming,
         coverReason: draft.coverReason,
         property: structuredClone(draft.property),
         sample: draft.sample,
@@ -1308,7 +1344,9 @@ class PanoramaWorkflow {
         preparing
           ? item
             ? item.scenes
-            : factory.selectScenes(
+            : await stationViews.selectViews(
+                this,
+                owner,
                 await factory.load(
                   this,
                   owner,
@@ -1317,6 +1355,8 @@ class PanoramaWorkflow {
                   signal,
                 ),
                 input.sceneIds,
+                assertCurrent,
+                signal,
               )
           : input.scenes,
       );
@@ -1329,26 +1369,10 @@ class PanoramaWorkflow {
         c.leadSceneId = "";
         c.coverSceneId = "";
         c.coverTitle = "";
-        for (const scene of scenes) {
-          if (
-            c.design === "short-tour" &&
-            c.cameraMode !== "spatial" &&
-            !scene.direction &&
-            !property.sample
-          ) {
-            const framed = await factory.framedScene(
-              this,
-              owner,
-              scene,
-              signal,
-            );
-            scene.yaw = framed.yaw;
-            scene.direction = framed.direction;
+        if (c.cameraMode !== "spatial") {
+          for (const scene of scenes) {
+            scene.direction = 1;
           }
-          scene.direction =
-            c.design === "short-tour"
-              ? (scene.direction ?? c.direction)
-              : c.direction;
         }
       }
       for (const key of ["leadSceneId", "coverSceneId"])
@@ -1437,6 +1461,7 @@ class PanoramaWorkflow {
                 AbortSignal.any([signal, AbortSignal.timeout(65000)]),
               ),
               expected,
+              c.language,
             )
           : c.scriptProvider === "ai"
             ? domain.validateSegments(
@@ -1471,11 +1496,6 @@ class PanoramaWorkflow {
       const draft = {
         id: draftId,
         revision: 1,
-        ...(c.design === "short-tour" &&
-        c.openingVideo &&
-        c.cameraMode !== "spatial"
-          ? { sceneTiming: "equal" }
-          : {}),
         ...(templateSnapshot?.cover?.imageSource === "listing-frame"
           ? {
               coverReason: item?.coverReason ?? coverHooks(property)[0],
@@ -1527,11 +1547,12 @@ class PanoramaWorkflow {
     if (owner) {
       this.scenes(owner, draft.scenes);
       for (const scene of draft.scenes) {
+        const asset = scene.viewAsset || scene.asset;
         const bytes = await fsp.readFile(
-          path.join(this.directory(owner), "assets", scene.asset),
+          path.join(this.directory(owner), "assets", asset),
         );
         domain.ensure(
-          domain.hash(bytes) === scene.asset.split(".")[0],
+          domain.hash(bytes) === asset.split(".")[0],
           "制作素材已改变，请重新导入并审核",
         );
       }
@@ -1863,6 +1884,7 @@ class PanoramaWorkflow {
       return music.file(this.root, this.directory(owner), relative.slice(6));
     domain.ensure(
       /^assets\/[a-f0-9]{64}\.(jpg|png)$/.test(relative) ||
+        /^cache\/frame-[a-f0-9]{64}\.jpg$/.test(relative) ||
         /^opening\/[a-f0-9]{64}\.mp4$/.test(relative) ||
         /^preview\/segment-[a-f0-9]{64}\.wav$/.test(relative) ||
         /^jobs\/[a-f0-9-]{36}\/(final\.mp4|cover\.jpg|narration\.wav)$/.test(

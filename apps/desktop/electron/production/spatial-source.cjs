@@ -9,7 +9,7 @@ const maxModelTextures = 16;
 const maxSpatialAssets = 1 + maxModelTextures + maxSpatialPoints * faces.length;
 const maxSpatialAssetBytes = 32 * 1024 * 1024;
 const maxSpatialBytes = 2000 * 1024 * 1024;
-let panoramaConversion = Promise.resolve();
+const stationViews = require("./station-views.cjs");
 function sourceURL(value, asset = false, base) {
   let url;
   try {
@@ -420,8 +420,8 @@ async function importProperty(
       await Promise.allSettled(downloads);
       throw error;
     }
-    const converted = [];
-    progress("converting", 0, work.panorama.list.length);
+    const stations = [];
+    progress("saving", 0, work.panorama.list.length);
     for (const pano of work.panorama.list) {
       const images = faces.map((face) =>
         assets.find((a) => a.file === pano[face]),
@@ -433,45 +433,19 @@ async function importProperty(
         "VR 六面图尺寸不一致",
       );
       pano.size_list = [images[0].width];
-      const file = `panorama-${pano.index}.jpg`;
-      // The 4K projection buffers can exhaust memory if two conversions overlap.
-      const conversion = panoramaConversion.then(() => {
-        signal.throwIfAborted();
-        return media.run(
-          process.env.FFMPEG_PATH || "ffmpeg",
-          [
-            "-v",
-            "error",
-            "-y",
-            "-filter_complex_threads",
-            "2",
-            ...images.flatMap((a) => ["-threads", "2", "-i", a.file]),
-            "-filter_complex",
-            "[0:v][1:v][2:v][3:v][4:v][5:v]hstack=inputs=6,v360=input=c6x1:in_forder=rludfb:output=e:w=4096:h=2048",
-            "-frames:v",
-            "1",
-            "-q:v",
-            "2",
-            "-threads",
-            "1",
-            file,
-          ],
-          temp,
+      const views = {};
+      for (const face of Object.keys(stationViews.directions)) {
+        views[face] = await stationViews.storeImage(
+          workflow.directory(owner),
+          path.join(temp, pano[face]),
+          null,
           signal,
         );
-      });
-      panoramaConversion = conversion.catch(() => {});
-      await conversion;
-      const bytes = await fs.readFile(path.join(temp, file));
-      converted.push({
-        index: pano.index,
-        file,
-        asset: `${domain.hash(bytes)}.jpg`,
-      });
+      }
+      stations.push({ index: pano.index, asset: views.front, views });
       assertCurrent();
-      progress("converting", converted.length, work.panorama.list.length);
+      progress("saving", stations.length, work.panorama.list.length);
     }
-    progress("saving", 0, converted.length);
     work._keagent = {
       schemaVersion: 1,
       assets: assets.map(({ file, sha256, bytes }) => ({
@@ -479,20 +453,23 @@ async function importProperty(
         sha256,
         bytes,
       })),
-      panoramas: converted.map(({ index, asset }) => ({ index, asset })),
+      panoramas: stations.map(({ index, asset }) => ({ index, asset })),
     };
     const json = JSON.stringify(work, null, 2) + "\n";
     const workId = domain.hash(json);
     const destination = path.join(base, workId);
     const scenes = [];
-    for (const pano of converted) {
-      const scene = await workflow.importBytes(
-        owner,
-        await fs.readFile(path.join(temp, pano.file)),
-        work.observers.find((o) => o.index === pano.index)?.room ||
+    for (const pano of stations) {
+      const scene = {
+        asset: pano.asset,
+        views: pano.views,
+        kind: "panorama",
+        description: "",
+        room:
+          work.observers.find((o) => o.index === pano.index)?.room ||
           `点位 ${pano.index + 1}`,
-        "panorama",
-      );
+        url: workflow.url(owner, "assets/" + pano.asset),
+      };
       const targets = targetsFor(work.observers, pano.index);
       const from = work.observers.find((o) => o.index === pano.index).position;
       const to = work.observers.find(

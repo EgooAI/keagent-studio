@@ -66,6 +66,13 @@ export interface PanoramaScene {
   sourceAsset?: string;
   id: string;
   asset: string;
+  viewAsset?: string;
+  framing?: "custom" | "preset";
+  pitch?: number;
+  cubeFaces?: Record<
+    "front" | "right" | "back" | "left" | "up" | "down",
+    string
+  >;
   room: string;
   description: string;
   yaw: number;
@@ -91,7 +98,6 @@ export interface PanoramaProperty {
   sample?: boolean;
 }
 export interface PanoramaDraft {
-  sceneTiming?: "equal";
   coverReason?: string;
   confirmation?: "whole";
   templateVersion?: string;

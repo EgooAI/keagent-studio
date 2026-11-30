@@ -6,37 +6,8 @@ import os from "node:os";
 const require = createRequire(import.meta.url);
 const media = require("./media.cjs");
 const enabled = Boolean(process.env.FFMPEG_PATH && process.env.FFPROBE_PATH);
-it("shares all indoor time in selection order and carries a spoken cue across cuts", () => {
-  const opening = { kind: "opening", duration: 3.5, captions: [] };
-  const narration = [
-    opening,
-    { duration: 1, captions: [{ text: "第一句", start: 0, end: 1 }] },
-    { duration: 6.5, captions: [{ text: "第二句", start: 0, end: 6.5 }] },
-  ];
-  const shots = media.equalSceneShots(
-    [{ id: "b" }, { id: "a" }],
-    narration,
-    0.5,
-  );
-  expect(shots[0]).toBe(opening);
-  expect(shots.slice(1)).toMatchObject([
-    {
-      sceneId: "b",
-      duration: 4,
-      captions: [
-        { text: "第一句", start: 0, end: 1 },
-        { text: "第二句", start: 1, end: 4 },
-      ],
-    },
-    {
-      sceneId: "a",
-      duration: 4,
-      captions: [{ text: "第二句", start: 0, end: 3.5 }],
-    },
-  ]);
-});
 it.skipIf(!enabled).each([false, true])(
-  "exports frame-zero cover and padded narration (uploaded opening %s)",
+  "exports frame-zero cover and ends with the narration (uploaded opening %s)",
   async (uploaded) => {
     const dir = await fs.mkdtemp(
       path.join(os.tmpdir(), "keagent-render-check-"),
@@ -85,14 +56,17 @@ it.skipIf(!enabled).each([false, true])(
           "yuv420p",
           "opening/test.mp4",
         ]);
-      const asset = path.join(dir, "assets/room.jpg");
+      const assetName =
+        require("./domain.cjs").hash(
+          await fs.readFile(path.join(dir, "assets/room.jpg")),
+        ) + ".jpg";
+      const asset = path.join(dir, "assets", assetName);
+      await fs.rename(path.join(dir, "assets/room.jpg"), asset);
       const signal = new AbortController().signal;
-      const framed = await media.cameraFraming(asset, dir, signal);
-      expect([1, -1]).toContain(framed.direction);
       const scene = {
         id: "room",
         kind: "panorama",
-        asset: "room.jpg",
+        asset: assetName,
         room: "客厅",
         yaw: 0,
         direction: 1,
@@ -140,7 +114,7 @@ it.skipIf(!enabled).each([false, true])(
         undefined,
         uploaded ? path.join(dir, "cache/test.wav") : undefined,
       );
-      expect(result.duration).toBeCloseTo(3.5);
+      expect(result.duration).toBeCloseTo(3);
       const info = await media.probe("job/final.mp4", dir);
       expect(
         info.streams.find((s: any) => s.disposition?.attached_pic)?.codec_name,
@@ -165,7 +139,7 @@ it.skipIf(!enabled).each([false, true])(
             (s: { codec_type: string }) => s.codec_type === "video",
           ).duration,
         ),
-      ).toBeCloseTo(3.5, 1);
+      ).toBeCloseTo(3, 1);
       const pixels = async (file: string, at: string) =>
         ff([
           ...(at === "0" ? [] : ["-ss", at]),

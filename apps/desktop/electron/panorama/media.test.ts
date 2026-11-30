@@ -2,11 +2,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
-const {
-  shortTourCameras,
-  cameraCommands,
-  spatialRuns,
-} = require("./media.cjs");
+const { panoramaShots, cameraCommands, spatialRuns } = require("./media.cjs");
 
 it("renders uploaded opening captions at the original timestamps without a scene label", () => {
   const { openingSubtitles } = require("./media.cjs");
@@ -44,7 +40,6 @@ const scenes = [
   { id: "living", yaw: 170, direction: 1 },
   { id: "bedroom", yaw: 40, direction: -1 },
 ];
-const config = { speed: 36, maxSweep: 180, direction: 1 };
 
 describe("spatial shot planning", () => {
   const job = {
@@ -91,99 +86,35 @@ describe("spatial shot planning", () => {
   });
 });
 
-describe("short tour camera pacing", () => {
-  it("shows ninety degrees in a short scene at the requested speed", () => {
-    expect(
-      shortTourCameras(
-        scenes,
-        [{ sceneId: "living", kind: "scene", duration: 2.5 }],
-        config,
-        false,
-      ),
-    ).toEqual([{ start: 170, end: 260, sweep: 90, duration: 2.5 }]);
-  });
-
-  it("spreads a capped turn evenly across the room and its closing narration", () => {
-    expect(
-      shortTourCameras(
-        scenes,
-        [
-          { sceneId: "bedroom", kind: "scene", duration: 4 },
-          { sceneId: "bedroom", kind: "closing", duration: 6 },
-        ],
-        config,
-        false,
-      ),
-    ).toEqual([
-      { start: 40, end: -32, sweep: -72, duration: 4 },
-      { start: -32, end: -140, sweep: -108, duration: 6 },
-    ]);
-  });
-
-  it("excludes an avatar opening from the following room's yaw and duration", () => {
-    const audio = [
-      { sceneId: "living", kind: "opening", duration: 8 },
-      { sceneId: "living", kind: "scene", duration: 3 },
-    ];
-    expect(shortTourCameras(scenes, audio, config, true)).toEqual([
-      null,
-      { start: 170, end: 278, sweep: 108, duration: 3 },
-    ]);
-    const panoramaOpening = shortTourCameras(scenes, audio, config, false);
-    expect(panoramaOpening[0].end).toBe(panoramaOpening[1].start);
-    expect(panoramaOpening[1].end).toBeCloseTo(350);
-    expect(panoramaOpening[0].sweep / 8).toBeCloseTo(
-      panoramaOpening[1].sweep / 3,
-    );
-  });
-
-  it("recalculates the room movement when its contiguous closing gets longer", () => {
-    const audio = [
-      { sceneId: "living", kind: "scene", duration: 3 },
-      { sceneId: "living", kind: "closing", duration: 2 },
-    ];
-    const original = shortTourCameras(scenes, audio, config, false);
-    const longer = shortTourCameras(
-      scenes,
-      [audio[0], { ...audio[1], duration: 7 }],
-      config,
-      false,
-    );
-    expect(original[0].sweep).toBe(108);
-    expect(longer[0].sweep).toBe(54);
-    expect(longer[1].start).toBe(longer[0].end);
-    expect(longer[1].end).toBe(350);
-  });
-
-  it("caps separate room visits independently while preserving their last yaw", () => {
-    expect(
-      shortTourCameras(
-        scenes,
-        [
-          { sceneId: "living", kind: "scene", duration: 3 },
-          { sceneId: "bedroom", kind: "scene", duration: 3 },
-          { sceneId: "living", kind: "closing", duration: 3 },
-        ],
-        config,
-        false,
-      ),
-    ).toEqual([
-      { start: 170, end: 278, sweep: 108, duration: 3 },
-      { start: 40, end: -68, sweep: -108, duration: 3 },
-      { start: 278, end: 386, sweep: 108, duration: 3 },
-    ]);
-  });
-
-  it("uses the configured direction when a room has no override", () => {
-    expect(
-      shortTourCameras(
-        [{ id: "living", yaw: 10 }],
-        [{ sceneId: "living", kind: "scene", duration: 2 }],
-        { ...config, direction: -1 },
-        false,
-      ),
-    ).toEqual([{ start: 10, end: -62, sweep: -72, duration: 2 }]);
-  });
+it("cycles centered sweeps independently of the narration and cuts the last shot at the audio end", () => {
+  const config = { speed: 25, aspectRatio: "16:9", openingVideo: "agent" };
+  const opening = { kind: "opening", duration: 2, captions: [] };
+  const shots = panoramaShots(
+    scenes,
+    [
+      opening,
+      { kind: "scene", duration: 3, captions: [] },
+      {
+        kind: "closing",
+        duration: 8,
+        captions: [{ text: "跨镜头", start: 0, end: 3 }],
+      },
+    ],
+    config,
+  );
+  expect(shots[0]).toBe(opening);
+  expect(
+    shots
+      .slice(1)
+      .map((s: any) => [s.sceneId, s.duration, s.camera.start, s.camera.end]),
+  ).toEqual([
+    ["living", 3, 154, 178],
+    ["living", 1, 178, 186],
+    ["bedroom", 4, 24, 56],
+    ["living", 3, 154, 178],
+  ]);
+  expect(shots[2].captions).toEqual([{ text: "跨镜头", start: 0, end: 1 }]);
+  expect(shots[3].captions).toEqual([{ text: "跨镜头", start: 0, end: 2 }]);
 });
 
 describe("FFmpeg camera commands", () => {

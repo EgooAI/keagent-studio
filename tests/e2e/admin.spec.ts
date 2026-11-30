@@ -1660,7 +1660,7 @@ test("空间镜头模板隐藏旋转参数并保留配置完整性", async ({ pa
   ).toBeHidden();
   await expect(dialog.getByLabel("镜头方向", { exact: true })).toBeHidden();
   await expect(
-    dialog.getByLabel("单镜头最大幅度（度）", { exact: true }),
+    dialog.getByLabel("转动角度（度）", { exact: true }),
   ).toBeHidden();
   await dialog.getByRole("button", { name: "保存草稿", exact: true }).click();
   await expect(dialog).toBeHidden();

@@ -94,6 +94,7 @@ import { request, stageNames } from "./panoramaClient";
 import "./video-factory.css";
 
 const newPreviewReasons = () => new Map<string, string>();
+const defaultBatchRenderEdits: RenderEdits = { speed: "25" };
 
 function isOrdinaryShortTour(template?: FactoryTemplate) {
   return (
@@ -214,7 +215,8 @@ export function PanoramaStudio() {
     Record<string, Pick<FactoryProperty, "id" | "title" | "propertyNumber">>
   >({});
   const [voiceId, setVoiceId] = useState<string>();
-  const [batchRenderEdits, setBatchRenderEdits] = useState<RenderEdits>({});
+  const [batchRenderEdits, setBatchRenderEdits] =
+    useState<RenderEdits>(defaultBatchRenderEdits);
   const [musicId, setMusicId] = useState("");
   const [musicVolume, setMusicVolume] = useState(15);
   const backgroundMusic = musicId
@@ -394,7 +396,7 @@ export function PanoramaStudio() {
   useEffect(() => {
     if (!library || !chosenMix || chosenAvailable) return;
     setChosenMix(undefined);
-    setBatchRenderEdits({});
+    setBatchRenderEdits(defaultBatchRenderEdits);
     setSavedOpeningId(undefined);
     setTemporaryOpening(undefined);
     setExcluded(new Set());
@@ -447,7 +449,7 @@ export function PanoramaStudio() {
       !currentMix ||
       templateKey(currentMix.parts.edit) !== templateKey(mix.parts.edit)
     ) {
-      setBatchRenderEdits({});
+      setBatchRenderEdits(defaultBatchRenderEdits);
       setSavedOpeningId(undefined);
       setTemporaryOpening(undefined);
     }
@@ -578,8 +580,7 @@ export function PanoramaStudio() {
     ...new Set(pairs.map((pair) => pair.propertyId)),
   ].map((id) => ({ id, title: propertyTitle(id) }));
   const selectedPropertyCount = imageProperties.filter(
-    ({ id }) =>
-      sceneIdsByProperty[id]?.length >= 2 && sceneIdsByProperty[id].length <= 7,
+    ({ id }) => sceneIdsByProperty[id]?.length === 6,
   ).length;
   const needsOpeningForBatch = selectedTemplates.some(
     (template) => template.config.videoMode === "avatar",
@@ -827,7 +828,7 @@ export function PanoramaStudio() {
     setPreviewReasons(newPreviewReasons());
     setPropertyIds([]);
     setSceneIdsByProperty({});
-    setBatchRenderEdits({});
+    setBatchRenderEdits(defaultBatchRenderEdits);
     setSavedOpeningId(undefined);
     setTemporaryOpening(undefined);
     setMusicId("");
@@ -1321,8 +1322,8 @@ export function PanoramaStudio() {
                 <div className="compose-intro">
                   <h2>新建一批视频</h2>
                   <p className="muted">
-                    每套房源按所选模板生成独立任务。选择 2–7
-                    张图片用于画面展示，确认文案后制作视频。
+                    每套房源按所选模板生成独立任务。选择 6
+                    个机位镜头并排序，确认文案后制作视频。
                   </p>
                 </div>
                 <div className="factory-compose-picks">
@@ -1410,7 +1411,7 @@ export function PanoramaStudio() {
                     : "自定义值用于本批所有模板；未修改的项分别沿用各模板默认值。"}
                   {selectedTemplates.some(
                     (template) => template.config.cameraMode === "spatial",
-                  ) && "空间走动只使用配音语速，旋转参数不影响空间镜头。"}
+                  ) && "空间走动只使用配音语速，平移速度仅用于图片镜头。"}
                 </p>
                 <FactoryRenderSettings
                   scope="批次"
@@ -1437,7 +1438,7 @@ export function PanoramaStudio() {
                     选择视频图片
                   </Button>
                   <span>
-                    每套选择 2–7 张全景图 · 已选 {selectedPropertyCount} /{" "}
+                    每套选满 6 个镜头 · 已选 {selectedPropertyCount} /{" "}
                     {imageProperties.length} 套
                   </span>
                 </Space>
@@ -2044,6 +2045,16 @@ export function PanoramaStudio() {
           )}
           {imagePicker && imageProperties.length > 0 && (
             <FactoryImagePicker
+              videoAspectRatio={
+                selectedTemplates.length &&
+                selectedTemplates.every(
+                  (t) =>
+                    t.config.aspectRatio ===
+                    selectedTemplates[0].config.aspectRatio,
+                )
+                  ? selectedTemplates[0].config.aspectRatio
+                  : "mixed"
+              }
               properties={imageProperties}
               value={sceneIdsByProperty}
               onClose={() => setImagePicker(false)}

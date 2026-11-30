@@ -100,6 +100,7 @@ protocol.registerSchemesAsPrivileged([
       standard: true,
       secure: true,
       supportFetchAPI: true,
+      corsEnabled: true,
       stream: true,
     },
   },
@@ -394,6 +395,12 @@ app.whenReady().then(() => {
           pathToFileURL(await identity.media(request.url)).toString(),
         );
         const headers = new Headers(response.headers);
+        const origin = request.headers.get("Origin");
+        if (
+          origin === "keagent://app" ||
+          (!app.isPackaged && origin === devOrigin)
+        )
+          headers.set("Access-Control-Allow-Origin", origin);
         headers.set("Cache-Control", "no-store");
         return new Response(response.body, {
           status: response.status,

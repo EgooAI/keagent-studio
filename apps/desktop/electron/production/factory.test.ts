@@ -22,7 +22,10 @@ function selectedIds(workflow: any, propertyId: string): string[] {
     .filter(
       (scene: { kind?: string }) => !scene.kind || scene.kind === "panorama",
     )
-    .map((scene: { id: string }) => scene.id);
+    .flatMap((scene: { id: string }) =>
+      ["front", "back", "left", "right"].map((face) => scene.id + ":" + face),
+    )
+    .slice(0, 6);
 }
 async function fixture() {
   const parent = path.resolve("output/factory-tests");
@@ -46,11 +49,9 @@ async function fixture() {
   };
   const bytes = (value: number) =>
     Buffer.concat([Buffer.from([255, 216, 255]), Buffer.alloc(100, value)]);
-  vi.spyOn(media, "cameraFraming").mockResolvedValue({
-    yaw: 45,
-    direction: -1,
-    score: 60,
-  });
+  vi.spyOn(media, "run").mockImplementation(async (_bin: unknown, args: any) =>
+    fs.readFileSync(args[args.indexOf("-i") + 1]),
+  );
   vi.spyOn(media, "probe").mockResolvedValue({
     streams: [{ codec_name: "mjpeg", width: 2048, height: 1024 }],
   });
@@ -127,7 +128,7 @@ async function fixture() {
   };
 }
 describe("simple video factory", () => {
-  it("requires 2–7 owned images and sends only the selection in the selected playback order", async () => {
+  it("requires six owned views and sends only the selection in the selected playback order", async () => {
     const { workflow, owner, property, config, scenes, bytes } =
       await fixture();
     for (let i = 3; i <= 9; i++)
@@ -150,21 +151,34 @@ describe("simple video factory", () => {
           { propertyId: property.id, config, sceneIds },
           property,
         ),
-      ).rejects.toThrow(/2–7|不属于/);
+      ).rejects.toThrow(/6 张|失效/);
     }
     expect(
       workflow.remote.mock.calls.some(
         (c: unknown[]) => c[0] === "script-vision",
       ),
     ).toBe(false);
-    for (const sceneIds of [[ids[3], ids[1]], ids.slice(0, 7).reverse()]) {
+    for (const sceneIds of [
+      ids
+        .slice(0, 6)
+        .map((id) => id + ":front")
+        .reverse(),
+    ]) {
       const draft = await workflow.handle(
         "a",
         "prepare",
         { propertyId: property.id, config, sceneIds },
         property,
       );
-      const expected = sceneIds;
+      const expected = (
+        await require("./station-views.cjs").selectViews(
+          workflow,
+          owner,
+          scenes,
+          sceneIds,
+          () => {},
+        )
+      ).map((s: any) => s.id);
       expect(draft.scenes.map((scene: { id: string }) => scene.id)).toEqual(
         expected,
       );
@@ -202,7 +216,7 @@ describe("simple video factory", () => {
       },
       remote,
     );
-    expect(draft.scenes).toHaveLength(2);
+    expect(draft.scenes).toHaveLength(6);
     expect(draft.scenes[0].kind).toBe("panorama");
     expect(providers.downloadImage).toHaveBeenCalledWith(
       remote.panoramas[0],
@@ -349,8 +363,12 @@ describe("simple video factory", () => {
     );
     expect(draft.confirmation).toBe("whole");
     expect(draft.scenes.map((s: { room: string }) => s.room)).toEqual([
-      "卧室",
-      "客厅",
+      "卧室 · 前方",
+      "卧室 · 后方",
+      "卧室 · 左侧",
+      "卧室 · 右侧",
+      "客厅 · 前方",
+      "客厅 · 后方",
     ]);
     expect(
       draft.segments
@@ -380,8 +398,12 @@ describe("simple video factory", () => {
       ),
     ).toBe(true);
     expect(job.scenes.map((s: { room: string }) => s.room)).toEqual([
-      "卧室",
-      "客厅",
+      "卧室 · 前方",
+      "卧室 · 后方",
+      "卧室 · 左侧",
+      "卧室 · 右侧",
+      "客厅 · 前方",
+      "客厅 · 后方",
     ]);
     expect(render).toHaveBeenCalledTimes(1);
     const count = workflow.remote.mock.calls.filter(
@@ -423,12 +445,15 @@ describe("simple video factory", () => {
       property,
     );
     const [plan] = workflow.store(owner).imports[property.id].references;
+    const selected = scenes.flatMap((s) =>
+      ["front", "right"].map((face) => s.id + ":" + face),
+    );
     const draft = await workflow.handle(
       "a",
       "prepare",
       {
         propertyId: property.id,
-        sceneIds: selectedIds(workflow, property.id),
+        sceneIds: selected,
         config: {
           ...config,
           templateId: "standard-tour-vision",
@@ -440,10 +465,15 @@ describe("simple video factory", () => {
     );
     expect(draft.config.materialMode).toBe("panorama");
     expect(draft.templateSnapshot.production.schemaVersion).toBe(2);
-    const ids = [
-      ...scenes.map((scene) => scene.id).filter((id) => id !== pano.id),
-      pano.id,
-    ];
+    const ids: string[] = (
+      await require("./station-views.cjs").selectViews(
+        workflow,
+        owner,
+        scenes,
+        selected,
+        () => {},
+      )
+    ).map((s: any) => s.id);
     expect(draft.scenes.map((scene: { id: string }) => scene.id)).toEqual(ids);
     expect(draft.segments.map((segment: { id: string }) => segment.id)).toEqual(
       ["opening", ...ids, "closing"],
@@ -455,8 +485,8 @@ describe("simple video factory", () => {
         images: [...ids, plan.id].map((id, index) =>
           expect.objectContaining({
             id,
-            kind: ["panorama", "panorama", "panorama", "reference"][index],
-            jpeg: bytes([1, 2, 9, 10][index]).toString("base64"),
+            kind: index === 6 ? "reference" : "panorama",
+            jpeg: bytes([1, 1, 2, 2, 9, 9, 10][index]).toString("base64"),
           }),
         ),
       }),
@@ -515,8 +545,8 @@ describe("simple video factory", () => {
       },
       property,
     );
-    expect(draft.scenes.map((s: { id: string }) => s.id)).toEqual(
-      scenes.map((s) => s.id),
+    expect(draft.scenes.map((s: { asset: string }) => s.asset)).toEqual(
+      [0, 0, 0, 0, 1, 1].map((i) => scenes[i].asset),
     );
     expect(workflow.store(owner).imports[property.id].scenes[0]).toEqual(photo);
   });
@@ -630,7 +660,7 @@ describe("simple video factory", () => {
       },
       another,
     );
-    expect(draft.scenes[0].room).toBe("客厅");
+    expect(draft.scenes[0].room).toBe("客厅 · 前方");
     expect(draft.config.materialMode).toBe("panorama");
     await expect(
       workflow.handle("b", "source-restore", { propertyId: another.id }),
