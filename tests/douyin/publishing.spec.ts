@@ -660,7 +660,15 @@ test("微信视频号默认发布，验证定时整点并显示无公开链接�
     .slice(0, 10);
   const hours = config.getByRole("combobox", { name: "预约整点" });
   await expect(hours).toBeDisabled();
-  await config.getByLabel("预约日期（北京时间）").fill(targetDate);
+  const date = config.getByLabel("预约日期（北京时间）");
+  await date.fill(targetDate);
+  await expect(date).toHaveValue(targetDate);
+  const dateBox = await date.boundingBox();
+  const hourBox = await config
+    .locator(".channels-schedule-picker .ant-select")
+    .boundingBox();
+  expect(dateBox!.width).toBeGreaterThanOrEqual(150);
+  expect(hourBox!.x).toBeGreaterThanOrEqual(dateBox!.x + dateBox!.width);
   await expect(
     config.getByRole("button", { name: "确认定时发布" }),
   ).toBeDisabled();

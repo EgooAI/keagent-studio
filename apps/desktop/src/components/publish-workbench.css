@@ -466,13 +466,10 @@
   margin-block: 12px;
   min-width: 0;
 }
-.channels-short-title-heading,
-.channels-schedule-picker {
+.channels-short-title-heading {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.channels-short-title-heading {
   justify-content: space-between;
   min-height: 25px;
 }
@@ -516,12 +513,18 @@
   background: var(--canvas);
   border-radius: 4px;
 }
+.channels-schedule-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .channels-schedule-picker > input {
-  flex: 1;
+  flex: 1 1 10rem;
   min-width: 0;
 }
 .channels-schedule-picker > .ant-select {
-  min-width: 92px;
+  flex: 0 0 6rem;
 }
 .publish-demo-list .property-toolbar {
   margin: 0;
