@@ -47,12 +47,9 @@ export function publicCommenterProfile(
   value: unknown,
   platform: SocialPlatform,
 ): string {
-  const allowed =
-    platform === "xhs"
-      ? /^https:\/\/www\.xiaohongshu\.com\/user\/profile\/[0-9a-f]{24}\/?$/
-      : /^https:\/\/www\.douyin\.com\/user\/[A-Za-z0-9_-]+\/?$/;
+  const allowed = /^https:\/\/www\.douyin\.com\/user\/[A-Za-z0-9_-]+\/?$/;
   if (
-    (platform !== "xhs" && platform !== "douyin") ||
+    platform !== "douyin" ||
     typeof value !== "string" ||
     value.length > 2048 ||
     !allowed.test(value) ||

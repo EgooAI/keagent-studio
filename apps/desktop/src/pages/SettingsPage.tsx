@@ -399,7 +399,7 @@ export default function SettingsPage() {
     <>
       <h2>平台账号</h2>
       <p>当前连接仅用于演示，不会打开平台登录或读取真实会话。</p>
-      {(["channels", "douyin", "xiaohongshu"] as const).map((platform) => {
+      {(["channels", "douyin"] as const).map((platform) => {
         const account = data.accounts.find(
           (item) => item.platform === platform,
         );

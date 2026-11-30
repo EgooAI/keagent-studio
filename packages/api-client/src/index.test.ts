@@ -138,9 +138,9 @@ describe("batch production", () => {
     await expect(
       demoApi.createPublish(
         task.id,
-        "xiaohongshu",
+        "channels",
         {
-          accountId: "account-xiaohongshu",
+          accountId: "account-channels",
           title: "不可发布旧成果",
           description: "",
           hashtags: [],
@@ -248,10 +248,10 @@ describe("platform state and persistence", () => {
     );
     const red = await demoApi.createPublish(
       "task-1",
-      "xiaohongshu",
+      "channels",
       {
-        accountId: "account-xiaohongshu",
-        title: "小红书标题",
+        accountId: "account-channels",
+        title: "视频号标题",
         description: "",
         hashtags: [],
         simulateFailure: true,
@@ -269,9 +269,9 @@ describe("platform state and persistence", () => {
     await expect(
       demoApi.createPublish(
         "task-1",
-        "xiaohongshu",
+        "channels",
         {
-          accountId: "account-xiaohongshu",
+          accountId: "account-channels",
           title: "再发一次",
           description: "",
           hashtags: [],
@@ -384,6 +384,45 @@ describe("platform state and persistence", () => {
     };
     await expect(demoApi.getWorkspace()).rejects.toThrow("更改未保存");
     expect(saved.has(DEMO_STORAGE_KEY)).toBe(false);
+  });
+
+  it("opens a mixed-platform legacy workspace without executing retired work", async () => {
+    const state = createInitialWorkspace();
+    const account = {
+      ...state.accounts[0],
+      id: "legacy-account",
+      platform: "xiaohongshu",
+    };
+    const job = {
+      id: "legacy-analysis",
+      platform: "xiaohongshu",
+      status: "running",
+    };
+    let saved = JSON.stringify({
+      ...state,
+      accounts: [...state.accounts, account],
+      analysisJobs: [job],
+    });
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: () => saved,
+        setItem: (_key: string, value: string) => {
+          saved = value;
+        },
+      },
+      isSecureContext: true,
+      navigator: {
+        locks: { request: async <T>(_name: string, run: () => T) => run() },
+      },
+    });
+    const workspace = await demoApi.getWorkspace();
+    expect(workspace.accounts).toEqual(state.accounts);
+    expect(workspace.analysisJobs).toEqual([]);
+    await demoApi.connectAccount("douyin");
+    expect(JSON.parse(saved).retiredPlatformData).toEqual({
+      accounts: [account],
+      analysisJobs: [job],
+    });
   });
 
   it("refuses browser writes when secure Web Locks are unavailable", async () => {

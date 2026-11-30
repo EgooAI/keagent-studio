@@ -10,16 +10,13 @@ func TestDesktopMonitorSourceAndContact(t *testing.T) {
 	disableFileGrant(t)
 	enableTestAI(t)
 	const note = "xhs-507f1f77bcf86cd799439011"
-	grant := object{"workId": note, "accountId": f.scope.AccountID, "label": "小红书评论", "retentionDays": 7, "expiresAt": time.Now().UTC().Add(time.Hour)}
+	grant := object{"workId": note, "accountId": f.scope.AccountID, "label": "作品评论", "retentionDays": 7, "expiresAt": time.Now().UTC().Add(time.Hour)}
 	if _, err := collectionCall(f.server, f.actor, "lead/consent/save", grant); err == nil {
 		t.Fatal("Douyin account bound to XHS note")
 	}
-	if _, err := f.db.Exec(`UPDATE keagent_douyin_account SET payload=payload||'{"platform":"xhs"}'::jsonb WHERE id=$1`, f.scope.AccountID); err != nil {
-		t.Fatal(err)
-	}
+	grant["workId"] = f.scope.WorkID
 	mustCollection(t, f.server, f.actor, "lead/consent/save", grant)
-	f.scope.WorkID = note
-	profile := "https://www.xiaohongshu.com/user/profile/507f1f77bcf86cd799439012"
+	profile := "https://www.douyin.com/user/test-recipient"
 	batch := object{"requestKey": id(), "snapshotId": id(), "observedAt": time.Now().UTC(), "coverage": "partial", "items": []object{{"comment_id": "c1", "comment_text": "想看房", "commenter_profile": profile}}}
 	if f.call(t, "import", batch)["addedCount"] != float64(1) {
 		t.Fatal("missing imported comment")

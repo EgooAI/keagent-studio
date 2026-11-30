@@ -19,7 +19,7 @@ const labels: Record<string, string> = {
   profile_unavailable: "本机登录资料不可用",
   unknown: "待检查",
 };
-const accountPlatforms: SocialPlatform[] = ["channels", "douyin", "xhs"];
+const accountPlatforms: SocialPlatform[] = ["channels", "douyin"];
 export default function DouyinAccounts() {
   const query = useQuery({
     queryKey: ["douyin", "accounts"],
@@ -49,10 +49,10 @@ export default function DouyinAccounts() {
           message.success("视频号已登录，账号已保存");
         else message.info("当前视频号未登录，请点击「扫码登录」。");
       }
-      void client.invalidateQueries({ queryKey: ["douyin"] });
     } catch (error) {
       message.error(publishingMessage(error, platform));
     } finally {
+      await client.invalidateQueries({ queryKey: ["douyin"] });
       setBusy("");
     }
   }
@@ -62,7 +62,7 @@ export default function DouyinAccounts() {
         <div>
           <h2>平台账号</h2>
           <p className="muted">
-            登录资料按当前用户、设备和账号独立保存在本机，网络跟随系统配置。
+            每个平台在本机可绑定一个账号。换号请先解绑，再添加新账号。
           </p>
         </div>
         <Space wrap>
@@ -73,6 +73,14 @@ export default function DouyinAccounts() {
               disabled={
                 !desktopPublishingAvailable() ||
                 !!busy ||
+                !desktop.data?.deviceId ||
+                !query.data ||
+                query.data.items.some(
+                  (account) =>
+                    account.deviceId === desktop.data?.deviceId &&
+                    (account.platform ?? "douyin") === platform &&
+                    !account.unboundAt,
+                ) ||
                 (platform === "channels" && !!loginIds.length)
               }
               onClick={() => void run("account.add", "", platform)}

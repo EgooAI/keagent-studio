@@ -155,9 +155,7 @@ func (s *server) creatorHubConsentSave(ctx context.Context, a actor, body []byte
 	return s.saveLeadConsent(ctx, a, body, false)
 }
 
-var xhsWorkID = regexp.MustCompile(`^xhs-[0-9a-f]{24}$`)
-
-func validLeadWork(id string) bool { return douyinPostID.MatchString(id) || xhsWorkID.MatchString(id) }
+func validLeadWork(id string) bool { return douyinPostID.MatchString(id) }
 
 func (s *server) saveLeadConsent(ctx context.Context, a actor, body []byte, desktop bool) (any, error) {
 	var in struct {
@@ -178,14 +176,10 @@ func (s *server) saveLeadConsent(ctx context.Context, a actor, body []byte, desk
 		return nil, collectionInvalid()
 	}
 	if desktop {
-		want := "douyin"
-		if xhsWorkID.MatchString(in.WorkID) {
-			want = "xhs"
-		}
 		var platform string
 		err := s.db.QueryRowContext(ctx, `SELECT COALESCE(payload->>'platform','douyin') FROM keagent_douyin_account
 			WHERE owner_id=$1 AND device_id=$2 AND id=$3 AND NOT(payload ? 'unboundAt')`, a.UserID, a.DeviceID, in.AccountID).Scan(&platform)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && platform != want) {
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && platform != "douyin") {
 			return nil, collectionMissing()
 		}
 		if err != nil {

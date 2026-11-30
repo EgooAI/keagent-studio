@@ -222,11 +222,6 @@
   color: #fff;
   border: 0;
 }
-.settings-content .settings-platform-xhs {
-  background: #b22b46;
-  color: #fff;
-  border: 0;
-}
 .settings-credit-balances {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
 }

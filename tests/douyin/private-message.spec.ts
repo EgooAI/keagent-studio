@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Response } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import {
   sendSocialMessage,
@@ -25,27 +25,19 @@ function profileChat(panel: string) {
 async function fixture(
   page: Page,
   platform: MessageInput["platform"],
-  outcome: "saved" | "optimistic" | "wrong" | "history" | "wrong-sender",
+  outcome: "saved" | "optimistic",
   view?: WebView,
   deliveryLabel?: "已送达" | "发送中",
   text = "测试正文",
 ) {
-  const id = platform === "xhs" ? "123456789012345678901234" : "recipient";
-  const profile =
-    platform === "xhs"
-      ? "https://www.xiaohongshu.com/user/profile/" + id
-      : "https://www.douyin.com/user/" + id;
-  const history = outcome === "history" || outcome === "wrong-sender";
-  const historyUrl =
-    "https://edith.xiaohongshu.com/api/im/web/messages/history?chat_user_id=" +
-    id;
-  const recipient = outcome === "wrong" ? "other" : id;
+  const id = "recipient";
+  const profile = "https://www.douyin.com/user/" + id;
+  const recipient = id;
   const paths: string[] = [];
   let submits = 0,
     saved = false;
   let bubble =
     '<div data-direction="out" data-message-id="server-123">测试正文</div>';
-  if (history) bubble = '<div class="xhs-im-bubble__text">测试正文</div>';
   if (deliveryLabel)
     bubble = `<div data-direction="out"><span data-e2e="message-text">测试正文</span><span data-e2e="message-status">${deliveryLabel}</span></div>`;
   await page.exposeFunction("recordSubmit", () => {
@@ -70,61 +62,13 @@ async function fixture(
     paths.push(path);
     const html = view
       ? view({ path, profile, id, submits, chat })
-      : platform === "douyin"
-        ? profileChat(chat())
-        : chat();
+      : profileChat(chat());
     return route.fulfill({
       contentType: "text/html; charset=utf-8",
-      body:
-        html +
-        (history
-          ? `<script>fetch(${JSON.stringify(historyUrl)})</script>`
-          : ""),
+      body: html,
     });
   });
-  if (history)
-    await page.route(historyUrl, (route) =>
-      route.fulfill({
-        headers: { "Access-Control-Allow-Origin": "*" },
-        json: {
-          code: 0,
-          data: {
-            out_message_list: submits
-              ? [
-                  {
-                    sender_id:
-                      outcome === "wrong-sender" ? "someone-else" : "self",
-                    receiver_id: id,
-                    id: "new-server-id",
-                    created_at: Date.now(),
-                    content: JSON.stringify({ content: "测试正文" }),
-                  },
-                ]
-              : [],
-          },
-        },
-      }),
-    );
   const browser = {
-    observeJsonResponses: async (
-      matches: (url: URL) => boolean,
-      consume: (url: URL, data: unknown) => void,
-      work: () => Promise<void>,
-    ) => {
-      const pending: Promise<void>[] = [];
-      const listener = (response: Response) => {
-        const address = new URL(response.url());
-        if (matches(address))
-          pending.push(response.json().then((data) => consume(address, data)));
-      };
-      page.on("response", listener);
-      try {
-        await work();
-      } finally {
-        page.off("response", listener);
-        await Promise.all(pending);
-      }
-    },
     getUrl: () => page.url(),
     goto: (url: string) => page.goto(url),
     inspectDocument: <T>(source: string) => page.evaluate<T>(source),
@@ -160,27 +104,17 @@ async function fixture(
     run: (
       steps?: MessageExecutionSteps,
       signal = AbortSignal.timeout(43_000),
-    ) =>
-      sendSocialMessage(
-        browser,
-        input,
-        signal,
-        async () => {},
-        history ? "self" : undefined,
-        steps,
-      ),
+    ) => sendSocialMessage(browser, input, signal, async () => {}, steps),
     submits: () => submits,
     paths,
   };
 }
 
-for (const platform of ["douyin", "xhs"] as const) {
-  test(platform + "：在正确会话重新加载后核实新发出消息", async ({ page }) => {
-    const f = await fixture(page, platform, "saved");
-    await f.run();
-    expect(f.submits()).toBe(1);
-  });
-}
+test("抖音：在正确会话重新加载后核实新发出消息", async ({ page }) => {
+  const f = await fixture(page, "douyin", "saved");
+  await f.run();
+  expect(f.submits()).toBe(1);
+});
 test("抖音私信按步骤等待，发送后再重开会话核对", async ({ page }) => {
   const f = await fixture(page, "douyin", "saved");
   let finishedAt = performance.now();
@@ -230,27 +164,6 @@ test("聊天窗的乐观气泡不会被报告为发送成功", async ({ page }) 
   await expect(f.run()).rejects.toMatchObject({ code: "DM_OUTCOME_UNKNOWN" });
   expect(f.submits()).toBe(1);
 });
-test("对话中的收件人和小红书地址矛盾时阻止发送", async ({ page }) => {
-  const f = await fixture(page, "xhs", "wrong");
-  await expect(f.run()).rejects.toMatchObject({
-    code: "DM_RECIPIENT_UNVERIFIED",
-  });
-  expect(f.submits()).toBe(0);
-});
-
-test("小红书可用服务端会话历史核实没有 DOM 消息编号的发送", async ({
-  page,
-}) => {
-  const f = await fixture(page, "xhs", "history");
-  await f.run();
-  expect(f.submits()).toBe(1);
-});
-test("小红书会话中同文不同发送方不足以确认本次发送", async ({ page }) => {
-  const f = await fixture(page, "xhs", "wrong-sender");
-  await expect(f.run()).rejects.toMatchObject({ code: "DM_OUTCOME_UNKNOWN" });
-  expect(f.submits()).toBe(1);
-});
-
 test("抖音在个人资料内打开私信，聊天面板外的编辑器不接收正文", async ({
   page,
 }) => {
@@ -343,20 +256,6 @@ test("抖音可在同源内嵌聊天页核对标题并向已聚焦的编辑器�
   );
   await f.run();
   expect(f.paths).toContain("/message/panel");
-  expect(f.submits()).toBe(1);
-});
-
-test("小红书聊天直达页不可用时从该收件人的个人主页打开私信", async ({
-  page,
-}) => {
-  const f = await fixture(page, "xhs", "saved", ({ path, chat }) =>
-    path.startsWith("/chat/")
-      ? "<main>页面不存在</main>"
-      : `<main><button onclick="document.getElementById('panel').hidden=false">发消息</button></main>
-         <div id="panel" hidden>${chat()}</div>`,
-  );
-  await f.run();
-  expect(f.paths).toContain("/user/profile/123456789012345678901234");
   expect(f.submits()).toBe(1);
 });
 

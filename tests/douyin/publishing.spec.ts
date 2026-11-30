@@ -101,6 +101,7 @@ async function desktopFixture(
       const listeners = new Set<() => void>();
       const channelsId = "c".repeat(32);
       let channelsLoginAccountIds: string[] = [];
+      let channelsPending = false;
       const browserActions: {
         method: string;
         input: Record<string, unknown>;
@@ -144,6 +145,7 @@ async function desktopFixture(
         __browserActions: browserActions,
         __notifyPublishing: () => listeners.forEach((notify) => notify()),
         __finishChannelsLogin: () => {
+          channelsPending = false;
           channelsLoginAccountIds = [];
           Reflect.set(window, "__noChannelsAccount", false);
           listeners.forEach((notify) => notify());
@@ -247,6 +249,7 @@ async function desktopFixture(
                           id: "c".repeat(32),
                           platform: "channels",
                           name: "测试视频号账号",
+                          loginStatus: channelsPending ? "logged_out" : "logged_in",
                         },
                       ],
                 });
@@ -365,6 +368,10 @@ async function desktopFixture(
                 (method === "account.add" && input.platform === "channels") ||
                 (method === "account.open" && input.accountId === channelsId)
               ) {
+                if (method === "account.add") {
+                  channelsPending = true;
+                  Reflect.set(window, "__noChannelsAccount", false);
+                }
                 channelsLoginAccountIds = [channelsId];
                 return okay({ id: channelsId });
               }
@@ -701,6 +708,9 @@ test("微信扫码使用独立 Chrome，完成后在平台账号显示已登录"
   );
   await page.goto("/#/settings/platforms");
   const add = page.getByRole("button", { name: "添加微信视频号账号" });
+  await expect(
+    page.getByRole("button", { name: "添加抖音账号" }),
+  ).toBeDisabled();
   await add.click();
   await expect(page.getByText("等待微信扫码登录")).toBeVisible();
   await expect(add).toBeDisabled();
@@ -708,8 +718,8 @@ test("微信扫码使用独立 Chrome，完成后在平台账号显示已登录"
     page.getByRole("region", { name: "微信视频号账号浏览器" }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "取消登录" }).click();
-  await expect(add).toBeEnabled();
-  await add.click();
+  await expect(add).toBeDisabled();
+  await page.getByRole("button", { name: "扫码登录", exact: true }).click();
   await expect(page.getByText("等待微信扫码登录")).toBeVisible();
   await page.evaluate(() => Reflect.get(window, "__finishChannelsLogin")());
   const row = page
@@ -717,6 +727,7 @@ test("微信扫码使用独立 Chrome，完成后在平台账号显示已登录"
     .filter({ hasText: "测试视频号账号" });
   await expect(row.getByText("已登录", { exact: true })).toBeVisible();
   await expect(page.getByText("等待微信扫码登录")).toBeHidden();
+  await expect(add).toBeDisabled();
   await row.getByRole("button", { name: "检查并保存" }).click();
   expect(
     await page.evaluate(() =>
@@ -724,7 +735,7 @@ test("微信扫码使用独立 Chrome，完成后在平台账号显示已登录"
         (call: { method: string }) => call.method,
       ),
     ),
-  ).toEqual(["account.add", "browser.action", "account.add", "account.check"]);
+  ).toEqual(["account.add", "browser.action", "account.open", "account.check"]);
 });
 
 test("视频号强制实名时仅提示，用户打开后才读取当次二维码", async ({ page }) => {
@@ -781,11 +792,7 @@ test("缺少视频号账号时引导绑定，保留抖音作为显式选择", as
     .getByRole("link", { name: "添加或重新登录微信视频号账号" })
     .click();
   const addButtons = page.getByRole("button", { name: /^添加.*账号$/ });
-  await expect(addButtons).toHaveText([
-    "添加微信视频号账号",
-    "添加抖音账号",
-    "添加小红书账号",
-  ]);
+  await expect(addButtons).toHaveText(["添加微信视频号账号", "添加抖音账号"]);
 });
 test("发私信时可提交单条视频到发布队列", async ({ page }) => {
   await desktopFixture(page, true, false, false, undefined, true);

@@ -35,7 +35,7 @@ import "./Review.css";
 
 export interface ReviewScope {
   accountId: string;
-  platform: "douyin" | "xhs";
+  platform: "douyin";
   canOperate: boolean;
 }
 
@@ -559,7 +559,7 @@ function LeadList({
             <blockquote>{originalComment(active)}</blockquote>
             <small className="review-meta">
               {[
-                platform === "xhs" ? "小红书" : "抖音",
+                "抖音",
                 active.commentTime && localTime(active.commentTime),
                 active.likeCount != null && active.likeCount + " 赞",
               ]

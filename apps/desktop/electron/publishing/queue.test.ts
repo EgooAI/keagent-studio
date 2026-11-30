@@ -93,6 +93,32 @@ it("keeps an existing Douyin batch independent from a Channels batch for the sam
   expect(queue.updateBusy).toBe(false);
 });
 
+it("excludes retired platform messages when reopening a saved queue", () => {
+  const { ports } = setup();
+  const directory = ports.directory(identity);
+  fs.mkdirSync(directory);
+  const old = {
+    id: randomUUID(),
+    kind: "message",
+    platform: "xhs",
+    state: "unknown",
+  };
+  const douyin = { id: randomUUID(), platform: "douyin", state: "accepted" };
+  fs.writeFileSync(
+    path.join(directory, "publish-queue.json"),
+    JSON.stringify({
+      paused: true,
+      pausedForMessage: old.id,
+      batches: {},
+      entries: [old, douyin],
+    }),
+  );
+  const queue = new PublishQueue(ports);
+  expect(queue.view(identity).paused).toBe(false);
+  expect(queue.view(identity).rows.map((row) => row.id)).toEqual([douyin.id]);
+  expect(ports.execute).not.toHaveBeenCalled();
+});
+
 it("runs each confirmed item once and pauses for unknown results", async () => {
   const { input, ports, record } = setup();
   ports.execute.mockImplementation(async (entry, _, check, started) => {
@@ -257,13 +283,13 @@ it("serializes messages, direct publishing and batch publishing, including idemp
     },
   });
   const message = {
-    platform: "xhs" as const,
+    platform: "douyin" as const,
     accountId: input.accountId,
-    profileUrl: "https://www.xiaohongshu.com/user/profile/" + "a".repeat(24),
+    profileUrl: "https://www.douyin.com/user/" + "a".repeat(24),
     recipientName: "收件人",
     text: "你好",
     requestKey: randomUUID(),
-    source: { workId: "xhs-" + "b".repeat(24), commentId: "c".repeat(32) },
+    source: { workId: "7".repeat(19), commentId: "c".repeat(32) },
   };
   const row = queue.enqueueMessage(identity, message);
   expect(queue.enqueueMessage(identity, message).id).toBe(row.id);

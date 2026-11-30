@@ -135,7 +135,7 @@ export interface WorkMonitorSummary {
   accountId: string;
   workId: string;
   title?: string;
-  platform: "douyin" | "xhs";
+  platform: "douyin";
   lastScan?: string;
   readCount: number;
   addedCount: number;
@@ -144,7 +144,7 @@ export interface WorkMonitorSummary {
 }
 
 export interface CreatorHubAccountSummary {
-  platform?: "douyin" | "xhs";
+  platform?: "douyin";
   id: string;
   nickname: string;
   status: string;

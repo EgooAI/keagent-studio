@@ -360,8 +360,6 @@ app.whenReady().then(async () => {
     const sessions = [];
     const commentImports = [];
     let douyinCommentPageMuted;
-    const noteId = "67b32410000000001100aaaa";
-    const xhsUserId = "61b32410000000001100aaaa";
     let contactProfile = "https://www.douyin.com/user/fixture-commenter";
     let contactAccountMarker = "controlled-public-id";
     let contactChecks = 0;
@@ -494,12 +492,6 @@ app.whenReady().then(async () => {
           value: "explicit-test-cookie",
           expirationDate: Date.now() / 1000 + 3600,
         });
-        await session.cookies.set({
-          url: "https://www.xiaohongshu.com/",
-          name: "web_session",
-          value: "xhs-fixture-session",
-          expirationDate: Date.now() / 1000 + 3600,
-        });
         session.protocol.handle("https", async (request) => {
           const url = new URL(request.url);
           requests.push(url.pathname + url.search);
@@ -555,39 +547,6 @@ app.whenReady().then(async () => {
                 : [row(work === "12345" ? "first" : "other-work")],
               has_more: last ? 0 : 1,
             });
-          }
-          if (url.hostname === "www.xiaohongshu.com") {
-            if (url.pathname === "/explore")
-              return html(
-                `<nav><a href="/user/profile/${xhsUserId}">我</a></nav>`,
-              );
-            if (url.pathname === "/explore/" + noteId)
-              return html(`<section class="comments-container">小红书</section><script>
-                window.__INITIAL_STATE__={note:{noteDetailMap:{${JSON.stringify(noteId)}:{comments:{list:[{id:'ssr',noteId:${JSON.stringify(noteId)},content:'首屏',userInfo:{userId:${JSON.stringify(xhsUserId)}}}]}}}}};
-                fetch('/api/sns/web/v2/comment/page?note_id=${noteId}&cursor=0');
-                </script>`);
-            if (url.pathname === "/api/sns/web/v2/comment/page") {
-              assert.notEqual(
-                session,
-                sessions[0],
-                "XHS uses its own saved Profile",
-              );
-              return json({
-                code: 0,
-                success: true,
-                data: {
-                  comments: [
-                    {
-                      id: "page",
-                      note_id: noteId,
-                      content: "小红书分页",
-                      user_info: { user_id: xhsUserId },
-                    },
-                  ],
-                  has_more: false,
-                },
-              });
-            }
           }
           if (url.hostname === "www.douyin.com") {
             const id = url.pathname.split("/").pop();
@@ -813,10 +772,11 @@ app.whenReady().then(async () => {
     );
     assert.equal(nativeView.webContents.getLastWebPreferences().sandbox, true);
     const added2 = await call("account.add");
-    assert.equal(added2.ok, true);
-    assert.notEqual(sessions[0].getStoragePath(), sessions[1].getStoragePath());
+    assert.equal(added2.ok, false);
+    assert.equal(added2.error.code, "PLATFORM_ACCOUNT_LIMIT");
+    await call("account.open", { accountId });
     const held = await call("observation.start", {
-      accountId: added2.data.id,
+      accountId,
       url: "https://www.douyin.com/video/10001",
     });
     assert.equal(
@@ -830,6 +790,7 @@ app.whenReady().then(async () => {
         .errorCode,
       "CANCELED",
     );
+    await call("browser.hide");
     const observe = async (
       id,
       screenshotOnIssue = false,
@@ -1114,29 +1075,8 @@ app.whenReady().then(async () => {
         commentImports[0].items.map((c) => c.comment_id),
         ["first", "second"],
       );
-      const xhs = await call("account.add", { platform: "xhs" });
-      assert.ok(xhs.ok, JSON.stringify(xhs));
-      const xhsSaved = await call("account.save", { accountId: xhs.data.id });
-      assert.equal(
-        xhsSaved.data?.platformUserId,
-        xhsUserId,
-        JSON.stringify(xhsSaved),
-      );
-      await call("browser.hide");
-      const xhsResult = await read(
-        xhs.data.id,
-        "https://www.xiaohongshu.com/explore/" + noteId,
-      );
-      assert.ok(xhsResult.ok, JSON.stringify(xhsResult));
-      assert.equal(commentImports[1].accountId, xhs.data.id);
-      assert.equal(commentImports[1].workId, "xhs-" + noteId);
-      assert.deepEqual(
-        commentImports[1].items.map((c) => c.comment_id).sort(),
-        ["page", "ssr"],
-      );
-      console.log(
-        "Native comment collection verified for both saved profiles, first-page SSR, pagination, deduplication, and work isolation.",
-      );
+      const retired = await call("account.add", { platform: "xhs" });
+      assert.equal(retired.ok, false);
     }
     const input = {
       requestKey: "electron-publish-fixture-0001",

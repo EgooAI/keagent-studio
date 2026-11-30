@@ -121,7 +121,7 @@ export class DesktopOutreach {
         );
       task = await this.queue.enqueueMessage(identity, {
         accountId: row.accountId,
-        platform: row.workId.startsWith("xhs-") ? "xhs" : "douyin",
+        platform: "douyin",
         profileUrl: created.commenterProfile,
         recipientName: created.commenterName,
         text: row.draft,
@@ -166,7 +166,7 @@ export class DesktopOutreach {
     await this.current(identity);
     return this.queue.enqueueMessage(identity, {
       accountId,
-      platform: workId.startsWith("xhs-") ? "xhs" : "douyin",
+      platform: "douyin",
       profileUrl: contact.profileUrl,
       recipientName: contact.recipientName ?? "",
       text,

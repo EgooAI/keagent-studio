@@ -5,7 +5,6 @@ import {
   Send,
   MessageSquareHeart,
   CheckCircle2,
-  Clock,
   ShieldCheck,
   Mic,
   Sparkles,
@@ -27,7 +26,7 @@ const TABS = [
   {
     id: "publish",
     label: "双平台独立分发",
-    short: "抖音与小红书独立核对",
+    short: "抖音与微信视频号独立核对",
     icon: Send,
   },
   {
@@ -252,10 +251,10 @@ export default function CapabilityShowcase() {
                 草稿与发布严格区分
               </div>
               <h3 className="text-xl font-bold text-ink-strong">
-                一条成片，抖音与小红书独立配置分发
+                一条成片，抖音与微信视频号独立配置分发
               </h3>
               <p className="text-sm leading-relaxed text-muted">
-                发布中心保留每条成片的完整生产追溯信息（房源快照、文案修订、音色与模板版本）。同一成片可分别配置抖音与小红书的账号、标题、话题与封面，状态彼此独立。
+                发布中心保留每条成片的完整生产追溯信息（房源快照、文案修订、音色与模板版本）。同一成片可分别配置抖音与微信视频号的账号、标题、话题与封面，状态彼此独立。
               </p>
               <ul className="space-y-2.5 pt-1 text-sm text-ink">
                 <li className="flex items-start gap-2.5">
@@ -274,7 +273,7 @@ export default function CapabilityShowcase() {
             </div>
 
             <div className="space-y-3 rounded-xl border border-line bg-soft p-5 lg:col-span-7">
-              <div className="text-xs font-semibold text-muted">同一成片的双平台独立发布任务（示意）</div>
+              <div className="text-xs font-semibold text-muted">成片发布记录（示意）</div>
 
               <div className="rounded-xl border border-line bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -297,26 +296,6 @@ export default function CapabilityShowcase() {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-line bg-white p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-rose-600 px-2 py-0.5 text-xs font-semibold text-white">
-                      小红书
-                    </span>
-                    <span className="text-sm font-semibold text-ink-strong">
-                      阳光满屋的东南边户！这个客厅采光太治愈了
-                    </span>
-                  </div>
-                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-soft px-2 py-0.5 text-xs font-medium text-amber-ink">
-                    <Clock className="h-3.5 w-3.5" />
-                    平台草稿已保存（未公开）
-                  </span>
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                  <span>差异化标题与封面 · 独立队列执行</span>
-                  <span>不计入「正式发布」统计</span>
-                </div>
-              </div>
             </div>
           </div>
         )}
@@ -328,10 +307,10 @@ export default function CapabilityShowcase() {
                 只依原文证据 · 人工确认触达
               </div>
               <h3 className="text-xl font-bold text-ink-strong">
-                双平台评论持续监控，AI 帮您筛选高意向购房客户
+                抖音作品评论持续监控，AI 帮您筛选高意向购房客户
               </h3>
               <p className="text-sm leading-relaxed text-muted">
-                复用本机已登录的抖音和小红书账号读取作品评论，支持桌面运行时每 15 分钟自动巡检。AI 仅根据评论原文提取购房意向、预算、区域和户型，不编造客户画像。
+                复用本机已登录的抖音账号读取作品评论，支持桌面运行时每 15 分钟自动巡检。AI 仅根据评论原文提取购房意向、预算、区域和户型，不编造客户画像。
               </p>
               <ul className="space-y-2.5 pt-1 text-sm text-ink">
                 <li className="flex items-start gap-2.5">

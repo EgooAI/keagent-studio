@@ -93,8 +93,9 @@ func workspaceAccounts(ctx context.Context, tx *sql.Tx, a actor) (any, error) {
  UNION SELECT payload->>'accountId',payload->>'verifiedWorkId' FROM keagent_collection_runs
  WHERE owner_id=$1 AND device_id=$2 AND payload->>'source' IN ('creatorhub','electron') AND observed_at IS NOT NULL)
  SELECT e.account_id,coalesce(nullif(b.payload->>'name',''),'历史账号 '||right(e.account_id,6)),
- coalesce(b.payload->>'platform', CASE WHEN bool_and(e.work_id LIKE 'xhs-%') THEN 'xhs' ELSE 'douyin' END)
+ 'douyin'
  FROM existing e LEFT JOIN keagent_douyin_account b ON b.id=e.account_id AND b.owner_id=$1 AND b.device_id=$2
+ WHERE e.work_id ~ '^[0-9]{5,30}$' AND coalesce(b.payload->>'platform','douyin')='douyin'
  GROUP BY e.account_id,b.payload ORDER BY 2,1`, a.UserID, a.DeviceID)
 	if err != nil {
 		return nil, err
@@ -129,7 +130,7 @@ func workspaceSources(ctx context.Context, tx *sql.Tx, a actor, in workspaceInpu
  LEFT JOIN LATERAL (SELECT payload FROM keagent_collection_runs WHERE $5::boolean AND owner_id=$1 AND device_id=$2
  AND payload->>'accountId'=$3 AND payload->>'verifiedWorkId'=w.work_id AND observed_at IS NOT NULL
  ORDER BY (coalesce(payload->>'source','') NOT IN ('electron','creatorhub')) DESC,observed_at DESC,seq DESC LIMIT 1) r ON true
- WHERE $4='' OR w.work_id=$4`, a.UserID, a.DeviceID, in.AccountID, in.WorkID, op != "overview" && (op != "outreach" || in.Search != ""), op == "works")
+ WHERE w.work_id ~ '^[0-9]{5,30}$' AND ($4='' OR w.work_id=$4)`, a.UserID, a.DeviceID, in.AccountID, in.WorkID, op != "overview" && (op != "outreach" || in.Search != ""), op == "works")
 	if err != nil {
 		return nil, err
 	}

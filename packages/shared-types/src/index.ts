@@ -17,7 +17,7 @@ export type TaskStatus =
   | "canceled";
 export type Stage =
   "prepare" | "script" | "tts" | "avatar" | "render" | "cover";
-export type Platform = "channels" | "douyin" | "xiaohongshu";
+export type Platform = "channels" | "douyin";
 export type PublishStatus =
   | "queued"
   | "running"
@@ -248,7 +248,6 @@ export const stageLabels: Record<Stage, string> = {
 export const platformLabels: Record<Platform, string> = {
   channels: "微信视频号",
   douyin: "抖音",
-  xiaohongshu: "小红书",
 };
 export const publishLabels: Record<PublishStatus, string> = {
   queued: "待上传",

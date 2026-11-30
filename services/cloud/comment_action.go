@@ -46,7 +46,7 @@ func (s *server) commentAction(ctx context.Context, a actor, op string, body []b
 	if err != nil {
 		return nil, err
 	}
-	if row.CommenterProfile == nil || !validPlatformCommentFields(&row.commentFields, xhsWorkID.MatchString(in.WorkID)) {
+	if row.CommenterProfile == nil || !validCommentFields(&row.commentFields) {
 		return nil, exchangeFail(409, "COMMENT_PROFILE_UNAVAILABLE", "该来源没有提供可核对的评论者主页")
 	}
 	result := object{"profileUrl": *row.CommenterProfile}

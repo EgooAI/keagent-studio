@@ -36,7 +36,7 @@ import "./Works.css";
 type Props = {
   accountId: string;
   accountName?: string;
-  platform: "douyin" | "xhs";
+  platform: "douyin";
   canOperate: boolean;
 };
 type Work = {
@@ -57,8 +57,6 @@ const grants = {
   unconfigured: "未配置",
 };
 function workTitle(work: Work, title = work.cloud?.title) {
-  if (work.workId.startsWith("xhs-"))
-    return title || "作品 " + work.workId.slice(4);
   const placeholders = [
     work.workId,
     `抖音作品 ${work.workId}`,
@@ -75,9 +73,7 @@ function workMode(work: Work) {
   return work.local ? (work.local.mode ?? "monitor") : "history";
 }
 function workUrl(workId: string) {
-  return workId.startsWith("xhs-")
-    ? "https://www.xiaohongshu.com/explore/" + workId.slice(4)
-    : "https://www.douyin.com/video/" + workId;
+  return "https://www.douyin.com/video/" + workId;
 }
 
 export default function Works(props: Props) {
@@ -105,10 +101,7 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
     url: string;
     monitor: boolean;
   }>();
-  const accountLabel =
-    (platform === "xhs" ? "小红书" : "抖音") +
-    " · " +
-    (accountName || accountId);
+  const accountLabel = "抖音" + " · " + (accountName || accountId);
   function setView(tab: string, id = "") {
     const next = new URLSearchParams(params);
     next.set("tab", tab);
@@ -299,13 +292,9 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
               <Input
                 allowClear
                 prefix={<Search size={15} />}
-                placeholder={
-                  platform === "douyin" ? "搜索作品名称" : "搜索作品名称或编号"
-                }
+                placeholder={"搜索作品名称"}
                 maxLength={200}
-                aria-label={
-                  platform === "douyin" ? "搜索作品名称" : "搜索作品名称或编号"
-                }
+                aria-label={"搜索作品名称"}
                 value={workSearch}
                 onChange={(e) => setWorkSearch(e.target.value)}
               />
@@ -355,7 +344,6 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
                       >
                         {workTitle(w)}
                       </Button>
-                      {platform === "xhs" && <small>{w.workId}</small>}
                     </div>
                   ),
                 },

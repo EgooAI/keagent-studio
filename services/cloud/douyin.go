@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf16"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const douyinSchema = `
@@ -27,6 +29,30 @@ CREATE TABLE IF NOT EXISTS keagent_douyin_publish (
  created_at timestamptz NOT NULL DEFAULT now(), heartbeat_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE(owner_id,request_key));
 CREATE INDEX IF NOT EXISTS keagent_douyin_publish_owner ON keagent_douyin_publish(owner_id,created_at DESC);
+-- Older clients could bind multiple profiles for one platform on the same device.
+DO $migration$
+BEGIN
+ IF to_regclass(format('%I.keagent_douyin_account_platform_slot', current_schema())) IS NULL THEN
+  LOCK TABLE keagent_douyin_account IN SHARE ROW EXCLUSIVE MODE;
+  WITH ranked AS (
+   SELECT a.id, row_number() OVER (
+    PARTITION BY a.owner_id,a.device_id,COALESCE(a.payload->>'platform','douyin')
+    ORDER BY EXISTS(SELECT 1 FROM keagent_douyin_publish p WHERE p.owner_id=a.owner_id AND p.device_id=a.device_id
+      AND p.payload->>'accountId'=a.id AND p.state IN ('running','submitting','unknown')) DESC,
+     (a.payload->>'loginStatus'='logged_in') DESC NULLS LAST,
+     (a.payload->>'savedProfile'='true') DESC NULLS LAST,
+     (a.payload->>'lastCheckedAt')::timestamptz DESC NULLS LAST,a.id
+   ) AS position
+   FROM keagent_douyin_account a WHERE NOT (a.payload ? 'unboundAt')
+    AND COALESCE(a.payload->>'platform','douyin') IN ('douyin','channels')
+  )
+  UPDATE keagent_douyin_account a SET payload=a.payload||jsonb_build_object('unboundAt',now())
+  FROM ranked r WHERE r.id=a.id AND r.position>1;
+  CREATE UNIQUE INDEX IF NOT EXISTS keagent_douyin_account_platform_slot
+   ON keagent_douyin_account(owner_id,device_id,(COALESCE(payload->>'platform','douyin')))
+   WHERE NOT (payload ? 'unboundAt') AND COALESCE(payload->>'platform','douyin') IN ('douyin','channels');
+ END IF;
+END $migration$;
 CREATE INDEX IF NOT EXISTS keagent_douyin_publish_artifact ON keagent_douyin_publish(owner_id,artifact_id,created_at DESC,id DESC);
 CREATE TABLE IF NOT EXISTS keagent_douyin_health (
  id integer PRIMARY KEY CHECK(id=1), failures integer NOT NULL DEFAULT 0, window_at timestamptz,
@@ -166,7 +192,7 @@ func writeDouyinRecord(ctx context.Context, tx *sql.Tx, v douyinRecord) error {
 }
 func (s *server) douyin(ctx context.Context, a actor, operation string, body []byte) (any, error) {
 	if operation == "accounts/list" {
-		rr, err := s.db.QueryContext(ctx, `SELECT payload FROM keagent_douyin_account WHERE owner_id=$1 AND NOT(payload ? 'unboundAt') ORDER BY id`, a.UserID)
+		rr, err := s.db.QueryContext(ctx, `SELECT payload FROM keagent_douyin_account WHERE owner_id=$1 AND NOT(payload ? 'unboundAt') AND COALESCE(payload->>'platform','douyin') IN ('douyin','channels') ORDER BY id`, a.UserID)
 		if err != nil {
 			return nil, err
 		}
@@ -265,7 +291,7 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 		if err = decodeExchange(body, &in); err != nil {
 			return nil, err
 		}
-		if (in.Platform != "" && in.Platform != "channels" && in.Platform != "douyin" && in.Platform != "xhs") || !exchangeID.MatchString(in.ID) || len([]rune(in.Name)) > 100 || len(in.PlatformUserID) > 150 {
+		if (in.Platform != "" && in.Platform != "channels" && in.Platform != "douyin") || !exchangeID.MatchString(in.ID) || len([]rune(in.Name)) > 100 || len(in.PlatformUserID) > 150 {
 			return nil, exchangeFail(422, "INVALID_INPUT", "账号参数无效")
 		}
 		if !strings.Contains(",logged_in,logged_out,expired,verification_required,risk_controlled,profile_unavailable,unknown,", ","+in.LoginStatus+",") {
@@ -292,6 +318,9 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 		if account["platform"] == nil {
 			account["platform"] = "douyin"
 		}
+		if account["platform"] != "douyin" && account["platform"] != "channels" {
+			return nil, exchangeFail(410, "PLATFORM_RETIRED", "该平台已停用")
+		}
 		if in.Platform != "" && in.Platform != account["platform"] {
 			return nil, exchangeFail(409, "ACCOUNT_CHANGED", "已绑定的账号不能切换平台")
 		}
@@ -313,14 +342,6 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 				if operation != "accounts/update" || in.PlatformUserID == "" || in.LoginStatus != "logged_in" {
 					return nil, exchangeFail(422, "INVALID_INPUT", "请先确认平台账号身份")
 				}
-				// The device advisory lock above serializes concurrent profile saves.
-				var duplicate bool
-				if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM keagent_douyin_account WHERE owner_id=$1 AND device_id=$2 AND id<>$3 AND NOT(payload ? 'unboundAt') AND COALESCE(payload->>'platform','douyin')=$4 AND payload->>'platformUserId'=$5 AND payload->>'savedProfile'='true')`, a.UserID, a.DeviceID, in.ID, account["platform"], in.PlatformUserID).Scan(&duplicate); err != nil {
-					return nil, err
-				}
-				if duplicate {
-					return nil, exchangeFail(409, "ACCOUNT_ALREADY_BOUND", "本机已保存这个平台账号，请直接使用已有账号")
-				}
 				account["savedProfile"] = true
 			}
 			account["name"] = in.Name
@@ -328,7 +349,7 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 			account["lastCheckedAt"] = now()
 			if in.PlatformUserID != "" {
 				if prior := str(account["platformUserId"]); prior != "" && prior != in.PlatformUserID {
-					return nil, exchangeFail(409, "ACCOUNT_CHANGED", "该浏览器资料已绑定其他平台账号，请新增账号")
+					return nil, exchangeFail(409, "ACCOUNT_CHANGED", "该登录资料已绑定其他账号，请先解绑再换号")
 				}
 				account["platformUserId"] = in.PlatformUserID
 			}
@@ -336,6 +357,10 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 		raw, _ = json.Marshal(account)
 		var accountWrite sql.Result
 		accountWrite, err = tx.ExecContext(ctx, `INSERT INTO keagent_douyin_account(id,owner_id,device_id,payload) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload WHERE keagent_douyin_account.owner_id=EXCLUDED.owner_id AND keagent_douyin_account.device_id=EXCLUDED.device_id`, in.ID, a.UserID, a.DeviceID, raw)
+		var conflict *pgconn.PgError
+		if errors.As(err, &conflict) && conflict.Code == "23505" && conflict.ConstraintName == "keagent_douyin_account_platform_slot" {
+			return nil, exchangeFail(409, "PLATFORM_ACCOUNT_LIMIT", "本机已绑定该平台的账号，请先解绑再换号")
+		}
 		if err == nil {
 			rows, e := accountWrite.RowsAffected()
 			if e != nil {

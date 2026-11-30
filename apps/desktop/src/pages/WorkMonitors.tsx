@@ -124,10 +124,7 @@ export function WorkMonitors({
               }
             >
               <Space orientation="vertical">
-                <strong>
-                  {row.platform === "xhs" ? "小红书" : "抖音"} ·{" "}
-                  {row.workId.replace(/^xhs-/, "")}
-                </strong>
+                <strong>抖音 · {row.workId}</strong>
                 <span className="monitor-metadata">
                   {accounts.find((a) => a.id === row.accountId)?.nickname ??
                     "账号未登录"}{" "}
@@ -167,7 +164,7 @@ export function WorkMonitors({
       )}
       {work && (
         <>
-          <h3>作品 {work.workId.replace(/^xhs-/, "")} 的评论</h3>
+          <h3>作品 {work.workId} 的评论</h3>
           {comments.isPending && <Spin />}
           {comments.error && (
             <Alert type="error" title={comments.error.message} />

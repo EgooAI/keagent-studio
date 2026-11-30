@@ -16,7 +16,7 @@ export const publishPlatformOptions = (["channels", "douyin"] as const).map(
   (value) => ({ value, label: publishPlatformLabels[value] }),
 );
 export const socialPlatformLabel = (platform: SocialPlatform = "douyin") =>
-  platform === "xhs" ? "小红书" : publishPlatformLabels[platform];
+  publishPlatformLabels[platform];
 export const panelLabels: Record<CommentPanelStatus, string> = {
   not_checked: "未检查",
   visible: "可见",
@@ -85,7 +85,7 @@ export function publishingFailureText(
     USER_CONFIRMED_NOT_PUBLISHED: "你已确认该视频未发布，可以重新操作。",
     INTERRUPTED: "发布过程已中断，请检查账号和文件后重新操作。",
     SESSION_CHANGED: "应用登录状态已变化，本次操作已停止。",
-    ACCOUNT_CHANGED: "浏览器内的抖音账号已改变，请重新添加账号。",
+    ACCOUNT_CHANGED: "浏览器内的抖音账号已改变，请先解绑原账号再换号。",
     ACCOUNT_NOT_SAVED: "请先在账号浏览器点击保存账号。",
     ACCOUNT_UNAVAILABLE: "发布账号不可用，请检查抖音账号是否已登录并保存。",
     ARTIFACT_ALREADY_SUBMITTED: "该成片已有发布提交或正在执行，已跳过。",

@@ -173,7 +173,7 @@ export default function CommentLeadPage() {
       <>
         <PageHeader
           title="评论获客"
-          description="从抖音作品或小红书笔记抓取评论，分析后人工审核私信草稿。"
+          description="从抖音作品抓取评论，分析后人工审核私信草稿。"
         />
         <Alert
           showIcon
@@ -910,9 +910,7 @@ function CommentLeadWorkspace() {
       <PageHeader
         title="评论获客"
         description={
-          step === 0
-            ? "从抖音作品或小红书笔记的评论里发现有明确房产需求的人。"
-            : undefined
+          step === 0 ? "从抖音作品的评论里发现有明确房产需求的人。" : undefined
         }
         actions={
           <Space>
@@ -1000,10 +998,7 @@ function CommentLeadWorkspace() {
                       }
                       options={accounts.map((a) => ({
                         value: a.id,
-                        label:
-                          (a.platform === "xhs" ? "小红书" : "抖音") +
-                          " · " +
-                          a.nickname,
+                        label: "抖音" + " · " + a.nickname,
                       }))}
                     />
                   </div>
@@ -1204,12 +1199,7 @@ function CommentLeadWorkspace() {
             </summary>
             <div className="lead-source-body">
               <Typography.Link
-                href={
-                  started.workId.startsWith("xhs-")
-                    ? "https://www.xiaohongshu.com/explore/" +
-                      started.workId.slice(4)
-                    : "https://www.douyin.com/video/" + started.workId
-                }
+                href={"https://www.douyin.com/video/" + started.workId}
                 target="_blank"
                 rel="noreferrer"
               >

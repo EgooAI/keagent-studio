@@ -2,7 +2,6 @@
 export function conversation(
   action:
     | "open"
-    | "select"
     | "focus"
     | "focused"
     | "draft"
@@ -18,9 +17,6 @@ export function conversation(
   submittedAt = sentAfter,
 ) {
   const target = new URL(profile);
-  const uid = target.pathname.split("/").pop()!;
-  const xhs = target.hostname === "www.xiaohongshu.com";
-  const chatPath = "/chat/" + uid;
   const empty = {
     ready: false,
     reason: "editor",
@@ -49,11 +45,8 @@ export function conversation(
   if (location.origin !== target.origin) return { ...empty, reason: "origin" };
   if (/^\/(?:passport|login)(?:\/|$)/.test(here))
     return { ...empty, reason: "login" };
-  if (
-    (here.startsWith("/user/") && here !== target.pathname) ||
-    (xhs && here.startsWith("/chat/") && here !== chatPath)
-  )
-    return { ...empty, reason: xhs ? "recipient" : "wrong-profile" };
+  if (here.startsWith("/user/") && here !== target.pathname)
+    return { ...empty, reason: "wrong-profile" };
   const visible = (root: ParentNode, selector: string) =>
     Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(
       (el) =>
@@ -145,7 +138,7 @@ export function conversation(
     if (here !== target.pathname) return empty;
     const profileScope =
       '[data-e2e="user-info"],[data-e2e="user-detail"],[class*="user-info"],[class*="profile-info"]';
-    const profileRoots = !xhs ? visible(document, profileScope) : [];
+    const profileRoots = visible(document, profileScope);
     const candidates = profileRoots.length
       ? profileRoots.flatMap((root) => visible(root, controls))
       : visible(document, controls);
@@ -153,8 +146,7 @@ export function conversation(
       .filter(
         (el) =>
           /^(私信|发私信|发消息|发送私信)$/.test(label(el)) &&
-          (xhs ||
-            el.closest(profileScope) ||
+          (el.closest(profileScope) ||
             !el.closest('header,[role="banner"],#douyin-header')) &&
           !el.closest(
             inbox +
@@ -164,56 +156,18 @@ export function conversation(
       .map(control);
     const scoped = matches.filter((el) => el.closest(profileScope + ",main"));
     const choices = [...new Set(scoped.length ? scoped : matches)];
-    if (!xhs)
-      state.keAgentMessageWindow = {
-        profile,
-        previous: new Set(
-          find(editSelector + "," + stackPage).filter(inViewport),
-        ),
-      };
+    state.keAgentMessageWindow = {
+      profile,
+      previous: new Set(
+        find(editSelector + "," + stackPage).filter(inViewport),
+      ),
+    };
     const opened = clickOne(choices);
     if (!opened.ready) delete state.keAgentMessageWindow;
     return opened;
   }
-  // Only the Xiaohongshu direct-chat and inbox paths use peer metadata.
-  const peer = (el: HTMLElement) => {
-    const { peerId, peerSecUid } = el.dataset;
-    if (peerSecUid && peerId && peerSecUid !== peerId) return "conflict";
-    return peerSecUid || peerId;
-  };
-  const peerLinks = (root: HTMLElement) => {
-    const anchors = Array.from(
-      root.querySelectorAll<HTMLAnchorElement>("a[href]"),
-    );
-    if (root.matches("a[href]")) anchors.push(root as HTMLAnchorElement);
-    return anchors
-      .filter(
-        (a) =>
-          a.origin === target.origin &&
-          a.pathname.startsWith("/user/profile/") &&
-          !a.closest(
-            'article,blockquote,[role="tooltip"],[class*="profile-card" i],[class*="user-card" i]',
-          ),
-      )
-      .map((a) => a.pathname.replace(/\/$/, ""));
-  };
   const rows =
     '[data-e2e*="conversation-item"],[class*="conversation-item"],[class*="conversationItem"],[class*="session-item"],[class*="sessionItem"],[class*="conversation-list"] [role="listitem"],[class*="session-list"] [role="option"]';
-  if (action === "select") {
-    if (!xhs) return empty;
-    const candidates = find(rows).filter((el) => {
-      const id = peer(el),
-        links = peerLinks(el);
-      if ((id && id !== uid) || links.some((p) => p !== target.pathname))
-        return false;
-      return id === uid || links.includes(target.pathname);
-    });
-    return clickOne(
-      candidates.filter(
-        (el) => !candidates.some((child) => child !== el && el.contains(child)),
-      ),
-    );
-  }
   const editors = find(editSelector).filter(
     (el) =>
       !el.matches(
@@ -222,8 +176,6 @@ export function conversation(
       !el.closest('nav,[role="search"]') &&
       !/搜索/.test(el.getAttribute("placeholder") || ""),
   );
-  const headers =
-    'header,[role="heading"],[class*="header"],[class*="Header"],[data-e2e*="header"]';
   const chatPanel =
     '[data-e2e="chat-panel"],[class*="chat-panel" i],[class*="chatPanel" i],[class*="conversation-panel" i],[class*="conversationPanel" i]';
   const pane =
@@ -233,7 +185,7 @@ export function conversation(
     rows;
   const contexts: { editor?: HTMLElement; chat: HTMLElement }[] = [];
   const opened = state.keAgentMessageWindow;
-  const readingStack = (action === "history" || action === "receipt") && !xhs;
+  const readingStack = action === "history" || action === "receipt";
   if (
     readingStack &&
     (opened ? opened.profile === profile : afterProfileClick)
@@ -246,94 +198,28 @@ export function conversation(
       if (surface?.closest(stackPage) === panel) contexts.push({ chat: panel });
     }
   }
-  let sawComposer = false;
   for (const editor of editors) {
-    const doc = editor.ownerDocument;
-    if (!xhs) {
-      if (
-        (!opened && !afterProfileClick) ||
-        (opened && opened.profile !== profile)
-      )
-        continue;
-      if (
-        !inViewport(editor) ||
-        opened?.previous.has(editor) ||
-        editor.closest(unrelated)
-      )
-        continue;
-      const stack = editor.closest<HTMLElement>(stackPage);
-      if (stack && readingStack) continue;
-      const chat = stack
-        ? editor.closest('[data-e2e="msg-input"]') && stack
-        : editor.closest<HTMLElement>(
-            chatPanel + ',.chat,[data-e2e="msg-input"]',
-          );
-      if (chat) contexts.push({ editor, chat });
+    if (
+      (!opened && !afterProfileClick) ||
+      (opened && opened.profile !== profile)
+    )
       continue;
-    }
-    const idSelector = "[data-peer-id],[data-peer-sec-uid]";
-    let marked = editor.closest<HTMLElement>(idSelector);
-    while (marked && (!peer(marked) || peer(marked) === uid)) {
-      marked = marked.parentElement?.closest<HTMLElement>(idSelector) ?? null;
-    }
-    if (marked) {
-      sawComposer = true;
+    if (
+      !inViewport(editor) ||
+      opened?.previous.has(editor) ||
+      editor.closest(unrelated)
+    )
       continue;
-    }
-    const onXhsChat = doc.location.pathname.replace(/\/$/, "") === chatPath;
-    for (let root = editor.parentElement; root; root = root.parentElement) {
-      const id = peer(root);
-      if (root === doc.body) {
-        if (onXhsChat && editor.matches('[class*="xhs-im-input-bar-editor"]'))
-          contexts.push({ editor, chat: root });
-        break;
-      }
-      if (
-        !id &&
-        !root.matches(
-          pane +
-            ',[data-e2e*="chat"],[data-e2e*="conversation"],[class*="chat" i],[class*="conversation" i],[class*="dialog" i],[class*="im-panel"]',
-        )
-      )
-        continue;
-      // A split view can contain a different recipient's header in a sidebar.
-      if (
-        root.matches('[class*="layout" i]') ||
-        root.querySelector('aside,nav,[role="navigation"]')
-      )
-        break;
-      sawComposer = true;
-      const top = visible(root, headers).filter((el) => {
-        const owner = el.closest(pane);
-        return (
-          !el.closest(
-            unrelated +
-              ',article,[role="tooltip"],[class*="profile-card" i],[class*="user-card" i]',
-          ) &&
-          (!owner || owner === root || owner.contains(root))
+    const stack = editor.closest<HTMLElement>(stackPage);
+    if (stack && readingStack) continue;
+    const chat = stack
+      ? editor.closest('[data-e2e="msg-input"]') && stack
+      : editor.closest<HTMLElement>(
+          chatPanel + ',.chat,[data-e2e="msg-input"]',
         );
-      });
-      const heads = top.filter(
-        (el) => !top.some((parent) => parent !== el && parent.contains(el)),
-      );
-      if (heads.length > 1) break;
-      const links = heads.flatMap(peerLinks);
-      if ((id && id !== uid) || links.some((p) => p !== target.pathname)) break;
-      if (
-        id === uid ||
-        links.includes(target.pathname) ||
-        (onXhsChat &&
-          (top.length || root.querySelector('[class*="xhs-im-bubble"]')) &&
-          root.matches('[class*="chat" i],[class*="conversation" i]'))
-      ) {
-        contexts.push({ editor, chat: root });
-        break;
-      }
-      if (top.length || root.matches(pane)) break;
-    }
+    if (chat) contexts.push({ editor, chat });
   }
   if (
-    !xhs &&
     action === "inspect" &&
     !contexts.length &&
     opened?.profile === profile &&
@@ -347,28 +233,25 @@ export function conversation(
   if (contexts.length !== 1)
     return {
       ...empty,
-      reason:
-        contexts.length > 1 || (xhs && sawComposer) ? "recipient" : "editor",
+      reason: contexts.length > 1 ? "recipient" : "editor",
     };
   const { editor, chat } = contexts[0];
-  if (!xhs) {
-    // On a new same-origin conversation document the profile click was witnessed by the caller.
-    const windowState =
-      opened ??
-      (state.keAgentMessageWindow = {
-        profile,
-        previous: new Set<HTMLElement>(),
-        editor,
-        panel: chat,
-      });
-    if (
-      (windowState.panel && windowState.panel !== chat) ||
-      (editor && windowState.editor && windowState.editor !== editor)
-    )
-      return empty;
-    if (editor) windowState.editor = editor;
-    windowState.panel = chat;
-  }
+  // On a new same-origin conversation document the profile click was witnessed by the caller.
+  const windowState =
+    opened ??
+    (state.keAgentMessageWindow = {
+      profile,
+      previous: new Set<HTMLElement>(),
+      editor,
+      panel: chat,
+    });
+  if (
+    (windowState.panel && windowState.panel !== chat) ||
+    (editor && windowState.editor && windowState.editor !== editor)
+  )
+    return empty;
+  if (editor) windowState.editor = editor;
+  windowState.panel = chat;
   let focused = document.activeElement;
   while (focused?.tagName === "IFRAME") {
     const frame = (focused as HTMLIFrameElement).contentDocument;
@@ -431,7 +314,7 @@ export function conversation(
       (messageText(el.innerText) === text.trim() ||
         visible(
           el,
-          '.TextMessageTextpureText,.xhs-im-bubble__text,[class*="bubble-text"],[data-e2e="message-text"]',
+          '.TextMessageTextpureText,[class*="bubble-text"],[data-e2e="message-text"]',
         ).some((n) => messageText(n.innerText) === text.trim())),
   );
   const ids = bubbles

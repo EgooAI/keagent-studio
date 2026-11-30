@@ -9,7 +9,7 @@ import type {
 export interface WorkspaceAccount {
   id: string;
   nickname: string;
-  platform: "douyin" | "xhs";
+  platform: "douyin";
 }
 
 export interface WorkspaceQuery {

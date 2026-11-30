@@ -1,4 +1,4 @@
-import { Alert, Button, Empty, Segmented, Skeleton, Space, Tag } from "antd";
+import { Alert, Button, Empty, Skeleton, Space, Tag } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { UserRound } from "lucide-react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
@@ -28,25 +28,29 @@ export default function LeadWorkspace() {
 
 function AccountWorkspace() {
   const { area = "todo" } = useParams();
-  const [params, setParams] = useSearchParams();
-  const platform: SocialPlatform =
-    params.get("platform") === "xhs" ? "xhs" : "douyin";
+  const [params] = useSearchParams();
+  const platform: SocialPlatform = "douyin";
   const logged = useQuery({
     queryKey: ["creatorhub", "status"],
     queryFn: creatorHubApi.status,
-    enabled: platform === "douyin",
     retry: false,
     refetchInterval: 15000,
   });
-  const account =
-    platform === "douyin"
-      ? logged.data?.accounts.find((a) => (a.platform || "douyin") === "douyin")
-      : undefined;
+  const account = logged.data?.accounts.find(
+    (a) => (a.platform || "douyin") === "douyin",
+  );
   const trial = useQuery({
     ...leadTrialQuery,
     enabled: !!account && !logged.isError,
   });
   const requested = params.get("accountId");
+  if (params.has("platform") && params.get("platform") !== platform)
+    return (
+      <Navigate
+        replace
+        to={leadUrl("todo", { platform, accountId: account?.id ?? "" })}
+      />
+    );
   if (account && requested && requested !== account.id) {
     // Abandon actions and filters from links for a previous account.
     return (
@@ -70,15 +74,7 @@ function AccountWorkspace() {
     <section className="lead-workspace">
       <header className="lead-context">
         <strong>AI 获客</strong>
-        <Segmented
-          aria-label="获客平台"
-          value={platform}
-          options={[
-            { label: "抖音", value: "douyin" },
-            { label: "小红书", value: "xhs" },
-          ]}
-          onChange={(v) => setParams({ platform: v as SocialPlatform })}
-        />
+        <span>抖音</span>
         {account && (
           <Space className="lead-account-field" wrap>
             <UserRound size={17} aria-hidden="true" />
@@ -90,65 +86,57 @@ function AccountWorkspace() {
         )}
         {trial.data && <LeadTrialNotice trial={trial.data} />}
       </header>
-      {platform === "xhs" ? (
-        <Empty
-          className="lead-account-empty"
-          description="小红书 AI 获客暂未开发"
+
+      <nav className="lead-mobile-nav" aria-label="AI 获客子页面">
+        {(["todo", "works", "review", "queue"] as const).map((a, i) => (
+          <Link
+            key={a}
+            aria-current={a === area ? "page" : undefined}
+            to={leadUrl(a, scope)}
+          >
+            {["我的待办", "作品与评论", "线索审核", "账号队列"][i]}
+          </Link>
+        ))}
+      </nav>
+      {logged.error && (
+        <Alert
+          showIcon
+          type="warning"
+          title="读取本机登录状态失败"
+          description={logged.error.message}
+          action={<Button onClick={() => logged.refetch()}>重试</Button>}
         />
-      ) : (
+      )}
+      {logged.isPending ? (
+        <Skeleton active />
+      ) : !account ? (
         <>
-          <nav className="lead-mobile-nav" aria-label="AI 获客子页面">
-            {(["todo", "works", "review", "queue"] as const).map((a, i) => (
-              <Link
-                key={a}
-                aria-current={a === area ? "page" : undefined}
-                to={leadUrl(a, scope)}
-              >
-                {["我的待办", "作品与评论", "线索审核", "账号队列"][i]}
-              </Link>
-            ))}
-          </nav>
-          {logged.error && (
-            <Alert
-              showIcon
-              type="warning"
-              title="读取本机登录状态失败"
-              description={logged.error.message}
-              action={<Button onClick={() => logged.refetch()}>重试</Button>}
-            />
-          )}
-          {logged.isPending ? (
-            <Skeleton active />
-          ) : !account ? (
-            <>
-              <h1>{title}</h1>
-              {!logged.isError && (
-                <Empty
-                  className="lead-account-empty"
-                  description="当前平台暂无已登录的账号"
-                >
-                  <Link to="/settings/platforms">前往平台账号</Link>
-                </Empty>
-              )}
-            </>
-          ) : (
-            <div key={platform + account.id}>
-              {area === "works" ? (
-                <Works
-                  {...scope}
-                  accountName={account.nickname}
-                  canOperate={canOperate}
-                />
-              ) : area === "review" ? (
-                <Review {...scope} canOperate={canOperate} />
-              ) : area === "queue" ? (
-                <AccountQueue {...scope} accountName={account.nickname} />
-              ) : (
-                <Todo {...scope} canOperate={canOperate} />
-              )}
-            </div>
+          <h1>{title}</h1>
+          {!logged.isError && (
+            <Empty
+              className="lead-account-empty"
+              description="当前平台暂无已登录的账号"
+            >
+              <Link to="/settings/platforms">前往平台账号</Link>
+            </Empty>
           )}
         </>
+      ) : (
+        <div key={platform + account.id}>
+          {area === "works" ? (
+            <Works
+              {...scope}
+              accountName={account.nickname}
+              canOperate={canOperate}
+            />
+          ) : area === "review" ? (
+            <Review {...scope} canOperate={canOperate} />
+          ) : area === "queue" ? (
+            <AccountQueue {...scope} accountName={account.nickname} />
+          ) : (
+            <Todo {...scope} canOperate={canOperate} />
+          )}
+        </div>
       )}
     </section>
   );

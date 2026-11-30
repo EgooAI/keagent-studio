@@ -185,10 +185,7 @@ async function leadFixture(
               accountId: input.accountId,
               platform,
               title: "目标评论者主页",
-              url:
-                platform === "xhs"
-                  ? "https://www.xiaohongshu.com/user/profile/" + "a".repeat(24)
-                  : leadRow.commenterProfile,
+              url: leadRow.commenterProfile,
               saved: true,
             },
           ],
@@ -280,8 +277,7 @@ async function leadFixture(
         if (startFailure) return { ok: false, error: startFailure };
         const platform =
           accounts.find((a) => a.id === input.accountId)?.platform ?? "douyin";
-        const workId =
-          platform === "xhs" ? "xhs-0123456789abcdef01234567" : "7".repeat(19);
+        const workId = "7".repeat(19);
         if (input.monitor)
           monitors.push({
             id: "watch1",
@@ -321,9 +317,7 @@ async function leadFixture(
               comment_id: "native-comment-id",
               comment_text: leadRow.commentText,
               commenter_name: leadRow.commenterName,
-              commenter_profile: String(input.workId).startsWith("xhs-")
-                ? "https://www.xiaohongshu.com/user/profile/0123456789abcdef01234567"
-                : leadRow.commenterProfile,
+              commenter_profile: leadRow.commenterProfile,
             },
           ],
           canContact: options.manualContact ?? true,
@@ -679,7 +673,7 @@ test("评论获客：登录后刷新账号并可开始抓取", async ({ page }) 
   await expect(page).toHaveURL(/settings\/platforms/);
   await expect(
     page.getByRole("button", { name: "添加小红书账号" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   fixture.setAccounts([activeAccount()]);
   await page.goto("/#/leads/comment-lead");
   await page.reload();
@@ -1412,7 +1406,7 @@ test("抖音账号队列显示私信失败步骤及旧任务的空记录", async
   await expect(steps).toContainText("暂无执行步骤记录");
 });
 
-test("账号队列可打开抖音收件人，未开放的小红书只显示提示", async ({ page }) => {
+test("账号队列可打开抖音收件人，旧平台链接返回待办", async ({ page }) => {
   const account = activeAccount();
   const fixture = await leadFixture(page, [account]);
   const workId = "7392457264415722767",
@@ -1433,7 +1427,7 @@ test("账号队列可打开抖音收件人，未开放的小红书只显示提�
     sourceCommentId: commentId,
   });
   await page.goto("/#/leads/queue?platform=xhs&taskId=old");
-  await expect(page.getByText("小红书 AI 获客暂未开发")).toBeVisible();
+  await expect(page).toHaveURL(/\/leads\?[^#]*platform=douyin/);
   await expect(page.getByRole("button", { name: "查看收件人" })).toHaveCount(0);
   await page.goto("/#/leads/queue?platform=douyin&taskId=old");
   await expect(page.getByRole("link", { name: "查看作品评论" })).toBeVisible();
@@ -1669,58 +1663,4 @@ test("兼容入口保留作品监控，移除旧历史记录抽屉", async ({ pa
     page.getByRole("button", { name: "作品评论监控" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "历史记录" })).toHaveCount(0);
-});
-
-test("小红书作品可单独监控、读取评论并将人工私信加入账号队列", async ({
-  page,
-}) => {
-  const account = {
-    ...activeAccount(),
-    platform: "xhs" as const,
-    nickname: "小红书测试账号",
-  };
-  const fixture = await leadFixture(page, [account]);
-  await page.goto("/#/leads/comment-lead");
-  await page
-    .getByLabel("作品详情页链接")
-    .fill("https://www.xiaohongshu.com/explore/0123456789abcdef01234567");
-  await page
-    .getByRole("checkbox", { name: "持续监控这条作品", exact: false })
-    .check();
-  await page.getByRole("checkbox", { name: "来源授权" }).check();
-  await page.getByRole("button", { name: "只读取评论" }).click();
-  await expect(
-    page.getByText("小红书 · 0123456789abcdef01234567"),
-  ).toBeVisible();
-  expect(fixture.analysisInputs).toHaveLength(0);
-  expect(fixture.startInputs[0]).toMatchObject({
-    accountId: account.id,
-    monitor: true,
-  });
-  await page.getByRole("button", { name: "立即读取" }).click();
-  await expect.poll(() => fixture.scans).toEqual(["watch1"]);
-  await page.getByRole("button", { name: "查看评论" }).click();
-  await expect(
-    page.getByText(leadRow.commentText, { exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "写私信", exact: true }).click();
-  const modal = page.getByRole("dialog", { name: "给 意向客户 写私信" });
-  await expect(
-    modal.getByRole("button", { name: "加入账号队列" }),
-  ).toBeDisabled();
-  await modal.getByRole("textbox").fill("想了解您的找房需求");
-  await modal.getByRole("button", { name: "加入账号队列" }).click();
-  await expect(
-    page.getByText(/已加入账号队列，可在发布中心查看结果/),
-  ).toBeVisible();
-  expect(fixture.replies).toHaveLength(1);
-  expect(fixture.replies[0]).toMatchObject({
-    accountId: account.id,
-    workId: "xhs-0123456789abcdef01234567",
-    commentId: "row-db-id",
-    text: "想了解您的找房需求",
-    requestKey: expect.any(String),
-  });
-  await page.getByRole("button", { name: "停止监控" }).click();
-  await expect(page.getByText("暂无持续监控的作品")).toBeVisible();
 });

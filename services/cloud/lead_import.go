@@ -36,7 +36,7 @@ func (s *server) importCreatorHubComments(ctx context.Context, a actor, body []b
 		return nil, collectionInvalid()
 	}
 	for i := range in.Items {
-		if !validPlatformCommentFields(&in.Items[i], xhsWorkID.MatchString(in.WorkID)) {
+		if !validCommentFields(&in.Items[i]) {
 			return nil, collectionInvalid()
 		}
 	}
@@ -120,10 +120,6 @@ func ensureLeadImportRun(ctx context.Context, tx *sql.Tx, a actor, scope comment
 	}
 	value := videoBase + scope.WorkID
 	title := "抖音作品 " + scope.WorkID
-	if xhsWorkID.MatchString(scope.WorkID) {
-		value = "https://www.xiaohongshu.com/explore/" + strings.TrimPrefix(scope.WorkID, "xhs-")
-		title = "小红书笔记 " + strings.TrimPrefix(scope.WorkID, "xhs-")
-	}
 	if observedTitle != "" {
 		title = observedTitle
 	}

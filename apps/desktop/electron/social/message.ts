@@ -9,7 +9,7 @@ import { conversation } from "./message-conversation";
 const douyinProfile = /^https:\/\/www\.douyin\.com\/user\/[\w-]{1,256}$/;
 
 export interface MessageInput {
-  platform: "douyin" | "xhs";
+  platform: "douyin";
   accountId: string;
   profileUrl: string;
   recipientName: string;
@@ -27,17 +27,13 @@ const MESSAGE_STEP_INTERVAL_MS = 2000;
 const MESSAGE_RECEIPT_INTERVAL_MS = 3000;
 
 export function validateMessage(input: MessageInput) {
-  const profile =
-    input?.platform === "douyin"
-      ? douyinProfile
-      : /^https:\/\/www\.xiaohongshu\.com\/user\/profile\/[a-f\d]{24}$/i;
   if (
     !input ||
-    !["xhs", "douyin"].includes(input.platform) ||
+    input.platform !== "douyin" ||
     !/^[a-f0-9]{32}$/.test(input.accountId) ||
     !/^(?:[a-f0-9]{32}|[a-f0-9-]{36})$/i.test(input.requestKey) ||
     typeof input.profileUrl !== "string" ||
-    !profile.test(input.profileUrl) ||
+    !douyinProfile.test(input.profileUrl) ||
     typeof input.recipientName !== "string" ||
     input.recipientName.length > 256 ||
     typeof input.text !== "string" ||
@@ -51,85 +47,15 @@ export function validateMessage(input: MessageInput) {
     );
 }
 
-// CreatorHub's xhs_im parser reads these fields from the web client's normal history response.
-function xhsSentIds(
-  payload: unknown,
-  sender: string,
-  recipient: string,
-  text: string,
-  submittedAt = 0,
-): string[] | undefined {
-  const object = (v: unknown): Record<string, unknown> =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? (v as Record<string, unknown>)
-      : {};
-  const root = object(payload),
-    data = object(root.data),
-    rows = data.out_message_list ?? data.message_list;
-  if (
-    root.success === false ||
-    (root.code !== undefined && String(root.code) !== "0") ||
-    !Array.isArray(rows)
-  )
-    return;
-  const ids: string[] = [];
-  for (const raw of rows) {
-    const row = object(raw);
-    if (
-      row.group_chat ||
-      (row.sender_id ?? row.sender_uid) !== sender ||
-      (row.receiver_id ?? row.receiver_uid) !== recipient
-    )
-      continue;
-    if (submittedAt) {
-      let stamp = Number(row.created_at ?? row.create_time);
-      while (Number.isFinite(stamp) && stamp > 10000000000) stamp /= 1000;
-      if (
-        !Number.isFinite(stamp) ||
-        stamp < Math.floor(submittedAt / 1000) - 2 ||
-        stamp > Date.now() / 1000 + 120
-      )
-        continue;
-    }
-    let content = row.content;
-    if (typeof content === "string")
-      try {
-        content = JSON.parse(content);
-      } catch {
-        /* Plain text. */
-      }
-    const body = object(content),
-      nested = object(body.content);
-    const message =
-      typeof content === "string"
-        ? content
-        : typeof body.content === "string"
-          ? body.content
-          : (nested.text ?? nested.content ?? body.text);
-    const id = row.id || row.uuid || row.store_id;
-    if (
-      message === text &&
-      ((typeof id === "string" && id) ||
-        (typeof id === "number" && Number.isSafeInteger(id) && id > 0))
-    )
-      ids.push(String(id));
-  }
-  return ids;
-}
-
 function messageChat(
   page: OpenCliPage,
-  platform: MessageInput["platform"],
   url: URL,
   text: string,
   clock: { freshSince: number; submittedAt: number },
   signal: AbortSignal,
 ) {
   let afterProfileClick = false;
-  const target =
-    platform === "xhs"
-      ? url.origin + "/chat/" + url.pathname.split("/").pop()
-      : url.href;
+  const target = url.href;
   const script = (action: Parameters<typeof conversation>[0]) =>
     "(" +
     conversation.toString() +
@@ -147,11 +73,9 @@ function messageChat(
     ")";
   const run = async (action: Parameters<typeof conversation>[0]) => {
     signal.throwIfAborted();
-    const navigating = action === "open" || action === "select";
+    const navigating = action === "open";
     const startedAt =
-      action === "open" && platform === "douyin"
-        ? new URL(page.getUrl() || "about:blank")
-        : undefined;
+      action === "open" ? new URL(page.getUrl() || "about:blank") : undefined;
     let state: ReturnType<typeof conversation>;
     try {
       state = await page.inspectDocument<ReturnType<typeof conversation>>(
@@ -177,7 +101,7 @@ function messageChat(
         (page.inMessagePopup ||
           /^\/(?:chat|im|message)\/[^/]/.test(arrived.pathname));
       return {
-        ready: (navigating && platform === "xhs") || enteredChat,
+        ready: enteredChat,
         reason: "loading",
         count: 0,
         messages: [] as string[],
@@ -216,102 +140,68 @@ function messageChat(
   async function openChat(read: "inspect" | "history" = "inspect") {
     afterProfileClick = false;
     await page.goto(target);
-    if (platform === "douyin") {
-      let retried = false;
-      let sawChatSurface = false;
-      let lastReason = "";
-      let idleChecks = 0;
-      let remaining = 48;
-      while (remaining-- > 0) {
-        const state = await run(afterProfileClick ? read : "open");
-        lastReason = state.reason;
-        if (
-          afterProfileClick &&
-          lastReason !== "profile-idle" &&
-          lastReason !== "loading"
-        )
-          sawChatSurface = true;
-        if (
-          (state.reason === "origin" &&
-            !["", "about:blank"].includes(page.getUrl())) ||
-          state.reason === "wrong-profile" ||
-          (!afterProfileClick && state.reason === "recipient")
-        )
-          throw new PublishingError(
-            "DM_ENTRY_MISSING",
-            "平台打开的页面与评论者主页不符，未进入私信。",
-          );
-        if (state.ready) {
-          if (afterProfileClick) return;
-          afterProfileClick = true;
-        }
-        idleChecks = state.reason === "profile-idle" ? idleChecks + 1 : 0;
-        if (
-          idleChecks >= 24 &&
-          !retried &&
-          !sawChatSurface &&
-          !page.inMessagePopup &&
-          !clock.submittedAt &&
-          read === "inspect"
-        ) {
-          // Only reopen the target profile before drafting, with no chat surface on screen.
-          retried = true;
-          afterProfileClick = false;
-          idleChecks = 0;
-          await page.goto(target);
-          remaining = 48;
-        }
-        await delay(250, undefined, { signal });
-      }
-      if (afterProfileClick && lastReason === "recipient")
+    let retried = false;
+    let sawChatSurface = false;
+    let lastReason = "";
+    let idleChecks = 0;
+    let remaining = 48;
+    while (remaining-- > 0) {
+      const state = await run(afterProfileClick ? read : "open");
+      lastReason = state.reason;
+      if (
+        afterProfileClick &&
+        lastReason !== "profile-idle" &&
+        lastReason !== "loading"
+      )
+        sawChatSurface = true;
+      if (
+        (state.reason === "origin" &&
+          !["", "about:blank"].includes(page.getUrl())) ||
+        state.reason === "wrong-profile" ||
+        (!afterProfileClick && state.reason === "recipient")
+      )
         throw new PublishingError(
-          "DM_RECIPIENT_UNVERIFIED",
-          "页面同时出现多个聊天输入框，无法确认收件人。",
+          "DM_ENTRY_MISSING",
+          "平台打开的页面与评论者主页不符，未进入私信。",
         );
-      throw afterProfileClick
-        ? new PublishingError(
-            "DM_EDITOR_MISSING",
-            lastReason === "profile-idle"
-              ? "已点击收件人主页的私信入口，等待后仍未出现聊天面板。"
-              : "已点击私信入口，但未能核对此次会话的输入框。",
-          )
-        : new PublishingError(
-            "DM_ENTRY_MISSING",
-            "在收件人主页没有找到可用的私信入口。",
-          );
-    }
-    for (let i = 0; i < 10; i++) {
-      const direct = await run("inspect");
-      if (direct.ready) return;
-      if (direct.reason === "recipient") break;
+      if (state.ready) {
+        if (afterProfileClick) return;
+        afterProfileClick = true;
+      }
+      idleChecks = state.reason === "profile-idle" ? idleChecks + 1 : 0;
+      if (
+        idleChecks >= 24 &&
+        !retried &&
+        !sawChatSurface &&
+        !page.inMessagePopup &&
+        !clock.submittedAt &&
+        read === "inspect"
+      ) {
+        // Only reopen the target profile before drafting, with no chat surface on screen.
+        retried = true;
+        afterProfileClick = false;
+        idleChecks = 0;
+        await page.goto(target);
+        remaining = 48;
+      }
       await delay(250, undefined, { signal });
     }
-    await page.goto(url.href);
-    let opened = false,
-      selected = false,
-      recipientUnverified = false;
-    for (let i = 0; i < 48; i++) {
-      const state = await run("inspect");
-      if (state.ready) return;
-      if (state.reason === "recipient") recipientUnverified = true;
-      if (!opened && !selected) opened = (await run("open")).ready;
-      if (!selected) selected = (await run("select")).ready;
-      await delay(250, undefined, { signal });
-    }
-    if (!opened && !selected && !recipientUnverified)
+    if (afterProfileClick && lastReason === "recipient")
       throw new PublishingError(
-        "DM_ENTRY_MISSING",
-        "在收件人主页没有找到可用的私信入口。",
+        "DM_RECIPIENT_UNVERIFIED",
+        "页面同时出现多个聊天输入框，无法确认收件人。",
       );
-    if (opened && !recipientUnverified && !selected)
-      throw new PublishingError(
-        "DM_EDITOR_MISSING",
-        "已打开私信入口，但网页未显示可用的私信输入框。",
-      );
-    throw new PublishingError(
-      "DM_RECIPIENT_UNVERIFIED",
-      "网页未能确认当前聊天对象就是这位评论者，已停止发送。",
-    );
+    throw afterProfileClick
+      ? new PublishingError(
+          "DM_EDITOR_MISSING",
+          lastReason === "profile-idle"
+            ? "已点击收件人主页的私信入口，等待后仍未出现聊天面板。"
+            : "已点击私信入口，但未能核对此次会话的输入框。",
+        )
+      : new PublishingError(
+          "DM_ENTRY_MISSING",
+          "在收件人主页没有找到可用的私信入口。",
+        );
   }
   return { script, run, openChat };
 }
@@ -335,7 +225,6 @@ export async function verifyExistingSocialMessage(
   const clock = { freshSince: 0, submittedAt: input.submittedAt };
   const { run, openChat } = messageChat(
     page,
-    "douyin",
     new URL(input.profileUrl),
     "",
     clock,
@@ -359,7 +248,6 @@ export async function sendSocialMessage(
   input: MessageInput,
   signal: AbortSignal,
   beforeSubmit: () => Promise<void>,
-  senderId?: string,
   steps?: MessageExecutionSteps,
 ) {
   validateMessage(input);
@@ -367,16 +255,11 @@ export async function sendSocialMessage(
   const clock = { freshSince: 0, submittedAt: 0 };
   const { script, run, openChat } = messageChat(
     page,
-    input.platform,
     url,
     input.text,
     clock,
     signal,
   );
-  const recipient = url.pathname.split("/").pop()!;
-  const baselineHistory = new Set<string>(),
-    freshHistory = new Set<string>();
-  let readBaseline = false;
   async function startStep(step: DouyinMessageStep) {
     const interval =
       step === "verify_conversation"
@@ -385,39 +268,8 @@ export async function sendSocialMessage(
     await delay(interval, undefined, { signal });
     steps?.start(step);
   }
-  async function observeHistory(ids: Set<string>, read: () => Promise<void>) {
-    if (input.platform !== "xhs" || !senderId || page.inMessagePopup)
-      return read();
-    return page.observeJsonResponses(
-      (address) =>
-        address.origin === "https://edith.xiaohongshu.com" &&
-        address.pathname === "/api/im/web/messages/history" &&
-        address.searchParams.get("chat_user_id") === recipient &&
-        !Number(address.searchParams.get("last_id")) &&
-        !Number(address.searchParams.get("start_id")),
-      (_address, payload) => {
-        const messages = xhsSentIds(
-          payload,
-          senderId,
-          recipient,
-          input.text,
-          ids === freshHistory ? clock.submittedAt : 0,
-        );
-        if (!messages) return;
-        if (ids === baselineHistory) readBaseline = true;
-        for (const id of messages) ids.add(id);
-      },
-      read,
-    );
-  }
   await startStep("open_conversation");
-  await observeHistory(baselineHistory, async () => {
-    await openChat();
-    if (input.platform === "xhs" && senderId && !page.inMessagePopup)
-      for (let i = 0; i < 8 && !readBaseline; i++)
-        await delay(200, undefined, { signal });
-  });
-  if (page.inMessagePopup) readBaseline = false;
+  await openChat();
   let baseline = await run("focus");
   const blankList = (state: Awaited<ReturnType<typeof run>>) =>
     state.stackBlank &&
@@ -443,9 +295,7 @@ export async function sendSocialMessage(
   }
   if (!baseline.ready)
     throw new PublishingError(
-      input.platform === "douyin"
-        ? "DM_EDITOR_MISSING"
-        : "DM_RECIPIENT_UNVERIFIED",
+      "DM_EDITOR_MISSING",
       "刚打开的私信窗口已切换，未输入正文。",
     );
   steps?.complete();
@@ -528,7 +378,7 @@ export async function sendSocialMessage(
   if (!baseline.historyReady) clock.freshSince = clock.submittedAt;
   const previousCount = baseline.historyReady ? baseline.count : 0;
   const previousDelivered = baseline.historyReady ? baseline.delivered : 0;
-  const historyAction = input.platform === "douyin" ? "history" : "inspect";
+  const historyAction = "history";
   for (let i = 0; i < 20; i++) {
     const shown = await run(historyAction);
     draftStillPresent = shown.draftStillPresent;
@@ -548,50 +398,36 @@ export async function sendSocialMessage(
   await startStep("verify_conversation");
   let confirmed = false,
     reopened = false;
-  await observeHistory(freshHistory, async () => {
-    const attempts = input.platform === "douyin" ? 2 : 1;
-    for (let attempt = 0; attempt < attempts && !confirmed; attempt++) {
-      try {
-        await openChat(historyAction);
-        reopened = true;
-      } catch (error) {
-        signal.throwIfAborted();
-        if (
-          error instanceof PublishingError &&
-          ["LOGIN_REQUIRED", "DM_CONTACT_RESTRICTED"].includes(error.code)
-        )
-          break;
-        continue;
-      }
-      for (let i = 0; i < 20; i++) {
-        if (
-          readBaseline &&
-          [...freshHistory].some((id) => !baselineHistory.has(id))
-        ) {
-          confirmed = true;
-          break;
-        }
-        const result = await run(historyAction);
-        const newId = result.messages.some((id) => submittedIds.has(id));
-        if (
-          newStackRow(result) ||
-          (firstShown && firstAfterBlank(result) === firstShown) ||
-          (result.ready &&
-            result.count > previousCount &&
-            (newId || (shownDelivered && result.delivered > previousDelivered)))
-        ) {
-          confirmed = true;
-          break;
-        }
-        await delay(300, undefined, { signal });
-      }
+  for (let attempt = 0; attempt < 2 && !confirmed; attempt++) {
+    try {
+      await openChat(historyAction);
+      reopened = true;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (
+        error instanceof PublishingError &&
+        ["LOGIN_REQUIRED", "DM_CONTACT_RESTRICTED"].includes(error.code)
+      )
+        break;
+      continue;
     }
-  });
-  if (
-    confirmed ||
-    (readBaseline && [...freshHistory].some((id) => !baselineHistory.has(id)))
-  )
-    return;
+    for (let i = 0; i < 20; i++) {
+      const result = await run(historyAction);
+      const newId = result.messages.some((id) => submittedIds.has(id));
+      if (
+        newStackRow(result) ||
+        (firstShown && firstAfterBlank(result) === firstShown) ||
+        (result.ready &&
+          result.count > previousCount &&
+          (newId || (shownDelivered && result.delivered > previousDelivered)))
+      ) {
+        confirmed = true;
+        break;
+      }
+      await delay(300, undefined, { signal });
+    }
+  }
+  if (confirmed) return;
   if (enter === "unobserved")
     throw new PublishingError(
       "DM_OUTCOME_UNKNOWN",

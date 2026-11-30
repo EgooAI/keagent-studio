@@ -58,7 +58,7 @@ export const releaseDownloads: ReleaseDownloadConfig = {
       highlights: [
         "一键向导安装，支持桌面快捷方式与自动更新目录保留",
         "内置 FFmpeg / FFprobe 本机合成引擎",
-        "支持抖音与小红书本机账号连接与评论监控",
+        "支持抖音本机账号连接与评论监控",
       ],
     },
     {

@@ -41,10 +41,12 @@ export class WorkMonitor {
     }
   }
   history(identity: PublishingIdentity) {
-    return this.watches(identity).map(({ url: _url, ...row }) => ({
-      ...row,
-      mode: row.mode ?? "monitor",
-    }));
+    return this.watches(identity)
+      .filter((w) => w.platform === "douyin")
+      .map(({ url: _url, ...row }) => ({
+        ...row,
+        mode: row.mode ?? "monitor",
+      }));
   }
   list(identity: PublishingIdentity) {
     return this.history(identity).filter((row) => row.mode === "monitor");
@@ -101,7 +103,7 @@ export class WorkMonitor {
         "请先登录并保存所选平台账号",
       );
     const platform = account.platform ?? "douyin";
-    if (platform !== "douyin" && platform !== "xhs")
+    if (platform !== "douyin")
       throw new PublishingError(
         "ACCOUNT_UNAVAILABLE",
         "该平台账号不支持读取作品评论",
@@ -111,7 +113,7 @@ export class WorkMonitor {
       input.url,
       AbortSignal.timeout(15_000),
     );
-    const workId = platform === "xhs" ? "xhs-" + target.workId : target.workId;
+    const workId = target.workId;
     const existing = this.watches(identity).find(
       (w) => w.workId === workId && w.accountId === account.id,
     );
@@ -142,7 +144,9 @@ export class WorkMonitor {
     );
   }
   async scan(identity: PublishingIdentity, id: string) {
-    const watch = this.watches(identity).find((w) => w.id === id);
+    const watch = this.watches(identity).find(
+      (w) => w.platform === "douyin" && w.id === id,
+    );
     if (!watch) throw new PublishingError("MONITOR_MISSING", "作品监控已移除");
     return this.read(
       identity,
@@ -173,7 +177,7 @@ export class WorkMonitor {
       if (consent)
         await this.request("/v1/collection/lead/consent/save", {
           ...scope,
-          label: watch.platform === "xhs" ? "小红书作品评论" : "抖音作品评论",
+          label: "抖音作品评论",
           retentionDays: consent.retentionDays ?? 7,
           expiresAt:
             consent.expiresAt ??
@@ -203,11 +207,7 @@ export class WorkMonitor {
         (page) => collectWorkComments(page, watch.platform, watch.url, signal),
       );
       await this.current(identity, signal);
-      if (
-        (watch.platform === "xhs"
-          ? "xhs-" + snapshot.workId
-          : snapshot.workId) !== watch.workId
-      )
+      if (snapshot.workId !== watch.workId)
         throw new PublishingError("WORK_CHANGED", "平台返回了其他作品");
       const result = (await this.request("/v1/collection/comments/import", {
         ...scope,
@@ -255,7 +255,10 @@ export class WorkMonitor {
     const identity = await this.identity();
     const due = this.watches(identity)
       .filter(
-        (w) => (w.mode ?? "monitor") === "monitor" && w.nextScan <= Date.now(),
+        (w) =>
+          w.platform === "douyin" &&
+          (w.mode ?? "monitor") === "monitor" &&
+          w.nextScan <= Date.now(),
       )
       .sort((a, b) => a.nextScan - b.nextScan)[0];
     if (due) await this.scan(identity, due.id);

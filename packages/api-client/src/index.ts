@@ -45,6 +45,11 @@ const nonempty = (text: string, label: string) => {
   return value;
 };
 
+function assertSupportedPlatform(platform: Platform) {
+  if (platform !== "douyin" && platform !== "channels")
+    throw new Error("当前平台不受支持。");
+}
+
 function readWorkspace(): Workspace {
   if (typeof window === "undefined")
     return (memory ??= createInitialWorkspace());
@@ -61,6 +66,31 @@ function readWorkspace(): Workspace {
   }
   try {
     const state: unknown = JSON.parse(raw);
+    if (object(state)) {
+      for (const key of [
+        "accounts",
+        "publishTasks",
+        "analysisJobs",
+        "leads",
+      ] as const) {
+        const rows = state[key];
+        if (!Array.isArray(rows)) continue;
+        const retired = rows.filter(
+          (row) => object(row) && row.platform === "xiaohongshu",
+        );
+        if (retired.length) {
+          const archive = object(state.retiredPlatformData)
+            ? state.retiredPlatformData
+            : {};
+          archive[key] = [
+            ...(Array.isArray(archive[key]) ? archive[key] : []),
+            ...retired,
+          ];
+          state.retiredPlatformData = archive;
+          state[key] = rows.filter((row) => !retired.includes(row));
+        }
+      }
+    }
     if (!validWorkspace(state)) throw new Error();
     return state;
   } catch {
@@ -220,7 +250,7 @@ function validWorkspace(value: unknown): value is Workspace {
         ]) &&
         numbers(row, ["productionRevision", "progress"]) &&
         strings(row.hashtags) &&
-        ["channels", "douyin", "xiaohongshu"].includes(String(row.platform)) &&
+        ["channels", "douyin"].includes(String(row.platform)) &&
         [
           "queued",
           "running",
@@ -249,7 +279,7 @@ function validWorkspace(value: unknown): value is Workspace {
       "accounts",
       (row) =>
         fields(row, ["name", "lastCheckedAt"]) &&
-        ["channels", "douyin", "xiaohongshu"].includes(String(row.platform)) &&
+        ["channels", "douyin"].includes(String(row.platform)) &&
         typeof row.connected === "boolean",
     ) &&
     rows(
@@ -821,6 +851,7 @@ const mockApi = {
     requestKey: string,
   ): Promise<PublishTask> {
     return change((state) => {
+      assertSupportedPlatform(platform);
       const payload = { taskId, platform, input };
       const existing = requestResult(state, "publish", requestKey, payload);
       if (existing)
@@ -895,6 +926,7 @@ const mockApi = {
     });
   },
   async createLeadAnalysis(url: string, name: string, platform: Platform) {
+    assertSupportedPlatform(platform);
     let parsed: URL;
     try {
       parsed = new URL(url);
@@ -1014,6 +1046,7 @@ const mockApi = {
     });
   },
   async connectAccount(platform: Platform) {
+    assertSupportedPlatform(platform);
     return change((state) => {
       let account = state.accounts.find((item) => item.platform === platform);
       if (account) {

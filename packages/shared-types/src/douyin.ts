@@ -2,7 +2,7 @@
 export type DouyinPublishState =
   "running" | "submitting" | "accepted" | "failed" | "unknown" | "canceled";
 export type PublishPlatform = "channels" | "douyin";
-export type SocialPlatform = PublishPlatform | "xhs";
+export type SocialPlatform = PublishPlatform;
 export const publishPlatformLabels: Record<PublishPlatform, string> = {
   channels: "微信视频号",
   douyin: "抖音",

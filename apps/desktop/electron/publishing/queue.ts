@@ -116,6 +116,7 @@ interface Checkpoint {
   pausedForMessage?: string;
   batches: Record<string, string>;
   entries: Entry[];
+  retiredEntries?: Entry[];
 }
 
 const id = (value: unknown): value is string =>
@@ -234,6 +235,20 @@ export class PublishQueue {
         typeof data.paused !== "boolean"
       )
         throw new Error("invalid checkpoint");
+      const retired = data.entries.filter(
+        (row) =>
+          String(row.platform) === "xhs" ||
+          (row.kind === "message" && String(row.message?.platform) === "xhs"),
+      );
+      if (retired.length) {
+        const retiredIds = new Set(retired.map((row) => row.id));
+        data.retiredEntries = [...(data.retiredEntries ?? []), ...retired];
+        data.entries = data.entries.filter((row) => !retiredIds.has(row.id));
+        if (data.pausedForMessage && retiredIds.has(data.pausedForMessage)) {
+          delete data.pausedForMessage;
+          data.paused = data.entries.some(uncertain);
+        }
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")
         throw new PublishingError(

@@ -75,7 +75,14 @@ export const douyinApi = {
     douyinDesktop<null>("observation.cancel", { id }),
   observationScreenshot: (id: string) =>
     douyinDesktop<string>("observation.screenshot", { id }),
-  accounts: () => cloud<{ items: DouyinAccount[] }>("accounts/list"),
+  accounts: async () => {
+    const { items } = await cloud<{ items: DouyinAccount[] }>("accounts/list");
+    return {
+      items: items.filter((account) =>
+        ["douyin", "channels"].includes(account.platform ?? "douyin"),
+      ),
+    };
+  },
   workspace: (input: {
     platform?: PublishPlatform;
     search?: string;

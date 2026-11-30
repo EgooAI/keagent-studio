@@ -27,6 +27,7 @@ import type {
   DouyinPublishRecord,
   DouyinDesktopState,
   DouyinBatchInput,
+  DouyinAccount,
   MediaAsset,
 } from "@keagent/shared-types";
 
@@ -188,7 +189,7 @@ export function registerPublishing(
         input.accountId,
         input.platform,
         signal,
-        (page, senderId) =>
+        (page) =>
           page.withMessagePopups(input.profileUrl, () =>
             page.withPublishViewport(() => {
               steps.complete();
@@ -217,7 +218,6 @@ export function registerPublishing(
                     );
                   await beforeSubmit();
                 },
-                senderId,
                 steps,
               );
             }),
@@ -418,7 +418,7 @@ export function registerPublishing(
           const { workId, id } = value;
           if (
             typeof workId !== "string" ||
-            !/^(?:[0-9]{5,30}|xhs-[0-9a-f]{24})$/.test(workId) ||
+            !/^[0-9]{5,30}$/.test(workId) ||
             typeof id !== "string" ||
             !/^[a-f0-9]{32}$/.test(id)
           )
@@ -495,19 +495,30 @@ export function registerPublishing(
           data = await state();
         } else if (method === "account.add") {
           const platform = value.platform ?? "douyin";
-          if (
-            platform !== "channels" &&
-            platform !== "douyin" &&
-            platform !== "xhs"
-          )
+          if (platform !== "channels" && platform !== "douyin")
             throw new PublishingError("INVALID_INPUT", "账号平台无效", 422);
+          const { items } = await cloud<{ items: DouyinAccount[] }>(
+            "accounts/list",
+          );
+          if (
+            items.some(
+              (account) =>
+                account.deviceId === requestIdentity.deviceId &&
+                !account.unboundAt &&
+                (account.platform ?? "douyin") === platform,
+            )
+          )
+            throw new PublishingError(
+              "PLATFORM_ACCOUNT_LIMIT",
+              "本机已绑定该平台的账号，请先解绑再换号",
+              409,
+            );
           const id = randomBytes(16).toString("hex");
           await cloud("accounts/bind", {
             id,
             platform,
             name: {
               channels: "新的微信视频号账号",
-              xhs: "新的小红书账号",
               douyin: "新的抖音账号",
             }[platform],
             loginStatus: "logged_out",

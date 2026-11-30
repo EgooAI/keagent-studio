@@ -356,23 +356,21 @@ export function PublishDetailPage() {
             </p>
           )}
           <Tabs
-            items={(["channels", "douyin", "xiaohongshu"] as Platform[]).map(
-              (platform) => ({
-                key: platform,
-                label: platformLabels[platform],
-                children: (
-                  <PlatformPublishForm
-                    key={`${task.id}-${task.productionRevision}-${platform}`}
-                    task={task}
-                    platform={platform}
-                    data={data}
-                    canPublish={canPublish}
-                    dirty={dirty}
-                    onDirty={setDirty}
-                  />
-                ),
-              }),
-            )}
+            items={(["channels", "douyin"] as Platform[]).map((platform) => ({
+              key: platform,
+              label: platformLabels[platform],
+              children: (
+                <PlatformPublishForm
+                  key={`${task.id}-${task.productionRevision}-${platform}`}
+                  task={task}
+                  platform={platform}
+                  data={data}
+                  canPublish={canPublish}
+                  dirty={dirty}
+                  onDirty={setDirty}
+                />
+              ),
+            }))}
           />
         </aside>
       </div>

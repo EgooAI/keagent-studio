@@ -75,9 +75,7 @@ export class OpenCliPage {
       profile.protocol !== "https:" ||
       profile.username ||
       profile.password ||
-      !["https://www.douyin.com", "https://www.xiaohongshu.com"].includes(
-        origin,
-      )
+      origin !== "https://www.douyin.com"
     )
       throw new Error("私信收件人平台无效");
     const allowed = (value: string) => {

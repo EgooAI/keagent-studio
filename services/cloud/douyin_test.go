@@ -215,21 +215,87 @@ func TestPlatformAccountIsolation(t *testing.T) {
 	if len(accounts) != 1 || accounts[0]["platform"] != "douyin" {
 		t.Fatal("legacy account must remain on Douyin")
 	}
-	profile := object{"id": id(), "name": "小红书", "platform": "xhs", "loginStatus": "logged_in", "platformUserId": "0123456789abcdef01234567"}
+	retiredID := id()
+	_, bindErr := douyinCall(s, a, "accounts/bind", object{"id": retiredID, "platform": "xhs", "name": "旧账号", "loginStatus": "logged_in"})
+	expectExchangeStatus(t, bindErr, 422)
+	_, err := s.db.Exec(`INSERT INTO keagent_douyin_account(id,owner_id,device_id,payload) VALUES($1,$2,$3,'{"platform":"xhs"}')`, retiredID, a.UserID, a.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list := mustDouyin(t, s, a, "accounts/list", object{}).(object)["items"].([]object); len(list) != 1 {
+		t.Fatal(list)
+	}
+	profile := object{"id": id(), "name": "视频号", "platform": "channels", "loginStatus": "logged_in", "platformUserId": "0123456789abcdef01234567"}
 	mustDouyin(t, s, a, "accounts/bind", profile)
 	profile["savedProfile"] = true
 	mustDouyin(t, s, a, "accounts/update", profile)
 	input.AccountID = profile["id"].(string)
-	_, err := douyinCall(s, a, "records/create", input)
+	_, err = douyinCall(s, a, "records/create", input)
 	expectExchangeStatus(t, err, 409)
 	profile["platform"] = "douyin"
 	_, err = douyinCall(s, a, "accounts/update", profile)
 	expectExchangeStatus(t, err, 409)
-	profile["id"], profile["platform"], profile["savedProfile"] = id(), "xhs", false
-	mustDouyin(t, s, a, "accounts/bind", profile)
-	profile["savedProfile"] = true
-	_, err = douyinCall(s, a, "accounts/update", profile)
+	oldID := profile["id"]
+	profile["id"], profile["platform"], profile["platformUserId"], profile["savedProfile"] = id(), "channels", "other-channel", false
+	_, err = douyinCall(s, a, "accounts/bind", profile)
 	expectExchangeStatus(t, err, 409)
+	otherDevice := a
+	otherDevice.DeviceID = "other-device"
+	profile["id"] = id()
+	mustDouyin(t, s, otherDevice, "accounts/bind", profile)
+	mustDouyin(t, s, a, "accounts/unbind", object{"id": oldID, "loginStatus": "logged_out"})
+	profile["id"] = id()
+	mustDouyin(t, s, a, "accounts/bind", profile)
+}
+
+func TestPlatformAccountSlotMigration(t *testing.T) {
+	s, a, input := douyinFixture(t)
+	record := createdDouyin(t, s, a, input)
+	// Recreate a pre-limit database in the fixture's isolated schema.
+	if _, err := s.db.Exec("DROP INDEX keagent_douyin_account_platform_slot"); err != nil {
+		t.Fatal(err)
+	}
+	extra := id()
+	mustDouyin(t, s, a, "accounts/bind", object{"id": extra, "platform": "douyin", "name": "旧账号", "loginStatus": "logged_in"})
+	for range 2 {
+		if _, err := s.db.Exec(douyinSchema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accounts := mustDouyin(t, s, a, "accounts/list", object{}).(object)["items"].([]object)
+	if len(accounts) != 1 || accounts[0]["id"] != input.AccountID {
+		t.Fatal(accounts)
+	}
+	_, err := douyinCall(s, a, "accounts/update", object{"id": extra, "loginStatus": "logged_in"})
+	expectExchangeStatus(t, err, 409)
+	if got := mustDouyin(t, s, a, "records/get", object{"id": record.ID}).(douyinRecord); got.AccountID != input.AccountID {
+		t.Fatal(got)
+	}
+}
+
+func TestConcurrentPlatformAccountBind(t *testing.T) {
+	s, a, _ := douyinFixture(t)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			<-start
+			_, err := douyinCall(s, a, "accounts/bind", object{"id": id(), "platform": "channels", "loginStatus": "logged_out"})
+			results <- err
+		}()
+	}
+	close(start)
+	success := 0
+	for range 2 {
+		if err := <-results; err == nil {
+			success++
+		} else {
+			expectExchangeStatus(t, err, 409)
+		}
+	}
+	if success != 1 {
+		t.Fatalf("successful simultaneous binds: %d", success)
+	}
 }
 
 func TestDouyinIdempotencyOwnershipAndUnknownRecovery(t *testing.T) {

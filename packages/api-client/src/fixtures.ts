@@ -221,13 +221,6 @@ export function createInitialWorkspace(): Workspace {
         connected: true,
         lastCheckedAt: now,
       },
-      {
-        id: "account-xiaohongshu",
-        platform: "xiaohongshu",
-        name: "林悦的沪上生活 · 演示账号",
-        connected: true,
-        lastCheckedAt: now,
-      },
     ],
     profile: {
       name: "林悦",
@@ -295,7 +288,7 @@ export function createInitialWorkspace(): Workspace {
       ) => ({
         id: `lead-${i + 1}`,
         name,
-        platform: i % 2 ? ("xiaohongshu" as const) : ("douyin" as const),
+        platform: "douyin" as const,
         commentText,
         sourceVideo: i % 2 ? "城市生活的一种可能" : "滨江生活的理想答案",
         intentLevel: intentLevel as "high" | "medium" | "low",

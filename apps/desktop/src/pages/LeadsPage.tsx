@@ -504,12 +504,7 @@ export default function LeadsPage() {
             label="来源平台"
             rules={[{ required: true }]}
           >
-            <Select
-              options={[
-                { value: "douyin", label: "抖音" },
-                { value: "xiaohongshu", label: "小红书" },
-              ]}
-            />
+            <Select options={[{ value: "douyin", label: "抖音" }]} />
           </Form.Item>
           <Form.Item
             name="url"

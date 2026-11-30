@@ -185,7 +185,7 @@ export class DirectPublisher {
         (account) =>
           account.id === input.accountId &&
           (account.platform ?? "douyin") === (input.platform ?? "douyin") &&
-          account.platform !== "xhs" &&
+          ["douyin", "channels"].includes(account.platform ?? "douyin") &&
           account.deviceId === identity.deviceId &&
           !account.unboundAt,
       )

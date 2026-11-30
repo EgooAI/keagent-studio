@@ -15,7 +15,6 @@ import type {
   DouyinPublishInput,
   DouyinPublishRecord,
 } from "@keagent/shared-types";
-import { XHS_HOME, checkXhsLogin } from "./plugins/checkLogin/xhs";
 import {
   ChannelsLoginExpired,
   runChannelsChrome,
@@ -145,6 +144,7 @@ export class DouyinBrowser {
     const account = items.find(
       (value) =>
         value.id === accountId &&
+        ["douyin", "channels"].includes(value.platform ?? "douyin") &&
         value.deviceId === identity.deviceId &&
         !value.unboundAt,
     );
@@ -174,7 +174,7 @@ export class DouyinBrowser {
       .filter(
         (a) =>
           a.deviceId === identity.deviceId &&
-          a.platform !== "channels" &&
+          (a.platform ?? "douyin") === "douyin" &&
           !a.unboundAt &&
           a.loginStatus === "logged_in" &&
           a.platformUserId &&
@@ -279,12 +279,10 @@ export class DouyinBrowser {
       });
     }
     return this.run(accountId, true, async () => {
-      const { view, platform } = await this.ensure(accountId);
+      const { view } = await this.ensure(accountId);
       this.selectManual(accountId);
       this.changed();
-      await view.openOrReusePage(
-        platform === "xhs" ? XHS_HOME : DOUYIN_LOGIN_CONFIG.homeUrl,
-      );
+      await view.openOrReusePage(DOUYIN_LOGIN_CONFIG.homeUrl);
       this.changed();
     });
   }
@@ -417,15 +415,11 @@ export class DouyinBrowser {
       const { view } = await this.ensure(accountId);
       if (!samePublisher(identity, await this.identity()))
         throw new PublishingError("SESSION_CHANGED", "登录已变更");
-      if (platform === "xhs") {
-        await this.confirmXhsAccount(view, account.platformUserId);
-      } else {
-        await view.navigate(DOUYIN_LOGIN_CONFIG.homeUrl);
-        await confirmContactAccount(
-          view.createOpenCliPage(),
-          account.platformUserId,
-        );
-      }
+      await view.navigate(DOUYIN_LOGIN_CONFIG.homeUrl);
+      await confirmContactAccount(
+        view.createOpenCliPage(),
+        account.platformUserId,
+      );
       const destination = publicCommenterProfile(
         await resolveProfile(),
         platform,
@@ -443,19 +437,6 @@ export class DouyinBrowser {
       this.selectManual(accountId);
       this.changed();
     });
-  }
-  private async confirmXhsAccount(view: BrowserView, expected: string) {
-    const result = await checkXhsLogin(view);
-    if (result.status !== "logged_in")
-      throw new PublishingError(
-        "LOGIN_REQUIRED",
-        result.errorMessage || "请在小红书重新登录",
-      );
-    if (result.accountId !== expected)
-      throw new PublishingError(
-        "ACCOUNT_CHANGED",
-        "当前小红书账号与已保存账号不一致",
-      );
   }
   private selectManual(id?: string) {
     for (const [key, { view }] of this.views)
@@ -538,15 +519,12 @@ export class DouyinBrowser {
         identity,
       );
     }
-    const { profile, platform, view } = await this.ensure(accountId);
-    const result =
-      platform === "xhs"
-        ? await checkXhsLogin(view)
-        : await this.detection.check(
-            profile,
-            "douyin",
-            reason === "save" ? "profile_save" : "manual",
-          );
+    const { profile } = await this.ensure(accountId);
+    const result = await this.detection.check(
+      profile,
+      "douyin",
+      reason === "save" ? "profile_save" : "manual",
+    );
     return this.registerAccount(
       account,
       profile,
@@ -613,11 +591,7 @@ export class DouyinBrowser {
     }
     const saved = await this.cloud<DouyinAccount>("accounts/update", {
       id: accountId,
-      name:
-        result.nickname ||
-        (platform === "xhs" && platformUserId
-          ? "小红书 · " + platformUserId.slice(-6)
-          : account.name),
+      name: result.nickname || account.name,
       loginStatus: result.status,
       ...(save ? { savedProfile: true } : {}),
       ...(platformUserId && platformUserId !== accountId
@@ -658,16 +632,7 @@ export class DouyinBrowser {
     }
     return this.run(accountId, true, async () => {
       await this.owned(accountId);
-      const { view, platform } = this.require(accountId);
-      if (
-        (action === "post" && platform !== "douyin") ||
-        (action === "manage" && platform === "xhs")
-      )
-        throw new PublishingError(
-          "INVALID_INPUT",
-          "此账号不支持该作品入口",
-          422,
-        );
+      const { view } = this.require(accountId);
       if (action === "back") view.goBack();
       else if (action === "forward") view.goForward();
       else if (action === "reload") await view.reload();
@@ -844,7 +809,7 @@ export class DouyinBrowser {
             )
               throw new PublishingError(
                 "ACCOUNT_CHANGED",
-                "浏览器中的抖音账号已改变，请重新添加账号",
+                "浏览器中的抖音账号已改变，请先解绑原账号再换号",
               );
             if (!this.profiles.isSaved(profile))
               throw new PublishingError(
@@ -894,28 +859,18 @@ export class DouyinBrowser {
     accountId: string,
     platform: SocialPlatform,
     signal: AbortSignal,
-    work: (page: OpenCliPage, platformUserId: string) => Promise<T>,
+    work: (page: OpenCliPage) => Promise<T>,
   ) {
-    return this.withSavedPage(
-      accountId,
-      platform,
-      signal,
-      (page, _viewer, platformUserId) => work(page, platformUserId),
-      identity,
-    );
+    return this.withSavedPage(accountId, platform, signal, work, identity);
   }
   private withSavedPage<T>(
     accountId: string,
     platform: SocialPlatform,
     signal: AbortSignal,
-    work: (
-      page: OpenCliPage,
-      hasViewerSession: boolean,
-      platformUserId: string,
-    ) => Promise<T>,
+    work: (page: OpenCliPage, hasViewerSession: boolean) => Promise<T>,
     expectedIdentity?: PublishingIdentity,
   ) {
-    if (platform === "channels")
+    if (platform !== "douyin")
       throw new PublishingError(
         "INVALID_INPUT",
         "视频号账号仅支持视频发布",
@@ -980,14 +935,10 @@ export class DouyinBrowser {
         signal.addEventListener("abort", close, { once: true });
         try {
           const page = view.createOpenCliPage();
-          const metadata = await view.getCookies([
-            platform === "xhs" ? XHS_HOME : "https://www.douyin.com/",
-          ]);
+          const metadata = await view.getCookies(["https://www.douyin.com/"]);
           const hasViewerSession = metadata.some(
             (cookie) =>
-              (platform === "xhs"
-                ? cookie.name === "web_session"
-                : DOUYIN_LOGIN_CONFIG.cookieNames.includes(cookie.name)) &&
+              DOUYIN_LOGIN_CONFIG.cookieNames.includes(cookie.name) &&
               (cookie.expirationDate === undefined ||
                 cookie.expirationDate > Date.now() / 1000),
           );
@@ -998,38 +949,30 @@ export class DouyinBrowser {
                 "LOGIN_REQUIRED",
                 "请在本机账号浏览器登录并保存该平台账号",
               );
-            if (platform === "xhs") {
-              await this.confirmXhsAccount(view, account.platformUserId);
-            } else {
-              const result = await this.douyinDetector(
-                profile,
-                view,
-              ).checkAccountApi();
-              const currentId = result.accountId;
-              if (
-                result.status !== "logged_in" ||
-                !currentId ||
-                currentId === accountId
-              )
-                throw new PublishingError(
-                  "LOGIN_REQUIRED",
-                  "抖音登录已失效或无法核对账号，请在账号浏览器确认",
-                );
-              if (currentId !== account.platformUserId)
-                throw new PublishingError(
-                  "ACCOUNT_CHANGED",
-                  "当前抖音账号与已保存账号不一致",
-                );
-            }
+            const result = await this.douyinDetector(
+              profile,
+              view,
+            ).checkAccountApi();
+            const currentId = result.accountId;
+            if (
+              result.status !== "logged_in" ||
+              !currentId ||
+              currentId === accountId
+            )
+              throw new PublishingError(
+                "LOGIN_REQUIRED",
+                "抖音登录已失效或无法核对账号，请在账号浏览器确认",
+              );
+            if (currentId !== account.platformUserId)
+              throw new PublishingError(
+                "ACCOUNT_CHANGED",
+                "当前抖音账号与已保存账号不一致",
+              );
             signal.throwIfAborted();
             if (!samePublisher(expectedIdentity, await this.identity()))
               throw new PublishingError("SESSION_CHANGED", "登录已变更");
           }
-          return await work(
-            page,
-            hasViewerSession,
-            account.platformUserId ?? "",
-          );
+          return await work(page, hasViewerSession);
         } finally {
           signal.removeEventListener("abort", close);
           if (!signal.aborted) close();
