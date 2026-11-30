@@ -1899,3 +1899,34 @@ a.admin-kpi-card:hover .admin-kpi-arrow {
     scroll-behavior: auto !important;
   }
 }
+
+.admin-clip-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.admin-clip-controls input {
+  flex: 1;
+  min-width: 0;
+}
+.admin-clip-controls output {
+  min-width: 4em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.admin-clip-subtitle {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  text-align: center;
+  color: white;
+  font-weight: 700;
+  font-size: clamp(10px, 1vw, 16px);
+  text-shadow:
+    0 1px 3px black,
+    -1px -1px 1px black;
+}
+.admin-clip-subtitle.large {
+  font-size: 1.12em;
+}

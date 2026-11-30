@@ -49,6 +49,13 @@ func validateProduction(resource object) error {
 		}
 		keys = append(slices.Clone(keys), "cameraMode")
 	}
+	if duration, ok := c["coverTitleSeconds"]; ok {
+		seconds, valid := duration.(float64)
+		if !valid || seconds < 0.1 || seconds > 10 {
+			return fail(422, "首镜标题时长应为 0.1–10 秒")
+		}
+		keys = append(slices.Clone(keys), "coverTitleSeconds")
+	}
 	if len(c) != len(keys) {
 		return fail(422, "制作规则字段不完整或包含不支持的字段")
 	}
@@ -96,7 +103,18 @@ func validateProduction(resource object) error {
 			}
 		}
 		rules := obj(recipe["scriptRules"])
-		expectedRules := 4
+		required := []string{"overall", "opening", "scene", "closing"}
+		if rules["narrationOnly"] == true {
+			required = []string{"overall"}
+		}
+		expectedRules := len(required)
+		if len(required) == 1 {
+			for _, key := range []string{"opening", "scene", "closing"} {
+				if _, ok := rules[key]; ok {
+					expectedRules++
+				}
+			}
+		}
 		if value, ok := rules["narrationOnly"]; ok {
 			if _, valid := value.(bool); !valid {
 				return fail(422, "经纪人整篇口播选项无效")
@@ -112,7 +130,7 @@ func validateProduction(resource object) error {
 		if len(rules) != expectedRules {
 			return fail(422, "请填写整片、开场、逐图和结尾文案规则")
 		}
-		for _, key := range []string{"overall", "opening", "scene", "closing"} {
+		for _, key := range required {
 			if !validScriptRule(str(rules[key])) {
 				return fail(422, "文案规则需为 1–1500 字纯文本")
 			}
@@ -271,8 +289,8 @@ func (s *server) previewProduction(ctx context.Context, a actor, input object, g
 		return nil, err
 	}
 	digest := productionDigest(resource)
-	cached := resource["previewDigest"] == digest && resource["previewSegments"] != nil
-	if !generate && !cached {
+	cached := resource["previewDigest"] == digest && resource["previewSegments"] != nil && resource["previewExample"] == "listing-v2"
+	if !generate && !cached && input["plan"] != true {
 		return nil, nil
 	}
 	preview := object{}
@@ -299,6 +317,14 @@ func (s *server) previewProduction(ctx context.Context, a actor, input object, g
 	recipe := obj(sample["production"])
 	c := obj(recipe["config"])
 	omitOpening := c["videoMode"] == "avatar"
+	needsScript := kind != "edit" && kind != "cover"
+	whole := obj(recipe["scriptRules"])["narrationOnly"] == true
+	needsImages := needsScript && !whole && number(recipe["schemaVersion"]) == 2
+	example := object{"title": "云康园小区五居室", "community": "云康园小区", "areaSqm": float64(227), "layout": "5室2厅1厨3卫", "sellingPoints": []string{"五居空间可灵活安排"}}
+	preview["example"] = example
+	if input["plan"] == true && !cached {
+		return object{"needsImages": needsImages}, nil
+	}
 	previewSegments := func(saved any) any {
 		if !omitOpening {
 			return saved
@@ -312,16 +338,12 @@ func (s *server) previewProduction(ctx context.Context, a actor, input object, g
 		return preview, nil
 	}
 	segments := []object{}
-	needsScript := kind != "cover" && kind != "edit"
-	rules := obj(recipe["scriptRules"])
-	if (kind == "script" && rules["narrationOnly"] == true) || (kind == "bundle" && omitOpening && c["design"] == "short-tour" && c["cameraMode"] != "spatial") {
+	if needsScript && whole {
 		aiCtx, err := s.activeAI(ctx)
 		if err != nil {
 			return nil, err
 		}
-		property := object{"title": "示例小区两居室", "community": "示例小区", "layout": "两室一厅", "areaSqm": float64(80),
-			"sellingPoints": []string{"厨房带窗", "两间卧室都朝南"}}
-		segments, err = generateAgentNarration(aiCtx, sample, property, 2, "", agentNarrationRule(recipe), number(c["rate"]))
+		segments, err = generateAgentNarration(aiCtx, sample, example, 2, "", agentNarrationRule(recipe), number(c["rate"]))
 		if err != nil {
 			return nil, err
 		}
@@ -335,14 +357,14 @@ func (s *server) previewProduction(ctx context.Context, a actor, input object, g
 		if err != nil {
 			return nil, err
 		}
-		segments, err = generateVisionScript(aiCtx, sample, object{"title": "示例房源", "description": "两张图片仅供模板预览，房源事实未提供。"}, images, omitOpening)
+		segments, err = generateVisionScript(aiCtx, sample, example, images, omitOpening)
 		if err != nil {
 			return nil, err
 		}
 	} else if needsScript {
-		values := strings.NewReplacer("{title}", "示例小区两居室", "{facts}", "建筑面积约80平方米，2室1厅。", "{sellingPoints}", "已核实的空间布局", "{room}", "客厅", "{description}", "原图展示客厅的空间布局。")
+		values := strings.NewReplacer("{title}", str(example["title"]), "{facts}", "建筑面积227平方米，5室2厅1厨3卫。", "{sellingPoints}", "已核实的空间布局", "{room}", "客厅", "{description}", "原图展示客厅的空间布局。")
 		if c["language"] == "en-US" {
-			values = strings.NewReplacer("{title}", "Sample two-bedroom home", "{facts}", "Approximately 80 square meters, two bedrooms.", "{sellingPoints}", "Verified room layout", "{room}", "Living room", "{description}", "The original photo shows the living room layout.")
+			values = strings.NewReplacer("{title}", "Yunkangyuan five-bedroom home", "{facts}", "227 square meters, five bedrooms.", "{sellingPoints}", "Verified room layout", "{room}", "Living room", "{description}", "The original photo shows the living room layout.")
 		}
 		for _, item := range []struct{ id, key string }{{"opening", "openingTemplate"}, {"scene", "sceneTemplate"}, {"closing", "closingTemplate"}} {
 			if item.id != "opening" || !omitOpening {
@@ -369,12 +391,13 @@ func (s *server) previewProduction(ctx context.Context, a actor, input object, g
 	if productionDigest(current) != digest {
 		return nil, fail(409, "预览期间模板已修改，请重新预览")
 	}
-	if current["previewDigest"] == digest && current["previewSegments"] != nil {
+	if current["previewDigest"] == digest && current["previewSegments"] != nil && current["previewExample"] == "listing-v2" {
 		preview["segments"] = previewSegments(current["previewSegments"])
 		return preview, nil
 	}
 	current["previewDigest"] = digest
 	current["previewSegments"] = segments
+	current["previewExample"] = "listing-v2"
 	resource = current
 	b, _ = json.Marshal(resource)
 	if _, err = tx.ExecContext(ctx, `UPDATE keagent_resource SET payload=$2 WHERE id=$1`, resource["id"], b); err != nil {

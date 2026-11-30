@@ -194,42 +194,38 @@ export default function ResourcesPanel() {
   }
   async function showPreview(resource: Resource) {
     await run(async () => {
-      if (resource.previewed) {
-        const cached = await serviceRequest<ProductionTemplatePreview | null>(
-          `/v1/admin/resources/preview?id=${encodeURIComponent(resource.id)}`,
-        );
-        if (cached) {
-          setPreview(cached);
-          return;
-        }
+      const plan = await serviceRequest<
+        ProductionTemplatePreview | { needsImages: boolean }
+      >(
+        `/v1/admin/resources/preview?id=${encodeURIComponent(resource.id)}&plan=1`,
+      );
+      if ("segments" in plan) {
+        setPreview(plan);
+        return;
       }
-      const images =
-        resource.production?.schemaVersion === 2 ||
-        resource.definition?.kind === "bundle" ||
-        (resource.definition?.kind === "script" &&
-          "scriptRules" in resource.definition)
-          ? await Promise.all(
-              [1, 2].map(async (index) => {
-                const response = await fetch(`/media/interior-${index}.jpg`);
-                if (!response.ok) throw new Error("无法读取模板预览图片");
-                const blob = await response.blob();
-                const jpeg = await new Promise<string>((resolve, reject) => {
-                  const reader = new FileReader();
-                  reader.onload = () =>
-                    resolve(String(reader.result).split(",")[1]);
-                  reader.onerror = () =>
-                    reject(new Error("无法读取模板预览图片"));
-                  reader.readAsDataURL(blob);
-                });
-                return {
-                  id: `preview-${index}`,
-                  kind: "photo",
-                  room: `图片 ${index}`,
-                  jpeg,
-                };
-              }),
-            )
-          : undefined;
+      const images = plan.needsImages
+        ? await Promise.all(
+            [1, 2].map(async (index) => {
+              const response = await fetch(`/media/interior-${index}.jpg`);
+              if (!response.ok) throw new Error("无法读取模板预览图片");
+              const blob = await response.blob();
+              const jpeg = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () =>
+                  resolve(String(reader.result).split(",")[1]);
+                reader.onerror = () =>
+                  reject(new Error("无法读取模板预览图片"));
+                reader.readAsDataURL(blob);
+              });
+              return {
+                id: `preview-${index}`,
+                kind: "photo",
+                room: `图片 ${index}`,
+                jpeg,
+              };
+            }),
+          )
+        : undefined;
       const result = await serviceRequest<ProductionTemplatePreview>(
         "/v1/admin/resources/preview",
         { id: resource.id, images },
@@ -821,7 +817,9 @@ function ResourceForm({
             definition = {
               kind: "script",
               language: recipe.config.language,
-              scriptRules: recipe.scriptRules,
+              scriptRules: recipe.scriptRules.narrationOnly
+                ? { narrationOnly: true, overall: recipe.scriptRules.overall }
+                : recipe.scriptRules,
             };
             break;
           }

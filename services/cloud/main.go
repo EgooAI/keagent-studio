@@ -701,7 +701,7 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 			return templateOptions(ctx, s.db)
 		}
 		if kind == "resources/preview" {
-			return s.previewProduction(ctx, a, object{"id": r.URL.Query().Get("id")}, false)
+			return s.previewProduction(ctx, a, object{"id": r.URL.Query().Get("id"), "plan": r.URL.Query().Get("plan") == "1"}, false)
 		}
 		if strings.HasSuffix(kind, "/list") {
 			return queryAdminList(ctx, s.db, strings.TrimSuffix(kind, "/list"), r.URL.Query())
@@ -922,6 +922,7 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 				input["previewDigest"] = prior["previewDigest"]
 				if prior["previewSegments"] != nil {
 					input["previewSegments"] = prior["previewSegments"]
+					input["previewExample"] = prior["previewExample"]
 				}
 			}
 			if input["published"] == true && input["previewDigest"] != productionDigest(input) {

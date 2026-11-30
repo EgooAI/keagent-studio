@@ -12,6 +12,7 @@ export function ListingCoverPreview({
   landscape = false,
   backgroundImage,
   backgroundVideo,
+  overlayOnly = false,
   customRows,
   showSafeZone = false,
 }: {
@@ -20,6 +21,7 @@ export function ListingCoverPreview({
   landscape?: boolean;
   backgroundImage?: string;
   backgroundVideo?: string;
+  overlayOnly?: boolean;
   customRows?: [string, string, string];
   showSafeZone?: boolean;
 }) {
@@ -47,7 +49,7 @@ export function ListingCoverPreview({
   const titleSize = Math.min(fit(70, rows[0]), fit(70, rows[1]));
   return (
     <>
-      {backgroundVideo ? (
+      {overlayOnly ? null : backgroundVideo ? (
         <video
           aria-label="开场成片封面底图"
           src={backgroundVideo}

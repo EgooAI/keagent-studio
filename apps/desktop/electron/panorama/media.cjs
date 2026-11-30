@@ -465,7 +465,7 @@ function subtitles(segment, width, height, label, offset) {
   return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,${presentation.subtitleFont},${size},&H00FFFFFF,&H00FFFFFF,&H00202020,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,${Math.round(height * 0.08)},1\nStyle: Label,${presentation.subtitleFont},${Math.round(size * 0.8)},&H00FFFFFF,&H00FFFFFF,&H00202020,&H80000000,0,0,0,0,100,100,0,0,1,2,1,8,35,35,45,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,${assTime(segment.duration)},Label,,0,0,0,,${escapeASS(label)}\n${segment.captions.map((s) => `Dialogue: 0,${assTime(s.start + offset)},${assTime(s.end + offset)},Caption,,0,0,0,,${escapeASS(s.text)}`).join("\n")}\n`;
 }
 // The panorama clock advances across narration segments and restarts on each image.
-function panoramaShots(scenes, audio, config) {
+function panoramaShots(scenes, audio, config, matchScenes = false) {
   const shotDuration = 100 / config.speed;
   const { sweep } = lenses[config.aspectRatio || "9:16"];
   const angularSpeed = sweep / shotDuration;
@@ -490,12 +490,15 @@ function panoramaShots(scenes, audio, config) {
       const stop = Math.min(end, cut);
       const offset = start - elapsed;
       const duration = stop - start;
-      const scene = scenes[visit % scenes.length];
+      const scene = matchScenes
+        ? scenes.find((s) => s.id === segment.sceneId)
+        : scenes[visit % scenes.length];
+      ensure(scene, "文案段落关联的镜头不存在");
       const panStart = (start - visit * shotDuration) / shotDuration;
       const startYaw = wrapYaw(scene.yaw - sweep / 2 + panStart * sweep);
       shots.push({
         ...segment,
-        sceneId: scenes[visit % scenes.length].id,
+        sceneId: scene.id,
         duration,
         panStart,
         camera: {
@@ -536,7 +539,20 @@ function cameraCommands(camera, frames, fps, speed) {
     }).join("\n") + "\n"
   );
 }
+function shotsForJob(job, audio) {
+  const spatial = job.config.cameraMode === "spatial";
+  const whole = audio.some((segment) => segment.kind === "narration");
+  if (spatial && !whole) return audio;
+  return panoramaShots(
+    job.scenes,
+    audio,
+    job.config,
+    !!job.templateSnapshot?.parts && !whole,
+  );
+}
 function spatialRuns(job, audio, hasOpeningVideo) {
+  if (audio.some((segment) => segment.kind === "narration"))
+    audio = shotsForJob(job, audio);
   const fps = job.config.design === "short-tour" ? 30 : 25;
   const runs = [];
   let elapsed = 0;
@@ -656,7 +672,7 @@ async function render(
       segments.push(segment);
     }
   }
-  const shots = spatial ? segments : panoramaShots(job.scenes, segments, c);
+  const shots = shotsForJob(job, segments);
   const clips = [];
   const timeline = [];
   let elapsed = 0;
@@ -671,23 +687,24 @@ async function render(
     );
     const tail = index === shots.length - 1 ? roomTail : 0;
     const clipDuration = segment.duration + tail;
+    const cover = job.templateSnapshot?.cover;
+    const title =
+      index === 0 && (cover || uploadedOpening)
+        ? presentation.card(job, "cover")
+        : undefined;
     const coverCard =
-      index === 0
-        ? listingFrame
-          ? {
-              ...presentation.card(job, "cover"),
-              end: assTime(
-                uploadedOpening
-                  ? Math.min(Math.max(segment.duration - 0.3, 1.5), 2.8)
-                  : Math.min(segment.duration, 2.5),
+      title && (title.rows || title.title)
+        ? {
+            ...title,
+            titleOnly: true,
+            end: assTime(
+              Math.min(
+                segment.duration,
+                job.templateSnapshot?.production?.config?.coverTitleSeconds ??
+                  2.5,
               ),
-            }
-          : uploadedOpening && presentation.card(job, "cover").title
-            ? {
-                ...presentation.card(job, "cover"),
-                avatarOpening: true,
-              }
-            : null
+            ),
+          }
         : null;
     const nextFrame = Math.round((elapsed + clipDuration) * fps);
     const frames = nextFrame - frame;
@@ -713,7 +730,7 @@ async function render(
         : ""
       : `${scene.room}${job.sample ? " · 独立测试场景，非在售房源" : ""}`;
     const key = hash([
-      "render-v8-360-station-pan",
+      "render-v9-cover-title",
       scene.asset,
       scene.cubeFaces,
       scene.pitch,
@@ -723,6 +740,7 @@ async function render(
       frames,
       clipDuration,
       c.subtitleSize,
+      !!cover,
       coverCard,
       scene.kind || "panorama",
       scene.viewAsset || scene.asset,
@@ -757,7 +775,12 @@ async function render(
         camera ? cameraCommands(camera, frames, fps, camera.angularSpeed) : "",
       );
       const overlay = uploadedOpening
-        ? openingSubtitles(segment, width, height, c.subtitleSize)
+        ? openingSubtitles(
+            c.subtitles ? segment : { ...segment, captions: [] },
+            width,
+            height,
+            c.subtitleSize,
+          )
         : presentation.decorate(
             subtitles(
               c.subtitles ? segment : { ...segment, captions: [] },
@@ -769,7 +792,7 @@ async function render(
             segment,
             width,
             height,
-            coverCard
+            (cover && segment.kind === "opening") || coverCard
               ? {
                   ...presentation.card(job, segment.kind),
                   title: "",
@@ -816,7 +839,7 @@ async function render(
               : "") +
             ((
               uploadedOpening
-                ? coverCard || segment.captions.length > 0
+                ? coverCard || (c.subtitles && segment.captions.length > 0)
                 : coverCard ||
                   c.subtitles ||
                   job.sample ||

@@ -24,6 +24,7 @@ import { dateTime, useAdminAction } from "./admin-api";
 
 const operations: Record<string, string> = {
   script: "视频文案改写",
+  script_narration: "房源资料整篇口播",
   script_vision: "看图生成文案",
   legacy_script: "旧版视频文案",
   tts: "视频配音",

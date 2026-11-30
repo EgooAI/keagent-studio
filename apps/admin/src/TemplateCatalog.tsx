@@ -269,59 +269,107 @@ export function BundleEditor({
   );
 }
 
+export function PreviewFrame({
+  cover,
+  aspect = "9:16",
+  image = "/media/interior-1.jpg",
+  offset = 0,
+  moving = false,
+  children,
+  example,
+}: {
+  cover?: CoverTemplate;
+  aspect?: "9:16" | "16:9";
+  image?: string;
+  offset?: number;
+  moving?: boolean;
+  children?: React.ReactNode;
+  example?: import("@keagent/shared-types").ProductionTemplatePreview["example"];
+}) {
+  const property = example ?? {
+    title: "云康园小区五居室",
+    community: "云康园小区",
+    layout: "5室2厅1厨3卫",
+    areaSqm: 227,
+    sellingPoints: ["五居空间可灵活安排"],
+  };
+  return (
+    <div
+      className={"admin-cover-frame design-" + (cover?.design ?? "standard")}
+      style={
+        {
+          "--cover-color": cover?.brandColor,
+          aspectRatio: aspect.replace(":", "/"),
+        } as CSSProperties
+      }
+    >
+      <img
+        alt="示例房源实景"
+        src={image}
+        style={
+          moving
+            ? { transform: `scale(1.15) translateX(${7 - 14 * offset}%)` }
+            : undefined
+        }
+      />
+      {cover?.imageSource === "listing-frame" ? (
+        <ListingCoverPreview
+          property={property}
+          landscape={aspect === "16:9"}
+          overlayOnly
+        />
+      ) : (
+        cover &&
+        cover.imageSource !== "frame" && (
+          <div className="admin-cover-caption">
+            <strong>
+              {cover.titleSource === "opening"
+                ? property.community
+                : property.title}
+            </strong>
+            {cover.design === "short-tour" &&
+              cover.titleSource === "opening" && (
+                <span>{property.sellingPoints?.[0]}</span>
+              )}
+            {cover.showFacts && (
+              <span>
+                建面{property.areaSqm}㎡ · {property.layout}
+              </span>
+            )}
+          </div>
+        )
+      )}
+      {children}
+    </div>
+  );
+}
 export function CoverExample({
   cover,
   aspect = "9:16",
+  example,
+  moving = false,
+  offset = 0,
 }: {
   cover: CoverTemplate;
   aspect?: "9:16" | "16:9";
+  example?: import("@keagent/shared-types").ProductionTemplatePreview["example"];
+  moving?: boolean;
+  offset?: number;
 }) {
   return (
     <figure className="admin-cover-example">
-      <div
-        className={"admin-cover-frame design-" + cover.design}
-        style={
-          {
-            "--cover-color": cover.brandColor,
-            aspectRatio: aspect.replace(":", "/"),
-          } as CSSProperties
+      <PreviewFrame
+        cover={cover}
+        aspect={aspect}
+        example={example}
+        image={
+          cover.imageSource === "last"
+            ? "/media/interior-2.jpg"
+            : "/media/interior-1.jpg"
         }
-      >
-        {cover.imageSource === "listing-frame" ? (
-          <ListingCoverPreview landscape={aspect === "16:9"} />
-        ) : cover.imageSource === "frame" ? (
-          <video
-            aria-label="示例成片首秒画面"
-            muted
-            preload="auto"
-            playsInline
-            src="/media/demo-property.mp4"
-            onLoadedMetadata={(event) => {
-              const movie = event.currentTarget;
-              movie.currentTime = Math.min(1, movie.duration / 2);
-            }}
-          />
-        ) : (
-          <>
-            <img
-              src={
-                cover.imageSource === "first"
-                  ? "/media/interior-1.jpg"
-                  : "/media/interior-2.jpg"
-              }
-              alt="示例房源素材"
-            />
-            <div className="admin-cover-caption">
-              <strong>
-                {cover.titleSource === "opening"
-                  ? "带你看这套两居"
-                  : "示例小区两居室"}
-              </strong>
-              {cover.showFacts && <span>两室一厅 · 80 m²</span>}
-            </div>
-          </>
-        )}
-      </div>
+        moving={moving}
+        offset={offset}
+      />
       <figcaption>示例封面 · {aspect}</figcaption>
     </figure>
   );

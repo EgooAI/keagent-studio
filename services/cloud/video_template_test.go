@@ -342,7 +342,7 @@ func TestProductionTemplateLifecycle(t *testing.T) {
 		t.Fatalf("legacy version history: %v %v", history, err)
 	}
 	previous := "standard-tour-vision"
-	if _, err = db.ExecContext(t.Context(), `UPDATE keagent_resource SET payload=jsonb_set(payload,'{previewSegments}','[{"id":"opening","text":"Cached vision preview"}]') WHERE id=$1`, previous); err != nil {
+	if _, err = db.ExecContext(t.Context(), `UPDATE keagent_resource SET payload=payload||'{"previewExample":"listing-v2","previewSegments":[{"id":"opening","text":"Cached vision preview"}]}'::jsonb WHERE id=$1`, previous); err != nil {
 		t.Fatal(err)
 	}
 	value, err = write("resources/preview", object{"id": previous})

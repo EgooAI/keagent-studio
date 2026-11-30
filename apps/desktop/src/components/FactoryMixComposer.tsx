@@ -36,7 +36,6 @@ import {
   partKinds,
   partLabel,
   scriptOptions,
-  usesAgentScript,
   templateKey,
   type FactoryBundle,
   type FactoryLibrary,
@@ -73,7 +72,10 @@ function describe(part: FactoryPart) {
       part.cover.imageSource === "listing-frame"
       ? sources[part.cover.imageSource]
       : designs[part.cover.design] + " · " + sources[part.cover.imageSource];
-  return part.language === "en-US" ? "英文口播" : "中文口播";
+  return (
+    (part.language === "en-US" ? "英文" : "中文") +
+    (part.narration ? " · 按房源资料写整篇" : " · 上传图片逐镜写稿")
+  );
 }
 
 function CoverPreview({
@@ -592,23 +594,6 @@ export function FactoryMixComposer({
                         name: part.name,
                       },
                     };
-                    if (kind === "edit") {
-                      const scripts = scriptOptions(library, part, current);
-                      if (
-                        usesAgentScript(edit) !== usesAgentScript(part) ||
-                        !scripts.some(
-                          (s) => templateKey(s) === templateKey(parts.script),
-                        )
-                      ) {
-                        const script = scripts[0];
-                        if (!script) return;
-                        parts.script = {
-                          id: script.id,
-                          version: script.version,
-                          name: script.name,
-                        };
-                      }
-                    }
                     onChange({ ...current, parts });
                     setKind(undefined);
                   }}

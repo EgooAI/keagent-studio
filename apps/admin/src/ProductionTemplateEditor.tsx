@@ -1,9 +1,11 @@
+import { useEffect, useState } from "react";
 import {
   Alert,
   Form,
   Input,
   InputNumber,
   Select,
+  Radio,
   Switch,
   Descriptions,
   Tag,
@@ -12,7 +14,7 @@ import type {
   ProductionTemplateRecipe,
   ProductionTemplatePreview,
 } from "@keagent/shared-types";
-import { CatalogSummary, CoverExample } from "./TemplateCatalog";
+import { CatalogSummary, CoverExample, PreviewFrame } from "./TemplateCatalog";
 
 export const defaultProduction: Extract<
   ProductionTemplateRecipe,
@@ -134,10 +136,20 @@ export function ProductionTemplateEditor({
       {scriptFields && !legacy && (
         <Form.Item
           name={["production", "scriptRules", "narrationOnly"]}
-          label="经纪人整篇口播"
-          valuePropName="checked"
+          label="写稿方式"
+          extra={
+            narrationOnly
+              ? "输入房源资料和可选的开场原话，输出一篇口播。"
+              : "输入房源资料与所选图片，输出逐镜讲解。"
+          }
+          getValueProps={(v) => ({ value: !!v })}
         >
-          <Switch />
+          <Radio.Group
+            options={[
+              { label: "按房源资料写整篇口播", value: true },
+              { label: "上传图片逐镜写稿", value: false },
+            ]}
+          />
         </Form.Item>
       )}
       {scriptFields &&
@@ -167,7 +179,9 @@ export function ProductionTemplateEditor({
             }
             rules={[
               {
-                required: key !== "continuation",
+                required:
+                  key !== "continuation" &&
+                  (!narrationOnly || key === "overall"),
                 whitespace: true,
                 max: 1500,
               },
@@ -243,6 +257,13 @@ export function ProductionTemplateEditor({
             />
           </Form.Item>
           <Form.Item
+            name={field("coverTitleSeconds")}
+            label="首镜封面标题时长（秒）"
+            extra="仅带标题的封面生效，最长显示到首镜结束。"
+          >
+            <InputNumber min={0.1} max={10} step={0.1} placeholder="2.5" />
+          </Form.Item>
+          <Form.Item
             name={field("subtitles")}
             label="显示字幕"
             valuePropName="checked"
@@ -288,6 +309,87 @@ export function ProductionTemplateEditor({
   );
 }
 
+function ClipPreview({ value }: { value: ProductionTemplatePreview }) {
+  const c = value.template.production.config;
+  const shotSeconds = 100 / c.speed;
+  const duration = Math.min(2 * shotSeconds, 12);
+  const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    if (!playing) return;
+    const start = performance.now() - time * 1000;
+    let frame = 0;
+    const tick = (now: number) => {
+      const elapsed = Math.min(duration, (now - start) / 1000);
+      setTime(elapsed);
+      if (elapsed >= duration) setPlaying(false);
+      else frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, duration]);
+  const shot = Math.min(1, Math.floor(time / shotSeconds));
+  const titleSeconds = Math.min(c.coverTitleSeconds ?? 2.5, shotSeconds);
+  const text = value.segments.flatMap(
+    (segment) =>
+      segment.text.match(/[^，。！？,.!?]{1,14}[，。！？,.!?]?/gu) || [],
+  );
+  const caption =
+    text[Math.min(text.length - 1, Math.floor((time * c.rate) / 2))] ||
+    "一起看看这间客厅";
+  return (
+    <figure className="admin-edit-example">
+      <PreviewFrame
+        aspect={c.aspectRatio}
+        example={value.example}
+        image={`/media/interior-${shot + 1}.jpg`}
+        moving
+        offset={(time - shot * shotSeconds) / shotSeconds}
+        cover={time < titleSeconds ? value.cover : undefined}
+      >
+        {c.subtitles && (
+          <span
+            className={
+              "admin-clip-subtitle" +
+              (c.subtitleSize === "large" ? " large" : "")
+            }
+            style={{ bottom: c.design === "short-tour" ? "26%" : "8%" }}
+          >
+            {caption}
+          </span>
+        )}
+      </PreviewFrame>
+      <figcaption className="admin-preview-caption">
+        剪辑预览 · 房源镜头与字幕
+      </figcaption>
+      <div className="admin-clip-controls">
+        <button
+          type="button"
+          onClick={() => {
+            if (time >= duration) setTime(0);
+            setPlaying(!playing);
+          }}
+        >
+          {playing ? "暂停" : "播放"}
+        </button>
+        <input
+          type="range"
+          aria-label="预览播放进度"
+          min={0}
+          max={duration}
+          step={0.05}
+          value={time}
+          onChange={(e) => {
+            setPlaying(false);
+            setTime(Number(e.target.value));
+          }}
+        />
+        <output>{time.toFixed(1)} 秒</output>
+      </div>
+    </figure>
+  );
+}
+
 export function ProductionPreview({
   value,
 }: {
@@ -308,9 +410,12 @@ export function ProductionPreview({
         description={
           !showScript
             ? "根据当前版本的设置展示示例房源版式。"
-            : value.template.production.schemaVersion === 2
-              ? "多模态模型根据示例图片生成文案，供检查图文对应和版式。"
-              : "这是示例房源的文案和版式示意，不生成收费 AI 图片、配音或视频。真实文案会依据所选房源生成，最终效果以生成视频为准。"
+            : value.template.production.schemaVersion === 2 &&
+                value.template.production.scriptRules.narrationOnly
+              ? "根据示例房源文字资料生成一篇完整口播。"
+              : value.template.production.schemaVersion === 2
+                ? "多模态模型根据示例图片生成文案，供检查图文对应和版式。"
+                : "这是示例房源的文案和版式示意，不生成收费 AI 图片、配音或视频。真实文案会依据所选房源生成，最终效果以生成视频为准。"
         }
       />
       <div className="admin-detail-summary">
@@ -323,93 +428,26 @@ export function ProductionPreview({
       )}
       <div className={kind === "bundle" ? "admin-preview-pair" : undefined}>
         {value.cover && (
-          <CoverExample cover={value.cover} aspect={c.aspectRatio} />
+          <CoverExample
+            cover={value.cover}
+            aspect={c.aspectRatio}
+            example={value.example}
+            moving={
+              value.cover.imageSource === "listing-frame" ||
+              value.cover.imageSource === "frame"
+            }
+            offset={
+              value.cover.imageSource === "frame"
+                ? Math.min(1, c.speed / 100)
+                : 0
+            }
+          />
         )}
         {showEdit && (
-          <div className="admin-edit-example">
-            <div
-              style={{
-                aspectRatio: c.aspectRatio.replace(":", "/"),
-                background:
-                  "linear-gradient(#ffffff30,#00000030), url('/media/interior-1.jpg') center / cover",
-                position: "relative",
-                overflow: "hidden",
-                borderRadius: 12,
-                borderBottom: shortTour
-                  ? undefined
-                  : `6px solid ${c.brandColor}`,
-                color: "#17333a",
-                padding: 18,
-              }}
-            >
-              <div
-                style={
-                  shortTour
-                    ? {
-                        position: "absolute",
-                        top: c.videoMode === "avatar" ? "4%" : "13%",
-                        left: 18,
-                        right: 18,
-                      }
-                    : undefined
-                }
-              >
-                <strong
-                  style={{
-                    display: "block",
-                    background: shortTour
-                      ? undefined
-                      : c.design === "standard"
-                        ? c.brandColor
-                        : "#222",
-                    color: shortTour ? c.brandColor : "white",
-                    padding: 6,
-                    textAlign: shortTour ? "center" : undefined,
-                    textShadow: shortTour
-                      ? "-1px -1px #111, 1px 1px #111, 1px -1px #111, -1px 1px #111"
-                      : undefined,
-                  }}
-                >
-                  示例小区两居室
-                </strong>
-                {shortTour && (
-                  <p
-                    style={{
-                      textAlign: "center",
-                      color: "white",
-                      textShadow: "1px 1px 2px black",
-                      fontSize: 11,
-                    }}
-                  >
-                    房源已核实参数
-                  </p>
-                )}
-              </div>
-              {c.subtitles && (
-                <div
-                  style={{
-                    position: "absolute",
-                    bottom: shortTour ? "26%" : 24,
-                    left: 12,
-                    right: 12,
-                    textAlign: "center",
-                    color: "white",
-                    background: shortTour ? undefined : "#0009",
-                    fontSize: c.subtitleSize === "large" ? 18 : 14,
-                    fontWeight: shortTour ? 700 : undefined,
-                    textShadow: shortTour
-                      ? "-1px -1px #111, 1px 1px #111, 1px -1px #111, -1px 1px #111"
-                      : undefined,
-                    padding: 8,
-                  }}
-                >
-                  {value.segments[1]?.text.slice(0, shortTour ? 12 : 40) ||
-                    "一起看看这间客厅"}
-                </div>
-              )}
-            </div>
-            {kind && <p className="admin-preview-caption">剪辑版式示意</p>}
-          </div>
+          <ClipPreview
+            key={value.template.id + value.template.version}
+            value={value}
+          />
         )}
       </div>
       {showEdit && (
@@ -449,6 +487,15 @@ export function ProductionPreview({
             ]}
           />
         </>
+      )}
+      {showScript && value.example && (
+        <p className="admin-secondary">
+          写稿输入 · {value.example.community}，建面{value.example.areaSqm}㎡，
+          {value.example.layout}，{value.example.sellingPoints.join("、")}
+          {value.template.production.schemaVersion === 2 &&
+            !value.template.production.scriptRules.narrationOnly &&
+            "，含两张示例房源图片"}
+        </p>
       )}
       {kind && showScript && (
         <h3 className="admin-detail-heading">

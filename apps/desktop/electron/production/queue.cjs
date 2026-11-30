@@ -1020,11 +1020,6 @@ class ProductionQueue {
         scenes: structuredClone(scenes),
         config: resolved,
         ...(overrides ? { renderOverrides: overrides } : {}),
-        ...(resolved.design === "short-tour" &&
-        resolved.openingVideo &&
-        resolved.cameraMode !== "spatial"
-          ? { agentNarration: true }
-          : {}),
         templateVersion: template.version,
         templateName: template.name,
         templateSnapshot: { ...template, production },
@@ -1117,10 +1112,6 @@ class ProductionQueue {
       templateVersion: latest.version,
       templateName: latest.name,
       templateSnapshot: latest,
-      agentNarration:
-        next.design === "short-tour" &&
-        !!next.openingVideo &&
-        next.cameraMode !== "spatial",
     };
   }
 

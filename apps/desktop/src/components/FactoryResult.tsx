@@ -992,7 +992,7 @@ export function FactoryTaskDetail({
   if (inTheater) {
     const stageHeadline =
       row.phase === "pending" || row.phase === "preparing"
-        ? "正在解析房源实景并生成 AI 标题与口播…"
+        ? "正在按所选文案模板生成口播…"
         : row.phase === "queued"
           ? "已通过核对，等待本机引擎调度渲染"
           : row.phase === "archiving"

@@ -58,13 +58,22 @@ function card(job, kind) {
         ),
       };
     if (cover.imageSource === "frame") return {};
-    const opening = cover.titleSource === "opening" ? card(job, "opening") : {};
+    const useOpeningTitle = cover.titleSource === "opening";
     return {
       design: cover.design,
       brandColor: cover.brandColor,
       subtitleSize: job.config.subtitleSize,
-      title: opening.title || job.property?.title || "",
-      hook: cover.design === "short-tour" ? opening.hook : "",
+      title:
+        (useOpeningTitle &&
+          (job.config.coverTitle || job.property?.community)) ||
+        job.property?.title ||
+        "",
+      hook:
+        cover.design === "short-tour" &&
+        useOpeningTitle &&
+        !job.config.coverTitle
+          ? job.property?.sellingPoints?.[0] || ""
+          : "",
       facts: cover.showFacts
         ? domain.facts(job.property || {}, job.config.language)
         : "",
@@ -298,7 +307,7 @@ function decorate(ass, segment, width, height, theme = {}) {
       facts.length * Math.round(lineHeight * 0.6);
     const color = theme.brandColor.slice(1).match(/../g).reverse().join("");
     const event = (layer, value) =>
-      `Dialogue: ${layer},0:00:00.00,0:10:00.00,Title,,0,0,0,,${value}\n`;
+      `Dialogue: ${layer},0:00:00.00,${theme.end || "0:10:00.00"},Title,,0,0,0,,${value}\n`;
     const rect = (y, end, fill) =>
       event(
         0,
@@ -328,10 +337,11 @@ function decorate(ass, segment, width, height, theme = {}) {
         (theme.subtitleSize === "large" ? 1.12 : 1),
     );
     const outline = (captionStyle.outline * scale * 720) / 1080;
-    ass = ass.replace(
-      /^Style: Caption,.*$/m,
-      `Style: Caption,${subtitleFont},${captionSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,${outline},0,2,40,40,${Math.round(height * captionStyle.bottom)},1`,
-    );
+    if (!theme.titleOnly)
+      ass = ass.replace(
+        /^Style: Caption,.*$/m,
+        `Style: Caption,${subtitleFont},${captionSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,${outline},0,2,40,40,${Math.round(height * captionStyle.bottom)},1`,
+      );
     ass = ass.replace(
       "WrapStyle: 0",
       "ScaledBorderAndShadow: yes\nWrapStyle: 2",
@@ -361,11 +371,11 @@ function decorate(ass, segment, width, height, theme = {}) {
       titleLines
         .map(
           (line, i) =>
-            `Dialogue: 1,0:00:00.00,0:10:00.00,Hook,,0,0,0,,{\\an8\\pos(${center},${top + i * Math.round(titleSize * 1.25)})}${line}\n`,
+            `Dialogue: 1,0:00:00.00,${theme.end || "0:10:00.00"},Hook,,0,0,0,,{\\an8\\pos(${center},${top + i * Math.round(titleSize * 1.25)})}${line}\n`,
         )
         .join("") +
       (theme.facts
-        ? `Dialogue: 1,0:00:00.00,0:10:00.00,Facts,,0,0,0,,{\\an8\\pos(${center},${factsTop})}${lines(theme.facts, width < height ? 24 : 46, 2).join("\\N")}\n`
+        ? `Dialogue: 1,0:00:00.00,${theme.end || "0:10:00.00"},Facts,,0,0,0,,{\\an8\\pos(${center},${factsTop})}${lines(theme.facts, width < height ? 24 : 46, 2).join("\\N")}\n`
         : "")
     );
   }
@@ -374,10 +384,11 @@ function decorate(ass, segment, width, height, theme = {}) {
     (width / (width < height ? 22 : 38)) *
       (theme.subtitleSize === "large" ? 1.25 : 1),
   );
-  ass = ass.replace(
-    /^Style: Caption,[^,\r\n]+,\d+/m,
-    `Style: Caption,${subtitleFont},${size}`,
-  );
+  if (!theme.titleOnly)
+    ass = ass.replace(
+      /^Style: Caption,[^,\r\n]+,\d+/m,
+      `Style: Caption,${subtitleFont},${size}`,
+    );
   if (!theme.title) return ass;
   const titleLines = lines(theme.title, width < height ? 12 : 28);
   const titleSize = Math.round(width / (width < height ? 11 : 22));
@@ -386,7 +397,7 @@ function decorate(ass, segment, width, height, theme = {}) {
   const color = theme.brandColor.slice(1).match(/../g).reverse().join("");
   const styles = `Style: Accent,${subtitleFont},10,&H00${color},&H00FFFFFF,&HFF000000,&HFF000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\nStyle: Title,${subtitleFont},${titleSize},&H00FFFFFF,&H00FFFFFF,&H50303030,&H80000000,-1,0,0,0,100,100,0,0,1,1,1,7,${left},${left},${top},1\nStyle: Facts,${subtitleFont},${Math.round(titleSize * 0.55)},&H00FFFFFF,&H00FFFFFF,&H50303030,&H80000000,0,0,0,0,100,100,0,0,1,1,1,7,${left},${left},${top + titleLines.length * (titleSize + 8) + 18},1\n`;
   ass = ass.replace("[Events]", styles + "\n[Events]");
-  const events = `Dialogue: 1,0:00:00.00,0:10:00.00,Accent,,0,0,0,,{\\an7\\pos(${left},${top - 18})\\p1}m 0 0 l ${Math.round(width * 0.1)} 0 l ${Math.round(width * 0.1)} 6 l 0 6{\\p0}\nDialogue: 1,0:00:00.00,0:10:00.00,Title,,0,0,0,,${titleLines.join("\\N")}\n${theme.facts ? `Dialogue: 1,0:00:00.00,0:10:00.00,Facts,,0,0,0,,${lines(theme.facts, width < height ? 22 : 48, 3).join("\\N")}\n` : ""}`;
+  const events = `Dialogue: 1,0:00:00.00,${theme.end || "0:10:00.00"},Accent,,0,0,0,,{\\an7\\pos(${left},${top - 18})\\p1}m 0 0 l ${Math.round(width * 0.1)} 0 l ${Math.round(width * 0.1)} 6 l 0 6{\\p0}\nDialogue: 1,0:00:00.00,${theme.end || "0:10:00.00"},Title,,0,0,0,,${titleLines.join("\\N")}\n${theme.facts ? `Dialogue: 1,0:00:00.00,${theme.end || "0:10:00.00"},Facts,,0,0,0,,${lines(theme.facts, width < height ? 22 : 48, 3).join("\\N")}\n` : ""}`;
   return ass + events;
 }
 module.exports = {

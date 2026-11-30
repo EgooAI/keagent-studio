@@ -68,14 +68,6 @@ export type FactoryLibrary = {
   personal: FactoryBundle[];
   parts: FactoryPart[];
 };
-export function usesAgentScript(edit?: FactoryPart) {
-  const config = edit?.config;
-  return (
-    config?.videoMode === "avatar" &&
-    config.design === "short-tour" &&
-    config.cameraMode !== "spatial"
-  );
-}
 export function scriptOptions(
   library: FactoryLibrary,
   edit?: FactoryPart,
@@ -84,8 +76,7 @@ export function scriptOptions(
   const scripts = library.parts.filter(
     (part) => part.kind === "script" && part.available,
   );
-  if (!usesAgentScript(edit) || !edit)
-    return scripts.filter((p) => !p.narration);
+  if (!edit) return scripts;
   const matching = library.recommended.filter(
     (bundle) => templateKey(bundle.parts.edit) === templateKey(edit),
   );

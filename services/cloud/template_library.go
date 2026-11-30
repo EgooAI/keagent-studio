@@ -17,6 +17,9 @@ func splitProduction(recipe object) map[string]object {
 	config := obj(recipe["config"])
 	editConfig := pickFields(config, recipeKeys...)
 	delete(editConfig, "language")
+	if duration, ok := config["coverTitleSeconds"]; ok {
+		editConfig["coverTitleSeconds"] = duration
+	}
 	if mode := config["cameraMode"]; mode != nil {
 		editConfig["cameraMode"] = mode
 	}

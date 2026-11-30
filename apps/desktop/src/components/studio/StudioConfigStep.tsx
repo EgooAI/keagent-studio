@@ -36,7 +36,6 @@ import {
   partLabel,
   scriptOptions,
   templateKey,
-  usesAgentScript,
   type FactoryBundle,
   type FactoryLibrary,
   type FactoryOpeningClip,
@@ -70,7 +69,10 @@ function describePart(part: FactoryPart) {
     };
     return styleMap[part.cover.design];
   }
-  return part.language === "en-US" ? "英文口播" : "中文口播";
+  return (
+    (part.language === "en-US" ? "英文" : "中文") +
+    (part.narration ? " · 按房源资料写整篇" : " · 上传图片逐镜写稿")
+  );
 }
 
 function bundleThumb(library: FactoryLibrary, bundle: FactoryBundle) {
@@ -218,27 +220,6 @@ export function StudioConfigStep({
       ...currentMix.parts,
       [kind]: { id: part.id, version: part.version, name: part.name },
     };
-    if (kind === "edit") {
-      const allowedScripts = scriptOptions(library, part, currentMix);
-      const currentScript = partFor(library.parts, currentMix, "script");
-      if (
-        allowedScripts.length &&
-        (!currentScript || !allowedScripts.includes(currentScript))
-      ) {
-        nextParts.script = {
-          id: allowedScripts[0].id,
-          version: allowedScripts[0].version,
-          name: allowedScripts[0].name,
-        };
-      }
-      if (usesAgentScript(part)) {
-        const defaultCover =
-          library.recommended.find(
-            (b) => templateKey(b.parts.edit) === templateKey(part),
-          )?.parts.cover ?? nextParts.cover;
-        nextParts.cover = defaultCover;
-      }
-    }
     onMixChange({ ...currentMix, parts: nextParts });
   }
 

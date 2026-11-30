@@ -1383,19 +1383,27 @@ class PanoramaWorkflow {
           !c[key] || scenes.some((scene) => scene.id === c[key]),
           "开场或封面空间已移除，请重新选择",
         );
-      const expected = item?.agentNarration
+      const rules = templateSnapshot?.production.scriptRules;
+      const wholeNarration =
+        preparing &&
+        (rules?.narrationOnly === true ||
+          (!templateSnapshot?.parts &&
+            rules?.narrationOnly === undefined &&
+            c.design === "short-tour" &&
+            !!c.openingVideo &&
+            c.cameraMode !== "spatial"));
+      const expected = wholeNarration
         ? [{ id: "narration", kind: "narration", sceneId: scenes[0].id }]
         : domain.segments(property, scenes, c);
       const segments =
         preparing && !property.sample
           ? domain.validateSegments(
               await this.remote(
-                "script-vision",
+                wholeNarration ? "script-narration" : "script-vision",
                 {
                   billingContext,
-                  ...(item?.agentNarration
+                  ...(wholeNarration
                     ? {
-                        agentNarration: item.agentNarration,
                         narrationRate: c.rate,
                         shotCount: scenes.length,
                       }
@@ -1414,10 +1422,10 @@ class PanoramaWorkflow {
                         "description",
                         "sellingPoints",
                         "lastVerifiedAt",
-                        ...(!item?.agentNarration ? ["details", "source"] : []),
+                        ...(!wholeNarration ? ["details", "source"] : []),
                       ].map((key) => [key, property[key]]),
                     ),
-                    ...(item?.agentNarration && property.details
+                    ...(wholeNarration && property.details
                       ? {
                           details: Object.fromEntries(
                             [
@@ -1448,7 +1456,7 @@ class PanoramaWorkflow {
                           .join(""),
                       }
                     : {}),
-                  ...(item?.agentNarration
+                  ...(wholeNarration
                     ? {}
                     : {
                         images: await factory.scriptImages(

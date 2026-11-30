@@ -19,7 +19,7 @@ type ProductionRenderConfig = Required<
     | "subtitleSize"
   >
 > &
-  Pick<PanoramaConfig, "cameraMode">;
+  Pick<PanoramaConfig, "cameraMode"> & { coverTitleSeconds?: number };
 
 export type ProductionOpening = {
   prompt: string;
@@ -43,9 +43,9 @@ export type ProductionTemplateRecipe =
         overall: string;
         continuation?: string;
         narrationOnly?: boolean;
-        opening: string;
-        scene: string;
-        closing: string;
+        opening?: string;
+        scene?: string;
+        closing?: string;
       };
     };
 
@@ -61,6 +61,13 @@ export interface ProductionTemplateSnapshot {
 
 export interface ProductionTemplatePreview {
   template: ProductionTemplateSnapshot;
+  example?: {
+    title: string;
+    community: string;
+    areaSqm: number;
+    layout: string;
+    sellingPoints: string[];
+  };
   segments: { id: string; text: string }[];
   definition?: CatalogTemplate;
   cover?: CoverTemplate;

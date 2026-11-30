@@ -291,7 +291,7 @@ func TestAgentTemplatePreviewOmitsCachedOpening(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const sample = `{"previewSegments":[{"id":"opening","text":"旧开场"},{"id":"preview-1","text":"房源讲解"}]}`
+	const sample = `{"previewExample":"listing-v2","previewSegments":[{"id":"opening","text":"旧开场"},{"id":"preview-1","text":"房源讲解"}]}`
 	const target = "bundle:" + shortTourLocalOpeningID
 	if _, err := db.ExecContext(ctx, `UPDATE keagent_resource SET payload=payload||$2::jsonb WHERE id=$1`, target, sample); err != nil {
 		t.Fatal(err)

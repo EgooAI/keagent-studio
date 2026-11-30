@@ -318,8 +318,26 @@ async function fixture(page: Page) {
     if (
       url.pathname === "/v1/admin/resources/preview" &&
       route.request().method() === "GET"
-    )
-      return json(previews.get(url.searchParams.get("id") || "") || null);
+    ) {
+      const resource = resources.find(
+        (r) => r.id === url.searchParams.get("id"),
+      );
+      return json(
+        (resource?.previewed && previews.get(resource.id)) ||
+          (url.searchParams.get("plan") === "1"
+            ? {
+                needsImages:
+                  resource?.definition?.kind !== "cover" &&
+                  resource?.definition?.kind !== "edit" &&
+                  !(
+                    resource?.definition?.kind === "script" &&
+                    "scriptRules" in resource.definition &&
+                    resource.definition.scriptRules.narrationOnly
+                  ),
+              }
+            : null),
+      );
+    }
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON();
       writes.push({ path: url.pathname, body });
@@ -385,7 +403,7 @@ async function fixture(page: Page) {
           segments: [
             {
               id: "opening",
-              text: "一起看看示例小区两居室。建筑面积约80平方米。",
+              text: "一起看看云康园小区这套五居室。建筑面积227平方米。",
             },
             { id: "preview-1", text: "这里是客厅。原图展示客厅的空间布局。" },
             { id: "preview-2", text: "这是另一张室内照片。" },
@@ -1388,7 +1406,7 @@ test("公共模板可独立发布封面并与已上架的剪辑和文案组合",
     .locator(".ant-select-dropdown:visible")
     .getByText("使用房源标题", { exact: true })
     .click();
-  await expect(form.locator("figure")).toContainText("示例小区两居室");
+  await expect(form.locator("figure")).toContainText("云康园小区五居室");
   await expect(form.getByLabel("文案语言")).toHaveCount(0);
   await form.getByRole("button", { name: "保存草稿" }).click();
   await expect(
@@ -1396,10 +1414,12 @@ test("公共模板可独立发布封面并与已上架的剪辑和文案组合",
   ).toBeDisabled();
   await page.getByRole("button", { name: "预览校验", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "制作模板预览校验" });
-  await expect(drawer.locator("figure")).toContainText("示例小区两居室");
-  await expect(drawer.getByText("剪辑版式示意", { exact: true })).toHaveCount(
-    0,
+  await expect(drawer.locator("figure").first()).toContainText(
+    "云康园小区五居室",
   );
+  await expect(
+    drawer.getByText("剪辑预览 · 房源镜头与字幕", { exact: true }),
+  ).toHaveCount(0);
   await drawer.getByRole("button", { name: "关闭" }).click();
   await page.getByRole("button", { name: "启用版本", exact: true }).click();
   await page.getByRole("button", { name: "确认启用", exact: true }).click();
@@ -1435,8 +1455,17 @@ test("公共模板可独立发布封面并与已上架的剪辑和文案组合",
     },
   });
   await page.getByRole("button", { name: "预览校验", exact: true }).click();
-  await expect(drawer.getByText("剪辑版式示意", { exact: true })).toBeVisible();
-  await expect(drawer.locator("figure")).toContainText("示例小区两居室");
+  await expect(
+    drawer.getByText("剪辑预览 · 房源镜头与字幕", { exact: true }),
+  ).toBeVisible();
+  await expect(drawer.locator("figure").first()).toContainText(
+    "云康园小区五居室",
+  );
+  const clip = drawer.locator("figure").last();
+  await expect(clip).toContainText("云康园小区五居室");
+  await clip.getByRole("button", { name: "播放" }).click();
+  await expect(clip.locator(".admin-cover-caption")).toHaveCount(0);
+  await expect(clip.locator(".admin-clip-subtitle")).toBeVisible();
   await expect(
     drawer.getByText("这是另一张室内照片。", { exact: true }),
   ).toBeVisible();
@@ -1516,6 +1545,36 @@ test("剪辑和文案编辑器各自只提交本类制作规则", async ({ page 
       scriptRules: { scene: "每个空间讲一个可以看见的特点。" },
     },
   });
+});
+
+test("整篇口播模板保存文字规则并按文字资料预览", async ({ page }) => {
+  const data = await fixture(page);
+  await page.goto(adminBase + "/#/admin/resources?catalog=script");
+  await page.getByRole("button", { name: "新建文案模板", exact: true }).click();
+  const script = page.getByRole("dialog", { name: "新建文案模板" });
+  await script.getByLabel("模板名称", { exact: true }).fill("只读资料的口播");
+  await script.getByRole("radio", { name: "按房源资料写整篇口播" }).check();
+  await expect(script.getByLabel("逐图文案规则")).toBeHidden();
+  await script
+    .getByLabel("经纪人口播风格")
+    .fill("用自然的语气讲清楚这套房子。");
+  await script.getByRole("button", { name: "保存草稿" }).click();
+  await expect(
+    page.getByRole("heading", { name: "只读资料的口播", exact: true }),
+  ).toBeVisible();
+  const saved = data.writes.filter((w) => w.path.endsWith("/resources")).at(-1);
+  expect(saved?.body).toHaveProperty("definition.scriptRules", {
+    narrationOnly: true,
+    overall: "用自然的语气讲清楚这套房子。",
+  });
+  await page.getByRole("button", { name: "预览校验", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "制作模板预览校验" }),
+  ).toBeVisible();
+  const request = data.writes.find((w) =>
+    w.path.endsWith("/resources/preview"),
+  );
+  expect(request?.body).toEqual({ id: "new-resource" });
 });
 
 test("模板目录只显示当前版本，编辑页可更新、启用和切回旧版本", async ({
@@ -1709,7 +1768,7 @@ test("完整视频模板通过参数表单保存，预览后才允许上架", as
     .getByLabel("适用说明", { exact: true })
     .fill("适合完整介绍一套房源。");
   await expect(dialog.getByLabel("逐图文案规则", { exact: true })).toHaveValue(
-    defaultProduction.scriptRules.scene,
+    defaultProduction.scriptRules.scene!,
   );
   await dialog
     .getByLabel("整片文案规则", { exact: true })

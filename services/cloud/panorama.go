@@ -88,7 +88,7 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 		return nil, fail(400, "参数格式无效")
 	}
 	switch operation {
-	case "script-vision", "script", "tts", "opening-query":
+	case "script-narration", "script-vision", "script", "tts", "opening-query":
 		var err error
 		ctx, err = withBillingTask(ctx, input, operation)
 		if err != nil {
@@ -176,7 +176,7 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 			return nil, fail(409, "此模板需要新版桌面端，请更新后重试")
 		}
 		return template, err
-	case "script-vision":
+	case "script-narration", "script-vision":
 		template, err := s.jobProductionTemplate(ctx, a, input, true)
 		if err != nil {
 			return nil, err
@@ -185,10 +185,18 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 		omitOpening := input["omitOpening"] == true && config["videoMode"] == "avatar"
 		var narrationRule string
 		var shotCount int
-		if _, requested := input["agentNarration"]; requested {
-			if !omitOpening || config["design"] != "short-tour" || config["cameraMode"] == "spatial" {
-				return nil, fail(422, "整篇口播适用于短视频全景带看的本机经纪人开场")
-			}
+		recipe := obj(template["production"])
+		rules := obj(recipe["scriptRules"])
+		whole := rules["narrationOnly"] == true
+		legacyOpening := template["parts"] == nil && rules["narrationOnly"] == nil && omitOpening && config["design"] == "short-tour" && config["cameraMode"] != "spatial"
+		requested := operation == "script-narration" || input["agentNarration"] != nil
+		if requested != whole && !(requested && legacyOpening) {
+			return nil, fail(422, "文案模板的写稿方式已变化，请刷新后重新生成")
+		}
+		if operation == "script-narration" && input["images"] != nil {
+			return nil, fail(422, "整篇口播只接收房源资料")
+		}
+		if requested {
 			narrationRule = agentNarrationRule(obj(template["production"]))
 			if count, ok := input["shotCount"]; ok {
 				n := number(count)
@@ -209,14 +217,15 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 			}
 		}
 		return s.chargedScript(ctx, a, input, func(chargeCtx context.Context) (any, error) {
-			chargeCtx = s.withProviderUsage(chargeCtx, a.UserID, "script_vision")
 			if narrationRule != "" {
+				chargeCtx = s.withProviderUsage(chargeCtx, a.UserID, "script_narration")
 				rate := number(input["narrationRate"])
 				if rate < 0.5 || rate > 2 {
 					rate = number(config["rate"])
 				}
 				return generateAgentNarration(chargeCtx, template, obj(input["property"]), shotCount, str(input["openingText"]), narrationRule, rate)
 			}
+			chargeCtx = s.withProviderUsage(chargeCtx, a.UserID, "script_vision")
 			return generateVisionScript(chargeCtx, template, obj(input["property"]), rows(input["images"]), omitOpening, str(input["openingText"]))
 		})
 	case "script":

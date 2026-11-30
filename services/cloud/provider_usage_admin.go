@@ -75,7 +75,7 @@ WITH archived AS (
 ), production_usage AS (
   SELECT owner_id,task_id,operation,created_at,`+recognizedProviderCost+` AS cost
   FROM keagent_provider_usage
-  WHERE operation IN ('script','script_vision','legacy_script','tts','opening')
+  WHERE operation IN ('script','script_narration','script_vision','legacy_script','tts','opening')
 ), task_totals AS (
   SELECT
     CASE WHEN COUNT(u.operation)=0 THEN 'unclassified'

@@ -1042,6 +1042,51 @@ describe("production queue", () => {
     expect(scriptCalls()).toBe(1);
   });
 
+  it("writes one property-only script for short tour editing without an opening or picture upload", async () => {
+    const { workflow, owner, call, templates, pairs } = batchFixture();
+    const template = templates[0];
+    Object.assign(template.production, {
+      schemaVersion: 2,
+      scriptRules: { narrationOnly: true, overall: "经纪人随口聊" },
+    });
+    Object.assign(template.production.config, {
+      design: "short-tour",
+      videoMode: "voiceover",
+    });
+    Object.assign(template, {
+      parts: { script: { id: "chat", version: "1.0.0" } },
+      cover: { imageSource: "listing-frame" },
+    });
+    const properties = await workflow.factoryProperties({});
+    Object.assign(properties.rows[0], { community: "测试小区", areaSqm: 80 });
+    const remote = workflow.remote;
+    workflow.remote = vi.fn(async (method: string, input: any) => {
+      if (method === "script-narration") {
+        expect(input.images).toBeUndefined();
+        expect(input.openingText).toBeUndefined();
+        expect(input.property.community).toBe("测试小区");
+        return [
+          { id: "narration", text: "从房源资料写一篇完整口播。".repeat(8) },
+        ];
+      }
+      return remote(method, input);
+    });
+    expect(
+      await call("create", {
+        requestId: "text-without-opening",
+        pairs: [pairs[0]],
+      }),
+    ).toMatchObject({ issues: [] });
+    const item = workflow.store(owner).production.items[0];
+    await vi.waitFor(() => expect(item.phase).toBe("review"));
+    expect(
+      (await call("detail", { id: item.id })).draft.segments,
+    ).toMatchObject([{ kind: "narration" }]);
+    expect(
+      require("../production/factory.cjs").scriptImages,
+    ).not.toHaveBeenCalled();
+  });
+
   it("resolves a personal mix once per batch and sends the pinned recipe to script generation for every property", async () => {
     const { workflow, owner, call, templates, releaseScripts } = batchFixture();
     const source = {
@@ -1764,14 +1809,13 @@ describe("production queue", () => {
       workflow.remote = vi.fn(async (method, input) => {
         if (method === "voice-list")
           return { publicVoices: [{ id: "voice-1", language: "zh-CN" }] };
-        if (method === "script-vision") {
+        if (method === "script-narration") {
           expect(input.omitOpening).toBe(true);
           expect(input.shotCount).toBe(6);
           expect(input).not.toHaveProperty("images");
           expect(
             require("../production/factory.cjs").scriptImages,
           ).not.toHaveBeenCalled();
-          expect(input.agentNarration).toBe(true);
           expect(JSON.stringify(input)).not.toContain(id);
           expect(JSON.stringify(input)).not.toContain("旧版开场提示词");
           return expected;

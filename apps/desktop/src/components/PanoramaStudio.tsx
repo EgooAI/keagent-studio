@@ -533,12 +533,7 @@ export function PanoramaStudio() {
   const needsOpeningForBatch = selectedTemplates.some(
     (template) => template.config.videoMode === "avatar",
   );
-  const hasAgentNarration = selectedTemplates.some(
-    ({ config }) =>
-      config.videoMode === "avatar" &&
-      config.design === "short-tour" &&
-      config.cameraMode !== "spatial",
-  );
+
   const avatarTemplate = selectedTemplates.find(
     (template) => template.config.videoMode === "avatar",
   );
@@ -749,7 +744,6 @@ export function PanoramaStudio() {
       shotProperties.map(({ id }) => [id, sceneIdsByProperty[id]]),
     );
     const openingClipId = needsOpeningForBatch ? openingClip?.id : undefined;
-    const agentNarration = hasAgentNarration;
     let openingCaptions;
     if (openingClipId && openingClip) {
       const options = openingCaptionQuery(openingClip);
@@ -772,7 +766,6 @@ export function PanoramaStudio() {
       voiceId,
       openingClipId,
       openingCaptions,
-      agentNarration,
       backgroundMusic,
       mixes,
     ]);
@@ -789,7 +782,6 @@ export function PanoramaStudio() {
       voiceId,
       openingVideo: openingClipId,
       openingCaptions,
-      ...(agentNarration ? { agentNarration } : {}),
       ...(backgroundMusic ? { backgroundMusic } : {}),
       ...(costEstimate && pricing.data
         ? {
