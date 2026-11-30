@@ -1,0 +1,577 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  Alert,
+  App,
+  Button,
+  Empty,
+  Input,
+  Select,
+  Space,
+  Table,
+  Tooltip,
+} from "antd";
+import { ArrowUpRight, Pause, Play, Plus, Search } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { isLive } from "@keagent/api-client";
+import { formatDate } from "./common";
+import { FactoryPhaseTag } from "./FactoryResult";
+import {
+  factoryRequest,
+  type FactoryAction,
+  type FactoryActionResult,
+  type FactoryList,
+  type FactoryRow,
+} from "./factoryClient";
+import { stageNames } from "./panoramaClient";
+
+const statusTabs = [
+  ["all", "全部"],
+  ["review", "待核对"],
+  ["preparing", "准备中"],
+  ["queued", "排队"],
+  ["running", "制作中"],
+  ["done", "已完成"],
+  ["failed", "失败"],
+  ["canceled", "已取消"],
+] as const;
+
+const bulkActions: {
+  action: FactoryAction;
+  label: string;
+  matches: (row: FactoryRow) => boolean;
+}[] = [
+  {
+    action: "confirm",
+    label: "确认文案并入队",
+    matches: (row) => row.phase === "review",
+  },
+  {
+    action: "withdraw",
+    label: "撤回",
+    matches: (row) => row.phase === "queued" && !row.started,
+  },
+  {
+    action: "retry",
+    label: "重试",
+    matches: (row) =>
+      ["failed", "archiveFailed", "canceled"].includes(row.phase),
+  },
+  {
+    action: "cancel",
+    label: "取消任务",
+    matches: (row) =>
+      ["pending", "preparing", "review", "queued", "running"].includes(
+        row.phase,
+      ),
+  },
+];
+
+function TaskStep({ row }: { row: FactoryRow }) {
+  if (row.phase !== "running") {
+    return row.error ? (
+      <Tooltip title={row.error}>
+        <span style={{ color: "var(--rose)" }}>{row.error}</span>
+      </Tooltip>
+    ) : (
+      "—"
+    );
+  }
+  const stage = (row.stage && stageNames[row.stage]) || "检查配置";
+  const progress = Number.isFinite(row.progress)
+    ? Math.max(0, Math.min(100, row.progress))
+    : undefined;
+  return (
+    <div className="factory-task-step">
+      <span>
+        {stage}
+        {progress !== undefined && ` ${progress}%`}
+      </span>
+      <progress
+        className="factory-task-progress"
+        aria-label={`${row.propertyTitle}的制作进度`}
+        max={100}
+        value={progress}
+      />
+    </div>
+  );
+}
+
+export function useProductionSummary(enabled = true) {
+  const desktop = !!window.desktop;
+  const query = useQuery({
+    queryKey: ["factory-list", "summary"],
+    queryFn: () => factoryRequest<FactoryList>("list", { page: 1 }),
+    enabled: desktop && enabled,
+    retry: false,
+    refetchInterval: (q) => {
+      const counts = q.state.data?.counts;
+      const busy =
+        (counts?.preparing || 0) +
+        (counts?.running || 0) +
+        (counts?.queued || 0);
+      return busy > 0 ? 1500 : 10_000;
+    },
+  });
+  const counts = query.data?.counts || {};
+  const reviewCount = counts.review || 0;
+  const runningCount =
+    (counts.preparing || 0) + (counts.queued || 0) + (counts.running || 0);
+  const failedCount = counts.failed || 0;
+  const totalCount = counts.all || 0;
+  return {
+    ...query,
+    desktop,
+    reviewCount,
+    runningCount,
+    failedCount,
+    activeCount: reviewCount + runningCount,
+    totalCount,
+    paused: !!query.data?.paused,
+    interrupted: query.data?.interrupted || 0,
+    storageError: query.data?.storageError,
+  };
+}
+
+export function ProductionQueuePanel({
+  initialBatchId,
+  initialStatus,
+  onOpenArtifact,
+}: {
+  initialBatchId?: string;
+  initialStatus?: string;
+  onOpenArtifact?: (artifactId: string) => void;
+}) {
+  const desktop = !!window.desktop;
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const { message, modal } = App.useApp();
+
+  const [status, setStatus] = useState(
+    initialStatus && statusTabs.some(([k]) => k === initialStatus)
+      ? initialStatus
+      : "all",
+  );
+  const [search, setSearch] = useState("");
+  const [batchId, setBatchId] = useState<string | undefined>(initialBatchId);
+  const [page, setPage] = useState(1);
+  const [selection, setSelection] = useState<FactoryRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+
+  useEffect(() => {
+    if (initialBatchId !== undefined) {
+      setBatchId(initialBatchId || undefined);
+      setPage(1);
+    }
+  }, [initialBatchId]);
+
+  useEffect(() => {
+    if (initialStatus && statusTabs.some(([k]) => k === initialStatus)) {
+      setStatus(initialStatus);
+      setPage(1);
+    }
+  }, [initialStatus]);
+
+  const list = useQuery({
+    queryKey: ["factory-list", status, search, batchId, page],
+    queryFn: () =>
+      factoryRequest<FactoryList>("list", {
+        status: status === "all" ? undefined : status,
+        search,
+        batchId,
+        page,
+      }),
+    enabled: desktop,
+    retry: false,
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => {
+      const counts = q.state.data?.counts;
+      const active =
+        (counts?.preparing || 0) +
+        (counts?.running || 0) +
+        (counts?.queued || 0);
+      return active > 0 ? 1000 : 10_000;
+    },
+  });
+
+  const currentRows = list.data?.rows || [];
+  const rowMap = new Map(currentRows.map((item) => [item.id, item]));
+  const selectedRows = selection.map((item) => rowMap.get(item.id) || item);
+
+  const refresh = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: ["factory-list"] }),
+      client.invalidateQueries({ queryKey: ["factory-detail"] }),
+      client.invalidateQueries({ queryKey: ["douyin", "workbench"] }),
+    ]);
+
+  async function run(action: () => Promise<void>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await action();
+    } catch (error) {
+      void message.error(
+        error instanceof Error ? error.message : "操作失败，请重试",
+      );
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function executeAct(
+    action: FactoryAction,
+    rows: { id: string; revision?: number }[],
+  ) {
+    const results = await factoryRequest<FactoryActionResult[]>("act", {
+      action,
+      rows,
+    });
+    const copied = results.find((result) => result.createdId);
+    const failed = results.filter((result) => !result.ok);
+    setSelection((selected) =>
+      selected.filter(
+        (item) => !results.some((result) => result.id === item.id && result.ok),
+      ),
+    );
+    await refresh();
+    if (failed.length) {
+      void message.warning(
+        `${results.length - failed.length} 条成功，${failed.length} 条失败：${failed[0].error}`,
+      );
+    } else {
+      void message.success("已更新 " + results.length + " 条任务");
+    }
+    if (copied?.createdId) {
+      navigate(
+        `/studio?taskId=${encodeURIComponent(copied.createdId)}&from=publish`,
+      );
+    }
+  }
+
+  function triggerBulk(
+    action: FactoryAction,
+    rows: FactoryRow[],
+    label: string,
+  ) {
+    if (!rows.length) return;
+    const refs = rows.map((item) => ({ id: item.id, revision: item.revision }));
+    if (action === "cancel") {
+      modal.confirm({
+        title: `取消这 ${rows.length} 条视频任务？`,
+        content: "取消后可稍后复制重试，已完成的结果会保留。",
+        okText: "确认取消",
+        cancelText: "返回",
+        onOk: () => run(() => executeAct(action, refs)),
+      });
+      return;
+    }
+    if (rows.length > 1) {
+      modal.confirm({
+        title: `${label}（${rows.length} 条）`,
+        okText: "确认",
+        cancelText: "取消",
+        onOk: () => run(() => executeAct(action, refs)),
+      });
+      return;
+    }
+    void run(() => executeAct(action, refs));
+  }
+
+  function openRow(row: FactoryRow) {
+    if (row.artifactId && row.phase === "archived" && onOpenArtifact) {
+      onOpenArtifact(row.artifactId);
+      return;
+    }
+    navigate(
+      `/studio?taskId=${encodeURIComponent(row.id)}&from=publish${
+        row.phase === "review" ? "&review=1" : ""
+      }`,
+    );
+  }
+
+  function applyFilter(fn: () => void) {
+    fn();
+    setPage(1);
+    setSelection([]);
+  }
+
+  if (!desktop) {
+    return (
+      <Alert
+        showIcon
+        type="info"
+        title="本地视频生产队列仅在桌面客户端可用"
+        description="打开 AI来客 桌面客户端后，可在此实时追踪待核对文案、本地 FFmpeg 渲染进度与归档状态。"
+      />
+    );
+  }
+
+  return (
+    <div className="production-queue-embedded">
+      {list.data?.storageError && (
+        <Alert
+          type="error"
+          showIcon
+          title={list.data.storageError}
+          description="请检查本机存储空间后恢复生产队列。"
+          style={{ marginBottom: 12 }}
+        />
+      )}
+      {!!list.data?.interrupted && (
+        <Alert
+          showIcon
+          type="warning"
+          title={`${list.data.interrupted} 条任务在上次退出或登录中断时暂停`}
+          description="点击右侧「恢复生产引擎」后将继续处理排队任务。"
+          style={{ marginBottom: 12 }}
+          action={
+            <Button
+              size="small"
+              type="primary"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  await factoryRequest("resume");
+                  await refresh();
+                })
+              }
+            >
+              立即恢复
+            </Button>
+          }
+        />
+      )}
+      {list.error && (
+        <Alert
+          showIcon
+          type="error"
+          title={list.error.message || "生产队列加载失败"}
+          style={{ marginBottom: 12 }}
+          action={
+            <Button size="small" onClick={() => void list.refetch()}>
+              重试
+            </Button>
+          }
+        />
+      )}
+
+      <div
+        className="publish-bench-status"
+        role="group"
+        aria-label="按生产状态筛选"
+      >
+        {statusTabs.map(([id, label]) => (
+          <button
+            type="button"
+            key={id}
+            aria-pressed={status === id}
+            onClick={() => applyFilter(() => setStatus(id))}
+          >
+            {label}
+            <span>{list.data?.counts[id] || 0}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="publish-bench-toolbar">
+        <Space wrap>
+          <Input
+            aria-label="搜索生产任务"
+            placeholder="搜索房源号、标题或模板"
+            prefix={<Search size={15} />}
+            value={search}
+            allowClear
+            maxLength={120}
+            onChange={(e) => applyFilter(() => setSearch(e.target.value))}
+          />
+          <Select
+            aria-label="筛选批次"
+            placeholder="全部生产批次"
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            style={{ minWidth: 200 }}
+            value={batchId}
+            onChange={(value) => applyFilter(() => setBatchId(value))}
+            options={(list.data?.batches || []).map((batch) => ({
+              value: batch.id,
+              label: `${formatDate(batch.createdAt)} · ${batch.count} 条`,
+            }))}
+          />
+          {isLive && batchId && (
+            <Link
+              to={`/settings/credits?${new URLSearchParams({ batchId })}`}
+              className="text-link"
+            >
+              查看批次账单
+            </Link>
+          )}
+        </Space>
+
+        <Space wrap>
+          {!!selection.length && (
+            <>
+              <span className="muted" style={{ fontSize: 13 }}>
+                已选 {selection.length} 条
+              </span>
+              {bulkActions.map(({ action, label, matches }) => {
+                const eligible = selectedRows.filter(matches);
+                return (
+                  eligible.length > 0 && (
+                    <Button
+                      key={action}
+                      size="small"
+                      type={action === "confirm" ? "primary" : "default"}
+                      disabled={busy}
+                      onClick={() => triggerBulk(action, eligible, label)}
+                    >
+                      {label} {eligible.length} 条
+                    </Button>
+                  )
+                );
+              })}
+              <Button size="small" type="text" onClick={() => setSelection([])}>
+                清空
+              </Button>
+            </>
+          )}
+          <Button
+            disabled={!list.data || busy}
+            icon={list.data?.paused ? <Play size={14} /> : <Pause size={14} />}
+            onClick={() =>
+              void run(async () => {
+                await factoryRequest(list.data?.paused ? "resume" : "pause");
+                await refresh();
+              })
+            }
+          >
+            {list.data?.paused ? "恢复生产引擎" : "暂停生产引擎"}
+          </Button>
+        </Space>
+      </div>
+
+      <Table<FactoryRow>
+        size="small"
+        rowKey="id"
+        dataSource={currentRows}
+        loading={list.isPending}
+        scroll={{ x: 820 }}
+        rowSelection={{
+          preserveSelectedRowKeys: true,
+          selectedRowKeys: selection.map((item) => item.id),
+          onChange: (_, selected) => setSelection(selected),
+          getCheckboxProps: (value) => ({
+            "aria-label": "选择 " + value.propertyTitle,
+          }),
+        }}
+        pagination={{
+          size: "small",
+          pageSize: 50,
+          showSizeChanger: false,
+          current: list.data?.page || 1,
+          total: list.data?.total || 0,
+          onChange: setPage,
+          showTotal: (total) => "共 " + total + " 条",
+        }}
+        locale={{
+          emptyText: (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="暂无符合条件的生产任务"
+            >
+              <Button
+                type="primary"
+                icon={<Plus size={15} />}
+                onClick={() => navigate("/studio")}
+              >
+                去 AI 视频工厂新建视频
+              </Button>
+            </Empty>
+          ),
+        }}
+        columns={[
+          {
+            title: "房源与任务",
+            ellipsis: true,
+            render: (_, value) => (
+              <div className="publish-title-cell">
+                <button
+                  type="button"
+                  className="publish-row-title"
+                  onClick={() => openRow(value)}
+                >
+                  {value.propertyTitle}
+                </button>
+                <small>
+                  {value.propertyNumber
+                    ? `房源号 ${value.propertyNumber} · `
+                    : ""}
+                  {formatDate(value.createdAt)}
+                </small>
+              </div>
+            ),
+          },
+          {
+            title: "视频搭配",
+            ellipsis: true,
+            width: "18%",
+            render: (_, value) => value.templateName,
+          },
+          {
+            title: "状态",
+            width: 128,
+            render: (_, value) => <FactoryPhaseTag phase={value.phase} />,
+          },
+          {
+            title: "当前进度 / 说明",
+            width: "22%",
+            ellipsis: true,
+            render: (_, value) => <TaskStep row={value} />,
+          },
+          {
+            title: "操作",
+            width: 146,
+            render: (_, value) => {
+              const goArtifact =
+                !!value.artifactId &&
+                value.phase === "archived" &&
+                !!onOpenArtifact;
+              return (
+                <Button
+                  type={
+                    value.phase === "review" || goArtifact ? "link" : "text"
+                  }
+                  size="small"
+                  onClick={() => openRow(value)}
+                >
+                  {value.phase === "review"
+                    ? "去核对并渲染"
+                    : goArtifact
+                      ? "去发布成片"
+                      : value.phase === "running" ||
+                          value.phase === "preparing" ||
+                          value.phase === "queued"
+                        ? "查看渲染剧场"
+                        : value.phase === "done" ||
+                            value.phase === "archiving" ||
+                            value.phase === "archiveFailed"
+                          ? "成片放映"
+                          : "查看详情"}
+                  <ArrowUpRight size={13} aria-hidden="true" />
+                </Button>
+              );
+            },
+          },
+        ]}
+      />
+    </div>
+  );
+}

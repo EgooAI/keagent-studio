@@ -577,6 +577,64 @@ class ProductionQueue {
       if (!result.issues.length) this.kick(scope);
       return result;
     }
+    if (method === "regenerate-script") {
+      const item = data.items.find((row) => row.id === input.id);
+      ensure(item, "视频任务不存在");
+      ensure(item.phase === "review", "只有待核对状态的任务可以重新生成文案");
+      ensure(!this.preparing.has(item.id), "文案正在生成中，请稍候");
+      const previousDraft = state.drafts.find(
+        (value) => value.id === item.draftId,
+      );
+      if (!item.scenes && previousDraft?.scenes) {
+        item.scenes = previousDraft.scenes;
+      }
+      const controller = new AbortController();
+      this.preparing.set(item.id, {
+        propertyId: item.property.id,
+        controller,
+      });
+      try {
+        const draftView = await this.workflow.createDraft(
+          owner,
+          {
+            propertyId: item.property.id,
+            config: item.config,
+            templateVersion: item.templateVersion,
+          },
+          item.property,
+          true,
+          assertCurrent,
+          item,
+          controller.signal,
+        );
+        const created = state.drafts.find((d) => d.id === draftView.id);
+        if (created && previousDraft) {
+          let touched = false;
+          if (previousDraft.config?.coverTitle) {
+            created.config.coverTitle = previousDraft.config.coverTitle;
+            touched = true;
+          }
+          if (previousDraft.coverReason) {
+            created.coverReason = previousDraft.coverReason;
+            touched = true;
+          }
+          if (touched) this.update(owner, item, { config: created.config });
+        }
+        const job = state.jobs.find((value) => value.id === item.jobId);
+        return {
+          ...this.summary(item, job, created),
+          config: item.config,
+          legacy: item.legacy,
+          draft: created && this.workflow.draftView(owner, created),
+          job: job && this.workflow.jobView(owner, job),
+          openingVideoUrl:
+            item.config.openingVideo &&
+            this.workflow.openingVideoURL(owner, item.config.openingVideo),
+        };
+      } finally {
+        this.preparing.delete(item.id);
+      }
+    }
     if (method === "act") {
       ensure(
         Array.isArray(input.rows) &&

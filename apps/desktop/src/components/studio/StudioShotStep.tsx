@@ -1,0 +1,591 @@
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Alert, Button, Empty, Segmented, Space, Spin, message } from "antd";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Compass,
+  Download,
+  Trash2,
+} from "lucide-react";
+import { Link } from "react-router-dom";
+import { factoryRequest } from "../factoryClient";
+import { StationFramingModal } from "../StationFramingModal";
+import {
+  closeShots,
+  formatCustomShotId,
+  parseShotId,
+  type Ratio,
+  type Shot,
+} from "../../../electron/production/shot-framing.mjs";
+
+type View = { id: string; label: string; url?: string };
+type Station = { id: string; room: string; views: View[] };
+
+const viewQuery = (propertyId: string, stationId: string) => ({
+  queryKey: ["factory-station-views", propertyId, stationId],
+  queryFn: () =>
+    factoryRequest<{ views: View[] }>("materials", { propertyId, stationId }),
+  staleTime: Infinity,
+  retry: false as const,
+});
+
+function thumbnailQuery(propertyId: string, shotId: string) {
+  return {
+    queryKey: ["factory-shot-preview", propertyId, shotId],
+    queryFn: () =>
+      factoryRequest<{ url: string }>("shot-preview", { propertyId, shotId }),
+    staleTime: Infinity,
+    retry: false as const,
+  };
+}
+
+function ShotThumb({
+  propertyId,
+  id,
+  url,
+}: {
+  propertyId: string;
+  id: string;
+  url?: string;
+}) {
+  const q = useQuery({ ...thumbnailQuery(propertyId, id), enabled: !url });
+  return url || q.data?.url ? (
+    <img alt="" src={url || q.data?.url} />
+  ) : (
+    <span className="shot-thumb-placeholder">
+      {q.error ? "预览失败" : "取景中…"}
+    </span>
+  );
+}
+
+function readShot(id: string) {
+  try {
+    return parseShotId(id);
+  } catch {
+    return null;
+  }
+}
+
+export interface StudioShotStepProps {
+  properties: { id: string; title: string }[];
+  value: Record<string, string[]>;
+  disabled?: boolean;
+  onChange: (value: Record<string, string[]>) => void;
+}
+
+export function StudioShotStep({
+  properties,
+  value,
+  disabled,
+  onChange,
+}: StudioShotStepProps) {
+  const client = useQueryClient();
+  const [propIndex, setPropIndex] = useState(0);
+  const [stationIndex, setStationIndex] = useState(0);
+  const [ratio, setRatio] = useState<Ratio>("3:4");
+  const [framing, setFraming] = useState<{
+    shot: Shot;
+    room: string;
+    slot?: number;
+  } | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [toast, holder] = message.useMessage();
+
+  const safePropIndex = Math.min(propIndex, Math.max(0, properties.length - 1));
+  const property = properties[safePropIndex];
+
+  useEffect(() => {
+    setStationIndex(0);
+  }, [property?.id]);
+
+  const materials = useQuery({
+    queryKey: ["factory-image-materials", property?.id],
+    queryFn: () =>
+      factoryRequest<{ scenes: Station[] }>("materials", {
+        propertyId: property!.id,
+      }),
+    enabled: !!property,
+    retry: false,
+    staleTime: 300_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const scenes = materials.data?.scenes || [];
+  const station = scenes[stationIndex];
+  const pictures = useQuery({
+    ...viewQuery(property?.id || "", station?.id || ""),
+    enabled: !!property && !!station,
+  });
+
+  const nextStation = scenes[stationIndex + 1];
+  useEffect(() => {
+    if (property && nextStation) {
+      void client.prefetchQuery(viewQuery(property.id, nextStation.id));
+    }
+  }, [client, property, nextStation]);
+
+  const selected = (property && value[property.id]) || [];
+
+  const updateCurrent = (ids: string[]) => {
+    if (!property) return;
+    onChange({ ...value, [property.id]: ids });
+  };
+
+  useEffect(() => {
+    if (!property || !materials.data) return;
+    const valid = new Set(materials.data.scenes.map((s) => s.id));
+    const current = value[property.id] || [];
+    const filtered = current.filter((id) =>
+      valid.has(readShot(id)?.stationId || ""),
+    );
+    if (filtered.length !== current.length) {
+      onChange({ ...value, [property.id]: filtered });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [property?.id, materials.data]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        framing ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        (e.target instanceof HTMLElement &&
+          e.target.closest(
+            "input,select,textarea,[role=radiogroup],.ant-select",
+          ))
+      )
+        return;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      setStationIndex((i) =>
+        Math.max(
+          0,
+          Math.min(scenes.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)),
+        ),
+      );
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [framing, scenes.length]);
+
+  if (!property) {
+    return (
+      <section className="wizard-canvas-step">
+        <div className="wizard-empty-box">
+          <Empty description="请先在第一步选择房源" />
+        </div>
+      </section>
+    );
+  }
+
+  function addShot(id: string, slot?: number) {
+    if (slot === undefined && selected.length >= 6)
+      return "已选满 6 个镜头，请先移除一个再选";
+    const shot = parseShotId(id);
+    if (
+      selected.some(
+        (s, i) => i !== slot && readShot(s) && closeShots(parseShotId(s), shot),
+      )
+    )
+      return "与同机位已选镜头角度过于接近，请拉开至少 5°";
+    if (slot === undefined) updateCurrent([...selected, id]);
+    else updateCurrent(selected.map((v, i) => (i === slot ? id : v)));
+    return undefined;
+  }
+
+  function toggleView(viewId: string) {
+    if (disabled) return;
+    if (selected.includes(viewId)) {
+      updateCurrent(selected.filter((id) => id !== viewId));
+      return;
+    }
+    const err = addShot(viewId);
+    if (err) void toast.warning(err);
+  }
+
+  function moveShot(idx: number, delta: number) {
+    const next = idx + delta;
+    if (next < 0 || next >= selected.length) return;
+    const copy = [...selected];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(next, 0, item);
+    updateCurrent(copy);
+  }
+
+  async function download(slot?: number) {
+    if (!property) return;
+    setDownloading(true);
+    try {
+      const r = await factoryRequest<{ saved: boolean; count?: number }>(
+        slot === undefined ? "download-shots" : "download-shot",
+        {
+          propertyId: property.id,
+          ratio,
+          ...(slot === undefined
+            ? { shotIds: selected }
+            : { shotId: selected[slot], index: slot + 1 }),
+        },
+      );
+      if (r.saved) void toast.success("已保存 " + (r.count ?? 1) + " 张图片");
+    } catch (e) {
+      void toast.error(e instanceof Error ? e.message : "下载失败");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  const views = pictures.data?.views || station?.views || [];
+  const viewUrlMap = new Map<string, string>();
+  for (const s of scenes) {
+    for (const v of s.views) {
+      if (v.url) viewUrlMap.set(v.id, v.url);
+    }
+  }
+  for (const v of views) {
+    if (v.url) viewUrlMap.set(v.id, v.url);
+  }
+  const stationMap = new Map(scenes.map((s) => [s.id, s]));
+
+  return (
+    <section
+      className="wizard-canvas-step"
+      aria-label="第二步：导播台挑选 6 个实景镜头"
+    >
+      {holder}
+      <div className="wizard-step-header">
+        <div>
+          <h2>导播台挑选实景镜头（每套选满 6 镜）</h2>
+          <p className="muted">
+            按机位浏览前/右/后/左四向高清画面，点击即可加入底部胶片轨；也可打开
+            360° 自主取景精确构图，支持键盘 ← / → 切换机位。
+          </p>
+        </div>
+        <div className="wizard-step-header-actions">
+          <span className="wizard-shot-counter">
+            当前房源已选 <strong>{selected.length} / 6</strong> 镜
+          </span>
+        </div>
+      </div>
+
+      {properties.length > 1 && (
+        <div className="wizard-batch-pills" aria-label="切换本批房源">
+          {properties.map((p, i) => {
+            const count = value[p.id]?.length ?? 0;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                className={`precheck-batch-pill${i === safePropIndex ? " is-active" : ""}`}
+                onClick={() => setPropIndex(i)}
+              >
+                <span
+                  className={`precheck-batch-dot${count === 6 ? " is-done" : " is-review"}`}
+                />
+                <span>
+                  #{i + 1} {p.title}
+                </span>
+                <small>({count}/6)</small>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {materials.isPending ? (
+        <div className="wizard-loading-box">
+          <Spin size="large" />
+          <p className="muted">正在加载 VR 全景机位…</p>
+        </div>
+      ) : materials.isError ? (
+        <Alert
+          type="error"
+          showIcon
+          title={materials.error.message}
+          action={
+            <Space>
+              <Button size="small" onClick={() => void materials.refetch()}>
+                重试
+              </Button>
+              <Link to={`/properties/${property.id}`}>去房源详情补充素材</Link>
+            </Space>
+          }
+        />
+      ) : !scenes.length ? (
+        <div className="wizard-empty-box">
+          <Empty description="这套房源还没有可用的 VR 机位素材">
+            <Link to={`/properties/${property.id}`}>
+              <Button type="primary">前往房源详情导入 VR 全景</Button>
+            </Link>
+          </Empty>
+        </div>
+      ) : (
+        <>
+          {/* 机位编号矩阵 */}
+          <div className="wizard-station-panel">
+            <div className="wizard-station-head">
+              <div>
+                <strong>
+                  机位 {String(stationIndex + 1).padStart(2, "0")} ·{" "}
+                  {station?.room || "空间"}
+                </strong>
+                <span className="muted" style={{ marginLeft: 10 }}>
+                  共 {scenes.length} 个机位
+                </span>
+              </div>
+              <Space>
+                <Button
+                  size="small"
+                  icon={<ArrowLeft size={14} />}
+                  disabled={stationIndex === 0}
+                  onClick={() => setStationIndex((i) => Math.max(0, i - 1))}
+                >
+                  上一机位
+                </Button>
+                <Button
+                  size="small"
+                  disabled={stationIndex >= scenes.length - 1}
+                  onClick={() =>
+                    setStationIndex((i) => Math.min(scenes.length - 1, i + 1))
+                  }
+                >
+                  下一机位 <ArrowRight size={14} />
+                </Button>
+              </Space>
+            </div>
+
+            <div
+              className="wizard-station-matrix"
+              role="listbox"
+              aria-label="机位列表"
+            >
+              {scenes.map((scene, idx) => {
+                const pickedHere = selected.filter(
+                  (id) => readShot(id)?.stationId === scene.id,
+                ).length;
+                return (
+                  <button
+                    key={scene.id}
+                    type="button"
+                    className={`wizard-station-btn${idx === stationIndex ? " is-active" : ""}${pickedHere > 0 ? " has-picks" : ""}`}
+                    title={`${String(idx + 1).padStart(2, "0")} · ${scene.room}`}
+                    onClick={() => setStationIndex(idx)}
+                  >
+                    <span>{String(idx + 1).padStart(2, "0")}</span>
+                    {pickedHere > 0 && <i>{pickedHere}</i>}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 四向实景高清大图 */}
+            <div className="wizard-views-grid">
+              {views.map((view) => {
+                const pickOrder = selected.indexOf(view.id);
+                const isPicked = pickOrder >= 0;
+                const parsed = readShot(view.id);
+                return (
+                  <div
+                    key={view.id}
+                    className={`wizard-view-card${isPicked ? " is-picked" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      className="wizard-view-image-btn"
+                      disabled={disabled}
+                      onClick={() => toggleView(view.id)}
+                    >
+                      {view.url ? (
+                        <img
+                          src={view.url}
+                          alt={`${station?.room} ${view.label}`}
+                        />
+                      ) : (
+                        <div className="wizard-view-loading">
+                          <Spin size="small" />
+                        </div>
+                      )}
+                      <span
+                        className={`wizard-view-pill${isPicked ? " is-picked" : ""}`}
+                      >
+                        {isPicked ? (
+                          <>
+                            <Check size={13} /> 第 {pickOrder + 1} 镜
+                          </>
+                        ) : (
+                          "+ 选入镜头"
+                        )}
+                      </span>
+                    </button>
+                    <div className="wizard-view-foot">
+                      <span>{view.label}</span>
+                      {parsed && station && (
+                        <Button
+                          size="small"
+                          type="text"
+                          icon={<Compass size={13} />}
+                          disabled={disabled}
+                          onClick={() =>
+                            setFraming({ shot: parsed, room: station.room })
+                          }
+                        >
+                          360° 自主取景
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 底部 6 镜胶片排布轨 */}
+          <div className="wizard-filmstrip-panel">
+            <div className="wizard-filmstrip-head">
+              <div>
+                <strong>已选 6 镜胶片排布轨（{selected.length} / 6）</strong>
+                <span className="muted" style={{ marginLeft: 10 }}>
+                  成片将按第 1 镜至第 6 镜顺序横摇播放，第 1
+                  镜默认作为封面实景底图
+                </span>
+              </div>
+              <Space wrap>
+                <Segmented
+                  size="small"
+                  value={ratio}
+                  onChange={(val) => setRatio(val as Ratio)}
+                  options={[
+                    { label: "3:4", value: "3:4" },
+                    { label: "9:16", value: "9:16" },
+                    { label: "16:9", value: "16:9" },
+                  ]}
+                />
+                <Button
+                  size="small"
+                  icon={<Download size={13} />}
+                  loading={downloading}
+                  disabled={!selected.length}
+                  onClick={() => void download()}
+                >
+                  下载已选静图 ({selected.length})
+                </Button>
+              </Space>
+            </div>
+
+            <div className="wizard-filmstrip-slots">
+              {Array.from({ length: 6 }).map((_, slotIdx) => {
+                const shotId = selected[slotIdx];
+                if (!shotId) {
+                  return (
+                    <div key={slotIdx} className="wizard-film-slot is-empty">
+                      <span>第 {slotIdx + 1} 镜</span>
+                      <small>点击上方画面加入</small>
+                    </div>
+                  );
+                }
+                const parsed = readShot(shotId);
+                const st = parsed
+                  ? stationMap.get(parsed.stationId)
+                  : undefined;
+                return (
+                  <div key={shotId} className="wizard-film-slot is-filled">
+                    <div className="wizard-film-thumb">
+                      <ShotThumb
+                        propertyId={property.id}
+                        id={shotId}
+                        url={viewUrlMap.get(shotId)}
+                      />
+                      <span className="wizard-film-order">
+                        #{slotIdx + 1}
+                        {slotIdx === 0 && " · 封面首镜"}
+                      </span>
+                      <button
+                        type="button"
+                        className="wizard-film-remove"
+                        aria-label={`移除第 ${slotIdx + 1} 镜`}
+                        onClick={() =>
+                          updateCurrent(
+                            selected.filter((_, i) => i !== slotIdx),
+                          )
+                        }
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                    <div className="wizard-film-meta">
+                      <strong title={st?.room}>
+                        {st?.room || "实景"} · {parsed?.yaw ?? 0}°
+                      </strong>
+                      <div className="wizard-film-actions">
+                        <button
+                          type="button"
+                          disabled={slotIdx === 0}
+                          title="前移"
+                          onClick={() => moveShot(slotIdx, -1)}
+                        >
+                          ←
+                        </button>
+                        <button
+                          type="button"
+                          disabled={slotIdx === selected.length - 1}
+                          title="后移"
+                          onClick={() => moveShot(slotIdx, 1)}
+                        >
+                          →
+                        </button>
+                        {parsed && st && (
+                          <button
+                            type="button"
+                            title="360° 微调构图"
+                            onClick={() =>
+                              setFraming({
+                                shot: parsed,
+                                room: st.room,
+                                slot: slotIdx,
+                              })
+                            }
+                          >
+                            取景
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={downloading}
+                          title="下载单张"
+                          onClick={() => void download(slotIdx)}
+                        >
+                          下载
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
+
+      {framing && (
+        <StationFramingModal
+          propertyId={property.id}
+          room={framing.room}
+          initial={framing.shot}
+          ratio={ratio}
+          video="9:16"
+          editing={framing.slot !== undefined}
+          onClose={() => setFraming(null)}
+          onSave={(yaw, pitch) => {
+            const id = formatCustomShotId(framing.shot.stationId, yaw, pitch);
+            const err = addShot(id, framing.slot);
+            if (!err) setFraming(null);
+            return err;
+          }}
+        />
+      )}
+    </section>
+  );
+}

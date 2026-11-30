@@ -16,6 +16,7 @@ import {
   Bookmark,
   Check,
   ChevronRight,
+  Expand,
   Image as Picture,
   Music2,
   RefreshCw,
@@ -90,11 +91,13 @@ function CoverPreview({
   sceneIds?: string[];
   language?: string;
 }) {
+  const [zoomCover, setZoomCover] = useState(false);
   const ratio = edit.config?.aspectRatio ?? "9:16";
   const frame = cover.imageSource === "frame";
   const shortTour = edit.config?.design === "short-tour";
   const listingFrame = cover.imageSource === "listing-frame";
-  const actual = !listingFrame && !frame && !!property && !!sceneIds?.length;
+  const hasRealShot = !frame && !!property && !!sceneIds?.length;
+  const actual = !listingFrame && hasRealShot;
   const preview = useQuery({
     queryKey: [
       "factory-cover-image",
@@ -112,7 +115,7 @@ function CoverPreview({
         aspectRatio: ratio,
         shortTour,
       }),
-    enabled: actual,
+    enabled: hasRealShot,
     staleTime: 300_000,
     retry: false,
   });
@@ -140,10 +143,19 @@ function CoverPreview({
         .join(en ? ", " : "，")
     : "两室一厅 · 86 m²";
   return (
-    <section className="mix-panel mix-preview" aria-label="封面预览">
+    <section className="mix-panel mix-preview" aria-label="封面准备渲染样式">
       <header>
-        <h2>封面预览</h2>
-        <span className="mix-ratio">{ratio}</span>
+        <h2>封面准备渲染样式</h2>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span className="mix-ratio">{ratio}</span>
+          <Button
+            size="small"
+            icon={<Expand size={13} />}
+            onClick={() => setZoomCover(true)}
+          >
+            单独精看
+          </Button>
+        </div>
       </header>
       <div className="mix-preview-stage">
         <figure
@@ -160,6 +172,7 @@ function CoverPreview({
               property={property}
               reason={previewReason}
               landscape={ratio === "16:9"}
+              backgroundImage={preview.data}
             />
           ) : frame ? (
             <video
@@ -209,13 +222,80 @@ function CoverPreview({
       </div>
       <small>
         {listingFrame
-          ? "示例背景 · 制作完成后取本片第一帧"
+          ? "实时三行封面预演 · 生成文案后可精确核对并修改每行字数"
           : frame
             ? "示例首秒画面 · 制作完成后截取本片"
             : home
               ? home.title + " · " + sources[cover.imageSource]
-              : "示例房源"}
+              : "示例房源 · 选择房源后将同步渲染实景预览"}
       </small>
+      <Modal
+        open={zoomCover}
+        centered
+        width={ratio === "16:9" ? 720 : 480}
+        title="封面准备渲染样式 · 单独预览"
+        onCancel={() => setZoomCover(false)}
+        footer={
+          <Button type="primary" onClick={() => setZoomCover(false)}>
+            关闭预览
+          </Button>
+        }
+      >
+        <div className="cover-stage-frame-wrap" style={{ padding: 20 }}>
+          <figure
+            className={`mix-poster poster-${cover.design} ${ratio === "16:9" ? "landscape" : ""}`}
+            style={
+              {
+                position: "relative",
+                width: ratio === "16:9" ? "100%" : "min(100%, 320px)",
+                height: "auto",
+                aspectRatio: ratio.replace(":", "/"),
+                "--cover-color": cover.brandColor,
+              } as CSSProperties
+            }
+          >
+            {listingFrame ? (
+              <ListingCoverPreview
+                property={property}
+                reason={previewReason}
+                landscape={ratio === "16:9"}
+                backgroundImage={preview.data}
+                showSafeZone
+              />
+            ) : frame ? (
+              <video
+                aria-label="示例成片首秒"
+                muted
+                playsInline
+                preload="auto"
+                src="/media/demo-property.mp4"
+              />
+            ) : (
+              <>
+                <img
+                  src={
+                    actual && preview.data
+                      ? preview.data
+                      : cover.imageSource === "last"
+                        ? "/media/interior-2.jpg"
+                        : "/media/interior-1.jpg"
+                  }
+                  alt="封面底图"
+                />
+                <figcaption>
+                  <strong>{title}</strong>
+                  {opening &&
+                    cover.design === "short-tour" &&
+                    home?.sellingPoints?.[0] && (
+                      <strong>{home.sellingPoints[0]}</strong>
+                    )}
+                  {cover.showFacts && facts && <span>{facts}</span>}
+                </figcaption>
+              </>
+            )}
+          </figure>
+        </div>
+      </Modal>
     </section>
   );
 }

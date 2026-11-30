@@ -10,6 +10,7 @@ import { isLive } from "@keagent/api-client";
 import { ThemeProvider } from "@keagent/theme";
 import "antd/dist/reset.css";
 import "./styles.css";
+import "./studio-theme.css";
 
 const platform = window.desktop?.platform;
 if (platform === "win32" || platform === "darwin")
@@ -21,22 +22,19 @@ const router = createHashRouter([
 ]);
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <ThemeProvider>
+    <ThemeProvider defaultMode="dark">
       <ConfigProvider
         locale={zhCN}
         theme={{
           token: {
             fontFamily:
               '"Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
-            borderRadius: 8,
-            colorText: "#26303d",
-            colorBorder: "#dee4ed",
+            borderRadius: 10,
             controlHeight: 38,
           },
           components: {
             Button: { primaryShadow: "none" },
-            Modal: { borderRadiusLG: 12 },
-            Table: { headerBg: "#f7f9fc" },
+            Modal: { borderRadiusLG: 16 },
           },
         }}
       >

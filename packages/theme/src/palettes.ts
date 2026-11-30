@@ -1,4 +1,6 @@
 export const THEME_STORAGE_KEY = "keagent.appearance.color.v1";
+export const THEME_MODE_STORAGE_KEY = "keagent.appearance.mode.v1";
+export type ThemeMode = "dark" | "light";
 export const palettes = [
   { id: "royal-purple", name: "皇冠紫", primary: "#722ed1" },
   { id: "blue", name: "经典蓝", primary: "#2563eb" },
@@ -12,4 +14,11 @@ export function resolvePalette(
   defaultPalette: ThemePalette = palettes[0],
 ): ThemePalette {
   return palettes.find((palette) => palette.id === value) ?? defaultPalette;
+}
+
+export function resolveThemeMode(
+  value: string | null,
+  defaultMode: ThemeMode = "light",
+): ThemeMode {
+  return value === "dark" || value === "light" ? value : defaultMode;
 }

@@ -219,9 +219,9 @@ function createWindow() {
     titleBarStyle: integratedTitle ? "hidden" : "default",
     titleBarOverlay:
       process.platform === "win32"
-        ? { color: "#00000000", symbolColor: "#414756", height: 28 }
+        ? { color: "#00000000", symbolColor: "#c8d5ee", height: 28 }
         : process.platform === "darwin",
-    backgroundColor: "#f6f8fb",
+    backgroundColor: "#060913",
     webPreferences: {
       backgroundThrottling: false,
       preload: path.join(__dirname, "preload.cjs"),

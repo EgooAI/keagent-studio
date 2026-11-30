@@ -24,16 +24,20 @@ import {
   Building2,
   House,
   LogOut,
+  Moon,
   Send,
   Settings,
   SquarePlay,
+  Sun,
   UsersRound,
 } from "lucide-react";
 import { demoApi, insufficientCreditsEvent, isLive } from "@keagent/api-client";
+import { useThemeMode } from "@keagent/theme";
 import { creditSummaryQuery } from "./lib/creditSummary";
 import { useWorkspace } from "./lib/workspace";
 import DouyinBrowserWorkspace from "./components/DouyinBrowserWorkspace";
 import ChannelsVerification from "./components/ChannelsVerification";
+import { useProductionSummary } from "./components/ProductionQueuePanel";
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const PropertiesPage = lazy(() => import("./pages/PropertiesPage"));
 const PropertyDetailPage = lazy(() =>
@@ -78,7 +82,7 @@ const navigation = [
   { path: "/dashboard", label: "工作台", icon: House },
   { path: "/properties", label: "房源中心", icon: Building2 },
   { path: "/studio", label: "AI 视频工厂", icon: SquarePlay },
-  { path: "/publish", label: "发布中心", icon: Send },
+  { path: "/publish", label: "作品与发布", icon: Send },
   { path: "/leads", label: "AI 获客", icon: UsersRound },
 ];
 
@@ -94,6 +98,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
   const socialScope = new URLSearchParams(location.search);
   const navigate = useNavigate();
   const { message } = AntApp.useApp();
+  const { mode: themeMode, toggleMode } = useThemeMode();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [updateReady, setUpdateReady] = useState(false);
   useEffect(() => {
@@ -145,10 +150,14 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
     return () =>
       window.removeEventListener(insufficientCreditsEvent, onInsufficient);
   }, [message, navigate, queryClient]);
-  const activeTasks =
+  const production = useProductionSummary(true);
+  const demoActiveTasks =
     data?.tasks.filter((t) =>
       ["queued", "running", "awaiting_review"].includes(t.status),
     ).length ?? 0;
+  const worksBadgeCount = production.desktop
+    ? production.activeCount
+    : demoActiveTasks;
   const profileName =
     data?.profile.name.trim() || (isLive ? "用户" : "演示经纪人");
   const balance = creditSummary.data;
@@ -161,12 +170,36 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
       </a>
       <aside className="sidebar">
         <Link to="/dashboard" className="brand" aria-label="AI来客 工作台">
-          <img src="./keagent-icon.png" width="38" height="38" alt="" />
+          <span className="brand-logo-wrap">
+            <img src="./keagent-icon.png" width="40" height="40" alt="" />
+          </span>
           <span>
             <strong>AI来客</strong>
-            <small>房产创作工作台</small>
+            <small>AI 房产创作引擎</small>
           </span>
         </Link>
+        <div className="sidebar-engine-pill">
+          <span className="engine-beacon">
+            <span
+              className={`engine-dot${window.desktop ? "" : " is-web"}`}
+              aria-hidden="true"
+            />
+            {window.desktop ? "本机引擎就绪" : "云端预览模式"}
+          </span>
+          <button
+            type="button"
+            className="theme-toggle-btn"
+            aria-label={
+              themeMode === "dark" ? "切换到明净浅色模式" : "切换到极夜影棚模式"
+            }
+            title={
+              themeMode === "dark" ? "切换到明净浅色模式" : "切换到极夜影棚模式"
+            }
+            onClick={toggleMode}
+          >
+            {themeMode === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+        </div>
         <nav aria-label="主要导航">
           {navigation.map(({ path, label, icon: Icon }) => (
             <NavLink
@@ -180,8 +213,8 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
             >
               <Icon size={23} strokeWidth={1.9} aria-hidden="true" />
               <span>{label}</span>
-              {path === "/studio" && activeTasks > 0 && (
-                <span className="nav-count">{activeTasks}</span>
+              {path === "/publish" && worksBadgeCount > 0 && (
+                <span className="nav-count">{worksBadgeCount}</span>
               )}
             </NavLink>
           ))}
@@ -258,30 +291,28 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
               <Avatar size={44}>{Array.from(profileName)[0]}</Avatar>
               <span>
                 <strong>{profileName}</strong>
-                {isLive ? (
-                  <small
-                    id="sidebar-credit-balance"
-                    className="sidebar-credit-balance"
-                  >
-                    <span>可用积分</span>
-                    <b>
-                      {balance
-                        ? availableCredits.toLocaleString("zh-CN")
-                        : creditSummary.isError
-                          ? "暂不可用"
-                          : "—"}
-                    </b>
-                  </small>
-                ) : (
-                  <small>演示工作区</small>
-                )}
+                <small id="sidebar-credit-balance">
+                  {isLive ? "点击管理账号 / 退出" : "演示工作区"}
+                </small>
               </span>
             </button>
           </Dropdown>
           {isLive && (
-            <NavLink to={creditsPath} className="sidebar-credit-link" end>
-              积分兑换 <ArrowRight size={13} aria-hidden="true" />
-            </NavLink>
+            <div className="sidebar-credit-card">
+              <div>
+                <small>可用创作积分</small>
+                <strong>
+                  {balance
+                    ? availableCredits.toLocaleString("zh-CN")
+                    : creditSummary.isError
+                      ? "暂不可用"
+                      : "—"}
+                </strong>
+              </div>
+              <NavLink to={creditsPath} end>
+                兑换 <ArrowRight size={12} aria-hidden="true" />
+              </NavLink>
+            </div>
           )}
         </div>
       </aside>

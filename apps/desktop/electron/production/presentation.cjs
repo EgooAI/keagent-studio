@@ -18,14 +18,21 @@ function lines(value, count, limit = 2) {
     result.push(chars.slice(i, i + count).join(""));
   return result;
 }
-function listingCoverRows(property, reason) {
-  return [
-    property.community,
-    reason,
-    [property.areaSqm > 0 && `建面${property.areaSqm}㎡`, property.layout]
-      .filter(Boolean)
-      .join("，"),
-  ].map((value) => escape(value).trim());
+function listingCoverRows(property, reason, coverTitle) {
+  const defaultLine1 = property.community || "";
+  const defaultLine3 = [
+    property.areaSqm > 0 && `建面${property.areaSqm}㎡`,
+    property.layout,
+  ]
+    .filter(Boolean)
+    .join("，");
+  const custom =
+    typeof coverTitle === "string" && coverTitle.trim()
+      ? coverTitle.split(/\r?\n/)
+      : [];
+  const line1 = custom[0]?.trim() || defaultLine1;
+  const line3 = custom[1]?.trim() || defaultLine3;
+  return [line1, reason, line3].map((value) => escape(value).trim());
 }
 
 function listingCoverError(property) {
@@ -44,7 +51,11 @@ function card(job, kind) {
     if (cover.imageSource === "listing-frame")
       return {
         design: "listing-frame",
-        rows: listingCoverRows(job.property, job.coverReason),
+        rows: listingCoverRows(
+          job.property,
+          job.coverReason,
+          job.config?.coverTitle,
+        ),
       };
     if (cover.imageSource === "frame") return {};
     const opening = cover.titleSource === "opening" ? card(job, "opening") : {};

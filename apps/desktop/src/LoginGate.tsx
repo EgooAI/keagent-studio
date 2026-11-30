@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Button, Form, Input, Spin } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
+import { Sparkles } from "lucide-react";
 import {
   authRequest,
   ServiceRequestError,
@@ -96,9 +97,17 @@ export default function LoginGate() {
     <main className="login-page login-gate">
       <section className="login-panel" aria-labelledby="login-title">
         <header>
-          <img src="./keagent-icon.png" width="48" height="48" alt="" />
+          <span className="login-brand-badge">
+            <Sparkles size={13} aria-hidden="true" />
+            AI 房产创作引擎
+          </span>
+          <div style={{ display: "grid", placeItems: "center" }}>
+            <span className="brand-logo-wrap" style={{ width: 54, height: 54 }}>
+              <img src="./keagent-icon.png" width="54" height="54" alt="" />
+            </span>
+          </div>
           <h1 id="login-title">登录 AI来客</h1>
-          <p>使用管理员开通的账号登录。</p>
+          <p>一站式 VR 选镜、封面预演、AI 剪辑与多平台分发工作台。</p>
         </header>
         {error && (
           <Alert type="error" title={error} style={{ marginBottom: 16 }} />

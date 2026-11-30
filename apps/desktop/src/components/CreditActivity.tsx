@@ -91,9 +91,6 @@ function ActivityList({
     retry: false,
   });
   const data = activity.data;
-  const studioParams = new URLSearchParams({ view: "tasks" });
-  if (taskId) studioParams.set("taskId", taskId);
-  if (batchId) studioParams.set("batchId", batchId);
   return (
     <section aria-label="任务账单" className="settings-credit-usage">
       <header className="settings-section-head">
@@ -112,7 +109,13 @@ function ActivityList({
         <Space wrap>
           <Link to="/settings/credits">全部积分</Link>
           {!!window.desktop && (
-            <Link to={`/studio?${studioParams}`}>
+            <Link
+              to={
+                taskId
+                  ? `/studio?${new URLSearchParams({ taskId, from: "publish", ...(batchId ? { batchId } : {}) })}`
+                  : `/publish?${new URLSearchParams({ tab: "production", ...(batchId ? { batchId } : {}) })}`
+              }
+            >
               {taskId ? "查看视频任务" : "查看批次任务"}
             </Link>
           )}

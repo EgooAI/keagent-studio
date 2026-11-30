@@ -35,6 +35,20 @@ describe("short tour presentation", () => {
     expect(overlay.match(/\\1c&H00D7FF&/g)).toHaveLength(2);
     expect(overlay).toContain("\\1c&HFFFFFF&");
     expect(overlay.match(/\\3c&H000000&/g)).toHaveLength(3);
+    const customCard = presentation.card(
+      {
+        property,
+        coverReason: "满五唯一看房随时",
+        config: { coverTitle: "云康园精装大宅\n建面227㎡ · 奢阔五居" },
+        templateSnapshot: { cover: { imageSource: "listing-frame" } },
+      },
+      "cover",
+    );
+    expect(customCard.rows).toEqual([
+      "云康园精装大宅",
+      "满五唯一看房随时",
+      "建面227㎡ · 奢阔五居",
+    ]);
   });
   it("lets the cover pick its title, facts, layout and color separately from the movie", () => {
     const config = {

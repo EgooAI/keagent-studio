@@ -152,11 +152,16 @@ a.dashboard-action:hover,
   gap: 12px 24px;
 }
 
-.dashboard-library-actions .ant-btn {
+.dashboard-library-actions .ant-btn:not(.ant-btn-primary) {
   color: var(--accent);
   border-color: currentColor;
   height: 38px;
   padding-inline: 24px;
+  font-weight: 600;
+}
+.dashboard-library-actions .ant-btn-primary {
+  color: #ffffff;
+  height: 40px;
   font-weight: 600;
 }
 

@@ -856,4 +856,53 @@ describe("simple video factory", () => {
     ).toEqual(["template"]);
     expect(synthesize).not.toHaveBeenCalled();
   });
+  it("regenerates narration script for a review task while preserving edited cover titles", async () => {
+    const { workflow, owner, property, config } = await fixture();
+    const initialDraft = await workflow.handle(
+      "a",
+      "prepare",
+      {
+        propertyId: property.id,
+        sceneIds: selectedIds(workflow, property.id),
+        config,
+      },
+      property,
+    );
+    const saved = await workflow.handle("a", "save", {
+      id: initialDraft.id,
+      revision: initialDraft.revision,
+      config: {
+        ...initialDraft.config,
+        coverTitle: "定制小区\n建面120㎡，3室2厅",
+      },
+      segments: initialDraft.segments,
+    });
+    const data = workflow.queue.data(owner);
+    const reviewItem = {
+      id: "review-task-1",
+      property,
+      config: saved.config,
+      templateName: "测试模板",
+      templateVersion: initialDraft.templateVersion,
+      templateSnapshot: initialDraft.templateSnapshot,
+      createdAt: new Date().toISOString(),
+      draftId: saved.id,
+      phase: "review",
+      scenes: saved.scenes,
+    };
+    data.items.unshift(reviewItem);
+    workflow.persist(owner);
+    const regenerated = await workflow.handle(
+      "a",
+      "factory-regenerate-script",
+      {
+        id: reviewItem.id,
+      },
+    );
+    expect(regenerated.draft.id).not.toBe(saved.id);
+    expect(regenerated.draft.config.coverTitle).toBe(
+      "定制小区\n建面120㎡，3室2厅",
+    );
+    expect(reviewItem.draftId).toBe(regenerated.draft.id);
+  });
 });

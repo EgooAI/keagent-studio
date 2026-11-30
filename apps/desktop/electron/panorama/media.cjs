@@ -672,15 +672,22 @@ async function render(
     const tail = index === shots.length - 1 ? roomTail : 0;
     const clipDuration = segment.duration + tail;
     const coverCard =
-      listingFrame && index === 0
-        ? {
-            ...presentation.card(job, "cover"),
-            end: assTime(
-              uploadedOpening
-                ? Math.min(Math.max(segment.duration - 0.3, 1.5), 2.8)
-                : Math.min(segment.duration, 2.5),
-            ),
-          }
+      index === 0
+        ? listingFrame
+          ? {
+              ...presentation.card(job, "cover"),
+              end: assTime(
+                uploadedOpening
+                  ? Math.min(Math.max(segment.duration - 0.3, 1.5), 2.8)
+                  : Math.min(segment.duration, 2.5),
+              ),
+            }
+          : uploadedOpening && presentation.card(job, "cover").title
+            ? {
+                ...presentation.card(job, "cover"),
+                avatarOpening: true,
+              }
+            : null
         : null;
     const nextFrame = Math.round((elapsed + clipDuration) * fps);
     const frames = nextFrame - frame;

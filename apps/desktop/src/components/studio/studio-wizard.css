@@ -1,0 +1,882 @@
+/* ============================================================================
+   AI 视频工厂 · 五步全画布创作工作台 (Full-Canvas 5-Step Studio Wizard)
+   ============================================================================ */
+
+.wizard-studio-page {
+  display: grid;
+  gap: 18px;
+}
+
+.wizard-shell {
+  display: grid;
+  gap: 18px;
+  padding-bottom: 12px;
+}
+
+/* 顶部交互式 5 步导轨 */
+.wizard-step-rail {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card), var(--specular);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.wizard-rail-node {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+  transition: all 0.18s ease;
+  min-width: 0;
+}
+.wizard-rail-node:not(:disabled):hover {
+  background: var(--surface-subtle);
+  border-color: var(--line);
+  color: var(--ink);
+}
+.wizard-rail-node:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+.wizard-rail-node.is-done {
+  color: var(--ink);
+  opacity: 1;
+}
+.wizard-rail-node.is-active {
+  opacity: 1;
+  background: linear-gradient(
+    135deg,
+    var(--accent-tint) 0%,
+    color-mix(in srgb, var(--cyan) 10%, var(--surface-subtle)) 100%
+  );
+  border-color: var(--accent-border);
+  color: var(--ink);
+  box-shadow: 0 6px 20px var(--accent-glow);
+}
+.wizard-rail-num {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 700;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.wizard-rail-node.is-done .wizard-rail-num {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: #05160f;
+}
+.wizard-rail-node.is-active .wizard-rail-num {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+  color: #fff;
+  box-shadow: 0 0 14px var(--accent-glow);
+}
+.wizard-rail-copy {
+  min-width: 0;
+}
+.wizard-rail-copy strong {
+  display: block;
+  font-size: 13px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wizard-rail-copy small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+/* 通用步骤全画布容器 */
+.wizard-canvas-step {
+  display: grid;
+  gap: 16px;
+  padding: 22px 24px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card), var(--specular);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  min-width: 0;
+}
+
+.wizard-step-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.wizard-step-header h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 720;
+  color: var(--ink);
+}
+.wizard-step-header p {
+  margin: 0;
+}
+.wizard-step-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wizard-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.wizard-filter-meta {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+.wizard-filter-meta strong {
+  color: var(--accent-bright);
+  font-size: 15px;
+}
+:root[data-theme="light"] .wizard-filter-meta strong {
+  color: var(--accent);
+}
+
+.wizard-loading-box,
+.wizard-empty-box {
+  display: grid;
+  place-items: center;
+  gap: 12px;
+  padding: 56px 20px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1px dashed var(--line-strong);
+}
+
+/* ============================================================================
+   Step 1：全画布房源视觉卡片网格
+   ============================================================================ */
+.wizard-property-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (min-width: 1580px) {
+  .wizard-property-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.wizard-property-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  text-align: left;
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+.wizard-property-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-border);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.24);
+}
+.wizard-property-card.is-selected {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 12px 30px var(--accent-glow);
+}
+.wizard-property-card.is-unready {
+  opacity: 0.78;
+}
+.wizard-property-cover {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+.wizard-property-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.wizard-property-placeholder {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.wizard-material-badge {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(15, 23, 42, 0.82);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  backdrop-filter: blur(8px);
+}
+.wizard-material-badge.is-ready {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.4);
+}
+.wizard-check-circle {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 15, 28, 0.6);
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  color: #fff;
+  transition: all 0.16s ease;
+}
+.wizard-check-circle.is-checked {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+.wizard-property-body {
+  display: grid;
+  gap: 6px;
+  padding: 13px 14px 14px;
+}
+.wizard-property-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wizard-property-head strong {
+  font-size: 16px;
+  font-weight: 680;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wizard-property-price {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fb923c;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="light"] .wizard-property-price {
+  color: #aa4c2b;
+}
+.wizard-property-specs {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wizard-property-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  margin-top: 2px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.wizard-pick-hint {
+  color: var(--accent-bright);
+  font-weight: 600;
+}
+:root[data-theme="light"] .wizard-pick-hint {
+  color: var(--accent);
+}
+.wizard-pagination {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ============================================================================
+   Step 2：全画布导播选景台（机位矩阵 + 四向大图 + 6 镜胶片排布轨）
+   ============================================================================ */
+.wizard-shot-counter {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  font-size: 13px;
+  color: var(--ink);
+}
+.wizard-shot-counter strong {
+  color: var(--accent-bright);
+}
+:root[data-theme="light"] .wizard-shot-counter strong {
+  color: var(--accent);
+}
+
+.wizard-batch-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wizard-station-panel,
+.wizard-filmstrip-panel {
+  display: grid;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+}
+.wizard-station-head,
+.wizard-filmstrip-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wizard-station-matrix {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wizard-station-btn {
+  position: relative;
+  min-width: 42px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-elevated);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  transition: all 0.14s ease;
+}
+.wizard-station-btn:hover {
+  border-color: var(--accent-border);
+  color: var(--ink);
+}
+.wizard-station-btn.is-active {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+  color: #fff;
+  box-shadow: 0 4px 14px var(--accent-glow);
+}
+.wizard-station-btn.has-picks:not(.is-active) {
+  border-color: rgba(52, 211, 153, 0.5);
+  color: var(--emerald);
+}
+.wizard-station-btn i {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--emerald);
+  color: #05160f;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+}
+
+.wizard-views-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.wizard-view-card {
+  display: grid;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.wizard-view-card.is-picked {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 10px 24px var(--accent-glow);
+}
+.wizard-view-image-btn {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  border: 0;
+  background: #080d1a;
+  overflow: hidden;
+}
+.wizard-view-image-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.25s ease;
+}
+.wizard-view-image-btn:hover img {
+  transform: scale(1.03);
+}
+.wizard-view-loading {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+.wizard-view-pill {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  background: rgba(8, 13, 26, 0.8);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(8px);
+}
+.wizard-view-pill.is-picked {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+  box-shadow: 0 4px 12px var(--accent-glow);
+}
+.wizard-view-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.wizard-filmstrip-slots {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.wizard-film-slot {
+  border-radius: 11px;
+  overflow: hidden;
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+}
+.wizard-film-slot.is-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  min-height: 140px;
+  gap: 4px;
+  border-style: dashed;
+  color: var(--muted);
+  font-size: 12px;
+}
+.wizard-film-thumb {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  background: #080d1a;
+  overflow: hidden;
+}
+.wizard-film-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.shot-thumb-placeholder {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  font-size: 11px;
+  color: var(--muted);
+}
+.wizard-film-order {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(6, 9, 19, 0.82);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 650;
+}
+.wizard-film-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(6, 9, 19, 0.78);
+  color: #fb7185;
+}
+.wizard-film-remove:hover {
+  background: #fb7185;
+  color: #fff;
+}
+.wizard-film-meta {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+}
+.wizard-film-meta strong {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wizard-film-actions {
+  display: flex;
+  gap: 4px;
+}
+.wizard-film-actions button {
+  flex: 1;
+  padding: 3px 4px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 11px;
+}
+.wizard-film-actions button:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--accent-bright);
+}
+.wizard-film-actions button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* ============================================================================
+   Step 3：导演配置台（全展开配置 + 右侧真图封面实时预演）
+   ============================================================================ */
+.wizard-config-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(290px, 0.9fr);
+  gap: 20px;
+  align-items: start;
+}
+.wizard-config-main {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.wizard-config-preview {
+  position: sticky;
+  top: 16px;
+  display: grid;
+  gap: 14px;
+}
+
+.wizard-config-card {
+  padding: 18px 20px;
+  border-radius: 15px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+}
+.wizard-config-card.is-highlight {
+  border-color: var(--accent-border);
+  background: linear-gradient(
+    180deg,
+    var(--accent-soft) 0%,
+    var(--surface-subtle) 100%
+  );
+}
+.wizard-config-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.wizard-config-card-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.wizard-bundle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.wizard-bundle-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-elevated);
+  color: var(--ink);
+  text-align: left;
+  transition: all 0.16s ease;
+}
+.wizard-bundle-card:hover {
+  border-color: var(--accent-border);
+}
+.wizard-bundle-card.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.wizard-bundle-card img {
+  width: 64px;
+  height: 52px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.wizard-bundle-info {
+  min-width: 0;
+  flex: 1;
+}
+.wizard-bundle-info strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 680;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wizard-bundle-info small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wizard-bundle-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--accent-bright);
+  white-space: nowrap;
+}
+:root[data-theme="light"] .wizard-bundle-state {
+  color: var(--accent);
+}
+
+.wizard-parts-unfolded {
+  display: grid;
+  gap: 14px;
+}
+.wizard-part-group {
+  display: grid;
+  gap: 8px;
+}
+.wizard-part-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.wizard-part-label strong {
+  color: var(--ink);
+}
+.wizard-part-chips,
+.wizard-opening-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+}
+.wizard-part-chip {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-elevated);
+  color: var(--ink);
+  text-align: left;
+  transition: all 0.15s ease;
+}
+.wizard-part-chip:hover {
+  border-color: var(--accent-border);
+}
+.wizard-part-chip.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.wizard-part-chip strong {
+  font-size: 13px;
+  font-weight: 650;
+}
+.wizard-part-chip small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.wizard-audio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 16px;
+}
+.wizard-audio-field {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.wizard-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* 底部常驻粘性推进栏 */
+.wizard-sticky-footer {
+  position: sticky;
+  bottom: 12px;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 20px;
+  border-radius: 16px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-modal), var(--specular);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+.wizard-footer-summary {
+  font-size: 14px;
+  color: var(--muted);
+}
+.wizard-footer-summary strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.wizard-footer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.wizard-footer-credits {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-bright);
+  font-size: 12px;
+  font-weight: 650;
+}
+:root[data-theme="light"] .wizard-footer-credits {
+  color: var(--accent);
+}
+.wizard-footer-blocker {
+  color: var(--rose);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+@media (max-width: 1220px) {
+  .wizard-step-rail {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .wizard-views-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wizard-filmstrip-slots {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .wizard-config-layout,
+  .wizard-audio-grid {
+    grid-template-columns: 1fr;
+  }
+  .wizard-config-preview {
+    position: static;
+  }
+}
+
+@media (max-width: 900px) {
+  .wizard-property-grid,
+  .wizard-bundle-grid {
+    grid-template-columns: 1fr;
+  }
+}

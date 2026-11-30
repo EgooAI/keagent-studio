@@ -16,15 +16,20 @@ import {
 } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ChevronRight,
+  Clapperboard,
+  Film,
   ListChecks,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   Search,
+  Send,
   Users,
   X,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { artifactExchange } from "@keagent/api-client";
 import {
   douyinStateLabels,
@@ -55,6 +60,10 @@ import {
 } from "../lib/douyin";
 import { PageHeader, formatDate } from "./common";
 import { ChannelsCopyFields } from "./ChannelsCopyFields";
+import {
+  ProductionQueuePanel,
+  useProductionSummary,
+} from "./ProductionQueuePanel";
 import "./publish-workbench.css";
 
 export const reviewLabels: Record<ArtifactReviewState, string> = {
@@ -134,14 +143,30 @@ export function PublishWorkbench({
 }) {
   const { message, modal } = App.useApp();
   const client = useQueryClient();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const desktop = useDouyinDesktop();
+  const production = useProductionSummary(true);
   const compact = Grid.useBreakpoint().md === false;
   const accounts = useQuery({
     queryKey: ["douyin", "accounts"],
     queryFn: douyinApi.accounts,
   });
+  const tabParam = searchParams.get("tab");
+  const batchParam = searchParams.get("batchId") || undefined;
+  const prodStatusParam = searchParams.get("status") || undefined;
   const [platform, setPlatform] = useState<PublishPlatform>("channels");
-  const [mode, setMode] = useState<"artifacts" | "queue">("artifacts");
+  const [mode, setMode] = useState<"production" | "artifacts" | "queue">(() => {
+    if (
+      tabParam === "production" ||
+      tabParam === "artifacts" ||
+      tabParam === "queue"
+    )
+      return tabParam;
+    if (batchParam) return "production";
+    return "artifacts";
+  });
+  const userPickedTab = useRef(!!tabParam || !!batchParam);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [review, setReview] = useState<ArtifactReviewState>();
@@ -171,6 +196,60 @@ export function PublishWorkbench({
     retry: false,
     refetchInterval: 10_000,
   });
+
+  function switchMode(next: "production" | "artifacts" | "queue") {
+    userPickedTab.current = true;
+    setMode(next);
+    if (next === "production") setSelectedId("");
+    setSearchParams(
+      (current) => {
+        const updated = new URLSearchParams(current);
+        updated.set("tab", next);
+        if (next !== "production") {
+          updated.delete("batchId");
+          updated.delete("status");
+        }
+        return updated;
+      },
+      { replace: true },
+    );
+  }
+
+  function openArtifactFromProduction(artifactId: string) {
+    userPickedTab.current = true;
+    setMode("artifacts");
+    setStatus(undefined);
+    setReview(undefined);
+    setSearchInput("");
+    setSearch("");
+    setSelectedId(artifactId);
+    setSearchParams(
+      (current) => {
+        const updated = new URLSearchParams(current);
+        updated.set("tab", "artifacts");
+        updated.delete("batchId");
+        updated.delete("status");
+        return updated;
+      },
+      { replace: true },
+    );
+  }
+
+  useEffect(() => {
+    if (
+      tabParam === "production" ||
+      tabParam === "artifacts" ||
+      tabParam === "queue"
+    ) {
+      userPickedTab.current = true;
+      setMode(tabParam);
+      if (tabParam === "production") setSelectedId("");
+    } else if (batchParam) {
+      userPickedTab.current = true;
+      setMode("production");
+      setSelectedId("");
+    }
+  }, [tabParam, batchParam]);
   const queue = desktop.data?.queue || emptyQueue;
   const active = desktop.data?.activeRecord;
   const localAccounts = (accounts.data?.items || []).filter(
@@ -200,6 +279,25 @@ export function PublishWorkbench({
     0,
   );
   const pendingCount = queue.rows.filter(pending).length;
+  useEffect(() => {
+    if (userPickedTab.current) return;
+    if (
+      production.desktop &&
+      query.isSuccess &&
+      production.isSuccess &&
+      statusTotal === 0 &&
+      production.totalCount > 0
+    ) {
+      userPickedTab.current = true;
+      setMode("production");
+    }
+  }, [
+    production.desktop,
+    production.isSuccess,
+    production.totalCount,
+    query.isSuccess,
+    statusTotal,
+  ]);
   const current = new Map(query.data?.items.map((row) => [row.id, row]));
   const canQueue = (row: DouyinWorkspaceRow) =>
     selectable(row) && !outstanding.has(row.id);
@@ -301,15 +399,25 @@ export function PublishWorkbench({
       setBusy(false);
     }
   }
-  const inlineDetail = wide && !!selectedId;
+  const inlineDetail = mode !== "production" && wide && !!selectedId;
   const layout = `publish-bench-split${inlineDetail ? " with-detail" : ""}`;
+  const queueNeedsAttention = queue.rows.some(
+    (row) => row.state === "unknown" || row.state === "interrupted",
+  );
   return (
     <div className="publish-bench">
       <PageHeader
-        title="发布中心"
-        description="先预览验收成片，再配置发布；发布进度在本机队列中查看。"
+        title="作品与发布"
+        description="从视频生产进度、成片预览验收，到多平台自动投稿，全链路一站闭环管理。"
         actions={
           <Space>
+            <Button
+              type="primary"
+              icon={<Plus size={15} />}
+              onClick={() => navigate("/studio")}
+            >
+              新建 AI 视频
+            </Button>
             <Link className="publish-account-link" to="/settings/platforms">
               <Users size={16} aria-hidden="true" /> 管理平台账号
             </Link>
@@ -318,6 +426,7 @@ export function PublishWorkbench({
               onClick={() => {
                 void query.refetch();
                 void desktop.refetch();
+                void client.invalidateQueries({ queryKey: ["factory-list"] });
               }}
             >
               刷新
@@ -325,61 +434,179 @@ export function PublishWorkbench({
           </Space>
         }
       />
-      <section className="publish-bench-controls" aria-label="发布工作区">
-        <Segmented
-          value={mode}
-          options={[
-            { value: "artifacts", label: "成片工作台" },
-            {
-              value: "queue",
-              label: "本机队列" + (pendingCount ? " " + pendingCount : ""),
-            },
-          ]}
-          onChange={setMode}
-        />
-        <Space wrap>
-          {mode === "artifacts" && (
-            <Segmented<PublishPlatform>
-              aria-label="发布平台"
-              value={platform}
-              options={publishPlatformOptions}
-              onChange={(value) => {
-                setPlatform(value);
-                resetPage();
-                setSelectedId("");
-              }}
-            />
-          )}
-          {desktop.data?.queue && (
-            <Button
-              loading={busy}
-              icon={queue.paused ? <Play size={15} /> : <Pause size={15} />}
-              disabled={!queue.paused && !pendingCount}
-              onClick={() =>
-                void queueAction(queue.paused ? "resume" : "pause")
-              }
-            >
-              {queue.paused ? "恢复发布队列" : "暂停发布队列"}
-            </Button>
-          )}
-        </Space>
-      </section>
-      {queue.rows.some((row) => row.state === "unknown") && (
-        <Alert
-          showIcon
-          type="warning"
-          title="有任务的结果待核对，队列已暂停"
-          description="视频请在成片详情核对，私信请在平台会话核对后确认，再恢复队列。"
-        />
+
+      {/* 三段式全链路流水线切换卡：01 生产进度 ➜ 02 成片与分发 ➜ 03 发布执行队列 */}
+      <nav className="publish-pipeline-strip" aria-label="作品与发布全链路流程">
+        <button
+          type="button"
+          className={`pipeline-stage-card${mode === "production" ? " is-active" : ""}${production.reviewCount > 0 || production.interrupted > 0 ? " has-attention" : ""}`}
+          aria-pressed={mode === "production"}
+          onClick={() => switchMode("production")}
+        >
+          <div className="pipeline-stage-top">
+            <span className="pipeline-stage-step">
+              <Clapperboard size={15} aria-hidden="true" />
+              01 · 生产进度
+            </span>
+            {production.runningCount > 0 ? (
+              <span className="pipeline-live-pill is-running">
+                <span className="pipeline-pulse-dot" aria-hidden="true" />
+                渲染中 {production.runningCount}
+              </span>
+            ) : production.reviewCount > 0 ? (
+              <span className="pipeline-live-pill is-review">
+                待核对 {production.reviewCount}
+              </span>
+            ) : production.paused ? (
+              <span className="pipeline-live-pill is-warn">引擎已暂停</span>
+            ) : (
+              <span className="pipeline-live-pill is-neutral">本地生产</span>
+            )}
+          </div>
+          <div className="pipeline-stage-body">
+            <strong>
+              {production.desktop
+                ? production.activeCount > 0
+                  ? `${production.activeCount} 条进行中`
+                  : `${production.totalCount} 条生产记录`
+                : "桌面客户端可用"}
+            </strong>
+            <small>
+              {production.desktop
+                ? `待核对 ${production.reviewCount} · 制作中 ${production.runningCount}${production.failedCount ? ` · 失败 ${production.failedCount}` : ""}`
+                : "管理文案核对与本地渲染任务"}
+            </small>
+          </div>
+        </button>
+
+        <span className="pipeline-stage-arrow" aria-hidden="true">
+          <ChevronRight size={18} />
+        </span>
+
+        <button
+          type="button"
+          className={`pipeline-stage-card${mode === "artifacts" ? " is-active" : ""}`}
+          aria-pressed={mode === "artifacts"}
+          onClick={() => switchMode("artifacts")}
+        >
+          <div className="pipeline-stage-top">
+            <span className="pipeline-stage-step">
+              <Film size={15} aria-hidden="true" />
+              02 · 成片与分发
+            </span>
+            <span className="pipeline-live-pill is-neutral">
+              {publishPlatformLabels[platform]}
+            </span>
+          </div>
+          <div className="pipeline-stage-body">
+            <strong>{statusTotal} 条成片</strong>
+            <small>
+              未发布 {query.data?.counts.unpublished || 0} · 已排期{" "}
+              {query.data?.counts.scheduled || 0} · 已提交{" "}
+              {query.data?.counts.accepted || 0}
+            </small>
+          </div>
+        </button>
+
+        <span className="pipeline-stage-arrow" aria-hidden="true">
+          <ChevronRight size={18} />
+        </span>
+
+        <button
+          type="button"
+          className={`pipeline-stage-card${mode === "queue" ? " is-active" : ""}${queueNeedsAttention ? " has-attention" : ""}`}
+          aria-pressed={mode === "queue"}
+          onClick={() => switchMode("queue")}
+        >
+          <div className="pipeline-stage-top">
+            <span className="pipeline-stage-step">
+              <Send size={15} aria-hidden="true" />
+              03 · 发布执行队列
+            </span>
+            {pendingCount > 0 ? (
+              <span className="pipeline-live-pill is-running">
+                <span className="pipeline-pulse-dot" aria-hidden="true" />
+                执行中 {pendingCount}
+              </span>
+            ) : queue.paused ? (
+              <span className="pipeline-live-pill is-warn">队列已暂停</span>
+            ) : (
+              <span className="pipeline-live-pill is-neutral">本机队列</span>
+            )}
+          </div>
+          <div className="pipeline-stage-body">
+            <strong>
+              {pendingCount > 0
+                ? `${pendingCount} 条待发布`
+                : `${queue.rows.length} 条执行记录`}
+            </strong>
+            <small>
+              {queueNeedsAttention
+                ? "有任务待人工核对或已中断"
+                : pendingCount > 0
+                  ? "本机正在按序自动投稿到平台"
+                  : "自动投稿进度与人工验证提醒"}
+            </small>
+          </div>
+        </button>
+      </nav>
+
+      {mode !== "production" && (
+        <section className="publish-bench-controls" aria-label="发布工作区控制">
+          <Space wrap>
+            {mode === "artifacts" && (
+              <Segmented<PublishPlatform>
+                aria-label="发布平台"
+                value={platform}
+                options={publishPlatformOptions}
+                onChange={(value) => {
+                  setPlatform(value);
+                  resetPage();
+                  setSelectedId("");
+                }}
+              />
+            )}
+            {mode === "queue" && (
+              <div className="publish-queue-heading" style={{ padding: 0 }}>
+                <h2 style={{ fontSize: 16 }}>本机发布队列</h2>
+                <span>共 {queue.rows.length} 条任务</span>
+              </div>
+            )}
+          </Space>
+          <Space wrap>
+            {desktop.data?.queue && (
+              <Button
+                loading={busy}
+                icon={queue.paused ? <Play size={15} /> : <Pause size={15} />}
+                disabled={!queue.paused && !pendingCount}
+                onClick={() =>
+                  void queueAction(queue.paused ? "resume" : "pause")
+                }
+              >
+                {queue.paused ? "恢复发布队列" : "暂停发布队列"}
+              </Button>
+            )}
+          </Space>
+        </section>
       )}
-      {queue.rows.some((row) => row.state === "interrupted") && (
-        <Alert
-          showIcon
-          type="info"
-          title="上次退出时有任务中断"
-          description="请打开成片记录核对中断任务。恢复队列只会执行还在排队的条目。"
-        />
-      )}
+      {mode !== "production" &&
+        queue.rows.some((row) => row.state === "unknown") && (
+          <Alert
+            showIcon
+            type="warning"
+            title="有发布任务的结果待核对，发布队列已暂停"
+            description="视频请在成片详情核对，私信请在平台会话核对后确认，再恢复队列。"
+          />
+        )}
+      {mode !== "production" &&
+        queue.rows.some((row) => row.state === "interrupted") && (
+          <Alert
+            showIcon
+            type="info"
+            title="上次退出时有发布任务中断"
+            description="请打开成片记录核对中断任务。恢复队列只会执行还在排队的条目。"
+          />
+        )}
       {query.error && mode === "artifacts" && (
         <Alert
           showIcon
@@ -388,459 +615,473 @@ export function PublishWorkbench({
           description={publishingMessage(query.error)}
         />
       )}
-      {desktop.error && (
+      {desktop.error && mode !== "production" && (
         <Alert showIcon type="error" title={publishingMessage(desktop.error)} />
       )}
       <section
         className="panel publish-bench-table"
-        aria-label={mode === "artifacts" ? "成片列表" : "本机发布队列"}
+        aria-label={
+          mode === "production"
+            ? "视频生产进度队列"
+            : mode === "artifacts"
+              ? "成片与分发列表"
+              : "本机发布执行队列"
+        }
       >
-        {mode === "queue" && (
-          <div className="publish-queue-heading">
-            <h2>本机队列</h2>
-            <span>共 {queue.rows.length} 条任务</span>
-          </div>
-        )}
-        {mode === "artifacts" && (
+        {mode === "production" ? (
+          <ProductionQueuePanel
+            initialBatchId={batchParam}
+            initialStatus={prodStatusParam}
+            onOpenArtifact={openArtifactFromProduction}
+          />
+        ) : (
           <>
-            <div className="publish-bench-status" aria-label="按发布状态筛选">
-              {([["", "全部"], ...Object.entries(statusLabels)] as const).map(
-                ([key, label]) => (
-                  <button
-                    key={key}
-                    aria-pressed={(status || "") === key}
-                    onClick={() => {
-                      setStatus(
-                        key ? (key as DouyinWorkspaceStatus) : undefined,
-                      );
-                      resetPage();
-                    }}
-                  >
-                    {label}
-                    <span>
-                      {key
-                        ? query.data?.counts[key as DouyinWorkspaceStatus] || 0
-                        : statusTotal}
-                    </span>
-                  </button>
-                ),
-              )}
-            </div>
-            <div className="publish-bench-toolbar">
-              <Space wrap>
-                <Input
-                  aria-label="搜索成片"
-                  placeholder="搜索成片标题或房源"
-                  allowClear
-                  prefix={<Search size={15} />}
-                  value={searchInput}
-                  maxLength={120}
-                  onChange={(event) => setSearchInput(event.target.value)}
-                />
-                <Select
-                  aria-label="验收状态"
-                  placeholder="全部验收状态"
-                  allowClear
-                  className="publish-review-filter"
-                  value={review}
-                  onChange={(value) => {
-                    setReview(value);
-                    resetPage();
-                  }}
-                  options={Object.entries(reviewLabels).map(
-                    ([value, label]) => ({ value, label }),
-                  )}
-                />
-              </Space>
-              {batchAvailable && !!selected.length && (
-                <Space>
-                  {!!selected.length && (
-                    <Button
-                      type="text"
-                      size="small"
-                      onClick={() => setSelected([])}
+            {mode === "artifacts" && (
+              <>
+                <div
+                  className="publish-bench-status"
+                  aria-label="按发布状态筛选"
+                >
+                  {(
+                    [["", "全部"], ...Object.entries(statusLabels)] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      aria-pressed={(status || "") === key}
+                      onClick={() => {
+                        setStatus(
+                          key ? (key as DouyinWorkspaceStatus) : undefined,
+                        );
+                        resetPage();
+                      }}
                     >
-                      清空已选 {selected.length}
-                    </Button>
-                  )}
-                  <Button
-                    type="primary"
-                    icon={<ListChecks size={15} />}
-                    disabled={
-                      !selectedReady.length ||
-                      selectedReady.length > 20 ||
-                      query.isPlaceholderData
-                    }
-                    onClick={() => setBatchRows(selectedReady)}
-                  >
-                    配置批量发布
-                    {selectedReady.length
-                      ? " " + selectedReady.length + " 条"
-                      : ""}
-                  </Button>
-                </Space>
-              )}
-            </div>
-            {selectedReady.length > 20 && (
-              <Alert
-                showIcon
-                type="warning"
-                title="每批最多发布 20 条，请减少选择。"
-              />
-            )}
-          </>
-        )}
-        <div className={layout}>
-          {mode === "artifacts" ? (
-            <Table<DouyinWorkspaceRow>
-              size="small"
-              rowKey="id"
-              loading={query.isPending}
-              dataSource={query.data?.items}
-              scroll={{
-                x: compact ? undefined : inlineDetail ? 630 : 700,
-                y: "max(260px, calc(100vh - 335px))",
-              }}
-              pagination={{
-                current: page,
-                pageSize: 50,
-                total: query.data?.total || 0,
-                showTotal: (total) => "共 " + total + " 条",
-                showSizeChanger: false,
-                onChange: setPage,
-              }}
-              rowClassName={(row) =>
-                row.id === selectedId ? "publish-row-active" : ""
-              }
-              rowSelection={
-                batchAvailable
-                  ? {
-                      preserveSelectedRowKeys: true,
-                      selectedRowKeys: selected.map((row) => row.id),
-                      onChange: (_, rows) => setSelected(rows),
-                      getCheckboxProps: (row) => ({
-                        disabled: !canQueue(row) || query.isPlaceholderData,
-                        "aria-label": "选择 " + row.title,
-                      }),
-                    }
-                  : undefined
-              }
-              locale={{
-                emptyText: (
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description="暂无符合条件的成片"
-                  />
-                ),
-              }}
-              columns={[
-                {
-                  title: "成片",
-                  ellipsis: true,
-                  render: (_, row) => (
-                    <div className="publish-title-cell">
-                      <button
-                        className="publish-row-title"
-                        onClick={(event) =>
-                          openDetail(row.id, event.currentTarget)
-                        }
-                        title={row.title}
-                      >
-                        {row.title}
-                      </button>
-                      <small title={row.propertyTitle || undefined}>
-                        {row.propertyTitle || "版本 " + row.sourceRevision}
-                      </small>
-                      {compact && (
-                        <div className="publish-mobile-facts">
-                          <span>{reviewLabels[row.review.state]}</span>
-                          {artifactStatus(row)}
-                          <small>
-                            {row.deviceReady ? "本机就绪" : "需原设备"} ·{" "}
-                            {formatDate(row.createdAt)}
-                          </small>
-                        </div>
+                      {label}
+                      <span>
+                        {key
+                          ? query.data?.counts[key as DouyinWorkspaceStatus] ||
+                            0
+                          : statusTotal}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <div className="publish-bench-toolbar">
+                  <Space wrap>
+                    <Input
+                      aria-label="搜索成片"
+                      placeholder="搜索成片标题或房源"
+                      allowClear
+                      prefix={<Search size={15} />}
+                      value={searchInput}
+                      maxLength={120}
+                      onChange={(event) => setSearchInput(event.target.value)}
+                    />
+                    <Select
+                      aria-label="验收状态"
+                      placeholder="全部验收状态"
+                      allowClear
+                      className="publish-review-filter"
+                      value={review}
+                      onChange={(value) => {
+                        setReview(value);
+                        resetPage();
+                      }}
+                      options={Object.entries(reviewLabels).map(
+                        ([value, label]) => ({ value, label }),
                       )}
-                    </div>
-                  ),
-                },
-                {
-                  title: "验收",
-                  responsive: ["md"],
-                  width: inlineDetail ? 88 : 102,
-                  render: (_, row) => (
-                    <Tag
-                      color={
-                        row.review.state === "approved"
-                          ? "success"
-                          : row.review.state === "pending"
-                            ? "warning"
-                            : "error"
-                      }
-                    >
-                      {reviewLabels[row.review.state]}
-                    </Tag>
-                  ),
-                },
-                {
-                  title: "发布",
-                  responsive: ["md"],
-                  width: inlineDetail ? 98 : 122,
-                  render: (_, row) => artifactStatus(row),
-                },
-                {
-                  title: "文件",
-                  responsive: ["md"],
-                  width: inlineDetail ? 76 : 84,
-                  render: (_, row) =>
-                    row.deviceReady ? "本机就绪" : "需原设备",
-                },
-                {
-                  title: "登记时间",
-                  responsive: ["md"],
-                  width: inlineDetail ? 98 : 114,
-                  render: (_, row) => formatDate(row.createdAt),
-                },
-                {
-                  title: "操作",
-                  width: inlineDetail ? 58 : 66,
-                  render: (_, row) => (
-                    <Button
-                      size="small"
-                      type="link"
-                      onClick={(event) =>
-                        openDetail(row.id, event.currentTarget)
-                      }
-                    >
-                      {row.review.state === "pending" ? "验收" : "详情"}
-                    </Button>
-                  ),
-                },
-              ]}
-            />
-          ) : (
-            <Table<DouyinQueueRow>
-              size="small"
-              rowKey="id"
-              dataSource={queue.rows}
-              scroll={{
-                x: compact ? undefined : 700,
-                y: "max(260px, calc(100vh - 280px))",
-              }}
-              pagination={{ pageSize: 30, showSizeChanger: false }}
-              rowClassName={(row) =>
-                row.artifactId === selectedId ? "publish-row-active" : ""
-              }
-              locale={{
-                emptyText: (
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description="本机队列为空"
-                  />
-                ),
-              }}
-              columns={[
-                {
-                  title: "任务内容",
-                  ellipsis: true,
-                  render: (_, row) => (
-                    <div className="publish-title-cell">
-                      {!row.artifactId ? (
-                        row.title
-                      ) : (
-                        <button
-                          className="publish-row-title"
-                          onClick={(event) =>
-                            openDetail(
-                              row.artifactId!,
-                              event.currentTarget,
-                              row,
-                            )
-                          }
-                          title={row.title}
+                    />
+                  </Space>
+                  {batchAvailable && !!selected.length && (
+                    <Space>
+                      {!!selected.length && (
+                        <Button
+                          type="text"
+                          size="small"
+                          onClick={() => setSelected([])}
                         >
-                          {row.title}
-                        </button>
+                          清空已选 {selected.length}
+                        </Button>
                       )}
-                      {compact && (
-                        <div className="publish-mobile-facts">
-                          {queueTag(row)}
-                          <small>{accountName(row)}</small>
-                          {row.errorCode && (
-                            <small>{queueFailureText(row)}</small>
+                      <Button
+                        type="primary"
+                        icon={<ListChecks size={15} />}
+                        disabled={
+                          !selectedReady.length ||
+                          selectedReady.length > 20 ||
+                          query.isPlaceholderData
+                        }
+                        onClick={() => setBatchRows(selectedReady)}
+                      >
+                        配置批量发布
+                        {selectedReady.length
+                          ? " " + selectedReady.length + " 条"
+                          : ""}
+                      </Button>
+                    </Space>
+                  )}
+                </div>
+                {selectedReady.length > 20 && (
+                  <Alert
+                    showIcon
+                    type="warning"
+                    title="每批最多发布 20 条，请减少选择。"
+                  />
+                )}
+              </>
+            )}
+            <div className={layout}>
+              {mode === "artifacts" ? (
+                <Table<DouyinWorkspaceRow>
+                  size="small"
+                  rowKey="id"
+                  loading={query.isPending}
+                  dataSource={query.data?.items}
+                  scroll={{
+                    x: compact ? undefined : inlineDetail ? 630 : 700,
+                    y: "max(260px, calc(100vh - 335px))",
+                  }}
+                  pagination={{
+                    current: page,
+                    pageSize: 50,
+                    total: query.data?.total || 0,
+                    showTotal: (total) => "共 " + total + " 条",
+                    showSizeChanger: false,
+                    onChange: setPage,
+                  }}
+                  rowClassName={(row) =>
+                    row.id === selectedId ? "publish-row-active" : ""
+                  }
+                  rowSelection={
+                    batchAvailable
+                      ? {
+                          preserveSelectedRowKeys: true,
+                          selectedRowKeys: selected.map((row) => row.id),
+                          onChange: (_, rows) => setSelected(rows),
+                          getCheckboxProps: (row) => ({
+                            disabled: !canQueue(row) || query.isPlaceholderData,
+                            "aria-label": "选择 " + row.title,
+                          }),
+                        }
+                      : undefined
+                  }
+                  locale={{
+                    emptyText: (
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description="暂无符合条件的成片"
+                      />
+                    ),
+                  }}
+                  columns={[
+                    {
+                      title: "成片",
+                      ellipsis: true,
+                      render: (_, row) => (
+                        <div className="publish-title-cell">
+                          <button
+                            className="publish-row-title"
+                            onClick={(event) =>
+                              openDetail(row.id, event.currentTarget)
+                            }
+                            title={row.title}
+                          >
+                            {row.title}
+                          </button>
+                          <small title={row.propertyTitle || undefined}>
+                            {row.propertyTitle || "版本 " + row.sourceRevision}
+                          </small>
+                          {compact && (
+                            <div className="publish-mobile-facts">
+                              <span>{reviewLabels[row.review.state]}</span>
+                              {artifactStatus(row)}
+                              <small>
+                                {row.deviceReady ? "本机就绪" : "需原设备"} ·{" "}
+                                {formatDate(row.createdAt)}
+                              </small>
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  ),
-                },
-                {
-                  title: "账号",
-                  responsive: ["md"],
-                  width: 120,
-                  ellipsis: true,
-                  render: (_, row) => accountName(row),
-                },
-                {
-                  title: "状态",
-                  responsive: ["md"],
-                  width: 120,
-                  render: (_, row) => queueTag(row),
-                },
-                {
-                  title: "处理结果",
-                  responsive: ["md"],
-                  width: 162,
-                  ellipsis: true,
-                  render: (_, row) =>
-                    row.errorCode ? (
-                      <span title={queueFailureText(row)}>
-                        {queueFailureText(row)}
-                      </span>
-                    ) : (
-                      "—"
-                    ),
-                },
-                {
-                  title: "操作",
-                  width: compact ? 82 : 120,
-                  render: (_, row) => (
-                    <Space size={4} wrap={needsPublishVerification(row)}>
-                      {needsPublishVerification(row) &&
-                        row.platform !== "channels" && (
-                          <Button
-                            size="small"
-                            type="link"
-                            aria-label={`完成验证，打开${socialPlatformLabel(row.platform)}账号浏览器`}
-                            disabled={busy}
-                            onClick={() => {
-                              void douyinDesktop("account.open", {
-                                accountId: row.accountId,
-                              }).catch((error: unknown) =>
-                                message.error(publishingMessage(error)),
-                              );
-                            }}
-                          >
-                            输入验证码
-                          </Button>
-                        )}
-                      {row.artifactId && (
+                      ),
+                    },
+                    {
+                      title: "验收",
+                      responsive: ["md"],
+                      width: inlineDetail ? 88 : 102,
+                      render: (_, row) => (
+                        <Tag
+                          color={
+                            row.review.state === "approved"
+                              ? "success"
+                              : row.review.state === "pending"
+                                ? "warning"
+                                : "error"
+                          }
+                        >
+                          {reviewLabels[row.review.state]}
+                        </Tag>
+                      ),
+                    },
+                    {
+                      title: "发布",
+                      responsive: ["md"],
+                      width: inlineDetail ? 98 : 122,
+                      render: (_, row) => artifactStatus(row),
+                    },
+                    {
+                      title: "文件",
+                      responsive: ["md"],
+                      width: inlineDetail ? 76 : 84,
+                      render: (_, row) =>
+                        row.deviceReady ? "本机就绪" : "需原设备",
+                    },
+                    {
+                      title: "登记时间",
+                      responsive: ["md"],
+                      width: inlineDetail ? 98 : 114,
+                      render: (_, row) => formatDate(row.createdAt),
+                    },
+                    {
+                      title: "操作",
+                      width: inlineDetail ? 58 : 66,
+                      render: (_, row) => (
                         <Button
                           size="small"
                           type="link"
                           onClick={(event) =>
-                            openDetail(
-                              row.artifactId!,
-                              event.currentTarget,
-                              row,
-                            )
+                            openDetail(row.id, event.currentTarget)
                           }
                         >
-                          详情
+                          {row.review.state === "pending" ? "验收" : "详情"}
                         </Button>
-                      )}
-                      {row.kind === "message" &&
-                        ["interrupted", "unknown"].includes(row.state) && (
-                          <Space size={0}>
-                            {(["sent", "failed"] as const).map((result) => (
+                      ),
+                    },
+                  ]}
+                />
+              ) : (
+                <Table<DouyinQueueRow>
+                  size="small"
+                  rowKey="id"
+                  dataSource={queue.rows}
+                  scroll={{
+                    x: compact ? undefined : 700,
+                    y: "max(260px, calc(100vh - 280px))",
+                  }}
+                  pagination={{ pageSize: 30, showSizeChanger: false }}
+                  rowClassName={(row) =>
+                    row.artifactId === selectedId ? "publish-row-active" : ""
+                  }
+                  locale={{
+                    emptyText: (
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description="本机队列为空"
+                      />
+                    ),
+                  }}
+                  columns={[
+                    {
+                      title: "任务内容",
+                      ellipsis: true,
+                      render: (_, row) => (
+                        <div className="publish-title-cell">
+                          {!row.artifactId ? (
+                            row.title
+                          ) : (
+                            <button
+                              className="publish-row-title"
+                              onClick={(event) =>
+                                openDetail(
+                                  row.artifactId!,
+                                  event.currentTarget,
+                                  row,
+                                )
+                              }
+                              title={row.title}
+                            >
+                              {row.title}
+                            </button>
+                          )}
+                          {compact && (
+                            <div className="publish-mobile-facts">
+                              {queueTag(row)}
+                              <small>{accountName(row)}</small>
+                              {row.errorCode && (
+                                <small>{queueFailureText(row)}</small>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ),
+                    },
+                    {
+                      title: "账号",
+                      responsive: ["md"],
+                      width: 120,
+                      ellipsis: true,
+                      render: (_, row) => accountName(row),
+                    },
+                    {
+                      title: "状态",
+                      responsive: ["md"],
+                      width: 120,
+                      render: (_, row) => queueTag(row),
+                    },
+                    {
+                      title: "处理结果",
+                      responsive: ["md"],
+                      width: 162,
+                      ellipsis: true,
+                      render: (_, row) =>
+                        row.errorCode ? (
+                          <span title={queueFailureText(row)}>
+                            {queueFailureText(row)}
+                          </span>
+                        ) : (
+                          "—"
+                        ),
+                    },
+                    {
+                      title: "操作",
+                      width: compact ? 82 : 120,
+                      render: (_, row) => (
+                        <Space size={4} wrap={needsPublishVerification(row)}>
+                          {needsPublishVerification(row) &&
+                            row.platform !== "channels" && (
                               <Button
-                                key={result}
-                                type="link"
                                 size="small"
+                                type="link"
+                                aria-label={`完成验证，打开${socialPlatformLabel(row.platform)}账号浏览器`}
+                                disabled={busy}
+                                onClick={() => {
+                                  void douyinDesktop("account.open", {
+                                    accountId: row.accountId,
+                                  }).catch((error: unknown) =>
+                                    message.error(publishingMessage(error)),
+                                  );
+                                }}
+                              >
+                                输入验证码
+                              </Button>
+                            )}
+                          {row.artifactId && (
+                            <Button
+                              size="small"
+                              type="link"
+                              onClick={(event) =>
+                                openDetail(
+                                  row.artifactId!,
+                                  event.currentTarget,
+                                  row,
+                                )
+                              }
+                            >
+                              详情
+                            </Button>
+                          )}
+                          {row.kind === "message" &&
+                            ["interrupted", "unknown"].includes(row.state) && (
+                              <Space size={0}>
+                                {(["sent", "failed"] as const).map((result) => (
+                                  <Button
+                                    key={result}
+                                    type="link"
+                                    size="small"
+                                    onClick={() =>
+                                      modal.confirm({
+                                        className:
+                                          "publish-dialog publish-confirm-dialog",
+                                        title:
+                                          result === "sent"
+                                            ? "确认在平台会话看到了这条私信？"
+                                            : "确认平台未发出这条私信？",
+                                        okText: "保存核对结果",
+                                        cancelText: "返回",
+                                        onOk: () =>
+                                          queueAction(
+                                            result === "sent"
+                                              ? "confirm-sent"
+                                              : "confirm-failed",
+                                            row.id,
+                                          ),
+                                      })
+                                    }
+                                  >
+                                    {result === "sent" ? "已发出" : "未发出"}
+                                  </Button>
+                                ))}
+                              </Space>
+                            )}
+                          {row.state === "queued" && (
+                            <Button
+                              size="small"
+                              type="link"
+                              danger
+                              disabled={busy}
+                              onClick={() => void queueAction("cancel", row.id)}
+                            >
+                              取消
+                            </Button>
+                          )}
+                          {row.kind !== "message" &&
+                            row.state === "interrupted" && (
+                              <Button
+                                size="small"
+                                type="link"
+                                disabled={busy}
                                 onClick={() =>
                                   modal.confirm({
                                     className:
                                       "publish-dialog publish-confirm-dialog",
-                                    title:
-                                      result === "sent"
-                                        ? "确认在平台会话看到了这条私信？"
-                                        : "确认平台未发出这条私信？",
-                                    okText: "保存核对结果",
-                                    cancelText: "返回",
+                                    title: "清除这条中断记录？",
+                                    content:
+                                      "清除本机队列标记，发布记录仍可在成片详情核对。",
                                     onOk: () =>
-                                      queueAction(
-                                        result === "sent"
-                                          ? "confirm-sent"
-                                          : "confirm-failed",
-                                        row.id,
-                                      ),
+                                      queueAction("clear-interrupted", row.id),
                                   })
                                 }
                               >
-                                {result === "sent" ? "已发出" : "未发出"}
+                                清除
                               </Button>
-                            ))}
-                          </Space>
-                        )}
-                      {row.state === "queued" && (
-                        <Button
-                          size="small"
-                          type="link"
-                          danger
-                          disabled={busy}
-                          onClick={() => void queueAction("cancel", row.id)}
-                        >
-                          取消
-                        </Button>
-                      )}
-                      {row.kind !== "message" &&
-                        row.state === "interrupted" && (
-                          <Button
-                            size="small"
-                            type="link"
-                            disabled={busy}
-                            onClick={() =>
-                              modal.confirm({
-                                className:
-                                  "publish-dialog publish-confirm-dialog",
-                                title: "清除这条中断记录？",
-                                content:
-                                  "清除本机队列标记，发布记录仍可在成片详情核对。",
-                                onOk: () =>
-                                  queueAction("clear-interrupted", row.id),
-                              })
-                            }
-                          >
-                            清除
-                          </Button>
-                        )}
-                    </Space>
+                            )}
+                        </Space>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+              {selectedId &&
+                detail(selectedId, platform, (content, suspended) =>
+                  wide ? (
+                    <aside
+                      ref={focus}
+                      tabIndex={-1}
+                      className="publish-bench-detail"
+                      aria-label="成片详情"
+                    >
+                      <Button
+                        className="publish-close"
+                        type="text"
+                        size="small"
+                        aria-label="关闭成片详情"
+                        icon={<X size={16} />}
+                        onClick={() => openDetail("")}
+                      />
+                      {content}
+                    </aside>
+                  ) : (
+                    <Drawer
+                      title="成片详情"
+                      size={520}
+                      open={!suspended}
+                      onClose={() => openDetail("")}
+                    >
+                      {content}
+                    </Drawer>
                   ),
-                },
-              ]}
-            />
-          )}
-          {selectedId &&
-            detail(selectedId, platform, (content, suspended) =>
-              wide ? (
-                <aside
-                  ref={focus}
-                  tabIndex={-1}
-                  className="publish-bench-detail"
-                  aria-label="成片详情"
-                >
-                  <Button
-                    className="publish-close"
-                    type="text"
-                    size="small"
-                    aria-label="关闭成片详情"
-                    icon={<X size={16} />}
-                    onClick={() => openDetail("")}
-                  />
-                  {content}
-                </aside>
-              ) : (
-                <Drawer
-                  title="成片详情"
-                  size={520}
-                  open={!suspended}
-                  onClose={() => openDetail("")}
-                >
-                  {content}
-                </Drawer>
-              ),
-            )}
-        </div>
+                )}
+            </div>
+          </>
+        )}
       </section>
       {!!batchRows.length && (
         <PublishBatch
@@ -857,7 +1098,7 @@ export function PublishWorkbench({
             });
             setBatchRows([]);
             setSelected([]);
-            setMode("queue");
+            switchMode("queue");
             void client.invalidateQueries({ queryKey: ["douyin"] });
           }}
         />

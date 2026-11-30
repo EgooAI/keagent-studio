@@ -1,39 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   keepPreviousData,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { Alert, App, Button, Select, Space, Tooltip } from "antd";
 import {
-  Alert,
-  App,
-  Button,
-  Checkbox,
-  Drawer,
-  Empty,
-  Input,
-  Modal,
-  Pagination,
-  Select,
-  Space,
-  Table,
-  Tabs,
-  Tooltip,
-} from "antd";
-import {
-  ChevronDown,
-  ChevronUp,
-  Clapperboard,
-  House,
-  Pause,
-  Play,
-  Search,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Plus,
+  Send,
+  Sparkles,
 } from "lucide-react";
 import {
   Link,
   useBlocker,
   useNavigate,
-  useLocation,
   useSearchParams,
 } from "react-router-dom";
 import type {
@@ -51,22 +34,14 @@ import {
 import { creditPricingQuery } from "../lib/creditSummary";
 import { useVoiceLibrary } from "../lib/voiceLibrary";
 import { useWorkspace } from "../lib/workspace";
-import { PageHeader, formatDate } from "./common";
-import { OpeningCaptions, openingCaptionQuery } from "./OpeningCaptions";
-import { FactoryPicker } from "./FactoryPicker";
-import { FactoryImagePicker } from "./FactoryImagePicker";
+import { PageHeader } from "./common";
+import { openingCaptionQuery } from "./OpeningCaptions";
 import { coverHooks } from "../../electron/production/cover-hooks.mjs";
-import { FactoryMixComposer } from "./FactoryMixComposer";
 import { MusicPreview, useMusicTracks } from "./MusicLibrary";
-import {
-  FactoryRenderSettings,
-  renderKeys,
-  renderOverrides,
-  renderSettingsError,
-  type RenderEdits,
-  type RenderSettings,
-} from "./FactoryRenderSettings";
-import { FactoryPhaseTag, FactoryTaskDetail } from "./FactoryResult";
+import { FactoryTaskDetail } from "./FactoryResult";
+import { StudioPropertyStep } from "./studio/StudioPropertyStep";
+import { StudioShotStep } from "./studio/StudioShotStep";
+import { StudioConfigStep } from "./studio/StudioConfigStep";
 import {
   factoryRequest,
   mixRequest,
@@ -74,7 +49,6 @@ import {
   partFor,
   scriptOptions,
   pairKey,
-  phaseLabel,
   templateKey,
   type FactoryAction,
   type FactoryActionResult,
@@ -90,11 +64,11 @@ import {
   type FactoryRow,
   type FactoryTemplate,
 } from "./factoryClient";
-import { request, stageNames } from "./panoramaClient";
+import { request } from "./panoramaClient";
 import "./video-factory.css";
+import "./studio/studio-wizard.css";
 
 const newPreviewReasons = () => new Map<string, string>();
-const defaultBatchRenderEdits: RenderEdits = { speed: "25" };
 
 function isOrdinaryShortTour(template?: FactoryTemplate) {
   return (
@@ -103,19 +77,11 @@ function isOrdinaryShortTour(template?: FactoryTemplate) {
   );
 }
 
-const tabs = [
-  ["all", "全部"],
-  ["preparing", "准备中"],
-  ["review", "待审核"],
-  ["queued", "排队"],
-  ["running", "制作中"],
-  ["done", "完成"],
-  ["failed", "失败"],
-  ["canceled", "取消"],
-];
-
 function reviewCoverTitle(draft: PanoramaDraft) {
   const { config, property } = draft;
+  if (draft.templateSnapshot?.cover?.imageSource === "listing-frame") {
+    return config.coverTitle || "";
+  }
   return (
     config.coverTitle ||
     [property.community || property.title, property.sellingPoints?.[0]]
@@ -124,87 +90,44 @@ function reviewCoverTitle(draft: PanoramaDraft) {
   );
 }
 
-function TaskStep({ row }: { row: FactoryRow }) {
-  if (row.phase !== "running") {
-    return row.error ? (
-      <Tooltip title={row.error}>
-        <span>{row.error}</span>
-      </Tooltip>
-    ) : (
-      "—"
-    );
-  }
+const actionLabels: Partial<Record<FactoryAction, string>> = {
+  confirm: "确认文案并入队",
+  withdraw: "撤回",
+  retry: "重试",
+  cancel: "取消任务",
+  "room-opening": "改用房源开场",
+};
 
-  const stage = (row.stage && stageNames[row.stage]) || "检查配置";
-  const progress = Number.isFinite(row.progress)
-    ? Math.max(0, Math.min(100, row.progress))
-    : undefined;
-  return (
-    <div className="factory-task-step">
-      <span>
-        {stage}
-        {progress !== undefined && ` ${progress}%`}
-      </span>
-      <progress
-        className="factory-task-progress"
-        aria-label={`${row.propertyTitle}的制作进度`}
-        max={100}
-        value={progress}
-      />
-    </div>
-  );
-}
-
-const actions: {
-  action: FactoryAction;
-  label: string;
-  matches: (row: FactoryRow) => boolean;
-}[] = [
-  {
-    action: "confirm",
-    label: "确认文案并入队",
-    matches: (row) => row.phase === "review",
-  },
-  {
-    action: "withdraw",
-    label: "撤回",
-    matches: (row) => row.phase === "queued" && !row.started,
-  },
-  {
-    action: "retry",
-    label: "重试",
-    matches: (row) =>
-      ["failed", "archiveFailed", "canceled"].includes(row.phase),
-  },
-  {
-    action: "cancel",
-    label: "取消任务",
-    matches: (row) =>
-      ["pending", "preparing", "review", "queued", "running"].includes(
-        row.phase,
-      ),
-  },
-];
+type WizardStep = 1 | 2 | 3 | 4 | 5;
 
 export function PanoramaStudio() {
   const [params, setParams] = useSearchParams();
-  const location = useLocation();
-  const creating = params.has("view")
-    ? params.get("view") === "create"
-    : location.pathname.endsWith("/create") || params.has("propertyId");
-  function changeView(view: string) {
-    setParams((current) => {
-      current.set("view", view);
-      return current;
-    });
-  }
   const navigate = useNavigate();
   const initialProperty = params.get("propertyId");
+  const initialTaskId = params.get("taskId") || undefined;
+
+  // 兼容旧链接 /studio?view=tasks（无具体 taskId）直接跳转至「作品与发布 · 生产进度」
+  useEffect(() => {
+    if (params.get("view") === "tasks" && !params.get("taskId")) {
+      const target = new URLSearchParams({ tab: "production" });
+      const b = params.get("batchId");
+      if (b) target.set("batchId", b);
+      navigate(`/publish?${target}`, { replace: true });
+    }
+  }, [params, navigate]);
+
+  const [wizardStep, setWizardStep] = useState<WizardStep>(() => {
+    if (initialTaskId) return 4;
+    if (initialProperty) return 2;
+    return 1;
+  });
+
   const { modal, message } = App.useApp();
   const client = useQueryClient();
   const desktop = !!window.desktop;
   const voices = useVoiceLibrary();
   const { data: workspace } = useWorkspace();
+
   const [propertyIds, setPropertyIds] = useState<string[]>(() =>
     initialProperty ? [initialProperty] : [],
   );
@@ -215,8 +138,6 @@ export function PanoramaStudio() {
     Record<string, Pick<FactoryProperty, "id" | "title" | "propertyNumber">>
   >({});
   const [voiceId, setVoiceId] = useState<string>();
-  const [batchRenderEdits, setBatchRenderEdits] =
-    useState<RenderEdits>(defaultBatchRenderEdits);
   const [musicId, setMusicId] = useState("");
   const [musicVolume, setMusicVolume] = useState(15);
   const backgroundMusic = musicId
@@ -227,10 +148,6 @@ export function PanoramaStudio() {
   const [temporaryOpening, setTemporaryOpening] =
     useState<FactoryOpeningClip>();
   const [excluded, setExcluded] = useState(new Set<string>());
-  const [expanded, setExpanded] = useState(false);
-  const [pairPage, setPairPage] = useState(1);
-  const [picker, setPicker] = useState<"property" | "template">();
-  const [imagePicker, setImagePicker] = useState(false);
   const [sceneIdsByProperty, setSceneIdsByProperty] = useState<
     Record<string, string[]>
   >({});
@@ -238,32 +155,28 @@ export function PanoramaStudio() {
   const submission = useRef<{ signature: string; id: string } | undefined>(
     undefined,
   );
-  const [search, setSearch] = useState("");
+
+  // 当前核对/渲染任务上下文
   const [batchId, setBatchId] = useState<string | undefined>(
     () => params.get("batchId") || undefined,
   );
-  const [status, setStatus] = useState("all");
-  const [page, setPage] = useState(1);
-  const [selection, setSelection] = useState<FactoryRow[]>([]);
-  const [detailId, setDetailId] = useState<string | undefined>(
-    () => params.get("taskId") || undefined,
+  const [detailId, setDetailId] = useState<string | undefined>(initialTaskId);
+  const [fromPublish, setFromPublish] = useState(
+    () =>
+      (params.get("from") === "publish" || params.get("view") === "tasks") &&
+      !!initialTaskId,
   );
-  const [reviewing, setReviewing] = useState(false);
-  const detailTrigger = useRef<HTMLElement>(null);
-  const taskList = useRef<HTMLElement>(null);
   const [edits, setEdits] = useState<{
     draft: PanoramaDraft;
     segments: PanoramaSegment[];
     scenes: PanoramaScene[];
     coverTitle?: string;
     coverReason?: string;
-    renderSettings: RenderEdits;
   }>();
   const [busy, setBusy] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
   const inFlight = useRef(false);
-  const [wide, setWide] = useState(
-    () => window.matchMedia("(min-width: 1400px)").matches,
-  );
+
   const coverTitleChanged =
     edits?.coverTitle !== undefined &&
     edits.coverTitle !== reviewCoverTitle(edits.draft);
@@ -279,20 +192,9 @@ export function PanoramaStudio() {
       ) ||
       coverTitleChanged ||
       (edits.coverReason !== undefined &&
-        edits.coverReason !== edits.draft.coverReason) ||
-      renderKeys.some(
-        (key) =>
-          edits.renderSettings[key] !== undefined &&
-          (edits.renderSettings[key]?.trim() === "" ||
-            Number(edits.renderSettings[key]) !== edits.draft.config[key]),
-      ));
+        edits.coverReason !== edits.draft.coverReason));
   const blocker = useBlocker(dirty || openingDirty);
-  useEffect(() => {
-    const media = window.matchMedia("(min-width: 1400px)");
-    const update = () => setWide(media.matches);
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
+
   useEffect(() => {
     if (blocker.state !== "blocked") return;
     const dialog = modal.confirm({
@@ -305,12 +207,26 @@ export function PanoramaStudio() {
     });
     return () => dialog.destroy();
   }, [blocker, modal]);
+
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+
+  // 同步外部跳转（例如从工作台或「作品与发布」点击某条待核对任务进入 ?taskId=...）
+  useEffect(() => {
+    const urlTaskId = params.get("taskId");
+    if (urlTaskId && urlTaskId !== detailId) {
+      setEdits(undefined);
+      setDetailId(urlTaskId);
+      setWizardStep(4);
+      setFromPublish(
+        params.get("from") === "publish" || params.get("view") === "tasks",
+      );
+    }
+  }, [params, detailId]);
 
   const catalog = useQuery({
     queryKey: ["factory-catalog"],
@@ -322,6 +238,7 @@ export function PanoramaStudio() {
       (query.state.data?.catalogRefreshSeconds ?? 60) * 1000,
     refetchOnMount: "always",
   });
+
   useEffect(() => {
     if (!desktop || client.getQueryData(["factory-catalog"])) return;
     let active = true;
@@ -338,10 +255,12 @@ export function PanoramaStudio() {
       active = false;
     };
   }, [client, desktop]);
+
   const pricing = useQuery({
     ...creditPricingQuery,
     enabled: desktop && isLive,
   });
+
   const defaults = useQuery({
     queryKey: ["factory-preferences"],
     queryFn: () => factoryRequest<FactoryProperties>("properties", { page: 1 }),
@@ -349,6 +268,7 @@ export function PanoramaStudio() {
     retry: false,
     staleTime: 30_000,
   });
+
   const initialized = useRef(false);
   useEffect(() => {
     if (initialized.current || !defaults.data || !catalog.data) return;
@@ -368,6 +288,7 @@ export function PanoramaStudio() {
       ...current,
     }));
   }, [defaults.data, catalog.data]);
+
   const library = catalog.data?.library;
   const bundles = library
     ? [...library.recommended, ...library.personal].filter((bundle) =>
@@ -393,16 +314,16 @@ export function PanoramaStudio() {
     (chosenMix.id === "free-mix" ||
       bundles.some((bundle) => templateKey(bundle) === templateKey(chosenMix)));
   let currentMix = chosenAvailable ? chosenMix : defaultBundle;
+
   useEffect(() => {
     if (!library || !chosenMix || chosenAvailable) return;
     setChosenMix(undefined);
-    setBatchRenderEdits(defaultBatchRenderEdits);
     setSavedOpeningId(undefined);
     setTemporaryOpening(undefined);
     setExcluded(new Set());
     setIssues([]);
-    setPairPage(1);
   }, [library, chosenMix, chosenAvailable]);
+
   if (library && !currentMix) {
     const edit = library.parts.find(
       (p) =>
@@ -419,6 +340,7 @@ export function PanoramaStudio() {
       };
     }
   }
+
   const additionalBundles = bundles.filter(
     (bundle) => bundle.id !== currentMix?.id,
   );
@@ -444,12 +366,12 @@ export function PanoramaStudio() {
     : legacyFallback
       ? [templateKey(legacyFallback)]
       : legacyAvailable;
+
   function applyMix(mix: FactoryBundle) {
     if (
       !currentMix ||
       templateKey(currentMix.parts.edit) !== templateKey(mix.parts.edit)
     ) {
-      setBatchRenderEdits(defaultBatchRenderEdits);
       setSavedOpeningId(undefined);
       setTemporaryOpening(undefined);
     }
@@ -457,13 +379,14 @@ export function PanoramaStudio() {
     setAdditionalMixes((ids) => ids.filter((key) => key !== templateKey(mix)));
     setExcluded(new Set());
     setIssues([]);
-    setPairPage(1);
   }
+
   function applySavedMix(mix: FactoryBundle) {
     applyMix(mix);
     setMusicId(mix.backgroundMusic?.id ?? "");
     setMusicVolume(mix.backgroundMusic?.volume ?? 15);
   }
+
   async function saveMix(mix: FactoryBundle, name: string) {
     const saved = await factoryRequest<FactoryBundle>("save-mix", {
       ...mixRequest(mix),
@@ -489,6 +412,7 @@ export function PanoramaStudio() {
     void client.invalidateQueries({ queryKey: ["factory-catalog"] });
     void message.success("已保存到我的搭配");
   }
+
   const [previewReasons, setPreviewReasons] = useState(newPreviewReasons);
   const listingPreview =
     currentMix &&
@@ -513,17 +437,7 @@ export function PanoramaStudio() {
     hooks[0];
   if (previewKey && firstProperty && !previewReasons.has(previewKey))
     setPreviewReasons(new Map(previewReasons).set(previewKey, previewReason));
-  const propertyName =
-    firstProperty?.community ||
-    knownProperties[propertyIds[0]]?.title ||
-    firstProperty?.title;
-  const selectedHomes = useMemo(() => {
-    const byId = new Map(workspace?.properties.map((p) => [p.id, p]));
-    return propertyIds.map((id) => byId.get(id) ?? knownProperties[id]);
-  }, [workspace?.properties, knownProperties, propertyIds]);
-  const templateName = templates.find(
-    (t) => templateKey(t) === templateIds[0],
-  )?.name;
+
   const voiceOptions = catalog.data?.managedVoices
     ? [
         ...(voices.data?.publicVoices || []),
@@ -538,6 +452,7 @@ export function PanoramaStudio() {
         value: voice.name,
         label: voice.name + " · " + voice.language,
       }));
+
   const pairs = useMemo(
     () =>
       propertyIds.flatMap((propertyId) =>
@@ -550,8 +465,6 @@ export function PanoramaStudio() {
       ),
     [propertyIds, templateIds, excluded],
   );
-  const hasExcludedPairs =
-    pairs.length < propertyIds.length * templateIds.length;
   const activeTemplateKeys = new Set(
     pairs.map((pair) =>
       templateKey({ id: pair.templateId, version: pair.version }),
@@ -562,26 +475,60 @@ export function PanoramaStudio() {
       templateIds.includes(templateKey(template)) &&
       (!propertyIds.length || activeTemplateKeys.has(templateKey(template))),
   );
-  const spatialBatch =
-    selectedTemplates.length > 0 &&
-    selectedTemplates.every(
-      (template) => template.config.cameraMode === "spatial",
-    );
-  const batchRenderDefaults: Partial<RenderSettings> = Object.fromEntries(
-    renderKeys.flatMap((key) => {
-      const value = selectedTemplates[0]?.config[key];
-      return value !== undefined &&
-        selectedTemplates.every((template) => template.config[key] === value)
-        ? [[key, value]]
-        : [];
-    }),
+
+  const remember = useCallback(
+    (rows: Pick<FactoryProperty, "id" | "title" | "propertyNumber">[]) => {
+      setKnownProperties((current) => {
+        let changed = false;
+        const next = { ...current };
+        for (const p of rows) {
+          const prev = current[p.id];
+          if (
+            !prev ||
+            prev.title !== p.title ||
+            prev.propertyNumber !== p.propertyNumber
+          ) {
+            next[p.id] = p;
+            changed = true;
+          }
+        }
+        return changed ? next : current;
+      });
+    },
+    [],
   );
-  const imageProperties = [
-    ...new Set(pairs.map((pair) => pair.propertyId)),
-  ].map((id) => ({ id, title: propertyTitle(id) }));
-  const selectedPropertyCount = imageProperties.filter(
+
+  function propertyTitle(id: string) {
+    return (
+      knownProperties[id]?.title ||
+      workspace?.properties.find((p) => p.id === id)?.title ||
+      id
+    );
+  }
+
+  function pairTitle(pair: FactoryPair) {
+    return (
+      propertyTitle(pair.propertyId) +
+      " · " +
+      (templates.find(
+        (t) => t.id === pair.templateId && t.version === pair.version,
+      )?.name || pair.templateId)
+    );
+  }
+
+  function exclude(rows: FactoryPair[]) {
+    setExcluded((current) => new Set([...current, ...rows.map(pairKey)]));
+    setIssues([]);
+  }
+
+  const shotProperties = propertyIds.map((id) => ({
+    id,
+    title: propertyTitle(id),
+  }));
+  const selectedPropertyCount = shotProperties.filter(
     ({ id }) => sceneIdsByProperty[id]?.length === 6,
   ).length;
+
   const needsOpeningForBatch = selectedTemplates.some(
     (template) => template.config.videoMode === "avatar",
   );
@@ -606,7 +553,8 @@ export function PanoramaStudio() {
   const voiceSummary =
     voiceOptions.find((v) => v.value === (voiceId || preferredVoice))?.label ||
     voiceId ||
-    (hasExcludedPairs ? "已调整组合" : "使用模板默认音色");
+    "使用模板默认音色";
+
   const openingVideos = useQuery({
     queryKey: ["opening-videos"],
     queryFn: () => request<FactoryOpeningClip[]>("opening-videos"),
@@ -615,40 +563,51 @@ export function PanoramaStudio() {
   const openingClip =
     temporaryOpening ??
     openingVideos.data?.find((clip) => clip.id === savedOpeningId);
-  const musicTracks = useMusicTracks(desktop && creating);
+  const musicTracks = useMusicTracks(desktop);
   const selectedMusic = musicTracks.data?.find((track) => track.id === musicId);
   const costEstimate = useMemo(
     () => estimateBatchCost(pricing.data, pairs.length),
     [pricing.data, pairs.length],
   );
-  const filters = {
-    search,
-    batchId,
-    status: status === "all" ? undefined : status,
-  };
+
   const list = useQuery({
-    queryKey: ["factory-list", filters, page, detailId],
+    queryKey: ["factory-list", "studio-context", batchId, detailId],
     queryFn: () =>
       factoryRequest<FactoryList>("list", {
-        ...filters,
-        page,
+        batchId,
+        page: 1,
         focusId: detailId,
       }),
     enabled: desktop,
     retry: false,
-    refetchInterval: 2500,
+    refetchInterval: (query) => {
+      const counts = query.state.data?.counts;
+      return counts &&
+        (counts.preparing || counts.queued || counts.running || detailId)
+        ? 1500
+        : 8000;
+    },
     placeholderData: keepPreviousData,
   });
+
   const detail = useQuery({
     queryKey: ["factory-detail", detailId],
     queryFn: () => factoryRequest<FactoryDetail>("detail", { id: detailId }),
     enabled: desktop && !!detailId,
     retry: false,
+    refetchInterval: (query) =>
+      ["pending", "preparing", "queued", "running", "archiving"].includes(
+        query.state.data?.phase || "",
+      )
+        ? 1200
+        : false,
   });
+
   const focused =
     list.data?.focused?.id === detailId ? list.data?.focused : undefined;
   const loaded = detail.data;
   const refetchDetail = detail.refetch;
+
   useEffect(() => {
     if (
       focused &&
@@ -665,6 +624,7 @@ export function PanoramaStudio() {
     loaded?.revision,
     refetchDetail,
   ]);
+
   const row =
     loaded &&
     (focused
@@ -674,22 +634,40 @@ export function PanoramaStudio() {
           stage: focused.stage,
         }
       : loaded);
-  const detailPane = useRef<HTMLElement>(null);
+
+  // 自动根据当前任务阶段对齐 Step 4（核对）和 Step 5（渲染与成片）
   useEffect(() => {
-    if (wide && !reviewing && loaded?.id)
-      detailPane.current?.focus({ preventScroll: true });
-  }, [wide, reviewing, loaded?.id]);
+    if (!row || wizardStep < 4) return;
+    const isStep5Phase = [
+      "queued",
+      "running",
+      "archiving",
+      "done",
+      "archived",
+      "archiveFailed",
+    ].includes(row.phase);
+    if (isStep5Phase && wizardStep === 4) {
+      setWizardStep(5);
+    } else if (
+      ["pending", "preparing", "review"].includes(row.phase) &&
+      wizardStep === 5
+    ) {
+      setWizardStep(4);
+    }
+  }, [row, wizardStep]);
+
   const segments = edits?.segments || row?.draft?.segments || [];
   const scenes = edits?.scenes || row?.draft?.scenes || [];
   const coverTitle =
     edits?.coverTitle ?? (row?.draft ? reviewCoverTitle(row.draft) : "");
   const coverReason = edits?.coverReason ?? row?.draft?.coverReason ?? "";
-  const taskRenderEdits = edits?.renderSettings || {};
+
   const refresh = () =>
     Promise.all([
       client.invalidateQueries({ queryKey: ["factory-list"] }),
       client.invalidateQueries({ queryKey: ["factory-detail"] }),
     ]);
+
   async function run(action: () => Promise<void>) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -705,17 +683,27 @@ export function PanoramaStudio() {
       setBusy(false);
     }
   }
-  function switchDetail(id?: string, review = false, trigger?: HTMLElement) {
-    if (inFlight.current || (id === detailId && review === reviewing)) return;
-    const change = () => {
-      if (trigger) detailTrigger.current = trigger;
+
+  function openTaskInCanvas(
+    id: string,
+    targetStep: 4 | 5 = 4,
+    cameFromPublish = false,
+  ) {
+    if (inFlight.current) return;
+    const go = () => {
       setEdits(undefined);
       setDetailId(id);
-      setReviewing(review);
-      if (!id) restoreDetailFocus();
+      setWizardStep(targetStep);
+      setFromPublish(cameFromPublish);
+      setParams((current) => {
+        current.delete("view");
+        current.set("taskId", id);
+        if (cameFromPublish) current.set("from", "publish");
+        return current;
+      });
     };
     if (!dirty) {
-      change();
+      go();
       return;
     }
     modal.confirm({
@@ -723,49 +711,41 @@ export function PanoramaStudio() {
       content: "可返回保存修改，或放弃修改后切换任务。",
       okText: "放弃修改",
       cancelText: "返回编辑",
-      onOk: change,
+      onOk: go,
     });
   }
-  function restoreDetailFocus() {
-    requestAnimationFrame(() => {
-      const trigger = detailTrigger.current;
-      (trigger?.isConnected ? trigger : taskList.current)?.focus({
-        preventScroll: true,
+
+  function startNewWizard() {
+    const reset = () => {
+      setEdits(undefined);
+      setDetailId(undefined);
+      setFromPublish(false);
+      setIssues([]);
+      setWizardStep(1);
+      setParams((current) => {
+        current.delete("view");
+        current.delete("taskId");
+        current.delete("review");
+        current.delete("from");
+        return current;
       });
+    };
+    if (!dirty) {
+      reset();
+      return;
+    }
+    modal.confirm({
+      title: "当前核对修改尚未保存",
+      content: "开始新建下一批视频将离开当前任务，是否继续？",
+      okText: "继续新建",
+      cancelText: "留在当前页",
+      onOk: reset,
     });
   }
-  function remember(
-    rows: Pick<FactoryProperty, "id" | "title" | "propertyNumber">[],
-  ) {
-    setKnownProperties((current) => ({
-      ...current,
-      ...Object.fromEntries(rows.map((p) => [p.id, p])),
-    }));
-  }
-  function propertyTitle(id: string) {
-    return (
-      knownProperties[id]?.title ||
-      (firstProperty?.id === id && firstProperty.title) ||
-      id
-    );
-  }
-  function pairTitle(pair: FactoryPair) {
-    return (
-      propertyTitle(pair.propertyId) +
-      " · " +
-      (templates.find(
-        (t) => t.id === pair.templateId && t.version === pair.version,
-      )?.name || pair.templateId)
-    );
-  }
-  function exclude(rows: FactoryPair[]) {
-    setExcluded((current) => new Set([...current, ...rows.map(pairKey)]));
-    setIssues([]);
-  }
+
   async function create() {
-    const overrides = renderOverrides(batchRenderEdits, spatialBatch);
     const selectedImages = Object.fromEntries(
-      imageProperties.map(({ id }) => [id, sceneIdsByProperty[id]]),
+      shotProperties.map(({ id }) => [id, sceneIdsByProperty[id]]),
     );
     const openingClipId = needsOpeningForBatch ? openingClip?.id : undefined;
     const agentNarration = hasAgentNarration;
@@ -782,8 +762,8 @@ export function PanoramaStudio() {
           .map(mixRequest)
       : undefined;
     const submittedPairs = pairs.map((pair) => {
-      const coverReason = previewReasons.get(pairKey(pair));
-      return coverReason ? { ...pair, coverReason } : pair;
+      const cr = previewReasons.get(pairKey(pair));
+      return cr ? { ...pair, coverReason: cr } : pair;
     });
     const signature = JSON.stringify([
       submittedPairs,
@@ -793,7 +773,6 @@ export function PanoramaStudio() {
       openingCaptions,
       agentNarration,
       backgroundMusic,
-      overrides,
       mixes,
     ]);
     if (submission.current?.signature !== signature)
@@ -819,30 +798,35 @@ export function PanoramaStudio() {
             },
           }
         : {}),
-      ...(Object.keys(overrides).length ? { renderOverrides: overrides } : {}),
     });
     setIssues(result.issues);
     if (!result.batchId) return;
-    void message.success("已创建 " + pairs.length + " 条视频任务");
+    void message.success(
+      "已创建 " + pairs.length + " 条任务，正在进入生成前统一核对台",
+    );
     submission.current = undefined;
     setPreviewReasons(newPreviewReasons());
-    setPropertyIds([]);
-    setSceneIdsByProperty({});
-    setBatchRenderEdits(defaultBatchRenderEdits);
-    setSavedOpeningId(undefined);
-    setTemporaryOpening(undefined);
-    setMusicId("");
-    setMusicVolume(15);
-    setExcluded(new Set());
-    setPairPage(1);
     setBatchId(result.batchId);
-    setStatus("all");
-    setSearch("");
-    setPage(1);
-    setSelection([]);
-    changeView("tasks");
+    setFromPublish(false);
     await refresh();
+    try {
+      const createdList = await factoryRequest<FactoryList>("list", {
+        batchId: result.batchId,
+        page: 1,
+      });
+      const firstRow = createdList.rows[0];
+      if (firstRow) {
+        setEdits(undefined);
+        setDetailId(firstRow.id);
+        setWizardStep(4);
+      }
+    } catch {
+      navigate(
+        `/publish?tab=production&batchId=${encodeURIComponent(result.batchId)}`,
+      );
+    }
   }
+
   async function importOpening() {
     const selected = await request<FactoryOpeningClip | null>(
       "opening-clip-import",
@@ -852,6 +836,44 @@ export function PanoramaStudio() {
     setTemporaryOpening(selected);
     setIssues([]);
   }
+
+  async function regenerateScript() {
+    if (!row) return;
+    setRegenerating(true);
+    try {
+      const updated = await factoryRequest<FactoryDetail>("regenerate-script", {
+        id: row.id,
+      });
+      client.setQueryData<FactoryDetail>(["factory-detail", row.id], updated);
+      setEdits((current) => {
+        if (!updated.draft) return undefined;
+        const hasLocalCover =
+          current?.coverTitle !== undefined ||
+          current?.coverReason !== undefined;
+        if (!hasLocalCover) return undefined;
+        return {
+          draft: updated.draft,
+          segments: updated.draft.segments,
+          scenes: updated.draft.scenes,
+          coverTitle: current?.coverTitle,
+          coverReason: current?.coverReason,
+        };
+      });
+      await refresh();
+      void message.success("已重新生成符合字数规范的新文案");
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.includes("未知的工厂操作")) {
+        throw new Error(
+          "当前桌面主进程尚未加载最新代码，请从系统托盘退出 AI来客 后重新启动桌面窗口，再点击重新生成文案",
+        );
+      }
+      throw error;
+    } finally {
+      setRegenerating(false);
+    }
+  }
+
   async function save() {
     const draft = edits?.draft || row?.draft;
     if (!draft || !dirty) return draft;
@@ -861,10 +883,6 @@ export function PanoramaStudio() {
       ...(edits?.coverReason !== undefined ? { coverReason } : {}),
       config: {
         ...draft.config,
-        ...renderOverrides(
-          taskRenderEdits,
-          draft.config.cameraMode === "spatial",
-        ),
         ...(coverTitleChanged ? { coverTitle } : {}),
       },
       segments,
@@ -883,6 +901,7 @@ export function PanoramaStudio() {
     setEdits(undefined);
     return saved;
   }
+
   async function act(
     action: FactoryAction,
     rows: { id: string; revision?: number }[],
@@ -893,15 +912,11 @@ export function PanoramaStudio() {
     });
     const copied = results.find((result) => result.createdId);
     if (copied) {
-      setReviewing(false);
+      setEdits(undefined);
       setDetailId(copied.createdId);
+      setWizardStep(4);
     }
     const failed = results.filter((result) => !result.ok);
-    setSelection((selected) =>
-      selected.filter(
-        (item) => !results.some((result) => result.id === item.id && result.ok),
-      ),
-    );
     await refresh();
     if (failed.length)
       modal.warning({
@@ -916,10 +931,7 @@ export function PanoramaStudio() {
             {failed.map((failure) => (
               <li key={failure.id}>
                 {list.data?.rows.find((value) => value.id === failure.id)
-                  ?.propertyTitle ||
-                  selection.find((value) => value.id === failure.id)
-                    ?.propertyTitle ||
-                  row?.propertyTitle}
+                  ?.propertyTitle || row?.propertyTitle}
                 ：{failure.error}
               </li>
             ))}
@@ -929,11 +941,12 @@ export function PanoramaStudio() {
     else
       void message.success(
         action === "confirm"
-          ? "已确认 " + results.length + " 条文案并入队"
+          ? "已确认并开始渲染 " + results.length + " 条视频"
           : "已处理 " + results.length + " 条任务",
       );
     return failed.length === 0;
   }
+
   function bulk(action: FactoryAction, selected: FactoryRow[], label: string) {
     if (dirty && selected.some((value) => value.id === detailId)) {
       void message.warning("请先保存当前任务修改，再对这条任务执行操作");
@@ -948,33 +961,16 @@ export function PanoramaStudio() {
       modal.confirm({
         title: label + "（" + selected.length + " 条）",
         content:
-          action === "confirm" ? (
-            <>
-              确认后将按顺序自动制作视频。
-              {selected.some((item) => item.coverReason) && (
-                <>
-                  <p>请核对这些视频的封面第二行短句。</p>
-                  <ul className="factory-errors">
-                    {selected
-                      .filter((item) => item.coverReason)
-                      .map((item) => (
-                        <li key={item.id}>
-                          {item.propertyTitle} · {item.coverReason}
-                        </li>
-                      ))}
-                  </ul>
-                </>
-              )}
-            </>
-          ) : (
-            "取消所选任务，同批其他任务继续执行。"
-          ),
+          action === "confirm"
+            ? "确认后将按顺序自动渲染视频。"
+            : "取消所选任务，同批其他任务继续执行。",
         okText: label,
         cancelText: "返回",
         onOk: submit,
       });
     else void submit();
   }
+
   async function confirmNext() {
     if (!row) return;
     const draft = await save();
@@ -984,32 +980,31 @@ export function PanoramaStudio() {
     )
       return;
     const result = await factoryRequest<FactoryList>("list", {
-      ...filters,
-      page,
+      batchId,
+      page: 1,
       afterId: row.id,
     });
     setEdits(undefined);
-    setDetailId(result.nextReviewId);
-    if (!result.nextReviewId) {
-      setReviewing(false);
-      restoreDetailFocus();
+    if (result.nextReviewId) {
+      setDetailId(result.nextReviewId);
+      setWizardStep(4);
+    } else {
+      setDetailId(row.id);
+      setWizardStep(5);
     }
-  }
-  function filter(next: () => void) {
-    next();
-    setSelection([]);
-    setPage(1);
   }
 
   const currentRows = list.data?.rows || [];
-  const selectedRows = selection.map(
-    (value) => currentRows.find((current) => current.id === value.id) || value,
-  );
-  const shownPairs = pairs.slice((pairPage - 1) * 8, pairPage * 8);
+  const activeQueueCount =
+    (list.data?.counts.preparing ?? 0) +
+    (list.data?.counts.review ?? 0) +
+    (list.data?.counts.queued ?? 0) +
+    (list.data?.counts.running ?? 0);
+
   const voiceSelect = (
     <Select
       aria-label="批次音色"
-      className="factory-config-select"
+      style={{ width: "100%" }}
       allowClear
       showSearch
       optionFilterProp="label"
@@ -1023,13 +1018,14 @@ export function PanoramaStudio() {
       options={voiceOptions}
     />
   );
-  const musicSelect = creating && (
+
+  const musicSelect = (
     <div className="factory-music-controls">
       <div className="factory-music-options">
         <Select
           aria-label="选择背景音乐"
           value={musicId}
-          className="factory-music-select"
+          style={{ flex: 1, minWidth: 180 }}
           disabled={busy}
           loading={musicTracks.isLoading}
           options={[
@@ -1052,16 +1048,10 @@ export function PanoramaStudio() {
             setIssues([]);
           }}
         />
-        <Link to="/settings/music">管理背景音乐库</Link>
-        {musicTracks.isError && (
-          <Button type="link" onClick={() => void musicTracks.refetch()}>
-            重新加载音乐
-          </Button>
-        )}
+        <Link to="/settings/music" className="text-link">
+          管理音乐库
+        </Link>
       </div>
-      {musicId && !selectedMusic && musicTracks.isSuccess && (
-        <p role="status">所选曲目已从音乐库移除，请重新选择。</p>
-      )}
       {selectedMusic && (
         <div className="factory-music-preview">
           <MusicPreview
@@ -1070,7 +1060,7 @@ export function PanoramaStudio() {
             volume={musicVolume}
           />
           <label>
-            音乐音量 {musicVolume}%
+            音量 {musicVolume}%
             <input
               type="range"
               min={1}
@@ -1078,167 +1068,111 @@ export function PanoramaStudio() {
               value={musicVolume}
               disabled={busy}
               aria-label="音乐音量"
-              aria-valuetext={`${musicVolume}%`}
               onChange={(event) => setMusicVolume(Number(event.target.value))}
             />
           </label>
-          <small className="muted">应用于本批所有视频</small>
         </div>
       )}
     </div>
   );
-  const detailPanel = row ? (
-    <FactoryTaskDetail
-      row={row}
-      reviewing={reviewing}
-      segments={segments}
-      scenes={scenes}
-      coverTitle={coverTitle}
-      coverReason={coverReason}
-      renderSettings={taskRenderEdits}
-      dirty={dirty}
-      busy={busy}
-      onClose={wide && !reviewing ? () => switchDetail() : undefined}
-      billingPath={
-        isLive
-          ? `/settings/credits?${new URLSearchParams({ taskId: row.id })}`
-          : undefined
-      }
-      onEdit={(id, text) => {
-        if (!row.draft) return;
-        const draft = row.draft;
-        setEdits((current) => ({
-          ...current,
-          draft: current?.draft || draft,
-          segments: (current?.segments || draft.segments).map((s) =>
-            s.id === id ? { ...s, text } : s,
-          ),
-          scenes: current?.scenes || draft.scenes,
-          renderSettings: current?.renderSettings || {},
-        }));
-      }}
-      onCamera={(id, camera) => {
-        if (!row.draft) return;
-        const draft = row.draft;
-        setEdits((current) => ({
-          ...current,
-          draft: current?.draft || draft,
-          segments: current?.segments || draft.segments,
-          scenes: (current?.scenes || draft.scenes).map((scene) =>
-            scene.id === id ? { ...scene, ...camera } : scene,
-          ),
-          renderSettings: current?.renderSettings || {},
-        }));
-      }}
-      onEditCover={(changes) => {
-        if (!row.draft) return;
-        const draft = row.draft;
-        setEdits((current) => ({
-          ...current,
-          draft: current?.draft || draft,
-          segments: current?.segments || draft.segments,
-          scenes: current?.scenes || draft.scenes,
-          ...changes,
-          renderSettings: current?.renderSettings || {},
-        }));
-      }}
-      onRenderSettings={(renderSettings) => {
-        if (!row.draft) return;
-        const draft = row.draft;
-        setEdits((current) => ({
-          ...current,
-          draft: current?.draft || draft,
-          segments: current?.segments || draft.segments,
-          scenes: current?.scenes || draft.scenes,
-          renderSettings,
-        }));
-      }}
-      onSave={() =>
-        void run(async () => {
-          await save();
-          await refresh();
-          void message.success("文案和镜头设置已保存");
-        })
-      }
-      onConfirm={() => void run(confirmNext)}
-      onAct={(action) => {
-        if (action === "withdraw") {
-          void run(async () => {
-            if (await act(action, [row])) setReviewing(true);
-          });
-          return;
-        }
-        bulk(
-          action,
-          [row],
-          actions.find((item) => item.action === action)?.label ||
-            (action === "room-opening" ? "改用房源开场" : action),
-        );
-      }}
-      onExport={(action) =>
-        void run(async () => {
-          if (await action()) void message.success("视频已下载");
-        })
-      }
-    />
-  ) : detail.error ? (
-    <Alert
-      type="error"
-      showIcon
-      title={detail.error.message}
-      action={<Button onClick={() => void detail.refetch()}>重试</Button>}
-    />
-  ) : (
-    <p className="muted" role="status">
-      正在读取任务详情…
-    </p>
-  );
 
-  const inlineDetail = wide && !!detailId && !reviewing;
+  const step3Blockers: string[] = [];
+  if (!pairs.length) step3Blockers.push("请先选择房源与视频模板");
+  if (pairs.length > 200) step3Blockers.push("单批最多 200 条视频");
+  if (selectedPropertyCount !== shotProperties.length)
+    step3Blockers.push(
+      `请先在第 2 步为每套房源选满 6 个镜头（当前 ${selectedPropertyCount}/${shotProperties.length} 套）`,
+    );
+  if (musicId && !selectedMusic) step3Blockers.push("所选背景音乐不可用");
+  if (needsOpeningForBatch && (!openingClip || openingDirty))
+    step3Blockers.push("当前为真人开场模式，请先选择或上传开场视频并确认字幕");
+
+  const batchRowsForCanvas =
+    row?.batchId && currentRows.length
+      ? currentRows.filter((item) => item.batchId === row.batchId)
+      : undefined;
+  const hasNextReview =
+    !!list.data?.nextReviewId && list.data.nextReviewId !== detailId;
+
+  const railSteps: {
+    step: WizardStep;
+    title: string;
+    sub: string;
+    canJump: boolean;
+  }[] = [
+    {
+      step: 1,
+      title: "挑选房源",
+      sub: propertyIds.length ? `已选 ${propertyIds.length} 套` : "选择房源",
+      canJump: wizardStep <= 3,
+    },
+    {
+      step: 2,
+      title: "导播选景",
+      sub: shotProperties.length
+        ? `${selectedPropertyCount}/${shotProperties.length} 套已满 6 镜`
+        : "挑选 6 镜",
+      canJump: propertyIds.length > 0 && wizardStep <= 3,
+    },
+    {
+      step: 3,
+      title: "导演配置",
+      sub: currentMix?.name || "模板与配音",
+      canJump:
+        propertyIds.length > 0 &&
+        selectedPropertyCount === shotProperties.length &&
+        wizardStep <= 3,
+    },
+    {
+      step: 4,
+      title: "统一核对",
+      sub: "封面样式与限字",
+      canJump: !!detailId && wizardStep >= 4,
+    },
+    {
+      step: 5,
+      title: "渲染与成片",
+      sub:
+        row?.phase === "done" || row?.phase === "archived"
+          ? "成片已就绪"
+          : "实时剧场",
+      canJump:
+        !!detailId &&
+        !!row &&
+        ["queued", "running", "archiving", "done", "archived"].includes(
+          row.phase,
+        ),
+    },
+  ];
+
   return (
-    <div
-      className={
-        desktop
-          ? `video-factory factory-desktop-view ${creating ? "factory-create-view" : "factory-tasks-view"}`
-          : "video-factory"
-      }
-    >
+    <div className="video-factory wizard-studio-page">
       <PageHeader
         title="AI 视频工厂"
-        description={
-          creating && library
-            ? undefined
-            : "选择房源、模板和展示图片，确认文案后制作视频。"
-        }
+        description="专注视频创作：选房源 → 6 镜导播 → 风格与封面预演 → 统一限字核对 → 渲染与成片。"
         actions={
-          <Space>
-            {desktop && (!creating || !library) && (
-              <Button
-                disabled={!list.data || busy}
-                icon={
-                  list.data?.paused ? <Play size={15} /> : <Pause size={15} />
-                }
-                onClick={() =>
-                  void run(async () => {
-                    await factoryRequest(
-                      list.data?.paused ? "resume" : "pause",
-                    );
-                    await refresh();
-                  })
-                }
-              >
-                {list.data?.paused ? "恢复队列" : "暂停队列"}
-              </Button>
-            )}
-            <Button onClick={() => navigate("/publish")}>发布中心</Button>
+          <Space wrap>
+            <Button
+              icon={<Send size={15} />}
+              onClick={() =>
+                navigate(
+                  activeQueueCount > 0 ? "/publish?tab=production" : "/publish",
+                )
+              }
+            >
+              作品与发布
+              {activeQueueCount > 0 ? ` (${activeQueueCount} 进行中)` : ""}
+            </Button>
           </Space>
         }
       />
+
       {!desktop ? (
         <Alert
           showIcon
           type="info"
-          title="请在桌面客户端制作视频"
+          title="请在本地桌面客户端制作视频"
+          description="网页预览模式仅用于查看界面与房源资产，本机 FFmpeg 选镜、渲染与封面合成需在 AI来客 桌面客户端中执行。"
           action={<Link to="/properties">管理房源与素材</Link>}
         />
       ) : (
@@ -1248,7 +1182,7 @@ export function PanoramaStudio() {
               type="error"
               showIcon
               title={list.data.storageError}
-              description="请检查本机存储，再恢复队列。"
+              description="请检查本机存储后前往「作品与发布 → 生产进度」恢复生产引擎。"
             />
           )}
           {!!list.data?.interrupted && (
@@ -1258,7 +1192,15 @@ export function PanoramaStudio() {
               title={
                 list.data.interrupted + " 条任务在上次退出或登录中断时暂停"
               }
-              description="恢复队列后继续处理，待审核文案仍需确认。"
+              description="前往「作品与发布 → 生产进度」即可一键恢复继续渲染。"
+              action={
+                <Button
+                  size="small"
+                  onClick={() => navigate("/publish?tab=production")}
+                >
+                  去恢复
+                </Button>
+              }
             />
           )}
           {(catalog.error || list.error) && (
@@ -1273,6 +1215,7 @@ export function PanoramaStudio() {
               }
               action={
                 <Button
+                  size="small"
                   onClick={() => {
                     void catalog.refetch();
                     void list.refetch();
@@ -1283,788 +1226,400 @@ export function PanoramaStudio() {
               }
             />
           )}
-          <Tabs
-            className="workspace-tabs"
-            activeKey={creating ? "create" : "tasks"}
-            onChange={changeView}
-            items={[
-              { key: "tasks", label: "制作任务" },
-              { key: "create", label: "新建视频" },
-            ]}
-          />
-          <section
-            className={
-              library
-                ? "factory-composer factory-mix-composer"
-                : "panel factory-composer"
-            }
-            aria-label="批量配置"
-            hidden={!creating}
-          >
-            {library ? (
-              <FactoryMixComposer
-                library={library}
-                current={currentMix && { ...currentMix, backgroundMusic }}
-                onChange={applyMix}
-                onApply={applySavedMix}
-                onSave={saveMix}
-                onRefresh={() => void catalog.refetch()}
-                refreshing={catalog.isFetching}
-                property={firstProperty}
-                previewReason={previewReason}
-                sceneIds={firstProperty && sceneIdsByProperty[firstProperty.id]}
+
+          {/* 5 步全画布纯粹创作工坊 */}
+          <div className="wizard-shell">
+            {/* 顶部交互式 5 步导轨 */}
+            <nav className="wizard-step-rail" aria-label="新建视频五步流程">
+              {railSteps.map((item) => {
+                const isDone = item.step < wizardStep;
+                const isActive = item.step === wizardStep;
+                return (
+                  <button
+                    key={item.step}
+                    type="button"
+                    disabled={!item.canJump && !isActive}
+                    className={`wizard-rail-node${isActive ? " is-active" : ""}${isDone ? " is-done" : ""}`}
+                    onClick={() => {
+                      if (item.canJump) setWizardStep(item.step);
+                    }}
+                  >
+                    <span className="wizard-rail-num">
+                      {isDone ? <Check size={14} /> : item.step}
+                    </span>
+                    <span className="wizard-rail-copy">
+                      <strong>{item.title}</strong>
+                      <small>{item.sub}</small>
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Step 1：挑选房源 */}
+            {wizardStep === 1 && (
+              <StudioPropertyStep
+                selectedIds={propertyIds}
+                inventory={workspace?.properties ?? []}
                 disabled={busy}
-                voiceSelect={voiceSelect}
-                musicSelect={musicSelect}
+                onProperties={remember}
+                onChange={(ids) => {
+                  setPropertyIds(ids);
+                  setIssues([]);
+                }}
               />
-            ) : (
+            )}
+
+            {/* Step 2：导播台 6 镜选景 */}
+            {wizardStep === 2 && (
+              <StudioShotStep
+                properties={shotProperties}
+                value={sceneIdsByProperty}
+                disabled={busy}
+                onChange={(next) => {
+                  setSceneIdsByProperty(next);
+                  setIssues([]);
+                }}
+              />
+            )}
+
+            {/* Step 3：导演配置台 */}
+            {wizardStep === 3 && (
               <>
-                <div className="compose-intro">
-                  <h2>新建一批视频</h2>
-                  <p className="muted">
-                    每套房源按所选模板生成独立任务。选择 6
-                    个机位镜头并排序，确认文案后制作视频。
-                  </p>
-                </div>
-                <div className="factory-compose-picks">
-                  <div className="compose-field">
-                    <h3>房源</h3>
-                    <div className="compose-field-controls">
-                      <Button
-                        icon={<House size={16} />}
-                        disabled={busy}
-                        onClick={() => setPicker("property")}
-                      >
-                        {propertyIds.length
-                          ? "房源 " + propertyIds.length + " 套"
-                          : "选择房源"}
+                {issues.length > 0 && (
+                  <Alert
+                    showIcon
+                    type="warning"
+                    title={issues.length + " 个组合需要调整"}
+                    description={
+                      <ul className="factory-errors">
+                        {issues.map((issue) => (
+                          <li key={pairKey(issue)}>
+                            {issue.propertyTitle && issue.templateName
+                              ? issue.propertyTitle + " · " + issue.templateName
+                              : pairTitle(issue)}
+                            ：{issue.error}
+                          </li>
+                        ))}
+                      </ul>
+                    }
+                    action={
+                      <Button size="small" onClick={() => exclude(issues)}>
+                        移除这些组合
                       </Button>
-                      {propertyName && (
-                        <span
-                          className="compose-selection-summary"
-                          title={propertyName}
-                        >
-                          {propertyName}
-                          {propertyIds.length > 1 && " 等"}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="compose-field">
-                    <h3>视频模板</h3>
-                    <div className="compose-field-controls">
-                      <Button
-                        icon={<Clapperboard size={16} />}
-                        disabled={busy || catalog.isPending}
-                        onClick={() => setPicker("template")}
-                      >
-                        {templateIds.length
-                          ? "模板 " + templateIds.length + " 个"
-                          : "选择视频模板"}
-                      </Button>
-                      {templateName && (
-                        <span
-                          className="compose-selection-summary"
-                          title={templateName}
-                        >
-                          {templateName}
-                          {templateIds.length > 1 && " 等"}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="compose-field">
-                    <h3>音色与组合</h3>
-                    <div className="compose-field-controls">
-                      <span
-                        className="compose-selection-summary"
-                        title={voiceSummary}
-                      >
-                        {voiceSummary}
-                      </span>
-                      <Button
-                        type="text"
-                        aria-expanded={expanded}
-                        disabled={busy}
-                        icon={
-                          expanded ? (
-                            <ChevronUp size={15} />
-                          ) : (
-                            <ChevronDown size={15} />
-                          )
+                    }
+                  />
+                )}
+                <StudioConfigStep
+                  library={library}
+                  templates={templates}
+                  selectedTemplateIds={templateIds}
+                  onLegacyTemplatesChange={(ids) => {
+                    setTemplateIds(ids);
+                    setIssues([]);
+                  }}
+                  currentMix={currentMix && { ...currentMix, backgroundMusic }}
+                  onMixChange={applyMix}
+                  onMixApply={applySavedMix}
+                  onMixSave={saveMix}
+                  onRefreshCatalog={() => void catalog.refetch()}
+                  refreshingCatalog={catalog.isFetching}
+                  additionalBundles={additionalBundles}
+                  selectedAdditional={selectedAdditional}
+                  onAdditionalChange={(ids) => {
+                    setAdditionalMixes(ids);
+                    setExcluded(new Set());
+                    setIssues([]);
+                  }}
+                  property={firstProperty}
+                  previewReason={previewReason}
+                  sceneIds={
+                    firstProperty && sceneIdsByProperty[firstProperty.id]
+                  }
+                  disabled={busy}
+                  voiceSelect={voiceSelect}
+                  musicSelect={musicSelect}
+                  needsOpening={needsOpeningForBatch}
+                  openingVideos={openingVideos.data}
+                  openingVideosLoading={openingVideos.isPending}
+                  openingVideosError={openingVideos.isError}
+                  onRefetchOpeningVideos={() => void openingVideos.refetch()}
+                  savedOpeningId={savedOpeningId}
+                  temporaryOpening={temporaryOpening}
+                  openingClip={openingClip}
+                  openingDirty={openingDirty}
+                  onOpeningDirtyChange={setOpeningDirty}
+                  onSelectSavedOpening={(id) => {
+                    setSavedOpeningId(id);
+                    setTemporaryOpening(undefined);
+                    setIssues([]);
+                  }}
+                  onImportOpening={() => void run(importOpening)}
+                  onStoreTemporaryOpening={
+                    temporaryOpening &&
+                    openingClip &&
+                    !openingVideos.data?.some((v) => v.id === openingClip.id)
+                      ? async () => {
+                          await request("opening-video-save", {
+                            id: openingClip.id,
+                          });
+                          await openingVideos.refetch();
+                          void message.success("已存入开场视频库");
                         }
-                        onClick={() => setExpanded(!expanded)}
-                      >
-                        {expanded ? "收起配置" : "配置与组合"}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
+                      : undefined
+                  }
+                  landscapeAvatar={
+                    selectedTemplates.find(
+                      (t) => t.config.videoMode === "avatar",
+                    )?.config.aspectRatio === "16:9"
+                  }
+                  equationText={`${propertyIds.length} 套房源 × ${templateIds.length} 搭配 = ${pairs.length} 条视频`}
+                  costSummary={
+                    costEstimate
+                      ? {
+                          total: costEstimate.total,
+                          perTask: costEstimate.perTask,
+                          breakdown: estimateBreakdownText(costEstimate),
+                          count: pairs.length,
+                        }
+                      : undefined
+                  }
+                />
               </>
             )}
-            {(!library || expanded) && selectedTemplates.length > 0 && (
-              <div className="factory-compose-note factory-compose-parameters">
-                <h3>本批制作参数</h3>
-                <p className="muted">
-                  {selectedTemplates.length === 1
-                    ? `未修改项沿用「${selectedTemplates[0].name} · ${selectedTemplates[0].version}」，调整仅用于本批任务。`
-                    : "自定义值用于本批所有模板；未修改的项分别沿用各模板默认值。"}
-                  {selectedTemplates.some(
-                    (template) => template.config.cameraMode === "spatial",
-                  ) && "空间走动只使用配音语速，平移速度仅用于图片镜头。"}
-                </p>
-                <FactoryRenderSettings
-                  scope="批次"
-                  defaults={batchRenderDefaults}
-                  edits={batchRenderEdits}
-                  spatial={spatialBatch}
-                  disabled={busy}
-                  resetDisabled={!Object.keys(batchRenderEdits).length}
-                  onChange={(value) => {
-                    setBatchRenderEdits(value);
-                    setIssues([]);
-                  }}
-                  onReset={() => {
-                    setBatchRenderEdits({});
-                    setIssues([]);
-                  }}
-                />
-              </div>
-            )}
-            {!library && imageProperties.length > 0 && (
-              <div className="factory-compose-note factory-compose-images">
-                <Space wrap>
-                  <Button disabled={busy} onClick={() => setImagePicker(true)}>
-                    选择视频图片
-                  </Button>
-                  <span>
-                    每套选满 6 个镜头 · 已选 {selectedPropertyCount} /{" "}
-                    {imageProperties.length} 套
-                  </span>
-                </Space>
-              </div>
-            )}
-            {needsOpeningForBatch && (
-              <div className="factory-compose-note">
-                <strong>开场视频（必选）</strong>
-                <Space wrap>
-                  <Select
-                    aria-label="选择已保存的开场视频"
-                    placeholder="选择已保存的视频"
-                    style={{ width: 240 }}
-                    value={savedOpeningId}
-                    options={openingVideos.data?.map((clip) => ({
-                      value: clip.id,
-                      label: `${clip.name} · ${clip.duration.toFixed(1)} 秒`,
-                    }))}
-                    loading={openingVideos.isPending}
-                    notFoundContent="视频库暂无视频"
-                    disabled={busy || openingDirty}
-                    onChange={(id) => {
-                      setSavedOpeningId(id);
-                      setTemporaryOpening(undefined);
-                      setIssues([]);
-                    }}
-                  />
-                  <Button
-                    disabled={busy || openingDirty}
-                    onClick={() => void run(importOpening)}
-                  >
-                    {temporaryOpening ? "更换临时视频" : "临时上传"}
-                  </Button>
-                  <Link to="/settings/appearance">管理开场视频库</Link>
-                </Space>
-                {temporaryOpening ? (
+
+            {/* Step 4 & Step 5：生成前统一核对台 / AI 渲染剧场 / 成片放映厅（全画布直接渲染，无弹窗！） */}
+            {(wizardStep === 4 || wizardStep === 5) && (
+              <section className="wizard-canvas-step">
+                <div className="wizard-step-header">
                   <div>
-                    本次使用 {temporaryOpening.name} ·{" "}
-                    {temporaryOpening.duration.toFixed(1)} 秒
+                    <h2>
+                      {wizardStep === 4
+                        ? "生成前统一核对 · 封面渲染样式与字数校验"
+                        : row?.phase === "done" || row?.phase === "archived"
+                          ? "成片验收放映厅"
+                          : "AI 视频实时渲染剧场"}
+                    </h2>
+                    <p className="muted">
+                      {wizardStep === 4
+                        ? "右侧实时呈现封面准备渲染样式，核对每行标题与口播字数全部合规后点击开始渲染。"
+                        : "本机引擎实时渲染并自动归档至「作品与发布」，可随时新建下一批或前往作品与发布统一分发。"}
+                    </p>
                   </div>
-                ) : (
-                  <div>
-                    支持 2–30 秒、50 MB 以内的
-                    MP4。临时上传仅用于本次制作，识别时仅将原声音轨发送至阿里云百炼。
-                  </div>
-                )}
-                {openingClip && (
-                  <OpeningCaptions
-                    key={openingClip.id}
-                    onDirtyChange={setOpeningDirty}
-                    clip={openingClip}
-                    auto
-                    disabled={busy}
-                    landscape={
-                      selectedTemplates.find(
-                        (t) => t.config.videoMode === "avatar",
-                      )?.config.aspectRatio === "16:9"
+                  <Space wrap>
+                    {fromPublish && (
+                      <Button
+                        icon={<ArrowLeft size={14} />}
+                        onClick={() => navigate("/publish?tab=production")}
+                      >
+                        返回作品与发布
+                      </Button>
+                    )}
+                    <Button icon={<Plus size={14} />} onClick={startNewWizard}>
+                      新建下一批视频
+                    </Button>
+                  </Space>
+                </div>
+
+                {row ? (
+                  <FactoryTaskDetail
+                    row={row}
+                    reviewing={row.phase === "review"}
+                    hideInternalSteps
+                    segments={segments}
+                    scenes={scenes}
+                    coverTitle={coverTitle}
+                    coverReason={coverReason}
+                    dirty={dirty}
+                    busy={busy}
+                    regenerating={regenerating}
+                    batchRows={batchRowsForCanvas}
+                    hasNextReview={hasNextReview}
+                    onRegenerateScript={() => void run(regenerateScript)}
+                    onSelectTask={(nextId) =>
+                      openTaskInCanvas(nextId, 4, fromPublish)
                     }
-                    onStore={
-                      temporaryOpening &&
-                      !openingVideos.data?.some((v) => v.id === openingClip.id)
-                        ? async () => {
-                            await request("opening-video-save", {
-                              id: openingClip.id,
-                            });
-                            await openingVideos.refetch();
-                            void message.success("已存入开场视频库");
-                          }
+                    billingPath={
+                      isLive
+                        ? `/settings/credits?${new URLSearchParams({ taskId: row.id })}`
                         : undefined
                     }
+                    onEdit={(id, text) => {
+                      if (!row.draft) return;
+                      const draft = row.draft;
+                      setEdits((current) => ({
+                        ...current,
+                        draft: current?.draft || draft,
+                        segments: (current?.segments || draft.segments).map(
+                          (s) => (s.id === id ? { ...s, text } : s),
+                        ),
+                        scenes: current?.scenes || draft.scenes,
+                      }));
+                    }}
+                    onCamera={(id, camera) => {
+                      if (!row.draft) return;
+                      const draft = row.draft;
+                      setEdits((current) => ({
+                        ...current,
+                        draft: current?.draft || draft,
+                        segments: current?.segments || draft.segments,
+                        scenes: (current?.scenes || draft.scenes).map(
+                          (scene) =>
+                            scene.id === id ? { ...scene, ...camera } : scene,
+                        ),
+                      }));
+                    }}
+                    onEditCover={(changes) => {
+                      if (!row.draft) return;
+                      const draft = row.draft;
+                      setEdits((current) => ({
+                        ...current,
+                        draft: current?.draft || draft,
+                        segments: current?.segments || draft.segments,
+                        scenes: current?.scenes || draft.scenes,
+                        ...changes,
+                      }));
+                    }}
+                    onSave={() =>
+                      void run(async () => {
+                        await save();
+                        await refresh();
+                        void message.success("文案和封面修改已保存");
+                      })
+                    }
+                    onConfirm={() => void run(confirmNext)}
+                    onAct={(action) => {
+                      if (action === "withdraw") {
+                        void run(async () => {
+                          if (await act(action, [row])) setWizardStep(4);
+                        });
+                        return;
+                      }
+                      bulk(action, [row], actionLabels[action] || action);
+                    }}
+                    onExport={(action) =>
+                      void run(async () => {
+                        if (await action()) void message.success("视频已下载");
+                      })
+                    }
                   />
-                )}
-                {openingVideos.isError && (
+                ) : detail.error ? (
                   <Alert
                     type="error"
                     showIcon
-                    title="视频库读取失败"
+                    title={detail.error.message}
                     action={
-                      <Button
-                        size="small"
-                        onClick={() => void openingVideos.refetch()}
-                      >
+                      <Button onClick={() => void detail.refetch()}>
                         重试
                       </Button>
                     }
                   />
+                ) : (
+                  <div className="wizard-loading-box">
+                    <p className="muted">正在读取任务详情…</p>
+                  </div>
                 )}
-              </div>
+              </section>
             )}
-            {!library && !templates.length && catalog.isSuccess && (
-              <div className="factory-compose-note">
-                暂无已上架的视频模板。
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => void catalog.refetch()}
-                >
-                  刷新模板
-                </Button>
-              </div>
-            )}
-            {pairs.length > 200 && (
-              <Alert
-                showIcon
-                type="warning"
-                title="单批最多 200 条，请减少组合或分批生成。"
-              />
-            )}
-            {issues.length > 0 && (
-              <Alert
-                showIcon
-                type="warning"
-                title={issues.length + " 个组合需要调整"}
-                description={
-                  <ul className="factory-errors">
-                    {issues.map((issue) => (
-                      <li key={pairKey(issue)}>
-                        {issue.propertyTitle && issue.templateName
-                          ? issue.propertyTitle + " · " + issue.templateName
-                          : pairTitle(issue)}
-                        ：{issue.error}
-                      </li>
-                    ))}
-                  </ul>
-                }
-                action={
-                  <Button size="small" onClick={() => exclude(issues)}>
-                    移除这些组合
-                  </Button>
-                }
-              />
-            )}
-            {expanded && (
-              <div className="factory-compose-expanded">
-                <Space wrap>
-                  {library && additionalBundles.length > 0 && (
-                    <label>
-                      本批追加搭配{" "}
-                      <Select
-                        mode="multiple"
-                        allowClear
-                        className="factory-config-select"
-                        aria-label="本批追加搭配"
-                        placeholder="选择其他搭配"
-                        value={selectedAdditional.map(templateKey)}
-                        disabled={busy}
-                        options={additionalBundles.map((bundle) => ({
-                          value: templateKey(bundle),
-                          label: bundle.name,
-                        }))}
-                        onChange={(ids) => {
-                          setAdditionalMixes(ids);
-                          setExcluded(new Set());
-                          setIssues([]);
-                          setPairPage(1);
-                        }}
-                      />
-                    </label>
+
+            {/* 底部常驻粘性推进栏（Steps 1–3） */}
+            {wizardStep <= 3 && (
+              <div className="wizard-sticky-footer">
+                <div className="wizard-footer-summary">
+                  {wizardStep === 1 && (
+                    <span>
+                      已选 <strong>{propertyIds.length}</strong> 套房源
+                      {propertyIds.length === 0 && " · 请先点击上方房源卡片"}
+                    </span>
                   )}
-                  {!library && <label>音色 {voiceSelect}</label>}
-                  <Link to="/properties">管理房源素材</Link>
-                  {!!excluded.size && (
+                  {wizardStep === 2 && (
+                    <span>
+                      选景进度：
+                      <strong>
+                        {selectedPropertyCount} / {shotProperties.length}
+                      </strong>{" "}
+                      套已选满 6 镜
+                    </span>
+                  )}
+                  {wizardStep === 3 && (
+                    <div className="wizard-footer-meta">
+                      <span>
+                        {propertyIds.length} 套 × {templateIds.length} 搭配 ={" "}
+                        <strong>{pairs.length}</strong> 条
+                      </span>
+                      {costEstimate && (
+                        <Tooltip
+                          title={`${estimateSummaryText(costEstimate)}。按每条约 ${ESTIMATED_CHARS_PER_VIDEO} 字估算。`}
+                        >
+                          <span className="wizard-footer-credits">
+                            <Sparkles size={13} /> 预计约 {costEstimate.total}{" "}
+                            积分
+                          </span>
+                        </Tooltip>
+                      )}
+                      {step3Blockers.length > 0 && (
+                        <span className="wizard-footer-blocker">
+                          {step3Blockers[0]}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <Space>
+                  {wizardStep > 1 && (
                     <Button
-                      size="small"
+                      size="large"
                       disabled={busy}
-                      onClick={() => {
-                        setExcluded(new Set());
-                        setPairPage(1);
-                      }}
+                      icon={<ArrowLeft size={15} />}
+                      onClick={() =>
+                        setWizardStep((s) => Math.max(1, s - 1) as WizardStep)
+                      }
                     >
-                      恢复移除的组合
+                      上一步
+                    </Button>
+                  )}
+                  {wizardStep === 1 && (
+                    <Button
+                      type="primary"
+                      size="large"
+                      disabled={!propertyIds.length}
+                      onClick={() => setWizardStep(2)}
+                    >
+                      下一步：导播选景 <ArrowRight size={15} />
+                    </Button>
+                  )}
+                  {wizardStep === 2 && (
+                    <Button
+                      type="primary"
+                      size="large"
+                      disabled={
+                        !shotProperties.length ||
+                        selectedPropertyCount !== shotProperties.length
+                      }
+                      onClick={() => setWizardStep(3)}
+                    >
+                      下一步：配置风格与配音 <ArrowRight size={15} />
+                    </Button>
+                  )}
+                  {wizardStep === 3 && (
+                    <Button
+                      type="primary"
+                      size="large"
+                      loading={busy && !!submission.current}
+                      disabled={
+                        busy || step3Blockers.length > 0 || !catalog.data
+                      }
+                      onClick={() => void run(create)}
+                    >
+                      生成 {pairs.length} 条文案并进入统一核对{" "}
+                      <ArrowRight size={15} />
                     </Button>
                   )}
                 </Space>
-                {pairs.length > 0 && (
-                  <>
-                    <ul className="factory-pair-list">
-                      {shownPairs.map((pair) => (
-                        <li key={pairKey(pair)}>
-                          <span>{pairTitle(pair)}</span>
-                          <Button
-                            size="small"
-                            type="text"
-                            disabled={busy}
-                            aria-label={"移除 " + pairTitle(pair)}
-                            onClick={() => {
-                              exclude([pair]);
-                              if (shownPairs.length === 1)
-                                setPairPage(Math.max(1, pairPage - 1));
-                            }}
-                          >
-                            移除
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
-                    <Pagination
-                      size="small"
-                      current={pairPage}
-                      total={pairs.length}
-                      pageSize={8}
-                      onChange={setPairPage}
-                      showSizeChanger={false}
-                      hideOnSinglePage
-                    />
-                  </>
-                )}
               </div>
             )}
-            {creating && !library && (
-              <div className="factory-compose-note">
-                <strong>背景音乐</strong>
-                {musicSelect}
-              </div>
-            )}
-            {selectedHomes.length === 1 && (
-              <p className="property-number-review">
-                房源号 {selectedHomes[0]?.propertyNumber || "未提供"}
-              </p>
-            )}
-            {selectedHomes.length > 1 && (
-              <details className="property-number-review">
-                <summary>核对已选房源号（{selectedHomes.length} 套）</summary>
-                <ul>
-                  {selectedHomes.map((p, i) => (
-                    <li key={propertyIds[i]}>
-                      {p?.propertyNumber || "房源号未提供"} ·{" "}
-                      {p?.title || "房源信息待更新"}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            <div className="factory-compose-submit">
-              {library && (
-                <div className="mix-batch-inputs">
-                  <strong>
-                    <House size={18} />
-                    本批房源
-                  </strong>
-                  <span>已选 {propertyIds.length} 套</span>
-                  <Button disabled={busy} onClick={() => setPicker("property")}>
-                    选择房源
-                  </Button>
-                  <Button
-                    disabled={busy || !imageProperties.length}
-                    onClick={() => setImagePicker(true)}
-                  >
-                    选择图片
-                  </Button>
-                  {imageProperties.length > 0 && (
-                    <small>
-                      选图 {selectedPropertyCount}/{imageProperties.length}
-                    </small>
-                  )}
-                  <Button
-                    type="text"
-                    size="small"
-                    aria-expanded={expanded}
-                    onClick={() => setExpanded(!expanded)}
-                  >
-                    批次设置{" "}
-                    {expanded ? (
-                      <ChevronUp size={14} />
-                    ) : (
-                      <ChevronDown size={14} />
-                    )}
-                  </Button>
-                </div>
-              )}
-              {(!library || propertyIds.length > 0) && (
-                <span className="factory-equation">
-                  {propertyIds.length} {library ? "套房源" : "套"} ×{" "}
-                  {templateIds.length} {library ? "个搭配" : "个"}
-                  {hasExcludedPairs ? " · 保留" : " ="}{" "}
-                  <strong>{pairs.length}</strong> 条
-                </span>
-              )}
-              {costEstimate && (
-                <Tooltip
-                  title={`${estimateSummaryText(costEstimate)}。按每条约 ${ESTIMATED_CHARS_PER_VIDEO} 字估算；实际按生成文案的千字数计费，供应商失败会退回。`}
-                >
-                  <span className="factory-cost-estimate">
-                    <strong>预计消耗约 {costEstimate.total} 积分</strong>
-                    <small>
-                      {pairs.length > 1 && `每条 ${costEstimate.perTask}：`}
-                      {estimateBreakdownText(costEstimate)}
-                    </small>
-                  </span>
-                </Tooltip>
-              )}
-              <Button
-                type="primary"
-                loading={busy && !!submission.current}
-                disabled={
-                  busy ||
-                  !pairs.length ||
-                  !!renderSettingsError(batchRenderEdits, spatialBatch) ||
-                  (!!musicId && !selectedMusic) ||
-                  pairs.length > 200 ||
-                  selectedPropertyCount !== imageProperties.length ||
-                  (needsOpeningForBatch && (!openingClip || openingDirty)) ||
-                  !catalog.data
-                }
-                onClick={() => void run(create)}
-              >
-                {library && !pairs.length
-                  ? "生成文案"
-                  : `生成 ${pairs.length} 条文案`}
-              </Button>
-            </div>
-          </section>
-          <section
-            ref={taskList}
-            tabIndex={-1}
-            className="panel factory-queue"
-            aria-label="视频任务"
-            hidden={creating}
-          >
-            <div
-              className="factory-queue-tabs"
-              role="group"
-              aria-label="按状态筛选"
-            >
-              {tabs.map(([id, label]) => (
-                <button
-                  type="button"
-                  key={id}
-                  aria-pressed={status === id}
-                  onClick={() => filter(() => setStatus(id))}
-                >
-                  {label}
-                  <span>{list.data?.counts[id] || 0}</span>
-                </button>
-              ))}
-            </div>
-            <div className="factory-queue-toolbar">
-              <div className="factory-queue-filters">
-                <Input
-                  aria-label="搜索视频任务"
-                  placeholder="搜索房源号、标题或模板"
-                  prefix={<Search size={15} />}
-                  value={search}
-                  allowClear
-                  maxLength={120}
-                  onChange={(e) => filter(() => setSearch(e.target.value))}
-                />
-                <Select
-                  aria-label="筛选批次"
-                  placeholder="全部批次"
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  className="factory-batch-filter"
-                  value={batchId}
-                  onChange={(value) => filter(() => setBatchId(value))}
-                  options={(list.data?.batches || []).map((batch) => ({
-                    value: batch.id,
-                    label:
-                      formatDate(batch.createdAt) + " · " + batch.count + " 条",
-                  }))}
-                />
-                {isLive && batchId && (
-                  <Link
-                    to={`/settings/credits?${new URLSearchParams({ batchId })}`}
-                  >
-                    查看批次账单
-                  </Link>
-                )}
-              </div>
-              {!!selection.length && (
-                <Space wrap>
-                  <span>已选 {selection.length} 条</span>
-                  {actions.map(({ action, label, matches }) => {
-                    const eligible = selectedRows.filter(matches);
-                    return (
-                      eligible.length > 0 && (
-                        <Button
-                          key={action}
-                          size="small"
-                          type={action === "confirm" ? "primary" : "default"}
-                          disabled={busy}
-                          onClick={() => bulk(action, eligible, label)}
-                        >
-                          {label} {eligible.length} 条
-                        </Button>
-                      )
-                    );
-                  })}
-                  <Button
-                    size="small"
-                    type="text"
-                    onClick={() => setSelection([])}
-                  >
-                    清空
-                  </Button>
-                </Space>
-              )}
-            </div>
-            <div
-              className={
-                inlineDetail
-                  ? "factory-workbench has-detail"
-                  : "factory-workbench"
-              }
-            >
-              <Table<FactoryRow>
-                className="factory-task-table"
-                size="small"
-                rowKey="id"
-                dataSource={currentRows}
-                loading={list.isPending}
-                scroll={{
-                  x: inlineDetail ? 610 : 850,
-                  y: "max(240px, calc(100vh - 340px))",
-                }}
-                rowClassName={(value) =>
-                  value.id === detailId ? "factory-active-row" : ""
-                }
-                rowSelection={{
-                  preserveSelectedRowKeys: true,
-                  selectedRowKeys: selection.map((item) => item.id),
-                  onChange: (_, selected) => setSelection(selected),
-                  getCheckboxProps: (value) => ({
-                    "aria-label": "选择 " + value.propertyTitle,
-                  }),
-                }}
-                pagination={{
-                  size: "small",
-                  pageSize: 50,
-                  showSizeChanger: false,
-                  current: list.data?.page || 1,
-                  total: list.data?.total || 0,
-                  onChange: setPage,
-                  showTotal: (total) => "共 " + total + " 条",
-                }}
-                locale={{
-                  emptyText: (
-                    <Empty
-                      image={Empty.PRESENTED_IMAGE_SIMPLE}
-                      description={
-                        search || batchId || status !== "all"
-                          ? "没有符合筛选条件的任务"
-                          : "选好房源和模板后，生成的任务会出现在这里"
-                      }
-                    />
-                  ),
-                }}
-                columns={[
-                  {
-                    title: "房源",
-                    ellipsis: true,
-                    render: (_, value) => (
-                      <div className="factory-task-identity">
-                        <Tooltip
-                          title={[
-                            value.propertyTitle,
-                            value.propertyNumber,
-                            formatDate(value.createdAt),
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        >
-                          <button
-                            type="button"
-                            className="factory-row-title"
-                            onClick={(event) =>
-                              switchDetail(
-                                value.id,
-                                value.phase === "review",
-                                event.currentTarget,
-                              )
-                            }
-                          >
-                            {value.propertyTitle}
-                          </button>
-                        </Tooltip>
-                        {value.propertyNumber && (
-                          <small className="factory-task-number">
-                            房源号：{value.propertyNumber}
-                          </small>
-                        )}
-                      </div>
-                    ),
-                  },
-                  {
-                    title: "模板",
-                    ellipsis: true,
-                    width: inlineDetail ? 104 : "16%",
-                    render: (_, value) => (
-                      <Tooltip
-                        title={
-                          value.templateName +
-                          " · " +
-                          (value.templateVersion || "")
-                        }
-                      >
-                        {value.templateName}
-                      </Tooltip>
-                    ),
-                  },
-                  {
-                    title: "状态",
-                    width: inlineDetail ? 108 : "16%",
-                    render: (_, value) => (
-                      <FactoryPhaseTag phase={value.phase} />
-                    ),
-                  },
-                  {
-                    title: "当前步骤",
-                    width: inlineDetail ? 116 : "19%",
-                    ellipsis: true,
-                    render: (_, value) => <TaskStep row={value} />,
-                  },
-                  {
-                    title: "操作",
-                    width: inlineDetail ? 70 : 94,
-                    render: (_, value) => (
-                      <Button
-                        type="link"
-                        size="small"
-                        onClick={(event) =>
-                          switchDetail(
-                            value.id,
-                            value.phase === "review",
-                            event.currentTarget,
-                          )
-                        }
-                      >
-                        {value.phase === "review"
-                          ? "审核"
-                          : [
-                                "done",
-                                "archiving",
-                                "archived",
-                                "archiveFailed",
-                              ].includes(value.phase)
-                            ? "看成片"
-                            : "详情"}
-                      </Button>
-                    ),
-                  },
-                ]}
-              />
-              {inlineDetail && (
-                <aside
-                  ref={detailPane}
-                  className="factory-detail-pane"
-                  tabIndex={-1}
-                  aria-label="当前任务"
-                >
-                  {detailPanel}
-                </aside>
-              )}
-            </div>
-          </section>
-          {!wide && !reviewing && (
-            <Drawer
-              title="任务详情"
-              classNames={{ body: "factory-task-drawer" }}
-              open={!!detailId}
-              onClose={() => switchDetail()}
-              size={460}
-              destroyOnHidden
-            >
-              {detailPanel}
-            </Drawer>
-          )}
-          <Modal
-            centered
-            width={880}
-            title="审核文案"
-            open={reviewing && !!detailId}
-            className="factory-review-modal"
-            classNames={{ body: "workbench-form-body factory-review-body" }}
-            closable={!busy}
-            keyboard={!busy}
-            mask={{ closable: false }}
-            onCancel={() => switchDetail()}
-            footer={null}
-            afterOpenChange={(open) => {
-              if (!open && !detailId) restoreDetailFocus();
-            }}
-          >
-            {reviewing && detailPanel}
-          </Modal>
-          {picker && (
-            <FactoryPicker
-              key={picker}
-              kind={picker}
-              templates={templates}
-              value={picker === "property" ? propertyIds : templateIds}
-              inventory={workspace?.properties ?? []}
-              onProperties={remember}
-              onClose={() => setPicker(undefined)}
-              onConfirm={(ids) => {
-                if (picker === "property") setPropertyIds(ids);
-                else setTemplateIds(ids);
-                setIssues([]);
-                setPairPage(1);
-                setPicker(undefined);
-              }}
-            />
-          )}
-          {imagePicker && imageProperties.length > 0 && (
-            <FactoryImagePicker
-              videoAspectRatio={
-                selectedTemplates.length &&
-                selectedTemplates.every(
-                  (t) =>
-                    t.config.aspectRatio ===
-                    selectedTemplates[0].config.aspectRatio,
-                )
-                  ? selectedTemplates[0].config.aspectRatio
-                  : "mixed"
-              }
-              properties={imageProperties}
-              value={sceneIdsByProperty}
-              onClose={() => setImagePicker(false)}
-              onConfirm={(value) => {
-                setSceneIdsByProperty(value);
-                setImagePicker(false);
-                setIssues([]);
-              }}
-            />
-          )}
+          </div>
         </>
       )}
     </div>

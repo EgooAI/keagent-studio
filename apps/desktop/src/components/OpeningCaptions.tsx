@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { RefObject } from "react";
 import { Alert, App, Button, Input, Popconfirm, Space } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,6 +23,8 @@ export function OpeningPreview({
   name,
   captions = [],
   landscape = false,
+  coverRows,
+  coverOverlay,
   player,
   onActive,
 }: {
@@ -30,6 +32,14 @@ export function OpeningPreview({
   name: string;
   captions?: OpeningCaption[];
   landscape?: boolean;
+  coverRows?: [string, string, string];
+  coverOverlay?: {
+    design: "short-tour" | "standard" | "classic";
+    line1: string;
+    line2?: string;
+    facts?: string;
+    brandColor?: string;
+  };
   player?: RefObject<HTMLVideoElement | null>;
   onActive?: (index: number) => void;
 }) {
@@ -52,6 +62,26 @@ export function OpeningPreview({
     onActive?.(index);
   }, [index, onActive]);
   const cue = captions[index];
+  const visibleCue =
+    cue ??
+    (time === 0 && (coverRows || coverOverlay) ? captions[0] : undefined);
+  const svgW = landscape ? 1280 : 720;
+  const svgH = landscape ? 720 : 1280;
+  const fitSvg = (size: number, text: string) =>
+    Math.min(
+      size,
+      (svgW * 0.92) /
+        Math.max(
+          1,
+          Array.from(text).reduce(
+            (sum, ch) => sum + (/^[ -~]$/.test(ch) ? 0.65 : 1),
+            0,
+          ),
+        ),
+    );
+  const svgTitleSize = coverRows
+    ? Math.min(fitSvg(70, coverRows[0]), fitSvg(70, coverRows[1]))
+    : 0;
   return (
     <div className={"opening-preview" + (landscape ? " is-landscape" : "")}>
       <video
@@ -64,7 +94,73 @@ export function OpeningPreview({
         preload="metadata"
         onSeeked={(e) => setTime(e.currentTarget.currentTime)}
       />
-      {cue && (
+      {coverRows && (
+        <svg
+          aria-label={coverRows.join("，")}
+          role="img"
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            pointerEvents: "none",
+          }}
+          textAnchor="middle"
+          fontWeight="bold"
+          fontFamily="Microsoft YaHei, PingFang SC, sans-serif"
+        >
+          {coverRows.map((text, i) => {
+            const size =
+              i < 2
+                ? svgTitleSize
+                : Math.min(fitSvg(49, text), svgTitleSize * 0.82);
+            return (
+              <text
+                key={i}
+                x={svgW / 2}
+                y={svgH * 0.095 + i * 92 + size * 0.85}
+                fontSize={size}
+                fill={i < 2 ? "#ffd700" : "white"}
+                stroke="black"
+                strokeWidth={Math.max(2, Math.round(size * 0.11)) * 2}
+                strokeLinejoin="round"
+                paintOrder="stroke"
+              >
+                {text}
+              </text>
+            );
+          })}
+        </svg>
+      )}
+      {!coverRows && coverOverlay && coverOverlay.line1 && (
+        <div
+          className={`cover-render-overlay ${
+            coverOverlay.design === "short-tour"
+              ? "is-short-tour"
+              : "is-standard"
+          }`}
+          style={
+            {
+              "--cover-brand": coverOverlay.brandColor || "#FFD447",
+              paddingBottom: "30%",
+            } as CSSProperties
+          }
+        >
+          {coverOverlay.design !== "short-tour" &&
+            coverOverlay.design !== "classic" && (
+              <span className="cover-overlay-badge">AI来客 · 实景看房</span>
+            )}
+          <span className="cover-overlay-line1">{coverOverlay.line1}</span>
+          {coverOverlay.design === "short-tour" && coverOverlay.line2 && (
+            <span className="cover-overlay-line2">{coverOverlay.line2}</span>
+          )}
+          {coverOverlay.facts && (
+            <span className="cover-overlay-facts">{coverOverlay.facts}</span>
+          )}
+        </div>
+      )}
+      {visibleCue && (
         <span
           className="opening-subtitle"
           style={{
@@ -74,7 +170,7 @@ export function OpeningPreview({
               ((style.outline * 2) / style.reference) * 100 + "cqmin",
           }}
         >
-          {openingCaptionLines(cue.text, landscape ? 16 / 9 : 9 / 16)}
+          {openingCaptionLines(visibleCue.text, landscape ? 16 / 9 : 9 / 16)}
         </span>
       )}
     </div>

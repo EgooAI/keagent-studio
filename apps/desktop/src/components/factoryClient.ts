@@ -196,7 +196,7 @@ export const phaseLabel = {
   running: "制作中",
   done: "已成片",
   archiving: "正在归档",
-  archived: "已进入发布中心",
+  archived: "已入库作品",
   archiveFailed: "归档失败",
   failed: "制作失败",
   canceled: "已取消",

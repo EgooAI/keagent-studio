@@ -544,7 +544,7 @@ function ArtifactPublishDetail({
       ) : (
         <>
           <Link className="back-link" to="/publish">
-            <ArrowLeft size={16} aria-hidden="true" /> 返回成片列表
+            <ArrowLeft size={16} aria-hidden="true" /> 返回作品与发布
           </Link>
           <PageHeader title={current.content.title} />
         </>

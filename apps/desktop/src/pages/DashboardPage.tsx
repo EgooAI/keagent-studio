@@ -1,8 +1,27 @@
 import { Button, Empty } from "antd";
-import { ArrowUpRight, House, Plus } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Building2,
+  CheckCircle2,
+  Clapperboard,
+  FileCheck2,
+  House,
+  Layers,
+  Send,
+  Sparkles,
+  Upload,
+} from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { stageLabels } from "@keagent/shared-types";
-import { PageHeader, StatusTag } from "../components/common";
+import { StatusTag } from "../components/common";
+import {
+  factoryRequest,
+  phaseLabel,
+  type FactoryList,
+} from "../components/factoryClient";
+import { FactoryPhaseTag } from "../components/FactoryResult";
 import { useWorkspace } from "../lib/workspace";
 import "./DashboardPage.css";
 
@@ -27,50 +46,220 @@ function TaskCover({ image }: { image: string }) {
 export default function DashboardPage() {
   const { data } = useWorkspace();
   const navigate = useNavigate();
+  const isDesktop = !!window.desktop;
+  const factoryList = useQuery({
+    queryKey: ["dashboard-factory-summary"],
+    queryFn: () => factoryRequest<FactoryList>("list", { page: 1 }),
+    enabled: isDesktop,
+    refetchInterval: 4000,
+    retry: false,
+  });
   if (!data) return null;
-  const pending = data.tasks.filter(
+
+  const factoryCounts = factoryList.data?.counts;
+  const factoryRows = factoryList.data?.rows ?? [];
+  const pendingReviewCount = isDesktop
+    ? (factoryCounts?.review ?? 0)
+    : data.tasks.filter((task) => task.status === "awaiting_review").length;
+  const activeCount = isDesktop
+    ? (factoryCounts?.preparing ?? 0) +
+      (factoryCounts?.queued ?? 0) +
+      (factoryCounts?.running ?? 0)
+    : data.tasks.filter(
+        (task) => task.status === "running" || task.status === "queued",
+      ).length;
+  const finishedCount = isDesktop
+    ? (factoryCounts?.done ?? 0)
+    : data.tasks.filter((task) => task.status === "succeeded").length;
+
+  const desktopTodos = factoryRows
+    .filter((row) => row.phase === "review" || row.phase === "done")
+    .slice(0, 5);
+  const demoPending = data.tasks.filter(
     (task) => task.status === "awaiting_review",
   );
-  const finished = data.tasks.filter((task) => task.status === "succeeded");
-  const unpublished = finished.filter(
-    (task) =>
-      !data.publishTasks.some((item) => item.productionTaskId === task.id),
-  );
-  const active = data.tasks.filter(
-    (task) => task.status === "running" || task.status === "queued",
-  );
-  const todos = [...pending, ...unpublished].slice(0, 4);
-  const recent = [...data.tasks]
+  const demoUnpublished = data.tasks
+    .filter((task) => task.status === "succeeded")
+    .filter(
+      (task) =>
+        !data.publishTasks.some((item) => item.productionTaskId === task.id),
+    );
+  const demoTodos = [...demoPending, ...demoUnpublished].slice(0, 4);
+  const demoRecent = [...data.tasks]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 6);
+  const propertyImages = new Map(
+    data.properties.map((property) => [property.id, property.image]),
+  );
 
   return (
     <div className="studio-index-page creator-dashboard">
-      <PageHeader
-        title={`${data.profile.name}的创作工作台`}
-        description="查看制作进度，处理审核与发布待办。"
-        actions={
-          <Button
-            type="primary"
-            icon={<Plus size={19} />}
-            onClick={() => navigate("/studio/create")}
+      <section className="command-hero" aria-labelledby="command-hero-title">
+        <div className="command-hero-top">
+          <div>
+            <span className="command-hero-eyebrow">
+              <Sparkles size={13} aria-hidden="true" />
+              AI来客 · 极速创作总控台
+            </span>
+            <h1 id="command-hero-title">{data.profile.name}的创作空间</h1>
+            <p className="command-hero-desc">
+              从 VR
+              选镜、封面样式预演、口播限字核对，到本机合成与多平台分发，全链路一站贯通。
+            </p>
+          </div>
+          <div className="command-hero-actions">
+            <Button
+              type="primary"
+              className="command-hero-cta"
+              icon={<Clapperboard size={18} />}
+              onClick={() => navigate("/studio/create")}
+            >
+              启动视频创作
+            </Button>
+            <Button
+              className="command-hero-secondary"
+              icon={<Upload size={16} />}
+              onClick={() => navigate("/properties?import=1")}
+            >
+              导入房源
+            </Button>
+            <Button
+              className="command-hero-secondary"
+              icon={<Send size={16} />}
+              onClick={() => navigate("/publish")}
+            >
+              作品与发布
+            </Button>
+          </div>
+        </div>
+        <div className="command-kpi-grid">
+          <Link to="/properties" className="command-kpi-card">
+            <span className="command-kpi-icon is-cyan" aria-hidden="true">
+              <Building2 size={20} />
+            </span>
+            <div>
+              <small>房源资产库</small>
+              <strong>{data.properties.length} 套</strong>
+            </div>
+          </Link>
+          <Link
+            to="/publish?tab=production&status=review"
+            className="command-kpi-card"
           >
-            创建 AI 视频
-          </Button>
-        }
-      />
+            <span className="command-kpi-icon is-amber" aria-hidden="true">
+              <FileCheck2 size={20} />
+            </span>
+            <div>
+              <small>待核对封面与文案</small>
+              <strong>{pendingReviewCount} 条</strong>
+            </div>
+          </Link>
+          <Link
+            to="/publish?tab=production&status=running"
+            className="command-kpi-card"
+          >
+            <span className="command-kpi-icon" aria-hidden="true">
+              <Layers size={20} />
+            </span>
+            <div>
+              <small>正在生成与渲染</small>
+              <strong>{activeCount} 条</strong>
+            </div>
+          </Link>
+          <Link to="/publish?tab=artifacts" className="command-kpi-card">
+            <span className="command-kpi-icon is-emerald" aria-hidden="true">
+              <CheckCircle2 size={20} />
+            </span>
+            <div>
+              <small>已完成成片</small>
+              <strong>{finishedCount} 条</strong>
+            </div>
+          </Link>
+        </div>
+      </section>
+
+      <section className="command-quick-strip" aria-label="核心工作流快捷入口">
+        <Link to="/properties?import=1" className="command-flow-card">
+          <div>
+            <span className="command-flow-step">Step 01 · 素材</span>
+            <strong>房源与 VR 全景入库</strong>
+            <p>支持贝壳链接采集、本机 VR 全景导入与素材整理</p>
+          </div>
+          <ArrowRight size={18} aria-hidden="true" />
+        </Link>
+        <Link to="/studio/create" className="command-flow-card">
+          <div>
+            <span className="command-flow-step">Step 02 · 核对与渲染</span>
+            <strong>选镜 · 封面预演 · 统一核对</strong>
+            <p>生成前预览封面渲染样式并严控标题口播字数，确认再合成</p>
+          </div>
+          <ArrowRight size={18} aria-hidden="true" />
+        </Link>
+        <Link to="/publish" className="command-flow-card">
+          <div>
+            <span className="command-flow-step">Step 03 · 分发与获客</span>
+            <strong>成片验收与平台分发</strong>
+            <p>一键推送抖音、视频号草稿，联动 AI 获客追踪意向评论</p>
+          </div>
+          <ArrowRight size={18} aria-hidden="true" />
+        </Link>
+      </section>
+
       <div className="dashboard-columns">
         <section
           className="panel dashboard-card"
           aria-labelledby="dashboard-todos-title"
         >
-          <h2 id="dashboard-todos-title">需要你处理</h2>
+          <h2 id="dashboard-todos-title">待你核对与处理</h2>
           <p className="dashboard-counts">
-            {pending.length} 条待审核 · {unpublished.length} 条待发布
+            {pendingReviewCount} 条待渲染前核对 · {activeCount} 条正在处理中
           </p>
-          {todos.length ? (
+          {isDesktop ? (
+            desktopTodos.length ? (
+              <ul className="dashboard-inbox">
+                {desktopTodos.map((row) => {
+                  const review = row.phase === "review";
+                  return (
+                    <li key={row.id}>
+                      <Link
+                        className="dashboard-inbox-link"
+                        to={
+                          review
+                            ? `/studio?taskId=${encodeURIComponent(row.id)}&from=publish&review=1`
+                            : row.artifactId
+                              ? `/publish/${row.artifactId}`
+                              : `/studio?taskId=${encodeURIComponent(row.id)}&from=publish`
+                        }
+                      >
+                        <TaskCover
+                          image={propertyImages.get(row.propertyId) || ""}
+                        />
+                        <span className="dashboard-task-copy">
+                          <strong>{row.propertyTitle}</strong>
+                          <span>
+                            {review
+                              ? `${row.templateName} · 封面与文案已就绪，核对无误即可开始渲染`
+                              : `${row.templateName} · 成片已完成，可验收并推送发布`}
+                          </span>
+                        </span>
+                        <span className="dashboard-action">
+                          {review ? "统一核对并渲染" : "验收成片"}{" "}
+                          <ArrowUpRight aria-hidden="true" size={16} />
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className="dashboard-empty">
+                <h3>当前队列清爽无积压</h3>
+                <p>直接启动视频创作，或先前往房源库导入新房源。</p>
+              </div>
+            )
+          ) : demoTodos.length ? (
             <ul className="dashboard-inbox">
-              {todos.map((task) => {
+              {demoTodos.map((task) => {
                 const review = task.status === "awaiting_review";
                 return (
                   <li key={task.id}>
@@ -87,7 +276,7 @@ export default function DashboardPage() {
                         <strong>{task.propertySnapshot.community}</strong>
                         <span>
                           {review
-                            ? "文案待确认，审核后继续制作"
+                            ? "文案待确认，核对后继续制作"
                             : "成片已完成，可以安排发布"}
                         </span>
                       </span>
@@ -107,52 +296,140 @@ export default function DashboardPage() {
             </div>
           )}
         </section>
+
         <aside
           className="panel dashboard-card"
           aria-labelledby="dashboard-summary-title"
         >
-          <h2 id="dashboard-summary-title">工作区概况</h2>
+          <h2 id="dashboard-summary-title">工作流状态</h2>
           <dl className="dashboard-stats">
             <div>
-              <dt>房源</dt>
+              <dt>本地房源</dt>
               <dd>
                 <strong>{data.properties.length}</strong> 套
               </dd>
             </div>
             <div>
-              <dt>制作中</dt>
+              <dt>渲染中 / 排队</dt>
               <dd>
-                <strong>{active.length}</strong> 条
+                <strong>{activeCount}</strong> 条
               </dd>
             </div>
             <div>
-              <dt>已完成</dt>
+              <dt>累计成片</dt>
               <dd>
-                <strong>{finished.length}</strong> 条
+                <strong>{finishedCount}</strong> 条
               </dd>
             </div>
           </dl>
           <div className="dashboard-library-actions">
-            <Button onClick={() => navigate("/properties?import=1")}>
-              导入房源
+            <Button
+              type="primary"
+              onClick={() => navigate("/studio/create")}
+              block
+            >
+              新建一批 AI 视频
             </Button>
             <Link className="dashboard-action" to="/properties">
-              查看房源库
+              管理房源与 VR 素材 <ArrowUpRight size={15} aria-hidden="true" />
             </Link>
           </div>
         </aside>
       </div>
+
       <section
         className="panel dashboard-card dashboard-recent"
         aria-labelledby="dashboard-recent-title"
       >
         <header>
-          <h2 id="dashboard-recent-title">最近制作</h2>
-          <Link className="dashboard-action" to="/studio">
-            全部任务 <ArrowUpRight aria-hidden="true" size={16} />
+          <h2 id="dashboard-recent-title">最近生产记录</h2>
+          <Link className="dashboard-action" to="/publish?tab=production">
+            全部制作任务 <ArrowUpRight aria-hidden="true" size={16} />
           </Link>
         </header>
-        {recent.length ? (
+        {isDesktop ? (
+          factoryRows.length ? (
+            <div
+              className="dashboard-table-scroll"
+              tabIndex={0}
+              role="region"
+              aria-labelledby="dashboard-recent-title"
+            >
+              <table
+                className="dashboard-table"
+                aria-labelledby="dashboard-recent-title"
+              >
+                <thead>
+                  <tr>
+                    <th scope="col">房源</th>
+                    <th scope="col">视频搭配</th>
+                    <th scope="col">当前阶段</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {factoryRows.slice(0, 6).map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <Link
+                          className="dashboard-property-link"
+                          to={
+                            row.artifactId && row.phase === "archived"
+                              ? `/publish/${row.artifactId}`
+                              : `/studio?taskId=${encodeURIComponent(row.id)}&from=publish${row.phase === "review" ? "&review=1" : ""}`
+                          }
+                        >
+                          <TaskCover
+                            image={propertyImages.get(row.propertyId) || ""}
+                          />
+                          <span className="dashboard-task-copy">
+                            <strong>{row.propertyTitle}</strong>
+                            <span>
+                              {row.propertyNumber
+                                ? `房源号 ${row.propertyNumber}`
+                                : row.templateVersion || "标准任务"}
+                            </span>
+                          </span>
+                        </Link>
+                      </td>
+                      <td>{row.templateName}</td>
+                      <td>
+                        {row.phase === "running"
+                          ? `渲染进度 ${row.progress}%`
+                          : phaseLabel[row.phase]}
+                      </td>
+                      <td>
+                        <FactoryPhaseTag phase={row.phase} />
+                      </td>
+                      <td>
+                        <Link
+                          className="dashboard-action"
+                          to={
+                            row.artifactId && row.phase === "archived"
+                              ? `/publish/${row.artifactId}`
+                              : `/studio?taskId=${encodeURIComponent(row.id)}&from=publish${row.phase === "review" ? "&review=1" : ""}`
+                          }
+                        >
+                          {row.phase === "review"
+                            ? "核对封面与文案"
+                            : row.phase === "running"
+                              ? "查看渲染剧场"
+                              : row.phase === "done" || row.phase === "archived"
+                                ? "查看成片"
+                                : "查看详情"}
+                          <ArrowUpRight aria-hidden="true" size={15} />
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Empty description="还没有制作任务，点击右上角「启动视频创作」开启第一条视频" />
+          )
+        ) : demoRecent.length ? (
           <div
             className="dashboard-table-scroll"
             tabIndex={0}
@@ -173,7 +450,7 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {recent.map((task) => (
+                {demoRecent.map((task) => (
                   <tr key={task.id}>
                     <td>
                       <Link

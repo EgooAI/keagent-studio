@@ -64,7 +64,7 @@ export default function PublishPage() {
   return (
     <div className="publish-demo publish-demo-list">
       <PageHeader
-        title="发布中心"
+        title="作品与发布"
         description="检查每一份成片，再把合适的内容带到合适的平台。"
       />
       <div className="property-toolbar">
@@ -216,7 +216,7 @@ export function PublishDetailPage() {
   if (!original)
     return (
       <Empty description="成果不存在">
-        <Link to="/publish">返回发布中心</Link>
+        <Link to="/publish">返回作品与发布</Link>
       </Empty>
     );
   const revisions = productionResults(original);
@@ -263,7 +263,7 @@ export function PublishDetailPage() {
   return (
     <div className="publish-demo publish-demo-detail">
       <Link className="back-link" to="/publish">
-        <ArrowLeft size={16} /> 发布中心
+        <ArrowLeft size={16} /> 作品与发布
       </Link>
       <PageHeader
         title={task.propertySnapshot.community}
