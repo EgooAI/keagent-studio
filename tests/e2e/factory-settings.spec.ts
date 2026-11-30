@@ -108,7 +108,9 @@ async function fixture(
         beikeResult: undefined as BeikeSearchResult | undefined,
         beikeDetail: undefined as BeikeDetailResult | undefined,
         beikeBrowserDetail: undefined as BeikeDetailResult | undefined,
-        beikeLoggedIn: false,
+        beikeLoggedIn:
+          JSON.parse(sessionStorage.getItem("test-beike-record") || "null")
+            ?.loggedIn ?? true,
         beikeVrUrl: "",
         beikeVrError: "",
         beikeVrWait: undefined as Promise<void> | undefined,
@@ -306,6 +308,10 @@ async function fixture(
               };
             if (method === "beikeCli.search") return state.beikeResult;
             if (method === "beikeCli.detail") return state.beikeDetail;
+            if (["beikeBrowser.detail", "beikeBrowser.vr"].includes(method)) {
+              if (args[0]?.loginFirst) state.beikeLoggedIn = true;
+              if (!state.beikeLoggedIn) return { requiresLogin: true };
+            }
             if (method === "beikeBrowser.vr") {
               await state.beikeVrWait;
               if (state.beikeVrError) throw new Error(state.beikeVrError);
@@ -1795,11 +1801,13 @@ test("制作素材用可见贝壳浏览器取链，失败保留旧链接，重�
   const fetchVr = page.getByRole("button", { name: "自动从贝壳下载全景图" });
   await page.evaluate(() => {
     const state = (window as any).factorySettingsTest;
+    state.beikeLoggedIn = false;
     state.beikeVrWait = new Promise<void>((resolve) => {
       state.finishVr = resolve;
     });
   });
   await fetchVr.click();
+  await page.getByRole("button", { name: "去登录", exact: true }).click();
   const waiting = page.getByRole("button", { name: "正在获取 VR 链接…" });
   await expect(waiting).toBeDisabled();
   await waiting.evaluate((button) => (button as HTMLButtonElement).click());
@@ -1884,6 +1892,7 @@ test("制作素材用可见贝壳浏览器取链，失败保留旧链接，重�
     vrUrl: "https://realsee.cn/new",
   });
   expect(methods).toEqual([
+    "beikeBrowser.vr",
     "beikeBrowser.vr",
     "beikeBrowser.vr",
     "beikeBrowser.vr",
@@ -2224,6 +2233,9 @@ test("贝壳浏览器从平台账号检查登录，CLI 未配置时也能按房�
   await page.goto("/#/settings/platforms");
   const account = page.getByRole("region", { name: "贝壳账号" });
   await expect(account.getByText("待检查")).toBeVisible();
+  await page.evaluate(() => {
+    (window as any).factorySettingsTest.beikeLoggedIn = false;
+  });
   await account.getByRole("button", { name: "检查贝壳登录状态" }).click();
   await expect(account.getByText("未登录", { exact: true })).toBeVisible();
   await account.getByRole("button", { name: "登录贝壳账号" }).click();
@@ -2272,8 +2284,18 @@ test("贝壳浏览器从平台账号检查登录，CLI 未配置时也能按房�
   );
   const dialog = page.getByRole("dialog", { name: "从贝壳找房" });
   await dialog.getByRole("button", { name: "使用浏览器按房源号查询" }).click();
+  await page.evaluate(() => {
+    (window as any).factorySettingsTest.beikeLoggedIn = false;
+  });
+  await expect(page.getByRole("button", { name: "去登录" })).toHaveCount(0);
   await dialog.getByLabel("贝壳房源号", { exact: true }).fill(id);
   await dialog.getByRole("button", { name: "查询房源", exact: true }).click();
+  await page.getByRole("button", { name: /^取\s*消$/ }).click();
+  await expect(dialog.getByLabel("贝壳房源号", { exact: true })).toHaveValue(
+    id,
+  );
+  await dialog.getByRole("button", { name: "查询房源", exact: true }).click();
+  await page.getByRole("button", { name: "去登录", exact: true }).click();
   await expect(dialog.getByText(/含 VR 看房链接/)).toBeVisible();
   await dialog.getByRole("button", { name: "导入这套房源" }).click();
   const calls = await page.evaluate(

@@ -1,3 +1,4 @@
+import { useBeikeListing } from "../lib/useBeikeListing";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -525,6 +526,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
   const { message } = App.useApp();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const readBeike = useBeikeListing();
   const [editing, setEditing] = useState(false);
   const [vrLookupError, setVrLookupError] = useState<{
     id: string;
@@ -695,9 +697,11 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
             setVrLookupError(undefined);
             setActiveImport("fetchVr");
             try {
-              const link = (await window.desktop!.request("beikeBrowser.vr", [
-                { city: property.city, number: property.propertyNumber },
-              ])) as string;
+              const link = await readBeike("vr", {
+                city: property.city,
+                number: property.propertyNumber,
+              });
+              if (!link) return;
               await savePropertyVrLink(property, link, queryClient);
               if (hasPanoramas) {
                 message.success("已保存房源 VR 链接");

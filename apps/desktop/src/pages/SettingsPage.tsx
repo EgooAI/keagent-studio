@@ -64,6 +64,7 @@ type BeikeAccountRecord = {
   loggedIn: boolean | null;
   accountName?: string | null;
   checkedAt: string;
+  verificationRequired?: boolean;
 };
 
 function BeikeAccount() {
@@ -99,7 +100,12 @@ function BeikeAccount() {
       )) as BeikeAccountRecord & { error?: string };
       await client.invalidateQueries({ queryKey });
       if (result.loggedIn === null)
-        message.error(result.error || "未能确认贝壳登录状态，请重试");
+        message.error(
+          result.error ||
+            (result.verificationRequired
+              ? "贝壳需要人工验证，请点击登录贝壳账号。"
+              : "未能确认贝壳登录状态，请重试"),
+        );
     } catch (error) {
       message.error(
         error instanceof Error ? error.message : "贝壳账号操作失败",
@@ -137,9 +143,11 @@ function BeikeAccount() {
           </p>
         )}
         <p role="status">
-          {busy
-            ? "请在贝壳窗口完成提示，关闭窗口可取消。"
-            : "房源号查询会复用此账号在本机 Chromium 中的登录状态。"}
+          {busy === "check"
+            ? "正在后台检查贝壳登录状态…"
+            : busy
+              ? "请在贝壳窗口完成提示，关闭窗口可取消。"
+              : "浏览器查房和获取 VR 链接前会自动检查此账号。"}
         </p>
       </div>
       <Space wrap>

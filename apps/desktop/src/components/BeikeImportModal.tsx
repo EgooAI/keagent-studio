@@ -1,3 +1,4 @@
+import { useBeikeListing } from "../lib/useBeikeListing";
 import { useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -77,6 +78,7 @@ export function BeikeImportModal({
 }) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
+  const readBeike = useBeikeListing();
   const formId = useId();
   const [mode, setMode] = useState<"conditions" | "number">("conditions");
   const [source, setSource] = useState<"cli" | "browser">("cli");
@@ -153,10 +155,9 @@ export function BeikeImportModal({
     try {
       if (byNumber) {
         const next = browserQuery
-          ? ((await window.desktop!.request("beikeBrowser.detail", [
-              { city: searchCity, number: id },
-            ])) as BeikeDetailResult)
+          ? await readBeike("detail", { city: searchCity, number: id })
           : await getBeikeHouseDetail(searchCity, [id]);
+        if (!next) return;
         const match = next.houses.find((house) => house.id === id);
         const houses = match ? [match] : [];
         setResult({ ...next, houses, returned: houses.length });
@@ -353,7 +354,7 @@ export function BeikeImportModal({
       )}
       {waitingForBrowser && (
         <p role="status">
-          请在贝壳浏览器完成登录或人机验证。读取成功后会自动返回，关闭浏览器可取消查询。
+          正在确认贝壳账号并查询房源。如需登录或验证，会提示下一步。
         </p>
       )}
       <form

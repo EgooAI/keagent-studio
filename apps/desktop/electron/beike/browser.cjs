@@ -191,7 +191,10 @@ async function runPage(page, action, input = {}) {
   let stableSince = Date.now();
   let recoverHome = false;
   let loginClicked = false;
+  const deadline = Date.now() + 30000;
   while (!page.isClosed()) {
+    if (action === "check" && Date.now() >= deadline)
+      throw new Error("贝壳登录检查超时，请稍后重试");
     const url = new URL(page.url());
     const current = url.origin + url.pathname;
     const slug = url.pathname.split("/")[1];
@@ -224,7 +227,9 @@ async function runPage(page, action, input = {}) {
             .isVisible())));
     if (challenge || signingIn) {
       if (signingIn) loginClicked = false;
-      if (signingIn && !challenge && action === "check")
+      if (challenge && action === "check")
+        return { loggedIn: null, verificationRequired: true };
+      if (signingIn && !challenge && action !== "login")
         return { loggedIn: false };
       recoverHome = true;
       stableSince = Date.now();
@@ -350,57 +355,87 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
     }
     if (active)
       throw new Error("已有贝壳窗口正在使用，请先完成操作或关闭该窗口");
-    if (action === "detail" || action === "vr")
-      listingURL(input?.city, input?.number);
+    const listing = action === "detail" || action === "vr";
+    if (listing) listingURL(input?.city, input?.number);
     const operation = new AbortController();
     active = operation;
-    let context;
-    const close = () => {
-      void context?.close().catch(() => {});
-    };
-    const checkingAccount = action === "check" || action === "login";
-    let result;
-    let checkError;
-    try {
+    async function withBrowser(headless, visitPage) {
+      let context;
+      const close = () => void context?.close().catch(() => {});
       try {
-        context = await launchBrowser(resources, profile);
-      } catch {
-        throw new Error(
-          "贝壳专用浏览器启动失败，请关闭正在使用该资料的窗口并检查安装包",
-        );
-      }
-      operation.signal.addEventListener("abort", close, { once: true });
-      operation.signal.throwIfAborted();
-      result = await runPage(
-        context.pages()[0] ?? (await context.newPage()),
-        action,
-        input,
-      );
-      operation.signal.throwIfAborted();
-      if (!checkingAccount) return result;
-    } catch (error) {
-      if (operation.signal.aborted || (context && !context.pages().length))
-        throw new Error("贝壳浏览器操作已结束");
-      if (!checkingAccount) throw error;
-      result = { loggedIn: null };
-      checkError = error.message;
-    } finally {
-      operation.signal.removeEventListener("abort", close);
-      try {
-        await context?.close();
+        try {
+          context = await launchBrowser(resources, profile, headless);
+        } catch {
+          throw new Error(
+            "贝壳专用浏览器启动失败，请关闭正在使用该资料的窗口并检查安装包",
+          );
+        }
+        operation.signal.addEventListener("abort", close, { once: true });
+        operation.signal.throwIfAborted();
+        const page = context.pages()[0] ?? (await context.newPage());
+        if (headless) page.setDefaultNavigationTimeout(15000);
+        const result = await visitPage(page);
+        operation.signal.throwIfAborted();
+        return result;
+      } catch (error) {
+        if (operation.signal.aborted || (context && !context.pages().length))
+          throw new DOMException("贝壳浏览器操作已结束", "AbortError");
+        throw error;
       } finally {
-        active = undefined;
+        operation.signal.removeEventListener("abort", close);
+        await context?.close();
       }
     }
-    const record = { ...result, checkedAt: new Date().toISOString() };
-    try {
-      fs.mkdirSync(profile, { recursive: true });
-      fs.writeFileSync(file + ".tmp", JSON.stringify(record), { mode: 0o600 });
-      fs.renameSync(file + ".tmp", file);
-    } catch {
-      throw new Error("无法保存贝壳账号检查记录，请检查本机存储后重试");
+    function save(result) {
+      operation.signal.throwIfAborted();
+      const record = { ...result, checkedAt: new Date().toISOString() };
+      try {
+        fs.mkdirSync(profile, { recursive: true });
+        fs.writeFileSync(file + ".tmp", JSON.stringify(record), {
+          mode: 0o600,
+        });
+        fs.renameSync(file + ".tmp", file);
+      } catch {
+        throw new Error("无法保存贝壳账号检查记录，请检查本机存储后重试");
+      }
+      return record;
     }
-    return checkError ? { ...record, error: checkError } : record;
+    try {
+      const resume = listing && input.loginFirst === true;
+      if (!resume) {
+        const step = listing ? "check" : action;
+        let account;
+        try {
+          account = await withBrowser(step === "check", (page) =>
+            runPage(page, step),
+          );
+        } catch (error) {
+          if (operation.signal.aborted || error.name === "AbortError")
+            throw error;
+          const record = save({ loggedIn: null });
+          if (listing) throw error;
+          return { ...record, error: error.message };
+        }
+        const record = save(account);
+        if (!listing) return record;
+        if (!record.loggedIn)
+          return {
+            requiresLogin: true,
+            verificationRequired: !!record.verificationRequired,
+          };
+      }
+      return await withBrowser(false, async (page) => {
+        if (resume) save(await runPage(page, "login"));
+        const result = await runPage(page, action, input);
+        if (result?.loggedIn === false) {
+          save(result);
+          return { requiresLogin: true };
+        }
+        return result;
+      });
+    } finally {
+      active = undefined;
+    }
   }
   return {
     run,

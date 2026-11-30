@@ -6,11 +6,13 @@ import test from "node:test";
 import browser from "../apps/desktop/electron/beike/browser.cjs";
 import { launch, listingURL, probe } from "./probe-beike-listing.mjs";
 
-test("贝壳账号只在手动操作时检查，按用户保留上次结果", async () => {
+test("按房源操作实时静默检查登录，按用户保留上次结果", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "beike-accounts-"));
   let signedIn = true;
+  const modes = [];
   const create = () =>
-    browser.beikeBrowser("", dir, async (_, profile) => {
+    browser.beikeBrowser("", dir, async (_, profile, headless) => {
+      modes.push(headless);
       const context = await launch(profile, true);
       await context.route("https://m.ke.com/**", (route) =>
         route.fulfill({
@@ -18,9 +20,11 @@ test("贝壳账号只在手动操作时检查，按用户保留上次结果", as
           body:
             new URL(route.request().url()).pathname === "/"
               ? '<a href="/bj/ershoufang/">北京二手房</a>'
-              : signedIn
-                ? '<div class="user_comp"><span class="user_info">欢迎您，13812345678</span></div><a class="logout">退出</a>'
-                : '<a href="/login">登录</a>',
+              : route.request().url().endsWith("/123.html")
+                ? '<script>window.__PRELOADED_STATE__ = {"ershoufangDetail":{"houseInfo":{"houseCode":"123","vrInfo":{"vrUrl":"https://realsee.cn/abc"}}}}</script>'
+                : signedIn
+                  ? '<div class="user_comp"><span class="user_info">欢迎您，13812345678</span></div><a class="logout">退出</a>'
+                  : '<a href="/login">登录</a>',
         }),
       );
       return context;
@@ -43,10 +47,25 @@ test("贝壳账号只在手动操作时检查，按用户保留上次结果", as
     assert.equal((await restarted.run("check", {}, "B")).loggedIn, null);
     assert.equal((await initial.run("record", {}, "B")).loggedIn, null);
     signedIn = false;
-    const loggedOut = await initial.run("check", {}, "A");
+    const input = { city: "北京", number: "123" };
+    for (const action of ["detail", "vr"])
+      assert.equal((await initial.run(action, input, "A")).requiresLogin, true);
+    assert.deepEqual(modes, [true, true, true]);
+    const loggedOut = await initial.run("record", {}, "A");
     assert.equal(loggedOut.loggedIn, false);
     assert.equal(loggedOut.accountName, undefined);
     assert.deepEqual(await restarted.run("record", {}, "A"), loggedOut);
+    signedIn = true;
+    assert.match(
+      await initial.run("vr", { ...input, loginFirst: true }, "A"),
+      /^https:\/\/realsee.cn\/abc/,
+    );
+    assert.match(
+      await initial.run("vr", input, "A"),
+      /^https:\/\/realsee.cn\/abc/,
+    );
+    assert.deepEqual(modes, [true, true, true, false, true, false]);
+    await assert.rejects(restarted.run("detail", input, "A"), /浏览器启动失败/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
