@@ -159,6 +159,18 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 		}
 		return caps, nil
 	case "template":
+		if input["latest"] == true {
+			bundle, err := currentRecommendation(ctx, s.db, str(input["id"]))
+			if err != nil {
+				return nil, err
+			}
+			if bundle != nil {
+				if bundle["unavailable"] == true {
+					return nil, fail(409, "原搭配没有上架版本，请重新选择")
+				}
+				return s.factoryMix(ctx, a, bundle, false)
+			}
+		}
 		template, err := s.productionTemplate(ctx, input)
 		if err == nil && obj(obj(template["production"])["opening"]) != nil && input["openingRecipe"] != true {
 			return nil, fail(409, "此模板需要新版桌面端，请更新后重试")

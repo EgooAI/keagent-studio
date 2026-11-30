@@ -9,6 +9,20 @@ import (
 	"testing"
 )
 
+// Inspect the imported selection itself independently of the live catalog projection.
+func importedBundle(t *testing.T, db adminQuerier, id string) object {
+	t.Helper()
+	var body []byte
+	if err := db.QueryRowContext(t.Context(), `SELECT payload->'definition' FROM keagent_resource WHERE id=$1`, id).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	var definition object
+	if err := json.Unmarshal(body, &definition); err != nil {
+		t.Fatal(err)
+	}
+	return definition
+}
+
 func TestCatalogMigrationPreservesProduction(t *testing.T) {
 	ctx, db := t.Context(), productionTestDB(t)
 	if err := seedVideoTemplates(ctx, db); err != nil {
@@ -40,7 +54,7 @@ func TestCatalogMigrationPreservesProduction(t *testing.T) {
 		if entry == nil {
 			t.Fatalf("missing version %v", seed["id"])
 		}
-		definition := obj(entry["definition"])
+		definition := importedBundle(t, db, str(entry["id"]))
 		parts, err := bundleParts(ctx, db, definition, false)
 		if err != nil {
 			t.Fatal(err)
@@ -99,12 +113,8 @@ func TestCatalogBundlePublication(t *testing.T) {
 			t.Fatalf("invalid write succeeded: %s %v", route, input["id"])
 		}
 	}
-	legacy, err := queryResourceVersions(ctx, db, "bundle:standard-tour")
-	if err != nil {
-		t.Fatal(err)
-	}
 	// Use the deterministic phrase-based version to exercise publication without a provider.
-	refs := maps.Clone(obj(obj(find(legacy, "bundle:standard-tour")["definition"])["parts"]))
+	refs := maps.Clone(obj(importedBundle(t, db, "bundle:standard-tour")["parts"]))
 	if refs == nil {
 		t.Fatal("legacy phrases missing")
 	}
@@ -147,10 +157,7 @@ func TestCatalogBundlePublication(t *testing.T) {
 		t.Fatal("admin-only combination leaked to desktop")
 	}
 	reject("", newBundle)
-	preview = write("/preview", object{"id": bundleID})
-	if !reflect.DeepEqual(preview["cover"], cover) {
-		t.Fatal("deleted part broke pinned combination")
-	}
+	reject("/preview", object{"id": bundleID})
 	options, err := templateOptions(ctx, db)
 	if err != nil {
 		t.Fatal(err)

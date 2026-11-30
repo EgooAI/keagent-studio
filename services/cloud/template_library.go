@@ -119,17 +119,37 @@ func validateCatalogTemplate(resource object) error {
 	return validateProduction(object{"type": "video", "version": resource["version"], "compatibleModes": []any{obj(edit["config"])["videoMode"]}, "production": composeProduction(edit, script)})
 }
 
-// Each ID identifies one immutable, published version. Existing bundles may still preview
-// a retired or soft-deleted part. Selecting a part for a new publication requires it to be live.
+// Resolve a selection by family at the point of use. Historical IDs are anchors,
+// including when the administrator subsequently renamed the template.
+const currentPartsSQL = `SELECT DISTINCT ON (` + resourceFamilySQL + `) id,payload,` + resourceFamilySQL + ` family
+ FROM keagent_resource WHERE payload#>>'{definition,kind}' IN ('edit','cover','script')
+ AND payload->>'published'='true' AND ` + undeletedResourceSQL + `
+ ORDER BY ` + resourceFamilySQL + `, ` + resourceVersionOrderSQL
+
+// Keep an unavailable selection visible by name so the user can replace it.
+func currentRefsSQL(refs string) string {
+	return `(SELECT jsonb_object_agg(selection.key, COALESCE(
+ (SELECT jsonb_build_object('id',live.id,'name',live.payload->>'name','version',live.payload->>'version')
+ FROM (` + currentPartsSQL + `) live WHERE live.family=(SELECT ` + resourceFamilySQL + `
+ FROM keagent_resource WHERE id=selection.value->>'id' AND payload#>>'{definition,kind}'=selection.key)
+ AND live.payload#>>'{definition,kind}'=selection.key), selection.value))
+ FROM jsonb_each(` + refs + `) selection)`
+}
+
+func currentBundlePayloadSQL() string {
+	return `CASE WHEN payload#>>'{definition,kind}'='bundle' THEN jsonb_set(payload,'{definition,parts}',` +
+		currentRefsSQL("payload#>'{definition,parts}'") + `) ELSE payload END`
+}
+
 func bundleParts(ctx context.Context, db adminQuerier, definition object, requireLive bool) (map[string]object, error) {
-	return resolveBundleParts(ctx, db, obj(definition["parts"]), requireLive, nil)
+	return resolveBundleParts(ctx, db, obj(definition["parts"]), requireLive)
 }
 
 func samePartVersion(a, b object) bool {
 	return str(a["id"]) != "" && a["id"] == b["id"] && a["version"] == b["version"]
 }
 
-func resolveBundleParts(ctx context.Context, db adminQuerier, refs object, requireLive bool, pinned object) (map[string]object, error) {
+func resolveBundleParts(ctx context.Context, db adminQuerier, refs object, requireLive bool) (map[string]object, error) {
 	parts := map[string]object{}
 	for _, kind := range partKinds {
 		ref := obj(refs[kind])
@@ -138,12 +158,19 @@ func resolveBundleParts(ctx context.Context, db adminQuerier, refs object, requi
 		}
 		var raw []byte
 		var name string
-		err := db.QueryRowContext(ctx, `SELECT payload->'definition', payload->>'name' FROM keagent_resource
-			WHERE id=$1 AND payload->>'version'=$2 AND payload->'definition'->>'kind'=$3 AND
-			((payload->>'published'='true' AND `+undeletedResourceSQL+`) OR (NOT $4 AND payload->>'publishedOnce'='true')) FOR SHARE`,
-			str(ref["id"]), str(ref["version"]), kind, requireLive && !samePartVersion(ref, obj(pinned[kind]))).Scan(&raw, &name)
+		id, version := str(ref["id"]), str(ref["version"])
+		query := `SELECT id,payload->>'version',payload->'definition',payload->>'name' FROM keagent_resource
+            WHERE id=$1 AND payload->>'version'=$2 AND payload#>>'{definition,kind}'=$3
+            AND (payload->>'publishedOnce'='true' OR payload->>'published'='true') FOR SHARE`
+		if requireLive {
+			query = `SELECT id,payload->>'version',payload->'definition',payload->>'name' FROM (` + currentPartsSQL + `) live
+                    WHERE family=(SELECT ` + resourceFamilySQL + ` FROM keagent_resource
+                    WHERE id=$1 AND payload->>'version'=$2 AND payload#>>'{definition,kind}'=$3)
+                    AND payload#>>'{definition,kind}'=$3`
+		}
+		err := db.QueryRowContext(ctx, query, id, version, kind).Scan(&id, &version, &raw, &name)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fail(409, partLabels[kind]+"版本不可选，请选择已上架版本")
+			return nil, fail(409, partLabels[kind]+"没有可用的上架版本，请重新选择")
 		}
 		if err != nil {
 			return nil, err
@@ -153,14 +180,13 @@ func resolveBundleParts(ctx context.Context, db adminQuerier, refs object, requi
 			return nil, err
 		}
 		parts[kind] = part
-		refs[kind] = object{"id": ref["id"], "version": ref["version"], "name": name}
+		refs[kind] = object{"id": id, "version": version, "name": name}
 	}
 	return parts, nil
 }
 
 func templateOptions(ctx context.Context, db adminQuerier) ([]object, error) {
-	rr, err := db.QueryContext(ctx, `SELECT id, payload->>'name', payload->>'version', payload->'definition'->>'kind' FROM keagent_resource
-		WHERE payload->'definition'->>'kind' IN ('edit','cover','script') AND payload->>'published'='true' AND `+undeletedResourceSQL+` ORDER BY payload->>'name', id`)
+	rr, err := db.QueryContext(ctx, `SELECT id, payload->>'name', payload->>'version', payload->'definition'->>'kind' FROM (`+currentPartsSQL+`) live ORDER BY payload->>'name', id`)
 	if err != nil {
 		return nil, err
 	}

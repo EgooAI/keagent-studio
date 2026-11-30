@@ -170,7 +170,7 @@ function VersionSelect({
         value.name +
         " · v" +
         value.version +
-        (disabled || loading ? "" : "（历史版本）"),
+        (disabled || loading ? "" : "（已下架，请重新选择）"),
     });
   }
   return (
@@ -430,7 +430,7 @@ export function CatalogRules() {
       </p>
       <h3>更新搭配</h3>
       <p>
-        已发布的搭配固定引用选定版本。点击「更新版本」可以替换其中一项。要同时提供两种方案，在版本页选择「复制搭配」并为新方案命名。
+        搭配自动使用所选剪辑、封面和文案模板的当前上架版本。点击「更新版本」可以更换选用的模板。要同时提供两种方案，在版本页选择「复制搭配」并为新方案命名。
       </p>
       <h3>当前桌面端</h3>
       <p>

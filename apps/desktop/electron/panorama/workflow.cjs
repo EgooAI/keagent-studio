@@ -1247,7 +1247,10 @@ class PanoramaWorkflow {
     assertCurrent,
     item,
     preparationSignal,
+    refreshedTemplate,
   ) {
+    const storedItem = item;
+    if (refreshedTemplate) item = { ...item, ...refreshedTemplate };
     const state = this.store(owner);
     const draftId = crypto.randomUUID();
     const billingContext = this.billingContext(draftId, item);
@@ -1521,7 +1524,8 @@ class PanoramaWorkflow {
       state.drafts.unshift(draft);
       try {
         if (item)
-          this.queue.update(owner, item, {
+          this.queue.update(owner, storedItem, {
+            ...refreshedTemplate,
             draftId: draft.id,
             config: c,
             phase: "review",

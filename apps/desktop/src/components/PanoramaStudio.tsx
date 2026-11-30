@@ -47,6 +47,7 @@ import {
   mixRequest,
   mixTemplate,
   partFor,
+  partKinds,
   scriptOptions,
   pairKey,
   templateKey,
@@ -297,9 +298,9 @@ export function PanoramaStudio() {
     : [];
   const preferred = defaults.data?.defaults?.videoTemplate;
   const defaultBundle =
-    bundles.find(
+    [...(library?.recommended || []), ...(library?.personal || [])].find(
       (bundle) =>
-        bundle.version === preferred?.version &&
+        preferred &&
         (bundle.id === preferred.id || bundle.id === "bundle:" + preferred.id),
     ) ||
     (library &&
@@ -307,24 +308,24 @@ export function PanoramaStudio() {
         isOrdinaryShortTour(mixTemplate(library.parts, bundle)),
       )) ||
     bundles[0];
-  const chosenAvailable =
-    !!library &&
-    !!chosenMix &&
-    !!mixTemplate(library.parts, chosenMix) &&
-    (chosenMix.id === "free-mix" ||
-      bundles.some((bundle) => templateKey(bundle) === templateKey(chosenMix)));
-  let currentMix = chosenAvailable ? chosenMix : defaultBundle;
-
-  useEffect(() => {
-    if (!library || !chosenMix || chosenAvailable) return;
-    setChosenMix(undefined);
-    setSavedOpeningId(undefined);
-    setTemporaryOpening(undefined);
-    setExcluded(new Set());
-    setIssues([]);
-  }, [library, chosenMix, chosenAvailable]);
-
-  if (library && !currentMix) {
+  const chosenListed =
+    !chosenMix ||
+    chosenMix.id === "free-mix" ||
+    [...(library?.recommended || []), ...(library?.personal || [])].some(
+      (bundle) => templateKey(bundle) === templateKey(chosenMix),
+    );
+  let currentMix =
+    chosenMix || (preferred?.unavailable ? undefined : defaultBundle);
+  if (library && currentMix) {
+    const parts = { ...currentMix.parts };
+    for (const kind of partKinds) {
+      const live = partFor(library.parts, currentMix, kind);
+      if (live?.available)
+        parts[kind] = { id: live.id, version: live.version, name: live.name };
+    }
+    currentMix = { ...currentMix, parts };
+  }
+  if (library && !currentMix && !preferred?.unavailable) {
     const edit = library.parts.find(
       (p) =>
         p.available && p.kind === "edit" && scriptOptions(library, p).length,
@@ -420,7 +421,7 @@ export function PanoramaStudio() {
     partFor(library.parts, currentMix, "cover")?.cover?.imageSource ===
       "listing-frame";
   const previewKey =
-    listingPreview && propertyIds.length
+    currentMix && listingPreview && propertyIds.length
       ? pairKey({
           propertyId: propertyIds[0],
           templateId: currentMix.id,
@@ -1077,6 +1078,12 @@ export function PanoramaStudio() {
   );
 
   const step3Blockers: string[] = [];
+  if (
+    (!chosenMix && preferred?.unavailable) ||
+    !chosenListed ||
+    (library && currentMix && !mixTemplate(library.parts, currentMix))
+  )
+    step3Blockers.push("所选搭配或模板没有上架版本，请重新选择");
   if (!pairs.length) step3Blockers.push("请先选择房源与视频模板");
   if (pairs.length > 200) step3Blockers.push("单批最多 200 条视频");
   if (selectedPropertyCount !== shotProperties.length)

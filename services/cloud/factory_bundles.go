@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-// Public and personal entry points both carry immutable part references.
+// Public and personal selections follow their chosen part families.
 // The renderer only receives the full production recipe when creating a job.
 const factorySourcesSQL = `SELECT id, payload->>'name' AS name, payload->>'version' AS version,
 	COALESCE(payload->>'description','') AS description, COALESCE(payload->>'thumbnail','') AS thumbnail,
@@ -18,13 +18,35 @@ const factorySourcesSQL = `SELECT id, payload->>'name' AS name, payload->>'versi
 	AND payload->>'published'='true' AND ` + undeletedResourceSQL + `
 	UNION ALL SELECT id,name,version,'','',parts,true,created_at FROM keagent_factory_mix WHERE owner_id=$1 AND saved`
 
+// Older desktop preferences and tasks used the complete template ID; imported
+// recommendations retain that ID with a bundle: prefix.
+func currentRecommendation(ctx context.Context, db adminQuerier, id string) (object, error) {
+	var raw []byte
+	err := db.QueryRowContext(ctx, `SELECT COALESCE((
+        SELECT jsonb_build_object('id',id,'version',payload->>'version','parts',payload#>'{definition,parts}')
+        FROM keagent_resource WHERE payload#>>'{definition,kind}'='bundle' AND payload->>'published'='true'
+        AND `+undeletedResourceSQL+` AND `+resourceFamilySQL+`=anchor.family ORDER BY `+resourceVersionOrderSQL+` LIMIT 1),
+        jsonb_build_object('id',anchor.id,'unavailable',true))
+        FROM (SELECT id,`+resourceFamilySQL+` family FROM keagent_resource WHERE id IN ($1,'bundle:'||$1)
+        AND payload#>>'{definition,kind}'='bundle' ORDER BY (id=$1) DESC LIMIT 1) anchor`, id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var bundle object
+	err = json.Unmarshal(raw, &bundle)
+	return bundle, err
+}
+
 func (s *server) factoryLibrary(ctx context.Context, owner string) (object, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	rr, err := tx.QueryContext(ctx, `SELECT id,name,version,description,thumbnail,parts,personal FROM (`+factorySourcesSQL+`) s
+	rr, err := tx.QueryContext(ctx, `SELECT id,name,version,description,thumbnail,`+currentRefsSQL("parts")+`,personal FROM (`+factorySourcesSQL+`) s
 		ORDER BY personal, saved_at DESC NULLS LAST, name, id`, owner)
 	if err != nil {
 		return nil, err
@@ -59,10 +81,11 @@ func (s *server) factoryLibrary(ctx context.Context, owner string) (object, erro
 		return nil, err
 	}
 	rr, err = tx.QueryContext(ctx, `WITH parts AS (
-		SELECT id,payload,payload->'definition' d, (payload->>'published'='true' AND `+undeletedResourceSQL+`) available
+		SELECT id,payload,payload->'definition' d, `+resourceFamilySQL+` family, id IN (SELECT id FROM (`+currentPartsSQL+`) live) available
 		FROM keagent_resource WHERE payload->'definition'->>'kind' IN ('edit','cover','script'))
 		SELECT jsonb_strip_nulls(jsonb_build_object('id',id,'version',payload->>'version','name',payload->>'name','description',payload->>'description',
-		'kind',d->>'kind','available',available,'config',d->'config','language',d->'language',
+		'kind',d->>'kind','available',available,
+        'previousIds',CASE WHEN available THEN (SELECT jsonb_agg(id ORDER BY id) FROM keagent_resource WHERE `+resourceFamilySQL+`=parts.family AND id<>parts.id) END,'config',d->'config','language',d->'language',
 		'narration',d#>'{scriptRules,narrationOnly}',
 		'opening',CASE WHEN d ? 'opening' THEN 'minimax' END,'cover',CASE WHEN d->>'kind'='cover' THEN d END))
 		FROM parts WHERE available OR (payload->>'publishedOnce'='true' AND $1::jsonb ? id)
@@ -90,23 +113,35 @@ func (s *server) factoryLibrary(ctx context.Context, owner string) (object, erro
 
 func (s *server) factoryMix(ctx context.Context, a actor, input object, save bool) (object, error) {
 	refs := obj(input["parts"])
-	if len(refs) != len(partKinds) {
+	if len(refs) != len(partKinds) && (save || !strings.HasPrefix(str(input["id"]), "mix:")) {
 		return nil, fail(422, "请各选一个剪辑、封面和文案版本")
 	}
 	name := strings.TrimSpace(str(input["name"]))
 	if save && (name == "" || utf8.RuneCountInString(name) > 60) {
 		return nil, fail(422, "请填写 1 至 60 字的搭配名称")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 	var pinned object
 	baseName, version := "自由搭配", "1.0.0"
-	if input["id"] != "free-mix" || input["version"] != version {
+	if !save && strings.HasPrefix(str(input["id"]), "mix:") {
 		var raw []byte
-		err = tx.QueryRowContext(ctx, `SELECT name,version,parts FROM (`+factorySourcesSQL+`) s WHERE id=$2 AND version=$3`,
+		err = tx.QueryRowContext(ctx, `SELECT name,version,parts FROM keagent_factory_mix WHERE owner_id=$1 AND id=$2 AND version=$3 AND NOT saved`, a.UserID, input["id"], input["version"]).Scan(&baseName, &version, &raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fail(409, "原任务搭配不存在，请重新选择")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(raw, &refs); err != nil {
+			return nil, err
+		}
+	} else if input["id"] != "free-mix" || input["version"] != version {
+		var raw []byte
+		err = tx.QueryRowContext(ctx, `SELECT name,version,`+currentRefsSQL("parts")+` FROM (`+factorySourcesSQL+`) s WHERE id=$2 AND version=$3`,
 			a.UserID, str(input["id"]), str(input["version"])).Scan(&baseName, &version, &raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fail(409, "搭配已下架或版本已变化，请刷新后重新选择")
@@ -118,7 +153,7 @@ func (s *server) factoryMix(ctx context.Context, a actor, input object, save boo
 			return nil, err
 		}
 	}
-	parts, err := resolveBundleParts(ctx, tx, refs, true, nil)
+	parts, err := resolveBundleParts(ctx, tx, refs, true)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +176,7 @@ func (s *server) factoryMix(ctx context.Context, a actor, input object, save boo
 	}
 	var stored string
 	err = tx.QueryRowContext(ctx, `INSERT INTO keagent_factory_mix(owner_id,id,name,version,parts,saved) VALUES($1,$2,$3,$4,$5,$6)
-		ON CONFLICT(owner_id,id) DO UPDATE SET name=EXCLUDED.name WHERE keagent_factory_mix.parts=EXCLUDED.parts RETURNING id`,
+		ON CONFLICT(owner_id,id) DO UPDATE SET name=EXCLUDED.name WHERE keagent_factory_mix.parts=EXCLUDED.parts OR (EXCLUDED.saved AND `+currentRefsSQL("keagent_factory_mix.parts")+`=EXCLUDED.parts) RETURNING id`,
 		a.UserID, id, name, version, mustJSON(refs), save).Scan(&stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fail(409, "已有同名搭配，请换一个名称")
@@ -179,7 +214,7 @@ func (s *server) jobProductionTemplate(ctx context.Context, a actor, input objec
 	if err = json.Unmarshal(raw, &refs); err != nil {
 		return nil, err
 	}
-	parts, err := resolveBundleParts(ctx, s.db, refs, false, nil)
+	parts, err := resolveBundleParts(ctx, s.db, refs, false)
 	if err != nil {
 		return nil, err
 	}

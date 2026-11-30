@@ -207,6 +207,19 @@ func (s *server) productionTemplates(ctx context.Context, supportsOpening bool) 
 }
 
 func (s *server) productionTemplate(ctx context.Context, input object) (object, error) {
+	if input["latest"] == true {
+		var id string
+		err := s.db.QueryRowContext(ctx, `SELECT id FROM keagent_resource WHERE payload ? 'production' AND payload->>'published'='true' AND `+undeletedResourceSQL+`
+        AND `+resourceFamilySQL+`=(SELECT `+resourceFamilySQL+` FROM keagent_resource WHERE id=$1)
+        ORDER BY `+resourceVersionOrderSQL+` LIMIT 1`, input["id"]).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fail(409, "模板没有上架版本，请重新选择")
+		}
+		if err != nil {
+			return nil, err
+		}
+		input = object{"id": id}
+	}
 	return s.loadProductionTemplate(ctx, input, false)
 }
 
@@ -237,7 +250,7 @@ func (s *server) loadProductionTemplate(ctx context.Context, input object, allow
 
 func (s *server) previewProduction(ctx context.Context, a actor, input object, generate bool) (any, error) {
 	var b []byte
-	err := s.db.QueryRowContext(ctx, `SELECT payload FROM keagent_resource WHERE id=$1 AND `+undeletedResourceSQL, str(input["id"])).Scan(&b)
+	err := s.db.QueryRowContext(ctx, `SELECT `+currentBundlePayloadSQL()+` FROM keagent_resource WHERE id=$1 AND `+undeletedResourceSQL, str(input["id"])).Scan(&b)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fail(404, "模板不存在，请先保存草稿")
 	}
@@ -268,7 +281,7 @@ func (s *server) previewProduction(ctx context.Context, a actor, input object, g
 	if definition != nil {
 		parts := map[string]object{"edit": previewDefaults["edit"], "script": previewDefaults["script"]}
 		if kind == "bundle" {
-			parts, err = bundleParts(ctx, s.db, definition, resource["publishedOnce"] != true)
+			parts, err = bundleParts(ctx, s.db, definition, true)
 			if err != nil {
 				return nil, err
 			}
@@ -342,7 +355,7 @@ func (s *server) previewProduction(ctx context.Context, a actor, input object, g
 		return nil, err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, `SELECT payload FROM keagent_resource WHERE id=$1 AND `+undeletedResourceSQL+` FOR UPDATE`, str(input["id"])).Scan(&b)
+	err = tx.QueryRowContext(ctx, `SELECT `+currentBundlePayloadSQL()+` FROM keagent_resource WHERE id=$1 AND `+undeletedResourceSQL+` FOR UPDATE`, str(input["id"])).Scan(&b)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fail(404, "模板已删除")
 	}

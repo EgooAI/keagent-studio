@@ -15,6 +15,8 @@ const {
   currentSpeechConfig,
   currentVoiceId,
   renderOverrides,
+  renderOverrideKeys,
+  defaultConfig,
   backgroundMusic,
 } = require("../panorama/domain.cjs");
 
@@ -585,6 +587,7 @@ class ProductionQueue {
       const previousDraft = state.drafts.find(
         (value) => value.id === item.draftId,
       );
+      const previousRevision = previousDraft?.revision;
       if (!item.scenes && previousDraft?.scenes) {
         item.scenes = previousDraft.scenes;
       }
@@ -594,18 +597,35 @@ class ProductionQueue {
         controller,
       });
       try {
+        const fresh = await this.latestTemplate(
+          item,
+          assertCurrent,
+          controller.signal,
+        );
+        const checkReview = () => {
+          assertCurrent();
+          ensure(
+            item.phase === "review" &&
+              item.draftId === previousDraft?.id &&
+              previousDraft?.revision === previousRevision &&
+              !controller.signal.aborted,
+            "任务状态已变化，请刷新后重试",
+          );
+        };
+        checkReview();
         const draftView = await this.workflow.createDraft(
           owner,
           {
             propertyId: item.property.id,
-            config: item.config,
-            templateVersion: item.templateVersion,
+            config: fresh?.config || item.config,
+            templateVersion: fresh?.templateVersion || item.templateVersion,
           },
           item.property,
           true,
-          assertCurrent,
+          checkReview,
           item,
           controller.signal,
+          fresh,
         );
         const created = state.drafts.find((d) => d.id === draftView.id);
         if (created && previousDraft) {
@@ -999,6 +1019,7 @@ class ProductionQueue {
         property,
         scenes: structuredClone(scenes),
         config: resolved,
+        ...(overrides ? { renderOverrides: overrides } : {}),
         ...(resolved.design === "short-tour" &&
         resolved.openingVideo &&
         resolved.cameraMode !== "spatial"
@@ -1033,6 +1054,74 @@ class ProductionQueue {
       throw error;
     }
     return { batchId: input.requestId, issues: [] };
+  }
+
+  async latestTemplate(item, assertCurrent, signal) {
+    const id = item.config.templateId;
+    const latest = id.startsWith("mix:")
+      ? await this.workflow.remote(
+          "mix-resolve",
+          { id, version: item.templateVersion },
+          signal,
+        )
+      : await this.workflow.remote(
+          "template",
+          { id, latest: true, openingRecipe: true },
+          signal,
+        );
+    assertCurrent();
+    ensure(latest?.production?.config, "模板没有上架版本，请重新选择");
+    if (
+      latest.id === id &&
+      latest.version === item.templateVersion &&
+      item.templateSnapshot
+    )
+      return null;
+
+    const recipe = latest.production.config;
+    const previous = item.templateSnapshot?.production?.config || {};
+    const overrides = Object.fromEntries(
+      renderOverrideKeys
+        .filter(
+          (key) =>
+            item.config[key] !== (previous[key] ?? defaultConfig[key]) ||
+            Object.hasOwn(item.renderOverrides || {}, key),
+        )
+        .map((key) => [key, item.config[key]]),
+    );
+    const next = config(
+      {
+        ...defaultConfig,
+        ...recipe,
+        ...overrides,
+        templateId: latest.id,
+        voice: item.config.voice,
+        ttsProvider: item.config.ttsProvider,
+        scriptProvider: item.config.scriptProvider,
+        backgroundMusic: item.config.backgroundMusic,
+        openingVideo:
+          recipe.videoMode === "avatar" ? item.config.openingVideo : undefined,
+        openingCaptions:
+          recipe.videoMode === "avatar"
+            ? item.config.openingCaptions
+            : undefined,
+      },
+      [latest],
+    );
+    ensure(
+      recipe.videoMode !== "avatar" || next.openingVideo,
+      "当前模板需要本机开场视频，请重新选择",
+    );
+    return {
+      config: next,
+      templateVersion: latest.version,
+      templateName: latest.name,
+      templateSnapshot: latest,
+      agentNarration:
+        next.design === "short-tour" &&
+        !!next.openingVideo &&
+        next.cameraMode !== "spatial",
+    };
   }
 
   async act({ userId, owner, assertCurrent }, item, action, revision, checks) {
@@ -1106,10 +1195,29 @@ class ProductionQueue {
       );
       if (item.phase === "archiveFailed")
         patch({ phase: "archiving", error: undefined });
-      else if (item.approvedRevision) {
-        enqueue({});
-      } else
-        patch({ phase: item.draftId ? "review" : "pending", error: undefined });
+      else {
+        const phase = item.phase;
+        const fresh = await this.latestTemplate(item, assertCurrent);
+        ensure(item.phase === phase, "任务状态已变化，请刷新后重试");
+        if (fresh)
+          patch({
+            ...fresh,
+            scenes:
+              item.scenes ||
+              state.drafts.find((d) => d.id === item.draftId)?.scenes,
+            phase: "pending",
+            draftId: undefined,
+            jobId: undefined,
+            approvedRevision: undefined,
+            error: undefined,
+          });
+        else if (item.approvedRevision) enqueue({});
+        else
+          patch({
+            phase: item.draftId ? "review" : "pending",
+            error: undefined,
+          });
+      }
     } else if (action === "room-opening") {
       ensure(
         ["failed", "review"].includes(item.phase) &&
@@ -1147,11 +1255,13 @@ class ProductionQueue {
         throw error;
       }
     } else if (action === "copy") {
-      ensure(item.templateSnapshot, "原模板快照不可用，请重新选择模板");
+      const fresh = await this.latestTemplate(item, assertCurrent);
       const original = state.drafts.find((value) => value.id === item.draftId);
       const copy = {
         ...item,
         config: currentSpeechConfig(item.config),
+        ...fresh,
+        scenes: item.scenes || original?.scenes,
         id: randomUUID(),
         batchId: undefined,
         billingEstimate: undefined,
@@ -1160,16 +1270,17 @@ class ProductionQueue {
         draftId: undefined,
         approvedRevision: undefined,
         artifactId: undefined,
-        phase: original ? "review" : "pending",
+        phase: original && !fresh ? "review" : "pending",
         error: undefined,
         legacy: false,
       };
-      const draft = original && {
-        ...structuredClone(original),
-        id: randomUUID(),
-        revision: 1,
-        createdAt: copy.createdAt,
-      };
+      const draft = original &&
+        !fresh && {
+          ...structuredClone(original),
+          id: randomUUID(),
+          revision: 1,
+          createdAt: copy.createdAt,
+        };
       if (draft) {
         draft.config = currentSpeechConfig(draft.config);
         copy.draftId = draft.id;

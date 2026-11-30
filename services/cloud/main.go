@@ -1219,6 +1219,12 @@ func main() {
 	if err = publishAgentNarrationTemplates(context.Background(), db); err != nil {
 		log.Fatalf("agent narration template migration failed: %v", err)
 	}
+	// Some built-in catalog upgrades historically left multiple parts published.
+	if _, err = db.Exec(`UPDATE keagent_resource SET payload=payload||'{"published":false,"publishedOnce":true}'::jsonb
+        WHERE payload#>>'{definition,kind}' IN ('edit','cover','script') AND payload->>'published'='true' AND ` + undeletedResourceSQL + `
+        AND id NOT IN (SELECT id FROM (` + currentPartsSQL + `) live)`); err != nil {
+		log.Fatalf("current template publication migration failed: %v", err)
+	}
 	if _, err = db.Exec(voiceSchema); err != nil {
 		log.Fatal("voice migration failed")
 	}

@@ -31,7 +31,18 @@ func (s *server) factoryProperties(ctx context.Context, a actor, body []byte) (o
 	if err != nil {
 		return nil, err
 	}
-	return factoryPropertyPage(w, input), nil
+	page := factoryPropertyPage(w, input)
+	defaults := obj(page["defaults"])
+	if id := str(obj(defaults["videoTemplate"])["id"]); id != "" && s.db != nil {
+		bundle, err := currentRecommendation(ctx, s.db, id)
+		if err != nil {
+			return nil, err
+		}
+		if bundle != nil {
+			defaults["videoTemplate"] = pickFields(bundle, "id", "version", "unavailable")
+		}
+	}
+	return page, nil
 }
 
 func inPropertyRange(value float64, low, high *float64) bool {

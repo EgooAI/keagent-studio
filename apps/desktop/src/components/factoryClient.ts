@@ -55,6 +55,7 @@ export type FactoryBundle = {
   backgroundMusic?: BackgroundMusicSelection;
 };
 export type FactoryPart = TemplatePartOption & {
+  previousIds?: string[];
   narration?: boolean;
   available: boolean;
   description?: string;
@@ -123,7 +124,9 @@ export function partFor(
   const ref = bundle.parts[kind];
   return parts.find(
     (part) =>
-      part.kind === kind && part.id === ref.id && part.version === ref.version,
+      part.kind === kind &&
+      ((part.id === ref.id && part.version === ref.version) ||
+        part.previousIds?.includes(ref.id)),
   );
 }
 export function mixTemplate(
@@ -183,7 +186,7 @@ export type FactoryProperties = {
   page: number;
   districts: string[];
   defaults?: {
-    videoTemplate?: { id: string; version: string };
+    videoTemplate?: { id: string; version: string; unavailable?: boolean };
     voiceId?: string;
   };
 };

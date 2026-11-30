@@ -925,6 +925,8 @@ describe("production queue", () => {
     });
     let scriptCalls = 0;
     workflow.remote = vi.fn(async (method: string, input: any) => {
+      if (method === "template")
+        return templates.find((t) => t.id === input.id);
       if (method === "voice-list")
         return { publicVoices: [{ id: "voice-1", language: "zh-CN" }] };
       if (method === "script-vision") {
@@ -1167,6 +1169,34 @@ describe("production queue", () => {
         voice: "builtin-public-zh-qwen-lingxin",
       });
     }
+  });
+
+  it("resolves the current template when regenerating and remaking without changing the original draft", async () => {
+    const { workflow, owner, call, act, pairs, templates, releaseScripts } =
+      batchFixture();
+    releaseScripts();
+    await call("create", { requestId: "upgrade", pairs: [pairs[0]] });
+    const state = workflow.store(owner);
+    const item = state.production.items[0];
+    await vi.waitFor(() => expect(item.phase).toBe("review"));
+    await call("pause");
+    const first = state.drafts.find((draft: any) => draft.id === item.draftId);
+    templates[0] = structuredClone(templates[0]);
+    templates[0].version = "2.0.0";
+    Object.assign(templates[0].production.config, { rate: 1.5 });
+    const regenerated = await call("regenerate-script", { id: item.id });
+    expect(regenerated.draft.templateVersion).toBe("2.0.0");
+    expect(regenerated.draft.config.rate).toBe(1.5);
+    expect(first.templateVersion).toBe("1.0.0");
+    templates[0].version = "3.0.0";
+    const [result] = await act("copy", item);
+    expect(result.ok).toBe(true);
+    const copy = state.production.items.find(
+      (row: any) => row.id === result.createdId,
+    );
+    expect(copy).toMatchObject({ phase: "pending", templateVersion: "3.0.0" });
+    expect(copy.draftId).toBeUndefined();
+    expect(item.templateVersion).toBe("2.0.0");
   });
 
   it("freezes task pacing separately from templates and preserves it across pending retry, copy and review", async () => {

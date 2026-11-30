@@ -9,6 +9,74 @@ import (
 	"testing"
 )
 
+func TestTemplateSelectionsFollowCurrentPublication(t *testing.T) {
+	ctx, db := t.Context(), productionTestDB(t)
+	s, owner := &server{db: db}, actor{UserID: "live-parts"}
+	refs := object{}
+	insert := func(id, kind, version string, published bool, def object) {
+		t.Helper()
+		row := object{"id": id, "name": id, "familyId": "test:" + kind, "version": version, "published": published, "publishedOnce": published, "definition": def}
+		if _, err := db.ExecContext(ctx, `INSERT INTO keagent_resource VALUES($1,$2)`, id, mustJSON(row)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, k := range partKinds {
+		insert(k, k, "1.0.0", true, previewDefaults[k])
+		refs[k] = object{"id": k, "version": "1.0.0", "name": k}
+	}
+	insert("bundle:test", "bundle", "1.0.0", true, object{"kind": "bundle", "parts": refs})
+	in := object{"id": "bundle:test", "version": "1.0.0", "parts": refs, "name": "我的搭配"}
+	old, err := s.factoryMix(ctx, owner, in, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.factoryMix(ctx, owner, in, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range partKinds {
+		insert(k+"-new", k, "1.10.0", true, previewDefaults[k])
+		insert(k+"-draft", k, "2.0.0", false, previewDefaults[k])
+	}
+	check := func(b object) {
+		t.Helper()
+		for _, k := range partKinds {
+			if obj(obj(b["parts"])[k])["id"] != k+"-new" {
+				t.Fatalf("wrong current %s: %v", k, b["parts"])
+			}
+		}
+	}
+	catalog, err := s.factoryLibrary(ctx, owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(catalog["recommended"].([]object)[0])
+	check(catalog["personal"].([]object)[0])
+	if len(catalog["parts"].([]object)) != 3 {
+		t.Fatal("duplicate or draft options")
+	}
+	for _, request := range []object{in, {"id": old["id"], "version": old["version"]}} {
+		fresh, err := s.factoryMix(ctx, owner, request, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(fresh)
+		if fresh["id"] == old["id"] {
+			t.Fatal("old task snapshot overwritten")
+		}
+	}
+	// A job already in flight can complete with the recipe it started with.
+	job, err := s.jobProductionTemplate(ctx, owner, object{"templateId": old["id"], "templateVersion": old["version"]}, false)
+	if err != nil || obj(obj(job["parts"])["cover"])["id"] != "cover" {
+		t.Fatal("original was changed", err)
+	}
+	if _, err = db.ExecContext(ctx, `UPDATE keagent_resource SET payload=payload||'{"published":false}'::jsonb WHERE payload->>'familyId'='test:cover'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.factoryMix(ctx, owner, object{"id": old["id"], "version": old["version"]}, false); err == nil {
+		t.Fatal("remake used an unlisted cover")
+	}
+}
+
 func TestFactoryMixIsPersonalVersionedAndReproducible(t *testing.T) {
 	ctx, db := t.Context(), productionTestDB(t)
 	if err := seedVideoTemplates(ctx, db); err != nil {

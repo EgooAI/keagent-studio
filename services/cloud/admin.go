@@ -143,7 +143,7 @@ func adminSource(kind string, productionOnly bool, catalog string) (string, erro
 		} else {
 			where += " AND NOT (payload ? 'definition')"
 		}
-		return `SELECT payload || jsonb_build_object('id',id,'state',CASE WHEN payload->>'published'='true' THEN 'published' WHEN payload->>'publishedOnce'='true' THEN 'unpublished' ELSE 'draft' END) data,
+		return `SELECT ` + currentBundlePayloadSQL() + ` || jsonb_build_object('id',id,'state',CASE WHEN payload->>'published'='true' THEN 'published' WHEN payload->>'publishedOnce'='true' THEN 'unpublished' ELSE 'draft' END) data,
 			NULL::timestamptz sort_at, concat_ws(' ',id,payload->>'name',payload->>'category',payload->>'description',payload->>'version') search
 			FROM (SELECT DISTINCT ON (` + resourceFamilySQL + `) id, payload FROM keagent_resource` + where + `
 			ORDER BY ` + resourceFamilySQL + `, (payload->>'published'='true') DESC NULLS LAST, ` + resourceVersionOrderSQL + `) current_versions`, nil

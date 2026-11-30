@@ -92,7 +92,7 @@ func deleteResourceFamily(ctx context.Context, tx *sql.Tx, target string) (objec
 }
 
 func queryResourceVersions(ctx context.Context, db adminQuerier, id string) ([]any, error) {
-	rr, err := db.QueryContext(ctx, `SELECT payload FROM keagent_resource WHERE `+undeletedResourceSQL+` AND `+managedResourceSQL+` AND `+resourceFamilySQL+
+	rr, err := db.QueryContext(ctx, `SELECT `+currentBundlePayloadSQL()+` FROM keagent_resource WHERE `+undeletedResourceSQL+` AND `+managedResourceSQL+` AND `+resourceFamilySQL+
 		`=(SELECT `+resourceFamilySQL+` FROM keagent_resource WHERE id=$1 AND `+undeletedResourceSQL+` AND `+managedResourceSQL+`) ORDER BY `+resourceVersionOrderSQL, id)
 	if err != nil {
 		return nil, err
