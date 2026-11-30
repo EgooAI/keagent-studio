@@ -11,11 +11,15 @@ import {
   Segmented,
   Select,
   Space,
+  Switch,
   Table,
   Tag,
 } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
   ChevronRight,
   Clapperboard,
   Film,
@@ -71,14 +75,6 @@ export const reviewLabels: Record<ArtifactReviewState, string> = {
   approved: "验收通过",
   rejected: "验收未通过",
 };
-const statusLabels: Record<DouyinWorkspaceStatus, string> = {
-  unpublished: "未发布",
-  running: "执行中",
-  accepted: "已提交",
-  scheduled: "已排期",
-  unknown: "待核对",
-  failed: "失败或取消",
-};
 const colors: Record<string, string> = {
   running: "processing",
   submitting: "processing",
@@ -97,6 +93,146 @@ const selectable = (row: DouyinWorkspaceRow) =>
   (row.status === "unpublished" || row.status === "failed");
 const needsPublishVerification = (row: DouyinQueueRow) =>
   row.kind !== "message" && row.errorCode === publishVerificationCode;
+
+type ArtifactViewKey =
+  | "todo"
+  | "pending_review"
+  | "ready_publish"
+  | "issues"
+  | "scheduled"
+  | "accepted"
+  | "all";
+
+const artifactPrimaryTabs: {
+  id: ArtifactViewKey;
+  label: string;
+  urgent?: boolean;
+}[] = [
+  { id: "todo", label: "待处理成片" },
+  { id: "ready_publish", label: "可立即发布" },
+  { id: "pending_review", label: "待验收" },
+  { id: "issues", label: "发布异常", urgent: true },
+];
+
+const artifactArchiveTabs: { id: ArtifactViewKey; label: string }[] = [
+  { id: "scheduled", label: "已排期" },
+  { id: "accepted", label: "已发布" },
+  { id: "all", label: "全部历史" },
+];
+
+function artifactUrgencyRank(row: DouyinWorkspaceRow): number {
+  if (row.status === "unknown") return 0;
+  if (row.status === "failed") return 1;
+  if (row.deviceReady && row.review.state === "approved") return 2;
+  if (row.deviceReady && row.review.state === "pending") return 3;
+  if (row.review.state === "approved") return 4;
+  if (row.review.state === "pending") return 5;
+  return 6;
+}
+
+function sortArtifactsByAction(
+  items: DouyinWorkspaceRow[],
+): DouyinWorkspaceRow[] {
+  return [...items].sort((a, b) => {
+    const diff = artifactUrgencyRank(a) - artifactUrgencyRank(b);
+    if (diff !== 0) return diff;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+}
+
+function isActiveQueueRow(row: DouyinQueueRow): boolean {
+  return (
+    needsPublishVerification(row) ||
+    [
+      "unknown",
+      "interrupted",
+      "running",
+      "submitting",
+      "queued",
+      "failed",
+    ].includes(row.state)
+  );
+}
+
+function queueUrgencyRank(row: DouyinQueueRow): number {
+  if (needsPublishVerification(row)) return 0;
+  if (row.state === "unknown" || row.state === "interrupted") return 1;
+  if (row.state === "running" || row.state === "submitting") return 2;
+  if (row.state === "queued") return 3;
+  if (row.state === "failed") return 4;
+  return 5;
+}
+
+async function fetchArtifactView(
+  view: ArtifactViewKey,
+  platform: PublishPlatform,
+  search: string,
+  reviewOverride: ArtifactReviewState | undefined,
+  page: number,
+) {
+  if (view === "todo" || view === "issues") {
+    const statuses: DouyinWorkspaceStatus[] =
+      view === "todo"
+        ? ["unknown", "failed", "unpublished"]
+        : ["unknown", "failed"];
+    const results = await Promise.all(
+      statuses.map((st) =>
+        douyinApi.workspace({
+          platform,
+          search,
+          review: reviewOverride,
+          status: st,
+          limit: 50,
+          offset: 0,
+        }),
+      ),
+    );
+    const seen = new Set<string>();
+    const merged: DouyinWorkspaceRow[] = [];
+    for (const res of results) {
+      for (const item of res.items) {
+        if (
+          view === "todo" &&
+          !reviewOverride &&
+          item.review.state === "rejected"
+        )
+          continue;
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          merged.push(item);
+        }
+      }
+    }
+    const sorted = sortArtifactsByAction(merged);
+    return {
+      ...results[results.length - 1],
+      items: sorted,
+      total: sorted.length,
+    };
+  }
+  if (view === "pending_review" || view === "ready_publish") {
+    const res = await douyinApi.workspace({
+      platform,
+      search,
+      status: "unpublished",
+      review: view === "pending_review" ? "pending" : "approved",
+      limit: 50,
+      offset: (page - 1) * 50,
+    });
+    return {
+      ...res,
+      items: sortArtifactsByAction(res.items),
+    };
+  }
+  return douyinApi.workspace({
+    platform,
+    search,
+    review: reviewOverride,
+    status: view === "all" ? undefined : view,
+    limit: 50,
+    offset: (page - 1) * 50,
+  });
+}
 const queueFailureText = (row: DouyinQueueRow) =>
   row.errorMessage ||
   publishingFailureText(
@@ -169,8 +305,10 @@ export function PublishWorkbench({
   const userPickedTab = useRef(!!tabParam || !!batchParam);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  const [artifactView, setArtifactView] = useState<ArtifactViewKey>("todo");
+  const [queueView, setQueueView] = useState<"active" | "history">("active");
+  const [onlyLocalReady, setOnlyLocalReady] = useState(false);
   const [review, setReview] = useState<ArtifactReviewState>();
-  const [status, setStatus] = useState<DouyinWorkspaceStatus>();
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<DouyinWorkspaceRow[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -182,30 +320,78 @@ export function PublishWorkbench({
   const focus = useRef<HTMLElement>(null);
   const detailTrigger = useRef<HTMLElement>(null);
   const query = useQuery({
-    queryKey: ["douyin", "workbench", platform, search, review, status, page],
+    queryKey: [
+      "douyin",
+      "workbench",
+      platform,
+      artifactView,
+      search,
+      review,
+      page,
+    ],
     queryFn: () =>
-      douyinApi.workspace({
-        platform,
-        search,
-        review,
-        status,
-        limit: 50,
-        offset: (page - 1) * 50,
-      }),
-
+      fetchArtifactView(artifactView, platform, search, review, page),
     retry: false,
     refetchInterval: 10_000,
   });
+  const platformCountsQuery = useQuery({
+    queryKey: ["douyin", "workbench-count", platform, "all"],
+    queryFn: () =>
+      douyinApi.workspace({
+        platform,
+        limit: 1,
+        offset: 0,
+      }),
+    retry: false,
+    refetchInterval: 15_000,
+  });
+  const pendingReviewSummary = useQuery({
+    queryKey: ["douyin", "workbench-count", platform, "pending"],
+    queryFn: () =>
+      douyinApi.workspace({
+        platform,
+        status: "unpublished",
+        review: "pending",
+        limit: 1,
+        offset: 0,
+      }),
+    retry: false,
+    refetchInterval: 15_000,
+  });
+  const readyPublishSummary = useQuery({
+    queryKey: ["douyin", "workbench-count", platform, "approved"],
+    queryFn: () =>
+      douyinApi.workspace({
+        platform,
+        status: "unpublished",
+        review: "approved",
+        limit: 1,
+        offset: 0,
+      }),
+    retry: false,
+    refetchInterval: 15_000,
+  });
 
-  function switchMode(next: "production" | "artifacts" | "queue") {
+  function switchMode(
+    next: "production" | "artifacts" | "queue",
+    options?: { prodStatus?: string; artifactSubView?: ArtifactViewKey },
+  ) {
     userPickedTab.current = true;
     setMode(next);
     if (next === "production") setSelectedId("");
+    if (options?.artifactSubView) {
+      setArtifactView(options.artifactSubView);
+      setReview(undefined);
+      resetPage();
+    }
+    if (next === "queue") setQueueView("active");
     setSearchParams(
       (current) => {
         const updated = new URLSearchParams(current);
         updated.set("tab", next);
-        if (next !== "production") {
+        if (next === "production" && options?.prodStatus) {
+          updated.set("status", options.prodStatus);
+        } else if (next !== "production") {
           updated.delete("batchId");
           updated.delete("status");
         }
@@ -218,8 +404,9 @@ export function PublishWorkbench({
   function openArtifactFromProduction(artifactId: string) {
     userPickedTab.current = true;
     setMode("artifacts");
-    setStatus(undefined);
+    setArtifactView("todo");
     setReview(undefined);
+    setOnlyLocalReady(false);
     setSearchInput("");
     setSearch("");
     setSelectedId(artifactId);
@@ -274,7 +461,9 @@ export function PublishWorkbench({
       )
       .map((row) => [row.artifactId, row]),
   );
-  const statusTotal = Object.values(query.data?.counts || {}).reduce(
+  const baseCounts =
+    platformCountsQuery.data?.counts || query.data?.counts || {};
+  const statusTotal = Object.values(baseCounts).reduce(
     (sum, n) => sum + (n || 0),
     0,
   );
@@ -401,14 +590,111 @@ export function PublishWorkbench({
   }
   const inlineDetail = mode !== "production" && wide && !!selectedId;
   const layout = `publish-bench-split${inlineDetail ? " with-detail" : ""}`;
-  const queueNeedsAttention = queue.rows.some(
-    (row) => row.state === "unknown" || row.state === "interrupted",
-  );
+  const queueAttentionCount = queue.rows.filter(
+    (row) =>
+      needsPublishVerification(row) ||
+      row.state === "unknown" ||
+      row.state === "interrupted",
+  ).length;
+  const queueNeedsAttention = queueAttentionCount > 0;
+  const activeQueueRows = queue.rows
+    .filter(isActiveQueueRow)
+    .sort((a, b) => queueUrgencyRank(a) - queueUrgencyRank(b));
+  const displayedQueueRows =
+    queueView === "active" ? activeQueueRows : queue.rows;
+
+  const counts = baseCounts;
+  const artifactIssueCount = (counts.unknown || 0) + (counts.failed || 0);
+  const pendingReviewArtifactCount = pendingReviewSummary.data?.total ?? 0;
+  const readyPublishArtifactCount = readyPublishSummary.data?.total ?? 0;
+  const artifactTodoCount =
+    pendingReviewSummary.isSuccess && readyPublishSummary.isSuccess
+      ? pendingReviewArtifactCount +
+        readyPublishArtifactCount +
+        artifactIssueCount
+      : (counts.unpublished || 0) + artifactIssueCount;
+
+  const artifactTabCount = (id: ArtifactViewKey): number => {
+    if (id === "todo") return artifactTodoCount;
+    if (id === "pending_review") return pendingReviewArtifactCount;
+    if (id === "ready_publish") return readyPublishArtifactCount;
+    if (id === "issues") return artifactIssueCount;
+    if (id === "scheduled") return counts.scheduled || 0;
+    if (id === "accepted") return counts.accepted || 0;
+    return statusTotal;
+  };
+
+  const rawArtifactItems = query.data?.items || [];
+  const displayedArtifacts = onlyLocalReady
+    ? rawArtifactItems.filter((item) => item.deviceReady)
+    : rawArtifactItems;
+  const hiddenRemoteCount = onlyLocalReady
+    ? rawArtifactItems.length - displayedArtifacts.length
+    : 0;
+
+  // 跨三段全链路「此刻待你处理」聚焦胶囊
+  const urgentActions: {
+    key: string;
+    label: string;
+    tone: "danger" | "warning" | "success" | "accent";
+    onClick: () => void;
+  }[] = [];
+  if (production.desktop && production.failedCount > 0) {
+    urgentActions.push({
+      key: "prod-failed",
+      label: `${production.failedCount} 条生产失败需重试`,
+      tone: "danger",
+      onClick: () => switchMode("production", { prodStatus: "failed" }),
+    });
+  }
+  if (production.desktop && production.reviewCount > 0) {
+    urgentActions.push({
+      key: "prod-review",
+      label: `${production.reviewCount} 条封面文案待核对`,
+      tone: "warning",
+      onClick: () => switchMode("production", { prodStatus: "review" }),
+    });
+  }
+  if (queueAttentionCount > 0) {
+    urgentActions.push({
+      key: "queue-attention",
+      label: `${queueAttentionCount} 条发布需人工验证/核对`,
+      tone: "danger",
+      onClick: () => switchMode("queue"),
+    });
+  }
+  if (artifactIssueCount > 0) {
+    urgentActions.push({
+      key: "artifact-issues",
+      label: `${artifactIssueCount} 条成片发布异常`,
+      tone: "danger",
+      onClick: () => switchMode("artifacts", { artifactSubView: "issues" }),
+    });
+  }
+  if (readyPublishArtifactCount > 0) {
+    urgentActions.push({
+      key: "artifact-ready",
+      label: `${readyPublishArtifactCount} 条已验收可立即发布`,
+      tone: "success",
+      onClick: () =>
+        switchMode("artifacts", { artifactSubView: "ready_publish" }),
+    });
+  }
+  if (pendingReviewArtifactCount > 0) {
+    urgentActions.push({
+      key: "artifact-pending",
+      label: `${pendingReviewArtifactCount} 条成片待验收`,
+      tone: "accent",
+      onClick: () =>
+        switchMode("artifacts", { artifactSubView: "pending_review" }),
+    });
+  }
+
   return (
     <div className="publish-bench">
       <PageHeader
         title="作品与发布"
-        description="从视频生产进度、成片预览验收，到多平台自动投稿，全链路一站闭环管理。"
+        description="优先聚焦此刻待处理的任务与成片，历史记录按需随时查阅。"
         actions={
           <Space>
             <Button
@@ -425,6 +711,9 @@ export function PublishWorkbench({
               icon={<RefreshCw size={15} />}
               onClick={() => {
                 void query.refetch();
+                void platformCountsQuery.refetch();
+                void pendingReviewSummary.refetch();
+                void readyPublishSummary.refetch();
                 void desktop.refetch();
                 void client.invalidateQueries({ queryKey: ["factory-list"] });
               }}
@@ -439,7 +728,7 @@ export function PublishWorkbench({
       <nav className="publish-pipeline-strip" aria-label="作品与发布全链路流程">
         <button
           type="button"
-          className={`pipeline-stage-card${mode === "production" ? " is-active" : ""}${production.reviewCount > 0 || production.interrupted > 0 ? " has-attention" : ""}`}
+          className={`pipeline-stage-card${mode === "production" ? " is-active" : ""}${production.reviewCount > 0 || production.failedCount > 0 || production.interrupted > 0 ? " has-attention" : ""}`}
           aria-pressed={mode === "production"}
           onClick={() => switchMode("production")}
         >
@@ -448,7 +737,11 @@ export function PublishWorkbench({
               <Clapperboard size={15} aria-hidden="true" />
               01 · 生产进度
             </span>
-            {production.runningCount > 0 ? (
+            {production.failedCount > 0 ? (
+              <span className="pipeline-live-pill is-warn">
+                失败 {production.failedCount}
+              </span>
+            ) : production.runningCount > 0 ? (
               <span className="pipeline-live-pill is-running">
                 <span className="pipeline-pulse-dot" aria-hidden="true" />
                 渲染中 {production.runningCount}
@@ -460,20 +753,20 @@ export function PublishWorkbench({
             ) : production.paused ? (
               <span className="pipeline-live-pill is-warn">引擎已暂停</span>
             ) : (
-              <span className="pipeline-live-pill is-neutral">本地生产</span>
+              <span className="pipeline-live-pill is-neutral">无积压</span>
             )}
           </div>
           <div className="pipeline-stage-body">
             <strong>
               {production.desktop
-                ? production.activeCount > 0
-                  ? `${production.activeCount} 条进行中`
-                  : `${production.totalCount} 条生产记录`
+                ? production.actionableCount > 0
+                  ? `${production.actionableCount} 条待处理`
+                  : "当前无积压任务"
                 : "桌面客户端可用"}
             </strong>
             <small>
               {production.desktop
-                ? `待核对 ${production.reviewCount} · 制作中 ${production.runningCount}${production.failedCount ? ` · 失败 ${production.failedCount}` : ""}`
+                ? `待核对 ${production.reviewCount} · 制作中 ${production.runningCount}${production.failedCount ? ` · 失败 ${production.failedCount}` : ""} · 历史 ${production.totalCount}`
                 : "管理文案核对与本地渲染任务"}
             </small>
           </div>
@@ -485,7 +778,7 @@ export function PublishWorkbench({
 
         <button
           type="button"
-          className={`pipeline-stage-card${mode === "artifacts" ? " is-active" : ""}`}
+          className={`pipeline-stage-card${mode === "artifacts" ? " is-active" : ""}${artifactIssueCount > 0 ? " has-attention" : ""}`}
           aria-pressed={mode === "artifacts"}
           onClick={() => switchMode("artifacts")}
         >
@@ -494,16 +787,25 @@ export function PublishWorkbench({
               <Film size={15} aria-hidden="true" />
               02 · 成片与分发
             </span>
-            <span className="pipeline-live-pill is-neutral">
-              {publishPlatformLabels[platform]}
-            </span>
+            {artifactIssueCount > 0 ? (
+              <span className="pipeline-live-pill is-warn">
+                异常 {artifactIssueCount}
+              </span>
+            ) : (
+              <span className="pipeline-live-pill is-neutral">
+                {publishPlatformLabels[platform]}
+              </span>
+            )}
           </div>
           <div className="pipeline-stage-body">
-            <strong>{statusTotal} 条成片</strong>
+            <strong>
+              {artifactTodoCount > 0
+                ? `${artifactTodoCount} 条待处理`
+                : "待发成片已清空"}
+            </strong>
             <small>
-              未发布 {query.data?.counts.unpublished || 0} · 已排期{" "}
-              {query.data?.counts.scheduled || 0} · 已提交{" "}
-              {query.data?.counts.accepted || 0}
+              可发布 {readyPublishArtifactCount} · 待验收{" "}
+              {pendingReviewArtifactCount} · 已提交 {counts.accepted || 0}
             </small>
           </div>
         </button>
@@ -523,7 +825,11 @@ export function PublishWorkbench({
               <Send size={15} aria-hidden="true" />
               03 · 发布执行队列
             </span>
-            {pendingCount > 0 ? (
+            {queueNeedsAttention ? (
+              <span className="pipeline-live-pill is-warn">
+                需处理 {queueAttentionCount}
+              </span>
+            ) : pendingCount > 0 ? (
               <span className="pipeline-live-pill is-running">
                 <span className="pipeline-pulse-dot" aria-hidden="true" />
                 执行中 {pendingCount}
@@ -531,25 +837,55 @@ export function PublishWorkbench({
             ) : queue.paused ? (
               <span className="pipeline-live-pill is-warn">队列已暂停</span>
             ) : (
-              <span className="pipeline-live-pill is-neutral">本机队列</span>
+              <span className="pipeline-live-pill is-neutral">队列空闲</span>
             )}
           </div>
           <div className="pipeline-stage-body">
             <strong>
-              {pendingCount > 0
-                ? `${pendingCount} 条待发布`
-                : `${queue.rows.length} 条执行记录`}
+              {activeQueueRows.length > 0
+                ? `${activeQueueRows.length} 条活跃任务`
+                : "发布队列空闲"}
             </strong>
             <small>
               {queueNeedsAttention
-                ? "有任务待人工核对或已中断"
+                ? `${queueAttentionCount} 条待人工验证或核对`
                 : pendingCount > 0
                   ? "本机正在按序自动投稿到平台"
-                  : "自动投稿进度与人工验证提醒"}
+                  : `共 ${queue.rows.length} 条历史执行记录`}
             </small>
           </div>
         </button>
       </nav>
+
+      {/* 跨阶段「此刻待你处理」行动聚焦条 */}
+      <section className="publish-action-bar" aria-label="此刻待你处理">
+        {urgentActions.length > 0 ? (
+          <>
+            <span className="action-bar-lead">
+              <AlertTriangle size={14} aria-hidden="true" />
+              此刻待你处理
+            </span>
+            <div className="action-bar-pills">
+              {urgentActions.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`action-pill is-${item.tone}`}
+                  onClick={item.onClick}
+                >
+                  <span>{item.label}</span>
+                  <ArrowRight size={13} aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="action-bar-clear">
+            <CheckCircle2 size={15} aria-hidden="true" />
+            <span>此刻没有需要立即处理的待办事项，全部作品运转顺畅。</span>
+          </div>
+        )}
+      </section>
 
       {mode !== "production" && (
         <section className="publish-bench-controls" aria-label="发布工作区控制">
@@ -567,9 +903,30 @@ export function PublishWorkbench({
               />
             )}
             {mode === "queue" && (
-              <div className="publish-queue-heading" style={{ padding: 0 }}>
-                <h2 style={{ fontSize: 16 }}>本机发布队列</h2>
-                <span>共 {queue.rows.length} 条任务</span>
+              <div
+                className="publish-bench-status is-grouped"
+                style={{ borderBottom: 0, paddingBottom: 0 }}
+                role="group"
+                aria-label="按队列活跃与历史筛选"
+              >
+                <div className="status-filter-group">
+                  <button
+                    type="button"
+                    aria-pressed={queueView === "active"}
+                    onClick={() => setQueueView("active")}
+                  >
+                    当前队列与异常
+                    <span>{activeQueueRows.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={queueView === "history"}
+                    onClick={() => setQueueView("history")}
+                  >
+                    全部执行历史
+                    <span>{queue.rows.length}</span>
+                  </button>
+                </div>
               </div>
             )}
           </Space>
@@ -639,31 +996,56 @@ export function PublishWorkbench({
             {mode === "artifacts" && (
               <>
                 <div
-                  className="publish-bench-status"
-                  aria-label="按发布状态筛选"
+                  className="publish-bench-status is-grouped"
+                  role="group"
+                  aria-label="按成片待办与历史筛选"
                 >
-                  {(
-                    [["", "全部"], ...Object.entries(statusLabels)] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      aria-pressed={(status || "") === key}
-                      onClick={() => {
-                        setStatus(
-                          key ? (key as DouyinWorkspaceStatus) : undefined,
-                        );
-                        resetPage();
-                      }}
-                    >
-                      {label}
-                      <span>
-                        {key
-                          ? query.data?.counts[key as DouyinWorkspaceStatus] ||
-                            0
-                          : statusTotal}
-                      </span>
-                    </button>
-                  ))}
+                  <div className="status-filter-group">
+                    <span className="status-group-label">待处理</span>
+                    {artifactPrimaryTabs.map(({ id, label, urgent }) => {
+                      const n = artifactTabCount(id);
+                      return (
+                        <button
+                          type="button"
+                          key={id}
+                          className={
+                            urgent && n > 0 ? "is-attention-chip" : undefined
+                          }
+                          aria-pressed={artifactView === id}
+                          onClick={() => {
+                            setArtifactView(id);
+                            if (
+                              id === "pending_review" ||
+                              id === "ready_publish"
+                            )
+                              setReview(undefined);
+                            resetPage();
+                          }}
+                        >
+                          {label}
+                          <span>{n}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="status-group-divider" aria-hidden="true" />
+                  <div className="status-filter-group is-archive">
+                    <span className="status-group-label">归档</span>
+                    {artifactArchiveTabs.map(({ id, label }) => (
+                      <button
+                        type="button"
+                        key={id}
+                        aria-pressed={artifactView === id}
+                        onClick={() => {
+                          setArtifactView(id);
+                          resetPage();
+                        }}
+                      >
+                        {label}
+                        <span>{artifactTabCount(id)}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="publish-bench-toolbar">
                   <Space wrap>
@@ -676,20 +1058,39 @@ export function PublishWorkbench({
                       maxLength={120}
                       onChange={(event) => setSearchInput(event.target.value)}
                     />
-                    <Select
-                      aria-label="验收状态"
-                      placeholder="全部验收状态"
-                      allowClear
-                      className="publish-review-filter"
-                      value={review}
-                      onChange={(value) => {
-                        setReview(value);
-                        resetPage();
-                      }}
-                      options={Object.entries(reviewLabels).map(
-                        ([value, label]) => ({ value, label }),
+                    {artifactView !== "pending_review" &&
+                      artifactView !== "ready_publish" && (
+                        <Select
+                          aria-label="验收状态"
+                          placeholder="全部验收状态"
+                          allowClear
+                          className="publish-review-filter"
+                          value={review}
+                          onChange={(value) => {
+                            setReview(value);
+                            resetPage();
+                          }}
+                          options={Object.entries(reviewLabels).map(
+                            ([value, label]) => ({ value, label }),
+                          )}
+                        />
                       )}
-                    />
+                    <label className="publish-local-toggle">
+                      <Switch
+                        size="small"
+                        checked={onlyLocalReady}
+                        onChange={(checked) => {
+                          setOnlyLocalReady(checked);
+                          setSelected([]);
+                        }}
+                      />
+                      <span>
+                        仅看本机可发
+                        {hiddenRemoteCount > 0 && (
+                          <small>（已隐藏 {hiddenRemoteCount} 条旧设备）</small>
+                        )}
+                      </span>
+                    </label>
                   </Space>
                   {batchAvailable && !!selected.length && (
                     <Space>
@@ -735,21 +1136,37 @@ export function PublishWorkbench({
                   size="small"
                   rowKey="id"
                   loading={query.isPending}
-                  dataSource={query.data?.items}
+                  dataSource={displayedArtifacts}
                   scroll={{
                     x: compact ? undefined : inlineDetail ? 630 : 700,
-                    y: "max(260px, calc(100vh - 335px))",
+                    y: "max(260px, calc(100vh - 360px))",
                   }}
-                  pagination={{
-                    current: page,
-                    pageSize: 50,
-                    total: query.data?.total || 0,
-                    showTotal: (total) => "共 " + total + " 条",
-                    showSizeChanger: false,
-                    onChange: setPage,
-                  }}
+                  pagination={
+                    artifactView === "todo" ||
+                    artifactView === "issues" ||
+                    onlyLocalReady
+                      ? {
+                          pageSize: 50,
+                          hideOnSinglePage: true,
+                          showTotal: (total) => "共 " + total + " 条",
+                          showSizeChanger: false,
+                        }
+                      : {
+                          current: page,
+                          pageSize: 50,
+                          total: query.data?.total || 0,
+                          showTotal: (total) => "共 " + total + " 条",
+                          showSizeChanger: false,
+                          onChange: setPage,
+                        }
+                  }
                   rowClassName={(row) =>
-                    row.id === selectedId ? "publish-row-active" : ""
+                    [
+                      row.id === selectedId ? "publish-row-active" : "",
+                      !row.deviceReady ? "publish-row-remote" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")
                   }
                   rowSelection={
                     batchAvailable
@@ -765,12 +1182,59 @@ export function PublishWorkbench({
                       : undefined
                   }
                   locale={{
-                    emptyText: (
-                      <Empty
-                        image={Empty.PRESENTED_IMAGE_SIMPLE}
-                        description="暂无符合条件的成片"
-                      />
-                    ),
+                    emptyText:
+                      (artifactView === "todo" ||
+                        artifactView === "ready_publish" ||
+                        artifactView === "pending_review") &&
+                      !search &&
+                      !review ? (
+                        <div className="inbox-zero-state">
+                          <CheckCircle2 size={32} aria-hidden="true" />
+                          <strong>
+                            {onlyLocalReady && hiddenRemoteCount > 0
+                              ? "当前电脑没有待发的本地成片"
+                              : `当前${publishPlatformLabels[platform]}待处理成片已清空`}
+                          </strong>
+                          <p>
+                            {onlyLocalReady && hiddenRemoteCount > 0
+                              ? `另有 ${hiddenRemoteCount} 条成片位于原制作设备，关闭「仅看本机可发」即可查看。`
+                              : "可以去 AI 视频工厂创作新视频，或切到右侧「已发布 / 全部历史」查阅过往作品。"}
+                          </p>
+                          <Space wrap>
+                            {onlyLocalReady && hiddenRemoteCount > 0 ? (
+                              <Button
+                                type="primary"
+                                onClick={() => setOnlyLocalReady(false)}
+                              >
+                                显示全部设备成片
+                              </Button>
+                            ) : (
+                              <Button
+                                type="primary"
+                                icon={<Plus size={15} />}
+                                onClick={() => navigate("/studio")}
+                              >
+                                新建 AI 视频
+                              </Button>
+                            )}
+                            {statusTotal > 0 && (
+                              <Button
+                                onClick={() => {
+                                  setArtifactView("all");
+                                  resetPage();
+                                }}
+                              >
+                                查看全部历史 ({statusTotal})
+                              </Button>
+                            )}
+                          </Space>
+                        </div>
+                      ) : (
+                        <Empty
+                          image={Empty.PRESENTED_IMAGE_SIMPLE}
+                          description="暂无符合条件的成片"
+                        />
+                      ),
                   }}
                   columns={[
                     {
@@ -832,7 +1296,15 @@ export function PublishWorkbench({
                       responsive: ["md"],
                       width: inlineDetail ? 76 : 84,
                       render: (_, row) =>
-                        row.deviceReady ? "本机就绪" : "需原设备",
+                        row.deviceReady ? (
+                          <span
+                            style={{ color: "var(--emerald)", fontWeight: 560 }}
+                          >
+                            本机就绪
+                          </span>
+                        ) : (
+                          <span className="muted">需原设备</span>
+                        ),
                     },
                     {
                       title: "登记时间",
@@ -842,7 +1314,7 @@ export function PublishWorkbench({
                     },
                     {
                       title: "操作",
-                      width: inlineDetail ? 58 : 66,
+                      width: inlineDetail ? 66 : 78,
                       render: (_, row) => (
                         <Button
                           size="small"
@@ -851,7 +1323,14 @@ export function PublishWorkbench({
                             openDetail(row.id, event.currentTarget)
                           }
                         >
-                          {row.review.state === "pending" ? "验收" : "详情"}
+                          {row.status === "unknown" || row.status === "failed"
+                            ? "去核对"
+                            : row.review.state === "pending"
+                              ? "去验收"
+                              : row.review.state === "approved" &&
+                                  row.status === "unpublished"
+                                ? "去发布"
+                                : "详情"}
                         </Button>
                       ),
                     },
@@ -861,22 +1340,53 @@ export function PublishWorkbench({
                 <Table<DouyinQueueRow>
                   size="small"
                   rowKey="id"
-                  dataSource={queue.rows}
+                  dataSource={displayedQueueRows}
                   scroll={{
                     x: compact ? undefined : 700,
-                    y: "max(260px, calc(100vh - 280px))",
+                    y: "max(260px, calc(100vh - 300px))",
                   }}
-                  pagination={{ pageSize: 30, showSizeChanger: false }}
+                  pagination={{
+                    pageSize: 30,
+                    hideOnSinglePage: true,
+                    showSizeChanger: false,
+                  }}
                   rowClassName={(row) =>
                     row.artifactId === selectedId ? "publish-row-active" : ""
                   }
                   locale={{
-                    emptyText: (
-                      <Empty
-                        image={Empty.PRESENTED_IMAGE_SIMPLE}
-                        description="本机队列为空"
-                      />
-                    ),
+                    emptyText:
+                      queueView === "active" ? (
+                        <div className="inbox-zero-state">
+                          <CheckCircle2 size={32} aria-hidden="true" />
+                          <strong>当前发布执行队列空闲</strong>
+                          <p>没有正在上传、排队中或需要人工验证的发布任务。</p>
+                          <Space wrap>
+                            <Button
+                              type="primary"
+                              onClick={() =>
+                                switchMode("artifacts", {
+                                  artifactSubView:
+                                    readyPublishArtifactCount > 0
+                                      ? "ready_publish"
+                                      : "todo",
+                                })
+                              }
+                            >
+                              去挑成片发布
+                            </Button>
+                            {queue.rows.length > 0 && (
+                              <Button onClick={() => setQueueView("history")}>
+                                查看历史记录 ({queue.rows.length})
+                              </Button>
+                            )}
+                          </Space>
+                        </div>
+                      ) : (
+                        <Empty
+                          image={Empty.PRESENTED_IMAGE_SIMPLE}
+                          description="暂无执行历史记录"
+                        />
+                      ),
                   }}
                   columns={[
                     {

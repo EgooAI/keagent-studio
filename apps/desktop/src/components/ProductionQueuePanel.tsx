@@ -15,7 +15,14 @@ import {
   Table,
   Tooltip,
 } from "antd";
-import { ArrowUpRight, Pause, Play, Plus, Search } from "lucide-react";
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  Pause,
+  Play,
+  Plus,
+  Search,
+} from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { isLive } from "@keagent/api-client";
 import { formatDate } from "./common";
@@ -25,20 +32,71 @@ import {
   type FactoryAction,
   type FactoryActionResult,
   type FactoryList,
+  type FactoryPhase,
   type FactoryRow,
 } from "./factoryClient";
 import { stageNames } from "./panoramaClient";
 
-const statusTabs = [
-  ["all", "全部"],
-  ["review", "待核对"],
-  ["preparing", "准备中"],
-  ["queued", "排队"],
-  ["running", "制作中"],
-  ["done", "已完成"],
-  ["failed", "失败"],
-  ["canceled", "已取消"],
-] as const;
+export type ProductionViewKey =
+  | "actionable"
+  | "review"
+  | "failed"
+  | "active_running"
+  | "done"
+  | "canceled"
+  | "all";
+
+const primaryTabs: {
+  id: ProductionViewKey;
+  label: string;
+  urgent?: boolean;
+}[] = [
+  { id: "actionable", label: "待处理与进行中" },
+  { id: "review", label: "待核对", urgent: true },
+  { id: "failed", label: "失败需重试", urgent: true },
+  { id: "active_running", label: "制作与排队" },
+];
+
+const archiveTabs: { id: ProductionViewKey; label: string }[] = [
+  { id: "done", label: "已完成" },
+  { id: "canceled", label: "已取消" },
+  { id: "all", label: "全部历史" },
+];
+
+const validViewKeys = new Set<string>([
+  ...primaryTabs.map((t) => t.id),
+  ...archiveTabs.map((t) => t.id),
+]);
+
+const phasePriority: Record<FactoryPhase, number> = {
+  failed: 0,
+  archiveFailed: 0,
+  review: 1,
+  running: 2,
+  preparing: 3,
+  queued: 4,
+  pending: 5,
+  archiving: 6,
+  done: 7,
+  archived: 8,
+  canceled: 9,
+};
+
+function sortByUrgency(rows: FactoryRow[]): FactoryRow[] {
+  return [...rows].sort((a, b) => {
+    const diff = (phasePriority[a.phase] ?? 9) - (phasePriority[b.phase] ?? 9);
+    if (diff !== 0) return diff;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+}
+
+function normalizeInitialView(raw?: string): ProductionViewKey {
+  if (!raw) return "actionable";
+  if (raw === "running" || raw === "preparing" || raw === "queued")
+    return "active_running";
+  if (validViewKeys.has(raw)) return raw as ProductionViewKey;
+  return "actionable";
+}
 
 const bulkActions: {
   action: FactoryAction;
@@ -129,12 +187,61 @@ export function useProductionSummary(enabled = true) {
     reviewCount,
     runningCount,
     failedCount,
+    actionableCount: reviewCount + failedCount + runningCount,
     activeCount: reviewCount + runningCount,
     totalCount,
     paused: !!query.data?.paused,
     interrupted: query.data?.interrupted || 0,
     storageError: query.data?.storageError,
   };
+}
+
+async function fetchProductionView(
+  view: ProductionViewKey,
+  search: string,
+  batchId: string | undefined,
+  page: number,
+): Promise<FactoryList> {
+  if (view === "actionable" || view === "active_running") {
+    const statuses =
+      view === "actionable"
+        ? (["failed", "review", "running", "preparing", "queued"] as const)
+        : (["running", "preparing", "queued"] as const);
+    const results = await Promise.all(
+      statuses.map((st) =>
+        factoryRequest<FactoryList>("list", {
+          status: st,
+          search,
+          batchId,
+          page: 1,
+        }),
+      ),
+    );
+    const seen = new Set<string>();
+    const merged: FactoryRow[] = [];
+    for (const res of results) {
+      for (const row of res.rows) {
+        if (!seen.has(row.id)) {
+          seen.add(row.id);
+          merged.push(row);
+        }
+      }
+    }
+    const sorted = sortByUrgency(merged);
+    const base = results[0];
+    return {
+      ...base,
+      rows: sorted,
+      total: sorted.length,
+      page: 1,
+    };
+  }
+  return factoryRequest<FactoryList>("list", {
+    status: view === "all" ? undefined : view,
+    search,
+    batchId,
+    page,
+  });
 }
 
 export function ProductionQueuePanel({
@@ -151,10 +258,8 @@ export function ProductionQueuePanel({
   const client = useQueryClient();
   const { message, modal } = App.useApp();
 
-  const [status, setStatus] = useState(
-    initialStatus && statusTabs.some(([k]) => k === initialStatus)
-      ? initialStatus
-      : "all",
+  const [view, setView] = useState<ProductionViewKey>(() =>
+    normalizeInitialView(initialStatus),
   );
   const [search, setSearch] = useState("");
   const [batchId, setBatchId] = useState<string | undefined>(initialBatchId);
@@ -171,21 +276,15 @@ export function ProductionQueuePanel({
   }, [initialBatchId]);
 
   useEffect(() => {
-    if (initialStatus && statusTabs.some(([k]) => k === initialStatus)) {
-      setStatus(initialStatus);
+    if (initialStatus) {
+      setView(normalizeInitialView(initialStatus));
       setPage(1);
     }
   }, [initialStatus]);
 
   const list = useQuery({
-    queryKey: ["factory-list", status, search, batchId, page],
-    queryFn: () =>
-      factoryRequest<FactoryList>("list", {
-        status: status === "all" ? undefined : status,
-        search,
-        batchId,
-        page,
-      }),
+    queryKey: ["factory-list", view, search, batchId, page],
+    queryFn: () => fetchProductionView(view, search, batchId, page),
     enabled: desktop,
     retry: false,
     placeholderData: keepPreviousData,
@@ -198,6 +297,18 @@ export function ProductionQueuePanel({
       return active > 0 ? 1000 : 10_000;
     },
   });
+
+  const counts = list.data?.counts || {};
+  const runningGroupCount =
+    (counts.preparing || 0) + (counts.queued || 0) + (counts.running || 0);
+  const actionableCount =
+    (counts.review || 0) + (counts.failed || 0) + runningGroupCount;
+
+  const tabCount = (id: ProductionViewKey): number => {
+    if (id === "actionable") return actionableCount;
+    if (id === "active_running") return runningGroupCount;
+    return counts[id] || 0;
+  };
 
   const currentRows = list.data?.rows || [];
   const rowMap = new Map(currentRows.map((item) => [item.id, item]));
@@ -364,21 +475,43 @@ export function ProductionQueuePanel({
       )}
 
       <div
-        className="publish-bench-status"
+        className="publish-bench-status is-grouped"
         role="group"
-        aria-label="按生产状态筛选"
+        aria-label="按生产待办与历史筛选"
       >
-        {statusTabs.map(([id, label]) => (
-          <button
-            type="button"
-            key={id}
-            aria-pressed={status === id}
-            onClick={() => applyFilter(() => setStatus(id))}
-          >
-            {label}
-            <span>{list.data?.counts[id] || 0}</span>
-          </button>
-        ))}
+        <div className="status-filter-group">
+          <span className="status-group-label">待处理</span>
+          {primaryTabs.map(({ id, label, urgent }) => {
+            const n = tabCount(id);
+            return (
+              <button
+                type="button"
+                key={id}
+                className={urgent && n > 0 ? "is-attention-chip" : undefined}
+                aria-pressed={view === id}
+                onClick={() => applyFilter(() => setView(id))}
+              >
+                {label}
+                <span>{n}</span>
+              </button>
+            );
+          })}
+        </div>
+        <span className="status-group-divider" aria-hidden="true" />
+        <div className="status-filter-group is-archive">
+          <span className="status-group-label">历史</span>
+          {archiveTabs.map(({ id, label }) => (
+            <button
+              type="button"
+              key={id}
+              aria-pressed={view === id}
+              onClick={() => applyFilter(() => setView(id))}
+            >
+              {label}
+              <span>{tabCount(id)}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="publish-bench-toolbar">
@@ -472,30 +605,61 @@ export function ProductionQueuePanel({
             "aria-label": "选择 " + value.propertyTitle,
           }),
         }}
-        pagination={{
-          size: "small",
-          pageSize: 50,
-          showSizeChanger: false,
-          current: list.data?.page || 1,
-          total: list.data?.total || 0,
-          onChange: setPage,
-          showTotal: (total) => "共 " + total + " 条",
-        }}
+        pagination={
+          view === "actionable" || view === "active_running"
+            ? {
+                size: "small",
+                pageSize: 50,
+                hideOnSinglePage: true,
+                showSizeChanger: false,
+                showTotal: (total) => "共 " + total + " 条",
+              }
+            : {
+                size: "small",
+                pageSize: 50,
+                showSizeChanger: false,
+                current: list.data?.page || 1,
+                total: list.data?.total || 0,
+                onChange: setPage,
+                showTotal: (total) => "共 " + total + " 条",
+              }
+        }
         locale={{
-          emptyText: (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="暂无符合条件的生产任务"
-            >
-              <Button
-                type="primary"
-                icon={<Plus size={15} />}
-                onClick={() => navigate("/studio")}
+          emptyText:
+            view === "actionable" && !search && !batchId ? (
+              <div className="inbox-zero-state">
+                <CheckCircle2 size={32} aria-hidden="true" />
+                <strong>当前没有待核对或进行中的生产任务</strong>
+                <p>所有已完成的成片均已自动流入「02 · 成片与分发」。</p>
+                <Space wrap>
+                  <Button
+                    type="primary"
+                    icon={<Plus size={15} />}
+                    onClick={() => navigate("/studio")}
+                  >
+                    去 AI 视频工厂新建视频
+                  </Button>
+                  {(counts.all || 0) > 0 && (
+                    <Button onClick={() => applyFilter(() => setView("all"))}>
+                      查看全部历史 ({counts.all})
+                    </Button>
+                  )}
+                </Space>
+              </div>
+            ) : (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="暂无符合条件的生产任务"
               >
-                去 AI 视频工厂新建视频
-              </Button>
-            </Empty>
-          ),
+                <Button
+                  type="primary"
+                  icon={<Plus size={15} />}
+                  onClick={() => navigate("/studio")}
+                >
+                  去 AI 视频工厂新建视频
+                </Button>
+              </Empty>
+            ),
         }}
         columns={[
           {
@@ -547,24 +711,31 @@ export function ProductionQueuePanel({
               return (
                 <Button
                   type={
-                    value.phase === "review" || goArtifact ? "link" : "text"
+                    value.phase === "review" ||
+                    value.phase === "failed" ||
+                    value.phase === "archiveFailed" ||
+                    goArtifact
+                      ? "link"
+                      : "text"
                   }
                   size="small"
                   onClick={() => openRow(value)}
                 >
                   {value.phase === "review"
                     ? "去核对并渲染"
-                    : goArtifact
-                      ? "去发布成片"
-                      : value.phase === "running" ||
-                          value.phase === "preparing" ||
-                          value.phase === "queued"
-                        ? "查看渲染剧场"
-                        : value.phase === "done" ||
-                            value.phase === "archiving" ||
-                            value.phase === "archiveFailed"
-                          ? "成片放映"
-                          : "查看详情"}
+                    : value.phase === "failed" ||
+                        value.phase === "archiveFailed"
+                      ? "查看原因/重试"
+                      : goArtifact
+                        ? "去发布成片"
+                        : value.phase === "running" ||
+                            value.phase === "preparing" ||
+                            value.phase === "queued"
+                          ? "查看渲染剧场"
+                          : value.phase === "done" ||
+                              value.phase === "archiving"
+                            ? "成片放映"
+                            : "查看详情"}
                   <ArrowUpRight size={13} aria-hidden="true" />
                 </Button>
               );
