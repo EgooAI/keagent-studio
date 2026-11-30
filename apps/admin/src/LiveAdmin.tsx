@@ -42,7 +42,7 @@ import {
 import type { AdminUser } from "@keagent/shared-types";
 import AdminUsers from "./AdminUsers";
 import AdminTasks from "./AdminTasks";
-import AdminDouyin from "./AdminDouyin";
+import AdminPublishing from "./AdminPublishing";
 import AdminDashboard from "./AdminDashboard";
 import AdminAI from "./AdminAI";
 import AdminAudit from "./AdminAudit";
@@ -104,11 +104,11 @@ const pages = [
     description: "发放和调整积分、对账在途扣费、维护价目与兑换码。",
   },
   {
-    key: "douyin",
-    label: "抖音发布",
+    key: "publishing",
+    label: "发布统计",
     group: "审计与商业化",
     icon: <Video size={17} />,
-    description: "查看抖音发布回执、执行日志和流程告警。",
+    description: "汇总各平台的发布尝试，查看排期、回执和执行日志。",
   },
   {
     key: "settings",
@@ -447,7 +447,11 @@ export default function LiveAdmin() {
             />
             <Route path="/admin/resources" element={<ResourcesPanel />} />
             <Route path="/admin/tasks" element={<AdminTasks />} />
-            <Route path="/admin/douyin" element={<AdminDouyin />} />
+            <Route path="/admin/publishing" element={<AdminPublishing />} />
+            <Route
+              path="/admin/douyin"
+              element={<Navigate replace to="/admin/publishing" />}
+            />
             <Route path="/admin/ai" element={<AdminAI />} />
             <Route path="/admin/audit" element={<AdminAudit />} />
             <Route path="/admin/credits" element={<AdminCredits />} />

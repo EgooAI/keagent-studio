@@ -249,7 +249,9 @@ async function desktopFixture(
                           id: "c".repeat(32),
                           platform: "channels",
                           name: "测试视频号账号",
-                          loginStatus: channelsPending ? "logged_out" : "logged_in",
+                          loginStatus: channelsPending
+                            ? "logged_out"
+                            : "logged_in",
                         },
                       ],
                 });
@@ -1100,12 +1102,15 @@ test("admin publishing diagnostics link to mail settings with retry and recipien
     artifactId: fixture.artifact.id,
     handoffId: fixture.id,
     accountId: account.id,
+    platform: "channels",
+    scheduledAt: 1794700800,
+    reportState: "scheduled",
     state: "accepted",
     progress: 100,
     createdAt: "2026-11-07T00:00:00Z",
     updatedAt: "2026-11-07T00:00:00Z",
     resultSource: "platform",
-    url: "https://www.douyin.com/video/123456789",
+    url: "",
     logs: [
       {
         step: "upload_video",
@@ -1114,7 +1119,7 @@ test("admin publishing diagnostics link to mail settings with retry and recipien
         durationMs: 123,
       },
     ],
-  } as DouyinPublishRecord;
+  } as DouyinPublishRecord & { reportState: string };
   await page.route("**/api/auth/token", (route) =>
     route.fulfill({ json: { token: "fixture-token" } }),
   );
@@ -1122,13 +1127,17 @@ test("admin publishing diagnostics link to mail settings with retry and recipien
     const url = new URL(route.request().url());
     let data: unknown = {};
     if (url.pathname === "/v1/session") data = session;
-    else if (url.pathname.endsWith("/douyin/records"))
+    else if (url.pathname.endsWith("/publishing/records"))
       data = { items: [record], total: 1, limit: 20, offset: 0 };
-    else if (url.pathname.endsWith("/douyin/summary"))
-      data = { total: 1, states: { accepted: 1 } };
+    else if (url.pathname.endsWith("/publishing/summary"))
+      data = {
+        total: 1,
+        states: { scheduled: 1 },
+        platforms: { channels: { scheduled: 1 }, douyin: {} },
+      };
     else if (url.pathname.endsWith("/douyin/health"))
       data = { failures: 0, incident: false, pendingEmails: 2 };
-    else if (url.pathname.endsWith("/douyin/detail")) data = record;
+    else if (url.pathname.endsWith("/publishing/detail")) data = record;
     else if (url.pathname.endsWith("/douyin/settings")) {
       if (route.request().method() === "POST") {
         const email = route.request().postDataJSON().operationsEmail;
@@ -1155,7 +1164,33 @@ test("admin publishing diagnostics link to mail settings with retry and recipien
   await expect(
     page.getByText("发布记录与步骤只读", { exact: true }),
   ).toBeVisible();
+  await expect(page).toHaveURL(/admin\/publishing$/);
+  await expect(
+    page.getByRole("button", { name: "抖音 · 已排期", exact: true }),
+  ).toHaveText("0");
+  const request = page.waitForRequest((req) => {
+    const url = new URL(req.url());
+    return (
+      url.pathname.endsWith("/publishing/records") &&
+      url.searchParams.get("platform") === "channels" &&
+      url.searchParams.get("state") === "scheduled"
+    );
+  });
+  await page
+    .getByRole("button", { name: "微信视频号 · 已排期", exact: true })
+    .click();
+  const range = new URL((await request).url()).searchParams;
+  expect(Date.parse(range.get("to")!) - Date.parse(range.get("from")!)).toBe(
+    7 * 86400000,
+  );
+  await expect(
+    page.getByRole("button", { name: "合计 · 已排期", exact: true }),
+  ).toHaveText("1");
+  await page.getByRole("button", { name: "清除明细筛选" }).click();
   await page.getByRole("button", { name: record.id, exact: true }).click();
+  await expect(
+    page.getByRole("dialog").getByText("微信视频号", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("upload_video", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: /重试发布|取消发布/ }),

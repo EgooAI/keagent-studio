@@ -253,8 +253,12 @@ async function fixture(page: Page) {
       return route.fulfill({ status: 204, headers: cors });
     if (url.pathname === "/v1/session")
       return json({ ...admin, role: state.deny ? "user" : "admin" });
-    if (url.pathname === "/v1/admin/douyin/summary")
-      return json({ total: 0, states: {} });
+    if (url.pathname === "/v1/admin/publishing/summary")
+      return json({
+        total: 0,
+        states: {},
+        platforms: { douyin: {}, channels: {} },
+      });
     if (url.pathname === "/v1/admin/douyin/health")
       return json({ failures: 0, incident: false, pendingEmails: 0 });
     if (url.pathname === "/v1/admin/douyin/settings")
@@ -1200,7 +1204,7 @@ test("管理入口职责明确，真实路由和旧入口可恢复", async ({ pa
     ["ai", "AI 服务"],
     ["audit", "操作记录"],
     ["credits", "积分管理"],
-    ["douyin", "抖音发布"],
+    ["publishing", "发布统计"],
     ["settings", "设置"],
   ];
   await page.goto(adminBase);

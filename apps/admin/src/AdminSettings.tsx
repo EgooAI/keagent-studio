@@ -97,7 +97,7 @@ function MailNotifications() {
             }
             description={
               query.data.smtpConfigured
-                ? "实际投递结果以抖音发布页的邮件队列为准。"
+                ? "可在发布统计页的「抖音流程告警」中查看待投递邮件数。"
                 : "可先保存收件邮箱，启用投递还需在服务端补齐 SMTP 配置。"
             }
           />

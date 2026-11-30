@@ -53,6 +53,7 @@ BEGIN
    WHERE NOT (payload ? 'unboundAt') AND COALESCE(payload->>'platform','douyin') IN ('douyin','channels');
  END IF;
 END $migration$;
+CREATE INDEX IF NOT EXISTS keagent_douyin_publish_created ON keagent_douyin_publish(created_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS keagent_douyin_publish_artifact ON keagent_douyin_publish(owner_id,artifact_id,created_at DESC,id DESC);
 CREATE TABLE IF NOT EXISTS keagent_douyin_health (
  id integer PRIMARY KEY CHECK(id=1), failures integer NOT NULL DEFAULT 0, window_at timestamptz,
@@ -785,9 +786,27 @@ func (s *server) adminDouyin(r *http.Request, a actor, body []byte) (any, error)
 		}
 		return object{"failures": failures, "incident": incident, "pendingEmails": pending}, nil
 	}
+	return s.adminPublishReport(r, op, true)
+}
+
+const reportPlatformSQL = `COALESCE(payload->>'platform','douyin')`
+const reportStateSQL = `CASE WHEN state='submitting' THEN 'running'
+ WHEN state='accepted' AND payload ? 'scheduledAt' AND payload->>'resultSource'='platform' THEN 'scheduled'
+ ELSE state END`
+
+func (s *server) adminPublishReport(r *http.Request, op string, legacy bool) (any, error) {
+	if r.Method != "GET" {
+		return nil, fail(405, "管理发布记录只读")
+	}
+	ctx := r.Context()
+	scope := reportPlatformSQL + ` IN ('douyin','channels')`
+	if legacy {
+		scope = reportPlatformSQL + `='douyin'`
+	}
 	if op == "detail" {
 		var raw []byte
-		err := s.db.QueryRowContext(ctx, `SELECT payload FROM keagent_douyin_publish WHERE id=$1 AND COALESCE(payload->>'platform','douyin')='douyin'`, r.URL.Query().Get("id")).Scan(&raw)
+		var reportState string
+		err := s.db.QueryRowContext(ctx, `SELECT payload,`+reportStateSQL+` FROM keagent_douyin_publish WHERE id=$1 AND `+scope, r.URL.Query().Get("id")).Scan(&raw, &reportState)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, exchangeFail(404, "NOT_FOUND", "记录不存在")
 		}
@@ -798,10 +817,10 @@ func (s *server) adminDouyin(r *http.Request, a actor, body []byte) (any, error)
 		if err = json.Unmarshal(raw, &v); err != nil {
 			return nil, err
 		}
-		return douyinAdminProjection(v, true), nil
+		return douyinAdminProjection(v, true, reportState), nil
 	}
 	if op != "records" && op != "summary" {
-		return nil, fail(404, "抖音管理接口不存在")
+		return nil, fail(404, "发布统计接口不存在")
 	}
 	query := r.URL.Query()
 	limit := 20
@@ -830,33 +849,43 @@ func (s *server) adminDouyin(r *http.Request, a actor, body []byte) (any, error)
 			}
 		}
 	}
-	where := ` WHERE COALESCE(payload->>'platform','douyin')='douyin' AND ($1='' OR owner_id=$1) AND ($2='' OR device_id=$2) AND ($3='' OR state=$3) AND ($4='' OR payload->>'errorCode'=$4) AND ($5='' OR created_at>=NULLIF($5,'')::timestamptz) AND ($6='' OR created_at<=NULLIF($6,'')::timestamptz)`
-	args := []any{query.Get("ownerId"), query.Get("deviceId"), query.Get("state"), query.Get("errorCode"), from, to}
+	platform := query.Get("platform")
+	if platform != "" && platform != "douyin" && platform != "channels" {
+		return nil, exchangeFail(422, "INVALID_INPUT", "发布平台无效")
+	}
+	stateExpr, endOp := reportStateSQL, "<"
+	if legacy {
+		stateExpr, endOp, platform = "state", "<=", "douyin"
+	}
+	where := ` WHERE ` + scope + ` AND ($1='' OR owner_id=$1) AND ($2='' OR device_id=$2) AND ($3='' OR ` + stateExpr + `=$3) AND ($4='' OR payload->>'errorCode'=$4) AND ($5='' OR created_at>=NULLIF($5,'')::timestamptz) AND ($6='' OR created_at` + endOp + `NULLIF($6,'')::timestamptz) AND ($7='' OR ` + reportPlatformSQL + `=$7)`
+	args := []any{query.Get("ownerId"), query.Get("deviceId"), query.Get("state"), query.Get("errorCode"), from, to, platform}
 	if op == "summary" {
-		rr, e := s.db.QueryContext(ctx, `SELECT state,count(*) FROM keagent_douyin_publish`+where+` GROUP BY state`, args...)
+		rr, e := s.db.QueryContext(ctx, `SELECT `+reportPlatformSQL+`,`+stateExpr+`,count(*) FROM keagent_douyin_publish`+where+` GROUP BY 1,2`, args...)
 		if e != nil {
 			return nil, e
 		}
 		defer rr.Close()
-		states := object{}
+		states := map[string]int{}
+		platforms := map[string]map[string]int{"douyin": {}, "channels": {}}
 		total := 0
 		for rr.Next() {
-			var state string
+			var platform, state string
 			var count int
-			if e = rr.Scan(&state, &count); e != nil {
+			if e = rr.Scan(&platform, &state, &count); e != nil {
 				return nil, e
 			}
-			states[state] = count
+			states[state] += count
+			platforms[platform][state] = count
 			total += count
 		}
-		return object{"total": total, "states": states}, rr.Err()
+		return object{"total": total, "states": states, "platforms": platforms}, rr.Err()
 	}
 	var total int
 	if err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM keagent_douyin_publish`+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
 	args = append(args, limit, offset)
-	rr, err := s.db.QueryContext(ctx, `SELECT payload FROM keagent_douyin_publish`+where+` ORDER BY created_at DESC,id DESC LIMIT $7 OFFSET $8`, args...)
+	rr, err := s.db.QueryContext(ctx, `SELECT payload,`+reportStateSQL+` FROM keagent_douyin_publish`+where+` ORDER BY created_at DESC,id DESC LIMIT $8 OFFSET $9`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -865,18 +894,28 @@ func (s *server) adminDouyin(r *http.Request, a actor, body []byte) (any, error)
 	for rr.Next() {
 		var raw []byte
 		var v douyinRecord
-		if err = rr.Scan(&raw); err != nil {
+		var reportState string
+		if err = rr.Scan(&raw, &reportState); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(raw, &v); err != nil {
 			return nil, err
 		}
-		items = append(items, douyinAdminProjection(v, false))
+		items = append(items, douyinAdminProjection(v, false, reportState))
 	}
 	return object{"items": items, "total": total, "limit": limit, "offset": offset}, rr.Err()
 }
-func douyinAdminProjection(v douyinRecord, detail bool) object {
+func douyinAdminProjection(v douyinRecord, detail bool, reportState string) object {
 	result := object{"id": v.ID, "ownerId": v.OwnerID, "deviceId": v.DeviceID, "artifactId": v.ArtifactID, "handoffId": v.HandoffID, "accountId": v.AccountID, "state": v.State, "progress": v.Progress, "createdAt": v.CreatedAt, "updatedAt": v.UpdatedAt, "errorCode": v.ErrorCode, "externalId": v.ExternalID, "url": v.URL, "resultSource": v.ResultSource}
+	platform := v.Platform
+	if platform == "" {
+		platform = "douyin"
+	}
+	result["platform"] = platform
+	result["reportState"] = reportState
+	if v.ScheduledAt != 0 {
+		result["scheduledAt"] = v.ScheduledAt
+	}
 	if detail {
 		result["logs"] = v.Logs
 	}

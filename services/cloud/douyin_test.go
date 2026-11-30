@@ -204,7 +204,7 @@ func TestDouyinValidationAndTransitions(t *testing.T) {
 	if douyinTransition(prior, next) {
 		t.Fatal("late result replaced manual decision")
 	}
-	raw, _ := json.Marshal(douyinAdminProjection(douyinRecord{douyinInput: douyinInput{Title: "private title", Description: "private caption", CoverRef: "private local ref"}}, true))
+	raw, _ := json.Marshal(douyinAdminProjection(douyinRecord{douyinInput: douyinInput{Title: "private title", Description: "private caption", CoverRef: "private local ref"}}, true, "running"))
 	if strings.Contains(string(raw), "private") {
 		t.Fatal("admin leaked local content")
 	}
@@ -537,5 +537,87 @@ func TestPublishWorkspaceAndBatchDuplicateGuard(t *testing.T) {
 	_, err := douyinCall(s, a, "records/create", input)
 	if fault, ok := err.(exchangeFault); !ok || fault.ErrorCode() != "ARTIFACT_ALREADY_SUBMITTED" {
 		t.Fatal("batch may repeat an accepted submission", err)
+	}
+}
+
+func TestAdminPublishingReport(t *testing.T) {
+	s, a, input := douyinFixture(t)
+	base := createdDouyin(t, s, a, input)
+	if again := createdDouyin(t, s, a, input); again.ID != base.ID {
+		t.Fatal("request was not idempotent")
+	}
+	start := "2026-11-01T00:00:00Z"
+	end := "2026-11-02T00:00:00Z"
+	if _, err := s.db.Exec(`UPDATE keagent_douyin_publish SET payload=payload-'platform',created_at=$1 WHERE id=$2`, start, base.ID); err != nil {
+		t.Fatal(err)
+	}
+	var scheduledID string
+	for _, c := range []struct {
+		platform, state, source string
+		schedule                int64
+		at                      string
+	}{
+		{"channels", "accepted", "platform", 1794700800, start},
+		{"channels", "accepted", "manual", 1794700800, start},
+		{"douyin", "submitting", "", 0, start},
+		{"channels", "failed", "", 0, start},
+		{"douyin", "unknown", "", 0, start},
+		{"channels", "canceled", "manual", 1794700800, start},
+		{"douyin", "accepted", "platform", 0, end},
+	} {
+		v := base
+		v.ID, v.Platform, v.State, v.ResultSource, v.ScheduledAt = id(), c.platform, c.state, c.source, c.schedule
+		if c.state == "failed" {
+			v.ErrorCode = "LOGIN_REQUIRED"
+		}
+		if c.source == "platform" && c.schedule != 0 {
+			scheduledID = v.ID
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.db.Exec(`INSERT INTO keagent_douyin_publish(id,owner_id,device_id,artifact_id,handoff_id,request_key,fingerprint,state,payload,created_at)
+		VALUES($1,$2,$3,$4,$5,$1,'test',$6,$7,$8)`, v.ID, v.OwnerID, v.DeviceID, v.ArtifactID, v.HandoffID, v.State, raw, c.at)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(op string) object {
+		t.Helper()
+		v, err := s.admin(httptest.NewRequest("GET", "/v1/admin/publishing/"+op, nil), a, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(object)
+	}
+	rangeQuery := "?from=" + start + "&to=" + end
+	summary := get("summary" + rangeQuery)
+	states := summary["states"].(map[string]int)
+	if summary["total"] != 7 || states["running"] != 2 || states["accepted"] != 1 || states["scheduled"] != 1 || states["canceled"] != 1 || states["failed"] != 1 || states["unknown"] != 1 {
+		t.Fatal(summary)
+	}
+	groups := summary["platforms"].(map[string]map[string]int)
+	if groups["channels"]["scheduled"] != 1 || groups["douyin"]["running"] != 2 {
+		t.Fatal(groups)
+	}
+	for platform, counts := range groups {
+		for state, count := range counts {
+			list := get("records" + rangeQuery + "&platform=" + platform + "&state=" + state)
+			if list["total"] != count || len(list["items"].([]object)) != count {
+				t.Fatal(list)
+			}
+		}
+	}
+	empty := get("summary" + rangeQuery + "&ownerId=absent")
+	if empty["total"] != 0 || len(empty["platforms"].(map[string]map[string]int)) != 2 {
+		t.Fatal(empty)
+	}
+	detail := get("detail?id=" + scheduledID)
+	if detail["platform"] != "channels" || detail["reportState"] != "scheduled" || detail["scheduledAt"] != int64(1794700800) || detail["title"] != nil {
+		t.Fatal(detail)
+	}
+	if legacy := get("detail?id=" + base.ID); legacy["platform"] != "douyin" {
+		t.Fatal(legacy)
 	}
 }

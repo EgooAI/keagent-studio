@@ -679,6 +679,21 @@ a {
   gap: 16px;
 }
 
+.admin-kpi-grid.admin-publish-kpis {
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+}
+
+.admin-publish-kpis button {
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.admin-publish-kpis button:hover,
+.admin-publish-kpis button:focus-visible {
+  border-color: var(--ant-color-primary, #1677ff);
+}
+
 .admin-kpi-grid-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
