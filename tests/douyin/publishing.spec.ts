@@ -56,7 +56,7 @@ async function desktopFixture(
     DouyinPublishRecord,
     "state" | "logs" | "errorCode" | "resultSource"
   >,
-  sendingMessage = false,
+  executing?: "message" | "otherVideo" | "currentVideo",
 ) {
   await page.addInitScript(
     ({
@@ -68,7 +68,7 @@ async function desktopFixture(
       unknown,
       pending,
       initialRecord,
-      sendingMessage,
+      executing,
     }) => {
       if (pending) fixture.artifact.review.state = "pending";
       let records: Record<string, unknown>[] =
@@ -115,13 +115,19 @@ async function desktopFixture(
         },
       ];
       const queue = { paused: false, rows: [] as Record<string, unknown>[] };
-      if (sendingMessage)
+      if (executing)
         queue.rows.push({
-          id: "sending-message",
-          batchId: "sending-message",
+          id: "existing-task",
+          batchId: "existing-task",
           accountId: account.id,
-          title: "测试私信",
-          kind: "message",
+          artifactId:
+            executing === "currentVideo"
+              ? fixture.artifact.id
+              : executing === "otherVideo"
+                ? artifacts[1].id
+                : undefined,
+          platform: "douyin",
+          kind: executing === "message" ? "message" : "video",
           state: "submitting",
         });
       const manuallyPublished =
@@ -487,7 +493,7 @@ async function desktopFixture(
                       message: "请先核对上次发布",
                     },
                   };
-                if (sendingMessage) {
+                if (executing) {
                   const queued = { id: input.requestKey, state: "queued" };
                   queue.rows.push({
                     ...queued,
@@ -544,7 +550,7 @@ async function desktopFixture(
       unknown,
       pending,
       initialRecord,
-      sendingMessage,
+      executing,
     },
   );
 }
@@ -804,20 +810,46 @@ test("缺少视频号账号时引导绑定，保留抖音作为显式选择", as
   const addButtons = page.getByRole("button", { name: /^添加.*账号$/ });
   await expect(addButtons).toHaveText(["添加微信视频号账号", "添加抖音账号"]);
 });
-test("发私信时可提交单条视频到发布队列", async ({ page }) => {
-  await desktopFixture(page, true, false, false, undefined, true);
+for (const executing of ["message", "otherVideo"] as const) {
+  test(`${executing} 执行时可以验收其他成片并加入发布队列`, async ({
+    page,
+  }) => {
+    await desktopFixture(page, true, false, true, undefined, executing);
+    await page.goto(`/#/publish/${fixture.artifact.id}`);
+    await page.getByRole("button", { name: "验收通过", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "确认成片验收通过？" })
+      .getByRole("button", { name: "验收通过", exact: true })
+      .click();
+    await page.getByRole("button", { name: "配置发布" }).click();
+    const config = page.getByRole("dialog", { name: "配置发布" });
+    await config.getByText("抖音", { exact: true }).click();
+    await config.getByLabel("发布账号").click();
+    await page.getByText(account.name, { exact: true }).click();
+    await config.getByRole("button", { name: "加入发布队列" }).click();
+    await expect(config).toBeHidden();
+    await expect(page.getByText("轮到这份成片时会自动提交。")).toBeVisible();
+    expect(
+      await page.evaluate(() => Reflect.get(window, "__publishCount")),
+    ).toBe(0);
+  });
+}
+test("执行中的同一成片不能撤回验收或重复加入同平台队列", async ({ page }) => {
+  await desktopFixture(page, true, false, false, undefined, "currentVideo");
   await page.goto(`/#/publish/${fixture.artifact.id}`);
+  await page.getByRole("button", { name: "更多", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "撤回验收" })).toHaveClass(
+    /disabled/,
+  );
   await page.getByRole("button", { name: "配置发布" }).click();
   const config = page.getByRole("dialog", { name: "配置发布" });
   await config.getByText("抖音", { exact: true }).click();
   await config.getByLabel("发布账号").click();
   await page.getByText(account.name, { exact: true }).click();
-  await config.getByRole("button", { name: "加入发布队列" }).click();
-  await expect(config).toBeHidden();
-  await expect(page.getByText("轮到这份成片时会自动提交。")).toBeVisible();
-  expect(await page.evaluate(() => Reflect.get(window, "__publishCount"))).toBe(
-    0,
-  );
+  await expect(
+    config.getByRole("button", { name: "加入发布队列" }),
+  ).toBeDisabled();
+  await expect(config.getByText("该成片已加入抖音发布队列。")).toBeVisible();
 });
 test("single-video scheduling validates Beijing time and displays a scheduled receipt", async ({
   page,

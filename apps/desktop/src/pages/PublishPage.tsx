@@ -277,21 +277,22 @@ function ArtifactPublishDetail({
   const queue = desktop.data?.queue;
   const isExecuting = (state: string) =>
     state === "running" || state === "submitting";
-  const publishing =
-    (!!active && isExecuting(active.state)) ||
-    !!queue?.rows.some(
-      (row) => row.kind !== "message" && isExecuting(row.state),
-    );
-  const sendingMessage = !!queue?.rows.some(
-    (row) => row.kind === "message" && isExecuting(row.state),
+  const rows = queue?.rows ?? [];
+  const currentTasks = [
+    ...rows.filter(
+      (row) => row.kind !== "message" && row.artifactId === artifactId,
+    ),
+    ...(active?.artifactId === artifactId ? [active] : []),
+  ];
+  const artifactInUse = currentTasks.some((task) => isExecuting(task.state));
+  const alreadyInQueue = currentTasks.some(
+    (task) =>
+      (task.platform ?? "douyin") === platform &&
+      (task.state === "queued" || isExecuting(task.state)),
   );
-  const queued = !!queue?.rows.some(
-    (row) =>
-      row.artifactId === artifactId &&
-      (row.platform ?? "douyin") === platform &&
-      row.state === "queued",
-  );
-  const running = publishing || sendingMessage;
+  const deviceExecuting =
+    (active && isExecuting(active.state)) ||
+    rows.some((row) => isExecuting(row.state));
   const invalid = values
     ? validateDouyinInput({
         platform,
@@ -311,7 +312,7 @@ function ArtifactPublishDetail({
       ? validatePublishSchedule(platform, scheduledAt)
       : undefined;
   const publishAction =
-    sendingMessage || queue?.paused
+    deviceExecuting || queue?.paused
       ? "加入发布队列"
       : scheduled
         ? scheduledAt && !scheduleIssue
@@ -488,7 +489,7 @@ function ArtifactPublishDetail({
   const canConfigure = !!handoff && !!previewSource && approved;
   // A configuration that was opened for a different review must be closed and reopened.
   const canSubmit =
-    canConfigure && !queued && configurationRevision === reviewRevision;
+    canConfigure && !alreadyInQueue && configurationRevision === reviewRevision;
   let previewStatus = "正在加载视频预览…";
   if (previewError) previewStatus = previewError;
   else if (
@@ -509,7 +510,7 @@ function ArtifactPublishDetail({
     ? (assets.data ?? []).map((asset) => ({
         key: asset.id,
         label: restoreLabels[asset.kind],
-        disabled: busy || running || asset.location.deviceId !== deviceId,
+        disabled: busy || artifactInUse || asset.location.deviceId !== deviceId,
         onClick: () =>
           void act(async () => {
             await artifactMedia.restore(asset.id);
@@ -525,7 +526,7 @@ function ArtifactPublishDetail({
             key: "withdraw",
             label: "撤回验收",
             icon: <RotateCcw size={15} aria-hidden="true" />,
-            disabled: busy || running,
+            disabled: busy || artifactInUse,
             onClick: () => review("pending"),
           },
         ]
@@ -629,7 +630,7 @@ function ArtifactPublishDetail({
                   aria-label="配置发布"
                   aria-busy={handoffQuery.isFetching}
                   loading={handoffQuery.isFetching}
-                  disabled={!canConfigure || busy || publishing}
+                  disabled={!canConfigure || busy}
                   onClick={() => {
                     form.resetFields();
                     form.setFieldsValue({
@@ -648,7 +649,7 @@ function ArtifactPublishDetail({
                 <Button
                   key="approve"
                   type="primary"
-                  disabled={!previewSource || busy || running}
+                  disabled={!previewSource || busy || artifactInUse}
                   onClick={() => review("approved")}
                 >
                   验收通过
@@ -698,7 +699,7 @@ function ArtifactPublishDetail({
               percent={active.progress}
               status={active.state === "failed" ? "exception" : undefined}
             />
-            {running && active.platform !== "channels" && (
+            {isExecuting(active.state) && active.platform !== "channels" && (
               <Button
                 onClick={() =>
                   void act(async () => {
@@ -912,7 +913,6 @@ function ArtifactPublishDetail({
             busy ||
             !canSubmit ||
             !accountReady ||
-            publishing ||
             !!invalid ||
             (scheduled && (!scheduledAt || !!scheduleIssue)),
         }}
@@ -944,7 +944,6 @@ function ArtifactPublishDetail({
             if (
               canSubmit &&
               accountReady &&
-              !publishing &&
               !invalid &&
               (!scheduled || (scheduledAt && !scheduleIssue))
             )
@@ -1137,7 +1136,7 @@ function ArtifactPublishDetail({
               type="warning"
               showIcon
               title={
-                queued
+                alreadyInQueue
                   ? `该成片已加入${platformName}发布队列。`
                   : "发布条件已变化，请返回详情检查验收和本机文件。"
               }
