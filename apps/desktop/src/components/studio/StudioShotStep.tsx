@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Empty, Segmented, Space, Spin, message } from "antd";
+import { Alert, Button, Empty, Segmented, Select, Space, Spin, message } from "antd";
 import {
   ArrowLeft,
   ArrowRight,
@@ -69,7 +69,11 @@ function readShot(id: string) {
 }
 
 export interface StudioShotStepProps {
-  properties: { id: string; title: string }[];
+  properties: {
+    id: string;
+    title: string;
+    previews: { key: string; name: string; video: "9:16" | "16:9"; speed: number }[];
+  }[];
   value: Record<string, string[]>;
   disabled?: boolean;
   onChange: (value: Record<string, string[]>) => void;
@@ -83,6 +87,7 @@ export function StudioShotStep({
 }: StudioShotStepProps) {
   const client = useQueryClient();
   const [propIndex, setPropIndex] = useState(0);
+  const [previewKey, setPreviewKey] = useState<string>();
   const [stationIndex, setStationIndex] = useState(0);
   const [ratio, setRatio] = useState<Ratio>("3:4");
   const [framing, setFraming] = useState<{
@@ -95,6 +100,8 @@ export function StudioShotStep({
 
   const safePropIndex = Math.min(propIndex, Math.max(0, properties.length - 1));
   const property = properties[safePropIndex];
+  const previews = property?.previews ?? [];
+  const preview = previews.find((p) => p.key === previewKey) ?? previews[0];
 
   useEffect(() => {
     setStationIndex(0);
@@ -444,6 +451,16 @@ export function StudioShotStep({
 
           {/* 底部 6 镜胶片排布轨 */}
           <div className="wizard-filmstrip-panel">
+            {previews.some((p) => p.video !== preview.video || p.speed !== preview.speed) && (
+              <label>
+                试看搭配{" "}
+                <Select
+                  value={preview.key}
+                  onChange={setPreviewKey}
+                  options={previews.map((p) => ({ label: p.name, value: p.key }))}
+                />
+              </label>
+            )}
             <div className="wizard-filmstrip-head">
               <div>
                 <strong>已选 6 镜胶片排布轨（{selected.length} / 6）</strong>
@@ -575,7 +592,8 @@ export function StudioShotStep({
           room={framing.room}
           initial={framing.shot}
           ratio={ratio}
-          video="9:16"
+          video={preview?.video ?? "9:16"}
+          speed={preview?.speed}
           editing={framing.slot !== undefined}
           onClose={() => setFraming(null)}
           onSave={(yaw, pitch) => {

@@ -5,6 +5,9 @@ import { factoryRequest } from "./factoryClient";
 import { stationRenderer, type Pano } from "./stationRenderer";
 import {
   lenses,
+  videoLenses,
+  panDuration,
+  portraitPanSpeed,
   wrapYaw,
   type Ratio,
   type Shot,
@@ -16,6 +19,7 @@ export function StationFramingModal({
   initial,
   ratio,
   video,
+  speed = portraitPanSpeed,
   editing,
   onSave,
   onClose,
@@ -25,6 +29,7 @@ export function StationFramingModal({
   initial: Shot;
   ratio: Ratio;
   video: "9:16" | "16:9" | "mixed";
+  speed?: number;
   editing: boolean;
   onSave: (yaw: number, pitch: number) => string | undefined;
   onClose: () => void;
@@ -36,7 +41,7 @@ export function StationFramingModal({
   const [guide, setGuide] = useState<"download" | "9:16" | "16:9">(
     video === "mixed" ? "9:16" : video,
   );
-  const lens = lenses[guide === "download" ? ratio : guide];
+  const lens = guide === "download" ? lenses[ratio] : videoLenses[guide];
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const drag = useRef<{
     x: number;
@@ -75,23 +80,22 @@ export function StationFramingModal({
   }, [data.data, canvas]);
   useEffect(() => {
     if (!draw) return;
-    draw(angles.yaw, angles.pitch, lens.hFov);
-    if (!playing) return;
+    if (!playing) {
+      draw(angles.yaw, angles.pitch, lens.hFov);
+      return;
+    }
     let frame = 0;
-    const start = performance.now(),
-      sweep =
-        lenses[
-          guide === "download" ? (video === "mixed" ? "9:16" : video) : guide
-        ].sweep;
+    const start = performance.now();
+    const durationMs = panDuration(speed) * 1000;
     const animate = (now: number) => {
-      const p = Math.min(1, (now - start) / 3500);
-      draw(angles.yaw + sweep * (p - 0.5), angles.pitch, lens.hFov);
+      const p = Math.min(1, (now - start) / durationMs);
+      draw(angles.yaw + lens.sweep * (p - 0.5), angles.pitch, lens.hFov);
       if (p < 1) frame = requestAnimationFrame(animate);
       else setPlaying(false);
     };
-    frame = requestAnimationFrame(animate);
+    animate(start);
     return () => cancelAnimationFrame(frame);
-  }, [draw, angles, lens, playing, guide, video]);
+  }, [draw, angles, lens, playing, speed]);
   return (
     <Modal
       open

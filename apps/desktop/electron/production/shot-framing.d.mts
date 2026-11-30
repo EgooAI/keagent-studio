@@ -13,6 +13,9 @@ export const lenses: Record<
   { width: number; height: number; hFov: number; sweep: number }
 >;
 export const headings: Record<Face, number>;
+export const videoLenses: Pick<typeof lenses, "9:16" | "16:9">;
+export const portraitPanSpeed: number;
+export function panDuration(speed: number): number;
 export function wrapYaw(n: number): number;
 export function formatCustomShotId(
   stationId: string,

@@ -5,6 +5,14 @@ export const lenses = {
   thumb: { width: 480, height: 300, hFov: 90, sweep: 0 },
 };
 export const headings = { front: 0, right: 90, back: 180, left: -90 };
+export const videoLenses = {
+  "9:16": { ...lenses["9:16"], hFov: 76, sweep: 48 },
+  "16:9": lenses["16:9"],
+};
+export const portraitPanSpeed = 25;
+export function panDuration(speed) {
+  return 100 / speed;
+}
 export function wrapYaw(value) {
   const n = ((((value + 180) % 360) + 360) % 360) - 180;
   return n === -180 ? 180 : n;

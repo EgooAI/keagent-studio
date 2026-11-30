@@ -1,5 +1,5 @@
 const { source, projection } = require("../production/station-projection.cjs");
-const { lenses } = require("../production/shot-framing.mjs");
+const { videoLenses, panDuration } = require("../production/shot-framing.mjs");
 const { execFile } = require("node:child_process");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -466,8 +466,8 @@ function subtitles(segment, width, height, label, offset) {
 }
 // The panorama clock advances across narration segments and restarts on each image.
 function panoramaShots(scenes, audio, config, matchScenes = false) {
-  const shotDuration = 100 / config.speed;
-  const { sweep } = lenses[config.aspectRatio || "9:16"];
+  const shotDuration = panDuration(config.speed);
+  const { sweep } = videoLenses[config.aspectRatio || "9:16"];
   const angularSpeed = sweep / shotDuration;
   ensure(
     scenes.length && Number.isFinite(shotDuration) && shotDuration > 0,
@@ -530,12 +530,14 @@ function cameraCommands(camera, frames, fps, speed) {
   return (
     Array.from({ length: Math.max(1, frames - 1) }, (_, i) => {
       const t = (i + 1) / fps;
+      // Schedule between frames so microsecond rounding cannot delay this update.
+      const trigger = (i + 0.5) / fps;
       // FFmpeg rejects out-of-range yaw commands, even during a continuous turn.
       const angle = wrapYaw(
         camera.start +
           Math.min(t * speed, Math.abs(camera.sweep)) * Math.sign(camera.sweep),
       );
-      return `${t.toFixed(6)} v360@camera yaw ${angle.toFixed(6)};`;
+      return `${trigger.toFixed(6)} v360@camera yaw ${angle.toFixed(6)};`;
     }).join("\n") + "\n"
   );
 }
@@ -600,7 +602,7 @@ function coverProjection(width, height, hFov, vFov, yaw) {
 }
 async function previewCoverImage(ownerDir, scene, portrait, shortTour) {
   const [w, h] = portrait ? [360, 640] : [640, 360];
-  const { hFov } = lenses[portrait ? "9:16" : "16:9"];
+  const { hFov } = videoLenses[portrait ? "9:16" : "16:9"];
   const src = await source(ownerDir, scene, 1024);
   const jpeg = await run(
     ffmpeg(),
@@ -654,7 +656,7 @@ async function render(
       : c.resolution === "720p"
         ? [1280, 720]
         : [1920, 1080];
-  const { hFov, sweep } = lenses[c.aspectRatio];
+  const { hFov, sweep } = videoLenses[c.aspectRatio];
   const cache = path.join(ownerDir, "cache");
   const roomTail = shortTour && spatial ? 0.5 : 0;
   const segments = [];
@@ -731,6 +733,7 @@ async function render(
       : `${scene.room}${job.sample ? " · 独立测试场景，非在售房源" : ""}`;
     const key = hash([
       "render-v9-cover-title",
+      ...(!openingVideo && !spatialClip ? ["panorama-frame-timing-v2"] : []),
       scene.asset,
       scene.cubeFaces,
       scene.pitch,

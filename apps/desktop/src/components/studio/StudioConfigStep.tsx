@@ -349,7 +349,7 @@ export function StudioConfigStep({
         <div>
           <h2>配置视频风格、配音与封面样式</h2>
           <p className="muted">
-            所有模板部件、真人片头与音色配乐全部在此展开，配音语速与运镜节奏自动沿用所选剪辑模板配置，右侧用首镜实景图实时预览封面效果。
+            竖屏全景横摇默认每镜 4 秒。配音语速沿用剪辑模板，右侧可预览首镜封面。
           </p>
         </div>
         <div className="wizard-step-header-actions">

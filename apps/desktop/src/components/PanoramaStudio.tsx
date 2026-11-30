@@ -37,6 +37,7 @@ import { useWorkspace } from "../lib/workspace";
 import { PageHeader } from "./common";
 import { openingCaptionQuery } from "./OpeningCaptions";
 import { coverHooks } from "../../electron/production/cover-hooks.mjs";
+import { portraitPanSpeed } from "../../electron/production/shot-framing.mjs";
 import { MusicPreview, useMusicTracks } from "./MusicLibrary";
 import { FactoryTaskDetail } from "./FactoryResult";
 import { StudioPropertyStep } from "./studio/StudioPropertyStep";
@@ -70,6 +71,14 @@ import "./video-factory.css";
 import "./studio/studio-wizard.css";
 
 const newPreviewReasons = () => new Map<string, string>();
+
+function portraitPanOverrides(template?: FactoryTemplate) {
+  if (
+    template?.config.aspectRatio === "9:16" &&
+    template.config.cameraMode !== "spatial"
+  )
+    return { speed: portraitPanSpeed };
+}
 
 function isOrdinaryShortTour(template?: FactoryTemplate) {
   return (
@@ -522,10 +531,28 @@ export function PanoramaStudio() {
     setIssues([]);
   }
 
-  const shotProperties = propertyIds.map((id) => ({
-    id,
-    title: propertyTitle(id),
-  }));
+  function pairTemplate(pair: FactoryPair) {
+    return selectedTemplates.find(
+      (t) => t.id === pair.templateId && t.version === pair.version,
+    );
+  }
+  const shotProperties = propertyIds.map((id) => {
+    const previews = pairs.filter((p) => p.propertyId === id).flatMap((p) => {
+      const template = pairTemplate(p);
+      if (!template || template.config.cameraMode === "spatial") return [];
+      return [{
+        key: templateKey(template),
+        name: template.name,
+        video: template.config.aspectRatio,
+        speed: portraitPanOverrides(template)?.speed ?? template.config.speed,
+      }];
+    });
+    return {
+      id,
+      title: propertyTitle(id),
+      previews,
+    };
+  });
   const selectedPropertyCount = shotProperties.filter(
     ({ id }) => sceneIdsByProperty[id]?.length === 6,
   ).length;
@@ -758,7 +785,12 @@ export function PanoramaStudio() {
       : undefined;
     const submittedPairs = pairs.map((pair) => {
       const cr = previewReasons.get(pairKey(pair));
-      return cr ? { ...pair, coverReason: cr } : pair;
+      const overrides = portraitPanOverrides(pairTemplate(pair));
+      return {
+        ...pair,
+        ...(cr ? { coverReason: cr } : {}),
+        ...(overrides ? { renderOverrides: overrides } : {}),
+      };
     });
     const signature = JSON.stringify([
       submittedPairs,

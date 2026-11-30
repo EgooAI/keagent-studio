@@ -124,6 +124,21 @@ describe("FFmpeg camera commands", () => {
       .split("\n")
       .map((line) => Number(line.match(/yaw ([-\d.]+);/)![1]));
 
+  it.each([25, 30])("applies one yaw update per frame at %i fps", (fps) => {
+    const commands = cameraCommands({ start: 0, sweep: 30 }, fps, fps, 30)
+      .trim()
+      .split("\n");
+    expect(commands).toHaveLength(fps - 1);
+    for (const [index, command] of commands.entries()) {
+      const triggerUs = Math.round(Number(command.split(" ")[0]) * 1_000_000);
+      // The render filter truncates frame PTS to whole microseconds.
+      expect(triggerUs).toBeGreaterThan(Math.floor((index * 1_000_000) / fps));
+      expect(triggerUs).toBeLessThanOrEqual(
+        Math.floor(((index + 1) * 1_000_000) / fps),
+      );
+    }
+  });
+
   it.each([1, -1])(
     "keeps turning through the panorama boundary in direction %s",
     (direction) => {

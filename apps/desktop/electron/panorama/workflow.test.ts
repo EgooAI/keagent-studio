@@ -1244,6 +1244,19 @@ describe("production queue", () => {
     expect(item.templateVersion).toBe("2.0.0");
   });
 
+  it("applies a portrait shot speed to its own pair in a mixed batch", async () => {
+    const { workflow, owner, call, pairs } = batchFixture();
+    await call("pause");
+    await call("create", {
+      requestId: "panorama-pacing",
+      pairs: [{ ...pairs[0], renderOverrides: { speed: 25 } }, pairs[1]],
+      renderOverrides: { speed: 10, rate: 1.1 },
+    });
+    const items = workflow.store(owner).production.items;
+    expect(items.map((item: any) => [item.config.speed, item.config.rate]))
+      .toEqual([[25, 1.1], [10, 1.1]]);
+  });
+
   it("freezes task pacing separately from templates and preserves it across pending retry, copy and review", async () => {
     const { workflow, owner, call, act, pairs, templates, releaseScripts } =
       batchFixture();

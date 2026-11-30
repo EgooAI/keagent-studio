@@ -890,6 +890,10 @@ class ProductionQueue {
         }
       }
       const recipe = template.production.config;
+      const pairOverrides = renderOverrides(pair.renderOverrides);
+      const taskOverrides = pairOverrides
+        ? { ...overrides, ...pairOverrides }
+        : overrides;
       const voiceId = currentVoiceId(input.voiceId || defaults.voiceId);
       if (
         !sample &&
@@ -947,7 +951,7 @@ class ProductionQueue {
         {
           ...caps.defaultConfig,
           ...recipe,
-          ...overrides,
+          ...taskOverrides,
           templateId: template.id,
           scriptProvider: sample ? "template" : "ai",
           ttsProvider:
@@ -1019,7 +1023,7 @@ class ProductionQueue {
         property,
         scenes: structuredClone(scenes),
         config: resolved,
-        ...(overrides ? { renderOverrides: overrides } : {}),
+        ...(taskOverrides ? { renderOverrides: taskOverrides } : {}),
         templateVersion: template.version,
         templateName: template.name,
         templateSnapshot: { ...template, production },
