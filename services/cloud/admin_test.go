@@ -92,20 +92,24 @@ func TestAdminAISafeConfiguration(t *testing.T) {
 	}
 }
 
-func TestAdminMiniMaxIsRetired(t *testing.T) {
+func TestAdminRetiredAIServices(t *testing.T) {
 	t.Setenv("MINIMAX_API_KEY", "historical-key")
+	t.Setenv("BEIKE_ACCESS_TOKEN", "historical-token")
 	for _, service := range aiServices() {
-		if service.ID == "opening" {
-			t.Fatal("retired MiniMax appears in the service overview")
+		if service.ID == "opening" || service.ID == "beike" {
+			t.Fatalf("retired %s appears in the service overview", service.ID)
 		}
 	}
 	s := &server{}
-	for _, operation := range []string{"test", "save", "activate", "verify-enable"} {
-		action := "ai-config/" + operation
-		request := httptest.NewRequest("POST", "/v1/admin/"+action, nil)
-		_, err := s.manageAI(request, actor{UserID: "admin"}, action, []byte(`{"service":"opening"}`))
-		if retired, ok := err.(fault); !ok || retired.status != 410 {
-			t.Fatalf("retired config %s: %v", operation, err)
+	for _, service := range []string{"opening", "beike"} {
+		body, _ := json.Marshal(object{"service": service})
+		for _, operation := range []string{"test", "save", "activate", "verify-enable"} {
+			action := "ai-config/" + operation
+			request := httptest.NewRequest("POST", "/v1/admin/"+action, nil)
+			_, err := s.manageAI(request, actor{UserID: "admin"}, action, body)
+			if retired, ok := err.(fault); !ok || retired.status != 410 {
+				t.Fatalf("retired %s config %s: %v", service, operation, err)
+			}
 		}
 	}
 }

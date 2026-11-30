@@ -50,10 +50,6 @@ func aiServicesFor(ctx context.Context) []aiService {
 			if values["DASHSCOPE_VOICE_CLONE_ENABLED"] != "true" {
 				service.Missing = append(service.Missing, "DASHSCOPE_VOICE_CLONE_ENABLED")
 			}
-		case "beike":
-			service.Purpose = "查询房屋档案与室内照片"
-			service.Endpoint = "https://gw-open.ke.com"
-
 		}
 		if len(service.Missing)+len(service.Issues) > 0 {
 			service.State = "incomplete"

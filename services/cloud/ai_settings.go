@@ -66,7 +66,6 @@ var aiSpecs = []aiSpec{
 	{"script", "script", "多模态文案", "OpenAI 兼容接口", []aiField{{"AI_BASE_URL", "服务地址", "url"}, {"AI_MODEL", "模型名", "text"}, {"AI_API_KEY", "API Key", "secret"}}},
 	{"tts", speechAIGroup, "百炼配音", "阿里云百炼", []aiField{{"DASHSCOPE_API_KEY", "共享 API Key", "secret"}, {"DASHSCOPE_WORKSPACE_ID", "业务空间 ID", "text"}}},
 	{"voice-clone", speechAIGroup, "声音复刻", "阿里云百炼", []aiField{{"DASHSCOPE_API_KEY", "共享 API Key", "secret"}, {"DASHSCOPE_WORKSPACE_ID", "业务空间 ID", "text"}, {"DASHSCOPE_VOICE_CLONE_ENABLED", "启用声音复刻", "toggle"}}},
-	{"beike", "beike", "贝壳取材", "贝壳开放平台", []aiField{{"BEIKE_ACCESS_TOKEN", "Access Token", "secret"}}},
 	{"beike-cli", "beike-cli", "贝壳找房", "贝壳 AI 平台 CLI", []aiField{{"BEIKE_MCP_API_KEY", "MCP API Key", "secret"}, {"BEIKE_CLI_PATH", "CLI 可执行文件路径（可选，留空自动检测）", "text"}}},
 }
 
@@ -79,6 +78,10 @@ func specFor(id string) (aiSpec, bool) {
 	return aiSpec{}, false
 }
 func groupFields(group string) map[string]aiField {
+	// The production source still reads active credentials after admin management is retired.
+	if group == "beike" {
+		return map[string]aiField{"BEIKE_ACCESS_TOKEN": {"BEIKE_ACCESS_TOKEN", "Access Token", "secret"}}
+	}
 	fields := map[string]aiField{}
 	for _, spec := range aiSpecs {
 		if spec.Group == group {
@@ -117,7 +120,7 @@ func aiSnapshotFrom(ctx context.Context) aiSnapshot {
 	if value, ok := ctx.Value(aiContextKey{}).(aiSnapshot); ok {
 		return value
 	}
-	snapshot := aiSnapshot{aiValues{}, map[string]int64{}, map[string]bool{}}
+	snapshot := aiSnapshot{environmentAI("beike"), map[string]int64{}, map[string]bool{}}
 	for _, spec := range aiSpecs {
 		for key, value := range environmentAI(spec.Group) {
 			snapshot.values[key] = value

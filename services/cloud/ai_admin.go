@@ -115,6 +115,9 @@ func (s *server) manageAI(r *http.Request, a actor, action string, body []byte) 
 		return nil, fail(400, "配置请求无效")
 	}
 	service := str(input["service"])
+	if service == "beike" {
+		return nil, fail(410, "贝壳取材配置已停用")
+	}
 	if service == "opening" {
 		return nil, fail(410, "MiniMax 开场配置已停用")
 	}

@@ -94,9 +94,6 @@ func (s *server) productionBody(ctx context.Context, method, endpoint string, he
 	return providerBody(ctx, method, endpoint, headers, body, limit)
 }
 func (s *server) fetchBeike(ctx context.Context, input object) (object, error) {
-	return s.lookupBeike(ctx, input, func(string) error { return nil })
-}
-func (s *server) lookupBeike(ctx context.Context, input object, step func(string) error) (object, error) {
 	token := strings.TrimSpace(aiValue(ctx, "BEIKE_ACCESS_TOKEN"))
 	if aiSnapshotFrom(ctx).locked["beike"] {
 		return nil, fail(503, "贝壳生效配置无法解密")
@@ -114,18 +111,12 @@ func (s *server) lookupBeike(ctx context.Context, input object, step func(string
 	}
 	headers := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}
 	headers.Set("access_token", token)
-	if err := step("查询房屋档案"); err != nil {
-		return nil, err
-	}
 	factsData, err := s.productionBody(ctx, "POST", "https://gw-open.ke.com/api/images-distinguish/houseInfo", headers, []byte(values.Encode()), 2<<20)
 	if err != nil {
 		return nil, err
 	}
 	facts, err := decodeBeike(factsData)
 	if err != nil {
-		return nil, err
-	}
-	if err = step("查询室内图片"); err != nil {
 		return nil, err
 	}
 	values.Set("type", "2")

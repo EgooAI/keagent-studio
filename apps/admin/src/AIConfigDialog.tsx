@@ -808,27 +808,6 @@ export default function AIConfigDialog({
                 />
               </Form.Item>
             )}
-            {service === "beike" &&
-              [
-                ["cityName", "城市"],
-                ["district", "区县"],
-                ["address", "详细地址"],
-              ].map(([key, label]) => (
-                <Form.Item
-                  key={key}
-                  name={key}
-                  label={label}
-                  rules={[
-                    {
-                      required: true,
-                      whitespace: true,
-                      message: `请填写${label}`,
-                    },
-                  ]}
-                >
-                  <Input maxLength={300} />
-                </Form.Item>
-              ))}
             {sampleMode === "training" && (
               <Form.Item label="测试录音" required>
                 <Input
@@ -841,7 +820,7 @@ export default function AIConfigDialog({
                 />
               </Form.Item>
             )}
-            {(service === "beike" || sampleMode === "training") && (
+            {sampleMode === "training" && (
               <Form.Item
                 name="authorized"
                 valuePropName="checked"

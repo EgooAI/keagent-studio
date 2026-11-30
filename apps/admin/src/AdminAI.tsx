@@ -25,7 +25,6 @@ const configLabels: Record<string, string> = {
   DASHSCOPE_API_KEY: "百炼 API Key",
   DASHSCOPE_WORKSPACE_ID: "百炼业务空间 ID",
   DASHSCOPE_VOICE_CLONE_ENABLED: "声音复刻启用开关",
-  BEIKE_ACCESS_TOKEN: "贝壳 Access Token",
   BEIKE_MCP_API_KEY: "贝壳找房 MCP Key",
   BEIKE_CLI_PATH: "贝壳 CLI 可执行文件路径",
 };
@@ -54,15 +53,13 @@ export function AIState({ state }: { state: AdminAIService["state"] }) {
   );
 }
 
-const serviceOrder: AdminAIService["id"][] = [
-  "script",
-  "tts",
-  "beike",
-  "beike-cli",
-];
+const serviceOrder: AdminAIService["id"][] = ["script", "tts", "beike-cli"];
 
 export const speechUpgradeTitle = "云端语音服务需要更新";
 export const bailianSpeechLabel = "百炼语音";
+export function isRetiredAIService(id: string | null) {
+  return id === "opening" || id === "beike";
+}
 export const speechUpgradeMessage =
   "当前连接的云端版本尚未支持百炼配音和声音复刻。请更新云端服务后刷新。";
 
@@ -106,7 +103,7 @@ export default function AdminAI() {
   const requested =
     serviceParam === "voice-clone"
       ? "tts"
-      : serviceParam === "opening"
+      : isRetiredAIService(serviceParam)
         ? null
         : serviceParam;
   const [dirty, setDirty] = useState(false);
@@ -123,7 +120,7 @@ export default function AdminAI() {
       const needsUpgrade = needsSpeechUpgrade(data);
       return data.management?.some(
         (row) =>
-          row.summary.id !== "opening" &&
+          !isRetiredAIService(row.summary.id) &&
           (!needsUpgrade || !isSpeechService(row.summary)) &&
           (probeRunning(row.verification) ||
             probeRunning(row.active.test) ||
@@ -134,7 +131,7 @@ export default function AdminAI() {
     },
   });
   const management = (query.data?.management ?? []).filter(
-    ({ summary }) => summary.id !== "opening",
+    ({ summary }) => !isRetiredAIService(summary.id),
   );
   const speechUpgradeRequired = !!query.data && needsSpeechUpgrade(query.data);
   const voiceClone = management.find((row) => row.summary.id === "voice-clone");

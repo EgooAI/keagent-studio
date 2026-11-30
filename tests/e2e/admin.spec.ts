@@ -183,6 +183,12 @@ async function fixture(page: Page) {
       note: "配置检查不验证供应商连接或付费调用",
     }),
   );
+  services.push({
+    ...services[0],
+    id: "beike",
+    label: "贝壳取材",
+    missing: ["BEIKE_ACCESS_TOKEN"],
+  });
   const logs: AdminAudit[] = [
     {
       id: "log-1",
@@ -910,20 +916,22 @@ async function aiConfigFixture(page: Page) {
   return { beikeCLI, clone, script, tts, writes, finishVerification };
 }
 
-test("旧服务响应和直达链接均不再显示 MiniMax 配置入口", async ({ page }) => {
+test("旧服务响应和直达链接均不再显示已停用的配置入口", async ({ page }) => {
   const { writes } = await aiConfigFixture(page);
   await page.goto(adminBase + "/#/admin/dashboard");
   const issues = page.getByRole("region", { name: "AI 配置缺项" });
   await expect(issues.getByRole("link", { name: "文案生成" })).toBeVisible();
-  await expect(issues.getByText(/MiniMax/)).toHaveCount(0);
+  await expect(issues.getByText(/MiniMax|贝壳取材/)).toHaveCount(0);
 
-  await page.goto(adminBase + "/#/admin/ai?service=opening");
   const services = page.getByRole("region", { name: "AI 服务配置" });
-  await expect(
-    services.getByRole("button", { name: "管理多模态文案" }),
-  ).toBeVisible();
-  await expect(services.getByText(/MiniMax/)).toHaveCount(0);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  for (const service of ["opening", "beike"]) {
+    await page.goto(adminBase + "/#/admin/ai?service=" + service);
+    await expect(
+      services.getByRole("button", { name: "管理贝壳找房" }),
+    ).toBeVisible();
+    await expect(services.getByText(/MiniMax|贝壳取材/)).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
   await services.getByRole("button", { name: "管理多模态文案" }).click();
   await expect(
     page.getByRole("dialog", { name: "多模态文案", exact: true }),

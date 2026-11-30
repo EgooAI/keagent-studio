@@ -19,6 +19,7 @@ import {
   bailianSpeechLabel,
   configLabel,
   isBailianSpeech,
+  isRetiredAIService,
   isSpeechService,
   speechUpgradeMessage,
   speechUpgradeTitle,
@@ -58,7 +59,7 @@ export default function AdminDashboard() {
     (service) =>
       service.state !== "configured" &&
       service.id !== "voice-clone" &&
-      service.id !== "opening" &&
+      !isRetiredAIService(service.id) &&
       (!isSpeechService(service) || isBailianSpeech(service)),
   );
   const hasFailures = data.failedTasks > 0;

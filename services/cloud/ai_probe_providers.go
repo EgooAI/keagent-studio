@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 var aiSampleHashes = []string{
@@ -46,16 +45,6 @@ func validateAIProbeInput(service, mode string, input object) error {
 		}
 		if speaker := str(input["speaker"]); !qwenVoiceID.MatchString(speaker) || !strings.HasPrefix(speaker, qwenAudioModel+"-") {
 			return fail(422, "请填写千问 3.1 Plus 的专用测试音色 ID")
-		}
-	case "beike":
-		if input["authorized"] != true {
-			return fail(422, "请确认此地址已授权用于测试")
-		}
-		for _, key := range []string{"cityName", "district", "address"} {
-			value := strings.TrimSpace(str(input[key]))
-			if value == "" || utf8.RuneCountInString(value) > 300 {
-				return fail(422, "请填写授权地址的城市、区县和详细地址")
-			}
 		}
 	}
 	return nil
@@ -131,10 +120,6 @@ func (s *server) performAIProbe(ctx context.Context, p *aiProbe) error {
 		}
 		p.Progress.SpeechConfigFingerprint = speechConfigFingerprint(values)
 		return nil
-	case "beike":
-		_, err = s.lookupBeike(ctx, input, func(step string) error { return s.aiStep(ctx, p, step) })
-		return err
-
 	}
 	return fail(422, "测试服务无效")
 }
