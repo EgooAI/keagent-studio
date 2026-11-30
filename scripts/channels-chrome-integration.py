@@ -59,7 +59,7 @@ async def fixture_route(route):
     await route.fulfill(status=200 if html else 404, content_type="text/html; charset=utf-8", body=html)
 
 
-async def run_test(directory, bundled=False):
+async def run_test(directory, bundled=False, scheduled=True):
     original_launch = worker.launch_bundled if bundled else worker.launch_chrome
     profile = directory / "account-a"
     commands = asyncio.Queue()
@@ -88,7 +88,7 @@ async def run_test(directory, bundled=False):
             "action": "publish", "profileDir": str(profile), "debugDir": str(directory),
             "expectedAccountId": "fixture", "accountProbe": "() => ({status:'logged_in',id:window._store.userStore.finderUsername})",
             "input": {"title": "测试视频原版流程", "description": "后台Chrome实测",
-                      "hashtags": ["#样片"], "scheduledAt": int(DATE.timestamp())},
+                      "hashtags": ["#样片"], **({"scheduledAt": int(DATE.timestamp())} if scheduled else {})},
             "coverPath": str(directory / "封面.png"), "videoPath": str(directory / "样片.mp4")
         }, commands)
     assert events == ["progress", "verification", "verificationDone", "beforeSubmit", "accepted"], events
@@ -102,9 +102,13 @@ async def run_test(directory, bundled=False):
                 result = await page.evaluate("JSON.parse(localStorage.fixtureResult||'null')")
                 if logged_in:
                     assert result["video"] == "样片.mp4" and result["cover"] == "封面.png", result
-                    assert result["label"] == "含AI生成内容" and result["submits"] == 2, result
-                    assert result["day"] == str(DATE.day) and result["hour"] == DATE.strftime("%H"), result
-                    assert result["scheduled"] == "yes" and result["short"] == "测试视频原版流程", result
+                    assert "label" not in result and result["submits"] == 2, result
+                    assert result["short"] == "测试视频原版流程", result
+                    if scheduled:
+                        assert result["scheduled"] == "yes" and result["day"] == str(DATE.day), result
+                        assert result["hour"] == DATE.strftime("%H"), result
+                    else:
+                        assert "scheduled" not in result, result
                     assert all(s in result["editor"] for s in ["测试视频原版流程", "#样片", "后台Chrome实测"])
                     assert "##" not in result["editor"]
                     manage = asyncio.create_task(worker.perform_action(context, {
@@ -185,7 +189,10 @@ if __name__ == "__main__":
                 asyncio.run(run_login_fixture(Path(root)))
                 print("Local login iframe approval and clean headless restart passed.")
             else:
-                asyncio.run(run_test(Path(root), bundled=sys.argv[1:] == ["--bundled"]))
+                for scheduled in (False, True):
+                    directory = Path(root) / ("scheduled" if scheduled else "immediate")
+                    directory.mkdir()
+                    asyncio.run(run_test(directory, bundled=sys.argv[1:] == ["--bundled"], scheduled=scheduled))
                 print("Headless browser passed upload, verification, submit retry, cold restart and account isolation.")
         finally:
             os.chdir(previous)

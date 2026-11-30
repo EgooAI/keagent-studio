@@ -70,6 +70,10 @@ class AccountPage:
 
 
 class ChromeVideo(TencentVideo):
+    async def apply_original_statement(self, page):
+        """Leave the video label as supplied by the Channels publish form."""
+        return None
+
     async def validate_base_args(self):
         # The live account preflight replaces the upstream external cookie probe.
         if self.publish_strategy == TENCENT_PUBLISH_STRATEGY_SCHEDULED:
