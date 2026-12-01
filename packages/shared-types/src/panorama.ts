@@ -10,6 +10,7 @@ export interface OpeningCaption {
 }
 
 export interface PanoramaConfig {
+  pace?: { targetCps: number; baseCps: number; speaker: string };
   cameraMode?: "panorama" | "spatial";
   materialMode?: "panorama" | "expand";
   templateId: string;

@@ -224,7 +224,7 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 				if rate < 0.5 || rate > 2 {
 					rate = number(config["rate"])
 				}
-				return generateAgentNarration(chargeCtx, template, obj(input["property"]), shotCount, str(input["openingText"]), narrationRule, rate)
+				return generateAgentNarration(chargeCtx, template, obj(input["property"]), shotCount, str(input["openingText"]), narrationRule, rate, int(number(input["narrationAim"])))
 			}
 			chargeCtx = s.withProviderUsage(chargeCtx, a.UserID, "script_vision")
 			return generateVisionScript(chargeCtx, template, obj(input["property"]), rows(input["images"]), omitOpening, str(input["openingText"]))

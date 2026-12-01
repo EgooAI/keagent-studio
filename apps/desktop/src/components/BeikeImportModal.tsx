@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import provinces from "../../electron/beike/provinces.json";
 import slugs from "../../electron/beike/cities.json";
 import { useBeikeListing } from "../lib/useBeikeListing";
@@ -57,6 +58,9 @@ function initialCity() {
   } catch {}
   return "北京";
 }
+function listingNumber(value?: string) {
+  return (value ?? "").normalize("NFKC").trim();
+}
 function validHouse(house: BeikeHouse) {
   return Boolean(
     house.title?.trim() ||
@@ -101,6 +105,7 @@ export function BeikeImportModal({
   const [maxPrice, setMaxPrice] = useState("");
   const [result, setResult] = useState<BeikeSearchResult | BeikeDetailResult>();
   const [selected, setSelected] = useState<string[]>([]);
+  const [supplementId, setSupplementId] = useState<string>();
   const [pending, setPending] = useState<"search" | "import" | null>(null);
   const byNumber = mode === "number";
   const browserQuery = byNumber && source === "browser" && !!window.desktop;
@@ -110,11 +115,16 @@ export function BeikeImportModal({
   const hasHouses = !!(result?.houses.length || overBudget.length);
   const matchedHouse = byNumber ? result?.houses[0] : undefined;
   const existingByNumber = new Map(
-    properties.filter((p) => !p.sample).map((p) => [p.propertyNumber, p]),
+    properties
+      .filter((p) => !p.sample)
+      .map((p) => [listingNumber(p.propertyNumber), p]),
   );
+  const number = listingNumber(propertyNumber);
+  const localMatch =
+    byNumber && /^\d+$/.test(number) ? existingByNumber.get(number) : undefined;
   const existing =
-    browserQuery && matchedHouse
-      ? existingByNumber.get(matchedHouse.id)
+    browserQuery && matchedHouse && localMatch?.id === supplementId
+      ? localMatch
       : undefined;
   const status = useQuery({
     queryKey: ["beike-cli-status"],
@@ -126,18 +136,25 @@ export function BeikeImportModal({
         : serviceRequest<BeikeCliStatus>("/v1/beike-cli/status", {}),
   });
 
+  const localOnly =
+    byNumber && !browserQuery && status.data?.reason !== "ready";
+
   function clearResults() {
     setResult(undefined);
     setSelected([]);
+    setSupplementId(undefined);
   }
 
-  async function runSearch() {
+  async function runSearch(supplement = false) {
     if (pending) return;
     const searchCity = city.trim();
     const area = location.trim();
     const budget = maxPrice.trim().normalize("NFKC");
     const budgetAmount = Number(budget);
-    const id = propertyNumber.normalize("NFKC").trim();
+    const id = number;
+    if (localMatch && !supplement) return;
+    if (supplement && (!localMatch || !window.desktop)) return;
+    if (localOnly && !supplement) return;
     if (!Object.hasOwn(slugs, searchCity)) {
       message.warning({ key: "beike-validation", content: "请选择具体城市" });
       return;
@@ -173,13 +190,20 @@ export function BeikeImportModal({
       .filter(Boolean)
       .join(" ");
     setPending("search");
-    if (byNumber) clearResults();
+    if (byNumber) {
+      clearResults();
+      if (supplement && localMatch) {
+        setSource("browser");
+        setSupplementId(localMatch.id);
+      }
+    }
     try {
       let rememberCity = true;
       if (byNumber) {
-        const next = browserQuery
-          ? await readBeike("detail", { city: searchCity, number: id })
-          : await getBeikeHouseDetail(searchCity, [id]);
+        const next =
+          browserQuery || supplement
+            ? await readBeike("detail", { city: searchCity, number: id })
+            : await getBeikeHouseDetail(searchCity, [id]);
         if (!next) return;
         const match = next.houses.find(
           (house) => house.id === id && validHouse(house),
@@ -188,7 +212,7 @@ export function BeikeImportModal({
         const houses = match ? [match] : [];
         setResult({ ...next, houses, returned: houses.length });
         setSelected(
-          match && (browserQuery || !existingByNumber.has(match.id))
+          match && (supplement || !existingByNumber.has(match.id))
             ? [match.id]
             : [],
         );
@@ -229,16 +253,18 @@ export function BeikeImportModal({
       const reasons: string[] = [];
       let duplicates = 0;
       for (const house of chosen) {
-        if (!browserQuery && existingByNumber.has(house.id)) {
+        if (!supplementId && existingByNumber.has(house.id)) {
           duplicates++;
           continue;
         }
         try {
           const input = beikeHouseToPropertyInput(house, result.city);
-          if (existing && existing.propertyNumber === house.id) {
+          if (supplementId) {
             const workspace = await demoApi.getWorkspace();
             const current = workspace.properties.find(
-              (p) => p.id === existing.id && p.propertyNumber === house.id,
+              (p) =>
+                p.id === supplementId &&
+                listingNumber(p.propertyNumber) === house.id,
             );
             if (!current) throw new Error("原房源已变更，请重新查询");
             await demoApi.updateProperty(
@@ -272,7 +298,7 @@ export function BeikeImportModal({
         });
       if (imported) {
         message.success(
-          existing ? "已补全房源资料" : `已导入 ${imported} 套贝壳房源`,
+          supplementId ? "已补全房源资料" : `已导入 ${imported} 套贝壳房源`,
         );
         await queryClient.invalidateQueries(
           { queryKey: ["workspace"] },
@@ -284,7 +310,7 @@ export function BeikeImportModal({
     }
   }
 
-  if (status.data?.reason !== "ready" && !browserQuery) {
+  if (status.data?.reason !== "ready" && !byNumber) {
     return (
       <Modal
         className="beike-import-modal"
@@ -303,17 +329,15 @@ export function BeikeImportModal({
               ? "暂时无法连接贝壳找房，请重试。"
               : "云端尚未配置贝壳 CLI。"}
         </p>
-        {window.desktop && (
-          <Button
-            onClick={() => {
-              setMode("number");
-              setSource("browser");
-              clearResults();
-            }}
-          >
-            使用浏览器按房源号查询
-          </Button>
-        )}
+        <Button
+          onClick={() => {
+            setMode("number");
+            setSource(window.desktop ? "browser" : "cli");
+            clearResults();
+          }}
+        >
+          {window.desktop ? "使用浏览器按房源号查询" : "按房源号查询"}
+        </Button>
         {status.isError && (
           <Button
             loading={status.isFetching}
@@ -348,7 +372,7 @@ export function BeikeImportModal({
             form={formId}
             icon={<Search size={17} />}
             loading={pending === "search"}
-            disabled={pending === "import"}
+            disabled={pending === "import" || !!localMatch || localOnly}
           >
             {byNumber ? "查询房源" : "搜索房源"}
           </Button>
@@ -418,6 +442,23 @@ export function BeikeImportModal({
           void runSearch();
         }}
       >
+        {byNumber && (
+          <div className="beike-search-field">
+            <label htmlFor={`${formId}-property-number`}>贝壳房源号</label>
+            <Input
+              id={`${formId}-property-number`}
+              value={propertyNumber}
+              inputMode="numeric"
+              placeholder="如 101138285186"
+              onChange={(event) => {
+                setPropertyNumber(event.target.value);
+                clearResults();
+              }}
+              aria-required="true"
+              disabled={!!pending}
+            />
+          </div>
+        )}
         <div className="beike-search-field">
           <label htmlFor={`${formId}-city`}>城市</label>
           <Cascader
@@ -458,25 +499,9 @@ export function BeikeImportModal({
             }}
             disabled={!!pending}
           />
-          {byNumber && <small>请确认房源所属城市</small>}
+          {byNumber && <small>查询贝壳时使用此城市</small>}
         </div>
-        {byNumber ? (
-          <div className="beike-search-field">
-            <label htmlFor={`${formId}-property-number`}>贝壳房源号</label>
-            <Input
-              id={`${formId}-property-number`}
-              value={propertyNumber}
-              inputMode="numeric"
-              placeholder="如 101138285186"
-              onChange={(event) => {
-                setPropertyNumber(event.target.value);
-                clearResults();
-              }}
-              aria-required="true"
-              disabled={!!pending}
-            />
-          </div>
-        ) : (
+        {!byNumber && (
           <>
             <div className="beike-search-field">
               <label htmlFor={`${formId}-location`}>区域、商圈或小区</label>
@@ -540,6 +565,34 @@ export function BeikeImportModal({
           </>
         )}
       </form>
+      {localMatch && (
+        <Alert
+          type="info"
+          showIcon
+          title="已在房源中心"
+          description={
+            <>
+              <Link
+                to={`/properties/${encodeURIComponent(localMatch.id)}`}
+                onClick={onClose}
+              >
+                {localMatch.title}
+              </Link>{" "}
+              · 房源号 {number}
+            </>
+          }
+          action={
+            window.desktop && !existing ? (
+              <Button disabled={!!pending} onClick={() => void runSearch(true)}>
+                从贝壳查询补全资料
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
+      {localOnly && !localMatch && (
+        <p role="status">可核对已入库房源号。查询新房源需配置贝壳 CLI。</p>
+      )}
       {result && (
         <>
           {searchResult && (
@@ -574,7 +627,7 @@ export function BeikeImportModal({
                   key={house.id}
                   house={house}
                   existing={existingByNumber.has(house.id)}
-                  supplement={browserQuery}
+                  supplement={!!existing}
                   selected={selected.includes(house.id)}
                 />
               ))}
@@ -591,7 +644,7 @@ export function BeikeImportModal({
                   key={house.id}
                   house={house}
                   existing={existingByNumber.has(house.id)}
-                  supplement={browserQuery}
+                  supplement={!!existing}
                   overBudget
                   selected={selected.includes(house.id)}
                 />

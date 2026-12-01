@@ -1,5 +1,14 @@
 import { useState } from "react";
-import { Alert, App, Button, Empty, Input, Modal, Popconfirm } from "antd";
+import {
+  Alert,
+  App,
+  Button,
+  Empty,
+  Input,
+  InputNumber,
+  Modal,
+  Popconfirm,
+} from "antd";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { FactoryOpeningClip } from "./factoryClient";
@@ -8,6 +17,8 @@ import { request } from "./panoramaClient";
 
 export function OpeningVideos() {
   const { message } = App.useApp();
+  const [cropping, setCropping] = useState(false);
+  const [seconds, setSeconds] = useState<number | null>(10);
   const [uploaded, setUploaded] = useState<string>();
   const [expanded, setExpanded] = useState<string>();
   const [dirty, setDirty] = useState(false);
@@ -19,7 +30,7 @@ export function OpeningVideos() {
     enabled: !!window.desktop,
   });
 
-  async function update(id?: string) {
+  async function update(id?: string, cropSeconds?: number) {
     setBusy(true);
     try {
       if (editing) {
@@ -31,9 +42,10 @@ export function OpeningVideos() {
       } else {
         const clip = await request<FactoryOpeningClip | null>(
           "opening-clip-import",
-          { saveToLibrary: true },
+          { saveToLibrary: true, seconds: cropSeconds },
         );
         if (!clip) return;
+        setCropping(false);
         setUploaded(clip.id);
         setExpanded(clip.id);
       }
@@ -92,6 +104,35 @@ export function OpeningVideos() {
       >
         上传并保存视频
       </Button>
+      <Button
+        disabled={!window.desktop || busy || dirty}
+        onClick={() => setCropping(true)}
+      >
+        从视频截取开头
+      </Button>
+      <Modal
+        title="从视频截取开头"
+        open={cropping}
+        onCancel={() => setCropping(false)}
+        confirmLoading={busy}
+        okText="选择视频并截取"
+        okButtonProps={{
+          disabled: seconds === null || seconds < 2 || seconds > 30,
+        }}
+        onOk={() => seconds !== null && void update(undefined, seconds)}
+      >
+        <label>
+          从视频起点保留的秒数{" "}
+          <InputNumber
+            aria-label="开场时长（秒）"
+            min={2}
+            max={30}
+            step={0.1}
+            value={seconds}
+            onChange={setSeconds}
+          />
+        </label>
+      </Modal>
       {videos.isSuccess && !videos.data.length && (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -163,6 +204,30 @@ export function OpeningVideos() {
                     className="opening-library-panel"
                     id={"opening-panel-" + clip.id}
                   >
+                    <Button
+                      disabled={busy || dirty}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          if (
+                            await request("opening-original-export", {
+                              id: clip.id,
+                            })
+                          )
+                            void message.success(
+                              "已导出开场原声，可用于声音复刻",
+                            );
+                        } catch (error) {
+                          void message.error(
+                            error instanceof Error ? error.message : "导出失败",
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      导出原声 WAV
+                    </Button>
                     <OpeningCaptions
                       clip={clip}
                       auto={uploaded === clip.id}

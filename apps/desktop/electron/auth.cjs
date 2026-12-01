@@ -42,6 +42,13 @@ function registerAuth(
         });
         return result.canceled ? null : result.filePaths[0];
       },
+      saveOpeningAudio: async (defaultPath) => {
+        const result = await dialog.showSaveDialog({
+          defaultPath,
+          filters: [{ name: "WAV 原声", extensions: ["wav"] }],
+        });
+        return result.canceled ? null : result.filePath;
+      },
       openIntro: async () => {
         const result = await dialog.showOpenDialog({
           title: "导入真人开场视频",
@@ -71,9 +78,12 @@ function registerAuth(
       const result = await request(
         operation === "release-video-hold"
           ? "/v1/credits/release-video-hold"
-          : operation === "voice-list"
-            ? "/v1/voices/list"
-            : `/v1/panorama/${operation}`,
+          : operation === "calibrate-public" ||
+              operation === "calibrate-personal"
+            ? `/v1/voices/${operation === "calibrate-public" ? "preview-public" : "preview"}`
+            : operation === "voice-list"
+              ? "/v1/voices/list"
+              : `/v1/panorama/${operation}`,
         payload,
         true,
         signal,

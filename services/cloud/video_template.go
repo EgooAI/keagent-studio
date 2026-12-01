@@ -343,7 +343,7 @@ func (s *server) previewProduction(ctx context.Context, a actor, input object, g
 		if err != nil {
 			return nil, err
 		}
-		segments, err = generateAgentNarration(aiCtx, sample, example, 2, "", agentNarrationRule(recipe), number(c["rate"]))
+		segments, err = generateAgentNarration(aiCtx, sample, example, 2, "", agentNarrationRule(recipe), number(c["rate"]), 0)
 		if err != nil {
 			return nil, err
 		}

@@ -212,6 +212,21 @@ function config(input, personalTemplates = []) {
       "开场视频引用无效",
     );
     c.openingVideo = input.openingVideo;
+    if (input.pace && c.language === "zh-CN" && c.ttsProvider !== "system") {
+      const { targetCps, baseCps, speaker } = input.pace;
+      ensure(
+        Number.isFinite(targetCps) &&
+          targetCps >= 1 &&
+          targetCps <= 14 &&
+          Number.isFinite(baseCps) &&
+          baseCps >= 2 &&
+          baseCps <= 7 &&
+          typeof speaker === "string" &&
+          speaker.length <= 160,
+        "语速标定数据无效",
+      );
+      c.pace = { targetCps, baseCps, speaker };
+    }
     if (input.openingCaptions !== undefined)
       c.openingCaptions = openingCaptions(input.openingCaptions);
   }
@@ -398,6 +413,7 @@ function motion(start, duration, c) {
 function audioKey(segment, c) {
   return hash([
     c.ttsProvider === "system" ? "tts-v2" : "qwen-audio-3.1-tts-plus",
+    ...(c.pace ? ["calibrated-narration-v2", c.pace] : []),
     ...(segment.kind === "narration" ? ["sentence-pacing-v1"] : []),
     segment.text,
     c.ttsProvider,

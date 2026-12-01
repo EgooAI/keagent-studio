@@ -13,6 +13,7 @@ export interface StudioDraft {
   savedOpeningId?: string;
   temporaryOpeningId?: string;
   manualRate?: number;
+  pacePreset?: "calm" | "match" | "brisk";
   excluded: string[];
 }
 const strings = (value: unknown): value is string[] =>
@@ -46,7 +47,13 @@ export function readDraft(owner: string): StudioDraft | undefined {
       )
     )
       delete d.chosenMix;
-    if (!Number.isFinite(d.manualRate) || d.manualRate < 0.85 || d.manualRate > 1.35) delete d.manualRate;
+    if (
+      !Number.isFinite(d.manualRate) ||
+      d.manualRate < 0.85 ||
+      d.manualRate > 1.5
+    )
+      delete d.manualRate;
+    if (!["calm", "match", "brisk"].includes(d.pacePreset)) delete d.pacePreset;
     return d;
   } catch {
     return undefined;

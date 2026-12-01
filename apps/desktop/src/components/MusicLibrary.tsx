@@ -31,6 +31,16 @@ export function useMusicTracks(enabled: boolean) {
 }
 
 let playing: HTMLAudioElement | null = null;
+export function playExclusiveAudio(element: HTMLAudioElement) {
+  if (playing !== element) playing?.pause();
+  playing = element;
+}
+export function releaseAudio(element: HTMLAudioElement | null) {
+  if (element && playing === element) {
+    element.pause();
+    playing = null;
+  }
+}
 
 export function MusicPreview({
   track,
@@ -63,8 +73,7 @@ export function MusicPreview({
         preload="none"
         aria-label={`试听 ${track.name}`}
         onPlay={(event) => {
-          if (playing !== event.currentTarget) playing?.pause();
-          playing = event.currentTarget;
+          playExclusiveAudio(event.currentTarget);
         }}
         onEnded={(event) => {
           if (playing === event.currentTarget) playing = null;

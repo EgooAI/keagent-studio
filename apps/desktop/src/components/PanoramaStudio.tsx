@@ -1,4 +1,4 @@
-import { openingRate } from "../../electron/production/opening-rate.mjs";
+import { TransitionPreview } from "./studio/TransitionPreview";
 import { OwnerContext } from "../lib/owner";
 import { readDraft, saveDraft } from "../lib/studioDraft";
 import {
@@ -14,7 +14,16 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Alert, App, Button, Select, Space, Tooltip } from "antd";
+import {
+  Alert,
+  App,
+  Button,
+  InputNumber,
+  Segmented,
+  Select,
+  Space,
+  Tooltip,
+} from "antd";
 import {
   ArrowLeft,
   ArrowRight,
@@ -183,17 +192,25 @@ function StudioWizard({ owner }: { owner: string }) {
     ? { id: musicId, volume: musicVolume }
     : undefined;
   const [openingDirty, setOpeningDirty] = useState(false);
+  const [pacePreset, setPacePreset] = useState<"calm" | "match" | "brisk">(
+    draft?.pacePreset ?? "match",
+  );
   const [manualRate, setManualRate] = useState<number | undefined>(
     draft?.manualRate,
   );
   const [savedOpeningId, setSavedOpeningId] = useState<string | undefined>(
     draft?.savedOpeningId,
   );
-  const [temporaryOpeningId, setTemporaryOpeningId] = useState<string | undefined>(draft?.temporaryOpeningId);
+  const [temporaryOpeningId, setTemporaryOpeningId] = useState<
+    string | undefined
+  >(draft?.temporaryOpeningId);
   const temporaryQuery = useQuery({
     queryKey: ["temporary-opening", owner, temporaryOpeningId],
     enabled: !!temporaryOpeningId && desktop,
-    queryFn: () => request<FactoryOpeningClip | null>("opening-clip-get", {id:temporaryOpeningId}),
+    queryFn: () =>
+      request<FactoryOpeningClip | null>("opening-clip-get", {
+        id: temporaryOpeningId,
+      }),
   });
   const temporaryOpening = temporaryQuery.data ?? undefined;
   function setTemporaryOpening(clip?: FactoryOpeningClip) {
@@ -642,7 +659,10 @@ function StudioWizard({ owner }: { owner: string }) {
         id: openingClip!.id,
       }),
   });
-  const measuredRate = avatarTemplate?.config.language === "zh-CN" ? openingRate(openingCues.data ?? openingClip?.captions) : undefined;
+  const transitionVoice =
+    voiceId ||
+    preferredVoice ||
+    voices.data?.publicVoices.find((v) => v.language === "zh-CN")?.id;
   const musicTracks = useMusicTracks(desktop);
   useEffect(() => {
     if (!workspace || !propertyIds.length || wizardStep > 3) return;
@@ -693,6 +713,7 @@ function StudioWizard({ owner }: { owner: string }) {
             savedOpeningId,
             temporaryOpeningId,
             manualRate,
+            pacePreset,
             excluded: [...excluded],
           }
         : undefined,
@@ -711,6 +732,7 @@ function StudioWizard({ owner }: { owner: string }) {
     musicVolume,
     savedOpeningId,
     manualRate,
+    pacePreset,
     temporaryOpeningId,
     excluded,
   ]);
@@ -883,6 +905,7 @@ function StudioWizard({ owner }: { owner: string }) {
       setExcluded(new Set());
       setBatchId(undefined);
       setManualRate(undefined);
+      setPacePreset("match");
       setOpeningDirty(false);
       setPreviewReasons(newPreviewReasons());
       submission.current = undefined;
@@ -961,6 +984,7 @@ function StudioWizard({ owner }: { owner: string }) {
     });
     const signature = JSON.stringify([
       submittedPairs,
+      pacePreset,
       selectedImages,
       voiceId,
       openingClipId,
@@ -976,6 +1000,7 @@ function StudioWizard({ owner }: { owner: string }) {
     }>("create", {
       requestId: submission.current.id,
       pairs: submittedPairs,
+      pacePreset,
       ...(mixes ? { mixes } : {}),
       sceneIdsByProperty: selectedImages,
       voiceId,
@@ -1564,49 +1589,70 @@ function StudioWizard({ owner }: { owner: string }) {
                   temporaryOpening={temporaryOpening}
                   openingClip={openingClip}
                   rateControl={
-                    openingClip && (
+                    openingClip &&
+                    avatarTemplate?.config.language === "zh-CN" &&
+                    catalog.data?.managedVoices && (
                       <div>
-                        <label>
-                          后段配音语速{" "}
-                          <input
-                            aria-label="后段配音语速"
-                            type="range"
-                            min={0.85}
-                            max={1.35}
-                            step={0.01}
-                            disabled={busy}
-                            value={
-                              manualRate ??
-                              measuredRate ??
-                              avatarTemplate?.config.rate ??
-                              1
-                            }
-                            onChange={(e) =>
-                              setManualRate(Number(e.target.value))
-                            }
+                        <p>后段配音 · 自动适配当前音色节奏</p>
+                        <Segmented
+                          aria-label="后段语速档位"
+                          value={pacePreset}
+                          disabled={busy}
+                          options={[
+                            { value: "calm", label: "稳重" },
+                            { value: "match", label: "贴合开场" },
+                            { value: "brisk", label: "紧凑快节奏" },
+                          ]}
+                          onChange={(value) => {
+                            setPacePreset(value as typeof pacePreset);
+                            setManualRate(undefined);
+                          }}
+                        />
+                        <details>
+                          <summary>高级倍率</summary>
+                          <label>
+                            百炼合成倍率{" "}
+                            <InputNumber
+                              aria-label="后段配音语速"
+                              min={0.85}
+                              max={1.5}
+                              step={0.01}
+                              placeholder="自动"
+                              disabled={busy}
+                              value={manualRate ?? null}
+                              onChange={(n) =>
+                                setManualRate(
+                                  n == null
+                                    ? undefined
+                                    : Math.max(0.85, Math.min(1.5, Number(n))),
+                                )
+                              }
+                            />
+                          </label>
+                          <Button
+                            size="small"
+                            disabled={busy || manualRate === undefined}
+                            onClick={() => setManualRate(undefined)}
+                          >
+                            恢复自动匹配
+                          </Button>
+                        </details>
+                        {transitionVoice && (
+                          <TransitionPreview
+                            key={JSON.stringify([
+                              openingClip.id,
+                              transitionVoice,
+                              pacePreset,
+                              manualRate,
+                              openingCues.data,
+                            ])}
+                            id={openingClip.id}
+                            voiceId={transitionVoice}
+                            preset={pacePreset}
+                            manualRate={manualRate}
+                            disabled={busy || openingDirty}
                           />
-                        </label>
-                        <span>
-                          {manualRate !== undefined
-                            ? "手动调整"
-                            : measuredRate !== undefined
-                              ? "已按开场语速自动匹配"
-                              : "沿用模板语速"}{" "}
-                          {(
-                            manualRate ??
-                            measuredRate ??
-                            avatarTemplate?.config.rate ??
-                            1
-                          ).toFixed(2)}
-                          ×
-                        </span>
-                        <Button
-                          size="small"
-                          disabled={busy || manualRate === undefined}
-                          onClick={() => setManualRate(undefined)}
-                        >
-                          恢复自动匹配
-                        </Button>
+                        )}
                       </div>
                     )
                   }

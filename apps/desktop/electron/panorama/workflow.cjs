@@ -1,3 +1,4 @@
+const { panDuration } = require("../production/shot-framing.mjs");
 const stationViews = require("../production/station-views.cjs");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
@@ -57,6 +58,7 @@ class PanoramaWorkflow {
     this.capabilityPromise = null;
     this.sourceFlight = new Map();
     this.openingFlights = new Map();
+    this.calibrationFlights = new Map();
     this.vrImports = new Map();
     this.queue = new ProductionQueue(this);
   }
@@ -297,7 +299,7 @@ class PanoramaWorkflow {
     );
     return this.importBytes(owner, await fsp.readFile(file), room, kind);
   }
-  async importOpeningClip(owner, state, assertCurrent, saveToLibrary) {
+  async importOpeningClip(owner, state, assertCurrent, saveToLibrary, seconds) {
     const file = await this.dialogs.openIntro();
     assertCurrent();
     if (!file) return null;
@@ -312,7 +314,39 @@ class PanoramaWorkflow {
         stat.size <= maxBytes,
       `请选择 ${maxMB} MB 以内的 MP4 视频`,
     );
-    const bytes = await fsp.readFile(file);
+    let bytes;
+    if (seconds !== undefined) {
+      domain.ensure(
+        Number.isFinite(seconds) && seconds >= 2 && seconds <= maxSeconds,
+        "请选择 2–30 秒的开场时长",
+      );
+      const scratch = await fsp.mkdtemp(
+        path.join(require("node:os").tmpdir(), "keagent-intro-"),
+      );
+      try {
+        const source = await media.probe(
+          file,
+          scratch,
+          AbortSignal.timeout(12000),
+          "mov",
+        );
+        domain.ensure(
+          media.openingDuration(source) >= seconds,
+          "所选时长超过原视频长度",
+        );
+        await media.cropIntro(
+          file,
+          seconds,
+          scratch,
+          AbortSignal.timeout(120000),
+        );
+        bytes = await fsp.readFile(path.join(scratch, "intro.mp4"));
+      } finally {
+        await fsp.rm(scratch, { recursive: true, force: true });
+      }
+    } else {
+      bytes = await fsp.readFile(file);
+    }
     domain.ensure(bytes.length <= maxBytes, `视频文件超过 ${maxMB} MB`);
     const directory = path.join(this.directory(owner), "opening");
     await fsp.mkdir(directory, { recursive: true });
@@ -337,7 +371,11 @@ class PanoramaWorkflow {
       assertCurrent();
       if (!(await media.exists(target))) await fsp.rename(temp, target);
       assertCurrent();
-      const clip = { id, name: path.basename(file).slice(-120), duration };
+      const name =
+        seconds === undefined
+          ? path.basename(file)
+          : path.basename(file, path.extname(file)) + `-前${seconds}秒.mp4`;
+      const clip = { id, name: name.slice(-120), duration };
       const known = state.openingAssets?.[id];
       this.saveOpeningAsset(owner, state, { ...known, ...clip });
       if (saveToLibrary) {
@@ -447,7 +485,8 @@ class PanoramaWorkflow {
       await fsp.mkdir(cache, { recursive: true });
       const info = await media.probe(file, cache, signal, "mov");
       let captions = [];
-      let timedPhrases;
+      let timedPhrases,
+        speechTiming = clip.speechTiming;
       if (info.streams.some((s) => s.codec_type === "audio")) {
         const { audio } = await media.openingAudio(
           file,
@@ -455,6 +494,9 @@ class PanoramaWorkflow {
           cache,
           signal,
         );
+        speechTiming ??= await media
+          .speechTiming(audio, cache, signal)
+          .catch(() => undefined);
         const wav = await fsp.readFile(path.join(cache, audio));
         assertCurrent();
         const response = await this.remote(
@@ -489,6 +531,7 @@ class PanoramaWorkflow {
         ...current,
         captions,
         timedPhrases,
+        speechTiming,
       });
       return captions;
     })();
@@ -498,6 +541,115 @@ class PanoramaWorkflow {
     } finally {
       this.openingFlights.delete(file);
     }
+  }
+  async voiceCalibration(owner, voice, personal, signal) {
+    const {
+      calibrationText,
+      defaultShortTourCps,
+      speechCharacters,
+    } = require("../production/opening-rate.mjs");
+    const state = this.store(owner);
+    const speaker = voice.paceIdentity || voice.id;
+    const key = domain.hash(["pace-v2", voice.id, personal, speaker]);
+    const cached = state.voiceCalibrations?.[key];
+    if (cached?.baseCps >= 2 && cached.baseCps <= 7) return cached;
+    const flightKey = owner + ":" + key;
+    if (!this.calibrationFlights.has(flightKey)) {
+      const measure = (async () => {
+        const cache = path.join(this.directory(owner), "cache");
+        await fsp.mkdir(cache, { recursive: true });
+        const file = path.join(cache, `calibration-${key}.wav`);
+        const response = await this.remote(
+          personal ? "calibrate-personal" : "calibrate-public",
+          { id: voice.id },
+          signal,
+        );
+        domain.ensure(
+          typeof response?.audio === "string" &&
+            response.audio.length < 8000000,
+          "音色标定试听无效",
+        );
+        await fsp.writeFile(file, Buffer.from(response.audio, "base64"));
+        try {
+          const t = await media.speechTiming(file, cache, signal);
+          domain.ensure(
+            t.voicedSeconds >= 1 && t.voicedSeconds <= 25,
+            "音色标定发声时长无效",
+          );
+          const baseCps = Math.min(
+            7,
+            Math.max(2, speechCharacters(calibrationText) / t.voicedSeconds),
+          );
+          const record = {
+            baseCps,
+            measuredAt: new Date().toISOString(),
+            speaker,
+          };
+          (state.voiceCalibrations ??= {})[key] = record;
+          this.persist(owner);
+          return record;
+        } finally {
+          await fsp.rm(file, { force: true });
+        }
+      })().finally(() => this.calibrationFlights.delete(flightKey));
+      this.calibrationFlights.set(flightKey, measure);
+    }
+    try {
+      return await this.calibrationFlights.get(flightKey);
+    } catch {
+      signal?.throwIfAborted();
+      return { baseCps: defaultShortTourCps, speaker, fallback: true };
+    }
+  }
+  async openingPace(
+    owner,
+    openingId,
+    captions,
+    voice,
+    personal,
+    preset,
+    manual,
+    signal,
+  ) {
+    const {
+      resolveTargetCps,
+      nativeRate,
+      paceMultiplier,
+    } = require("../production/opening-rate.mjs");
+    const factor = paceMultiplier(preset);
+    const state = this.store(owner),
+      clip =
+        state.openingAssets?.[openingId] ??
+        state.openingVideos?.find((v) => v.id === openingId);
+    let timing = clip?.speechTiming;
+    if (!timing && clip && !clip.timedPhrases?.length) {
+      const cache = path.join(this.directory(owner), "cache");
+      await fsp.mkdir(cache, { recursive: true });
+      try {
+        const file = await this.readyOpeningFile(owner, openingId);
+        timing = await media.speechTiming(file, cache, signal);
+        this.saveOpeningAsset(owner, state, {
+          ...(state.openingAssets?.[openingId] ?? clip),
+          speechTiming: timing,
+        });
+      } catch {
+        signal?.throwIfAborted();
+      }
+    }
+    const { baseCps, speaker } = await this.voiceCalibration(
+      owner,
+      voice,
+      personal,
+      signal,
+    );
+    const targetCps =
+      manual === undefined
+        ? resolveTargetCps(captions, timing, clip?.timedPhrases) * factor
+        : baseCps * manual;
+    return {
+      rate: manual ?? nativeRate(targetCps, baseCps),
+      pace: { baseCps, speaker, targetCps },
+    };
   }
   saveOpeningVideos(owner, state, videos) {
     const previous = state.openingVideos;
@@ -941,10 +1093,34 @@ class PanoramaWorkflow {
         state,
         assertCurrent,
         input.saveToLibrary === true,
+        input.seconds,
       );
+    if (method === "opening-original-export") {
+      const clip = state.openingVideos?.find((item) => item.id === input.id);
+      domain.ensure(clip, "请先选择已保存的开场视频");
+      const file = await this.readyOpeningFile(owner, clip.id);
+      const cache = path.join(this.directory(owner), "cache");
+      await fsp.mkdir(cache, { recursive: true });
+      const signal = AbortSignal.timeout(30000);
+      const info = await media.probe(file, cache, signal, "mov");
+      domain.ensure(
+        info.streams.some((stream) => stream.codec_type === "audio"),
+        "这个开场没有原声",
+      );
+      const { audio } = await media.openingAudio(file, clip.id, cache, signal);
+      assertCurrent();
+      const target = await this.dialogs.saveOpeningAudio(
+        path.basename(clip.name, path.extname(clip.name)) + "-原声.wav",
+      );
+      assertCurrent();
+      if (!target) return false;
+      await fsp.copyFile(path.join(cache, audio), target);
+      return true;
+    }
     if (method === "opening-clip-get") {
       const clip = state.openingAssets?.[input.id];
-      if (!clip || !(await media.exists(this.openingVideoFile(owner, clip.id)))) return null;
+      if (!clip || !(await media.exists(this.openingVideoFile(owner, clip.id))))
+        return null;
       assertCurrent();
       return this.openingView(owner, state, clip);
     }
@@ -1000,6 +1176,89 @@ class PanoramaWorkflow {
       return null;
     }
     if (method === "capabilities") return this.capabilities();
+    if (method === "preview-opening-transition") {
+      const clip =
+        state.openingAssets?.[input.id] ??
+        state.openingVideos?.find((v) => v.id === input.id);
+      domain.ensure(
+        clip && /^[a-f0-9]{64}$/.test(input.id),
+        "请重新选择开场视频",
+      );
+      domain.ensure(
+        input.manualRate === undefined ||
+          (Number.isFinite(input.manualRate) &&
+            input.manualRate >= 0.85 &&
+            input.manualRate <= 1.5),
+        "试听倍率无效",
+      );
+      const controller = new AbortController();
+      this.previews.add(controller);
+      const signal = AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(90000),
+      ]);
+      try {
+        const voices = await this.remote("voice-list", {}, signal);
+        const personal =
+          voices.cloneEnabled &&
+          voices.voices?.find(
+            (v) => v.id === input.voiceId && v.status === "ready",
+          );
+        const voice =
+          personal || voices.publicVoices?.find((v) => v.id === input.voiceId);
+        domain.ensure(voice?.language === "zh-CN", "请选择可用的中文音色");
+        const pace = await this.openingPace(
+          owner,
+          clip.id,
+          clip.captions,
+          voice,
+          !!personal,
+          input.preset,
+          input.manualRate,
+          signal,
+        );
+        const cache = path.join(this.directory(owner), "cache"),
+          preview = path.join(this.directory(owner), "preview");
+        await fsp.mkdir(preview, { recursive: true });
+        await fsp.mkdir(cache, { recursive: true });
+        const opening = await media.openingAudio(
+          await this.readyOpeningFile(owner, clip.id),
+          clip.id,
+          cache,
+          signal,
+        );
+        const narration = await media.synthesize(
+          { kind: "narration", text: "我们先来看看这套房子的客厅。" },
+          {
+            ...pace,
+            language: "zh-CN",
+            voice: voice.id,
+            ttsProvider: personal ? "personal" : "bailian",
+          },
+          cache,
+          signal,
+          this.remote,
+        );
+        const name =
+          "segment-" +
+          domain.hash(["transition-v2", clip.id, narration.audioKey]) +
+          ".wav";
+        const file = path.join(preview, name);
+        if (!(await media.exists(file))) {
+          const tmp = path.join(preview, crypto.randomUUID() + ".wav");
+          try {
+            await media.joinTransition(opening, narration, tmp, cache, signal);
+            await fsp.rename(tmp, file);
+          } finally {
+            await fsp.rm(tmp, { force: true });
+          }
+        }
+        assertCurrent();
+        return { url: this.url(owner, "preview/" + name), rate: pace.rate };
+      } finally {
+        this.previews.delete(controller);
+      }
+    }
     if (method === "preview-system") {
       const caps = await this.capabilities();
       domain.ensure(
@@ -1105,6 +1364,43 @@ class PanoramaWorkflow {
       const draft = this.draft(owner, input.id, input.revision);
       this.queue.assertEditable(owner, draft.id);
       const c = domain.config(input.config, [{ id: draft.config.templateId }]);
+      if (
+        draft.config.pace &&
+        c.voice === draft.config.voice &&
+        c.ttsProvider === draft.config.ttsProvider
+      ) {
+        c.pace = { ...draft.config.pace };
+        if (c.rate !== draft.config.rate)
+          c.pace.targetCps = c.pace.baseCps * c.rate;
+      } else if (
+        draft.config.pace &&
+        c.openingVideo &&
+        c.language === "zh-CN" &&
+        c.ttsProvider !== "system"
+      ) {
+        const voices = await this.remote("voice-list", {});
+        const personal = c.ttsProvider === "personal";
+        const voice = (personal ? voices.voices : voices.publicVoices)?.find(
+          (v) => v.id === c.voice && v.language === c.language,
+        );
+        domain.ensure(voice, "请选择可用的中文音色");
+        const calibration = await this.voiceCalibration(
+          owner,
+          voice,
+          personal,
+          AbortSignal.timeout(90000),
+        );
+        c.pace = {
+          baseCps: calibration.baseCps,
+          speaker: calibration.speaker,
+          targetCps: draft.config.pace.targetCps,
+        };
+        c.rate = require("../production/opening-rate.mjs").nativeRate(
+          c.pace.targetCps,
+          c.pace.baseCps,
+        );
+        assertCurrent();
+      }
       if (draft.sample && draft.property.id === "panorama-cc0-sample")
         domain.ensure(
           c.ttsProvider === draft.config.ttsProvider &&
@@ -1539,6 +1835,15 @@ class PanoramaWorkflow {
                 ...(wholeNarration
                   ? {
                       narrationRate: c.rate,
+                      ...(c.pace
+                        ? {
+                            narrationAim: Math.round(
+                              scenes.length *
+                                panDuration(c.speed) *
+                                c.pace.targetCps,
+                            ),
+                          }
+                        : {}),
                       shotCount: scenes.length,
                     }
                   : {}),

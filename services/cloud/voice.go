@@ -18,12 +18,13 @@ const voiceSchema = `CREATE TABLE IF NOT EXISTS keagent_voice (
 const maxVoiceAudio = 10 * 1024 * 1024
 
 type userVoice struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Language  string `json:"language"`
-	Status    string `json:"status"`
-	Error     string `json:"error,omitempty"`
-	CreatedAt string `json:"createdAt"`
+	PaceIdentity string `json:"paceIdentity,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Language     string `json:"language"`
+	Status       string `json:"status"`
+	Error        string `json:"error,omitempty"`
+	CreatedAt    string `json:"createdAt"`
 }
 type storedVoice struct {
 	userVoice
@@ -253,6 +254,7 @@ func (s *server) voices(ctx context.Context, a actor, operation string, body []b
 				return nil, err
 			}
 			v.markRetired()
+			v.PaceIdentity = digestBytes(mustJSON([]string{v.Speaker, v.Resource, v.Workspace}))
 			result = append(result, v.userVoice)
 		}
 		if err = records.Err(); err != nil {
@@ -265,6 +267,7 @@ func (s *server) voices(ctx context.Context, a actor, operation string, body []b
 		}
 		public := []publicVoice{}
 		for _, v := range catalog {
+			v.PaceIdentity = digestBytes(mustJSON([]string{v.Speaker, v.Resource}))
 			public = append(public, v.publicVoice)
 		}
 		return object{"voices": result, "cloneEnabled": cloneConfigured(ctx), "publicVoices": public, "cloudEnabled": qwenSpeechConfigured(ctx)}, nil

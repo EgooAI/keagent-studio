@@ -33,9 +33,10 @@ func currentPublicVoiceID(voiceID string) string {
 }
 
 type publicVoice struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Language string `json:"language"`
+	PaceIdentity string `json:"paceIdentity,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Language     string `json:"language"`
 }
 type adminVoice struct {
 	publicVoice

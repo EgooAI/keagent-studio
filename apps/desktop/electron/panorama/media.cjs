@@ -258,6 +258,40 @@ function openingDuration(info) {
   if (!video) return NaN;
   return Number(video.duration) || Number(info.format?.duration);
 }
+async function cropIntro(file, seconds, cwd, signal) {
+  await run(
+    ffmpeg(),
+    [
+      "-v",
+      "error",
+      "-f",
+      "mov",
+      "-i",
+      file,
+      "-t",
+      String(seconds),
+      "-map",
+      "0:V:0",
+      "-map",
+      "0:a:0?",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "fast",
+      "-crf",
+      "18",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-movflags",
+      "+faststart",
+      "intro.mp4",
+    ],
+    cwd,
+    signal,
+  );
+}
 async function openingAudio(file, id, cwd, signal) {
   const info = await probe(file, cwd, signal, "mov");
   const duration = openingDuration(info);
@@ -303,7 +337,241 @@ async function openingAudio(file, id, cwd, signal) {
   }
   return { duration, audio };
 }
+// Pad the detector input so even a silent tail produces an end marker.
+async function speechTiming(file, cwd, signal, threshold = -30, gap = 0.25) {
+  const length = await duration(file, cwd, signal);
+  const data = await run(
+    ffmpeg(),
+    [
+      "-v",
+      "error",
+      "-i",
+      file,
+      "-af",
+      `apad=pad_dur=0.35,silencedetect=n=${threshold}dB:d=0.05,ametadata=mode=print:file=-,atrim=end=${length + 0.35}`,
+      "-f",
+      "null",
+      "-",
+    ],
+    cwd,
+    signal,
+  );
+  const silences = [];
+  let start;
+  function endGap(end) {
+    if (start === undefined) return;
+    end = Math.min(length, end);
+    if (
+      end > start &&
+      (start < 0.001 || end >= length - 0.001 || end - start >= gap)
+    )
+      silences.push({ start, end });
+    start = undefined;
+  }
+  for (const [, mark, value] of data.matchAll(
+    /lavfi\.silence_(start|end)=([\d.]+)/g,
+  )) {
+    if (mark === "start") start = Number(value);
+    else endGap(Number(value));
+  }
+  endGap(length);
+  return {
+    duration: length,
+    silences,
+    voicedSeconds: Math.max(
+      0,
+      length - silences.reduce((s, g) => s + g.end - g.start, 0),
+    ),
+  };
+}
+
+async function trimBreaths(input, output, cwd, signal) {
+  // Only cut the quiet core. A low-energy consonant below -32 dB must survive.
+  const timing = await speechTiming(input, cwd, signal, -32, 0.24);
+  const quiet = await speechTiming(input, cwd, signal, -46, 0.05);
+  const pieces = [];
+  let from = 0;
+  for (const g of quiet.silences) {
+    if (
+      !timing.voicedSeconds ||
+      !timing.silences.some(
+        (gap) => g.start >= gap.start - 0.001 && g.end <= gap.end + 0.001,
+      )
+    )
+      continue;
+    const head = g.start < 0.001,
+      tail = g.end >= timing.duration - 0.001;
+    if (!head && !tail && g.end - g.start < 0.24) continue;
+    const left = head ? 0 : g.start + (tail ? 0.12 : 0.07);
+    const right = tail ? timing.duration : g.end - (head ? 0.03 : 0.07);
+    if (right <= left) continue;
+    if (left > from) pieces.push([from, left]);
+    from = right;
+  }
+  if (from === 0) {
+    await fs.copyFile(path.join(cwd, input), path.join(cwd, output));
+    return timing.duration;
+  }
+  if (from < timing.duration) pieces.push([from, timing.duration]);
+  const filters = pieces.map(([start, end], i) => {
+    const fadeIn = start > 0 ? ",afade=t=in:d=0.003" : "";
+    const fadeOut =
+      end < timing.duration
+        ? `,afade=t=out:st=${Math.max(0, end - start - 0.003)}:d=0.003`
+        : "";
+    return `[0:a]atrim=start=${start}:end=${end},asetpts=PTS-STARTPTS${fadeIn}${fadeOut}[p${i}]`;
+  });
+  filters.push(
+    pieces.map((_, i) => `[p${i}]`).join("") +
+      `concat=n=${pieces.length}:v=0:a=1[out]`,
+  );
+  await run(
+    ffmpeg(),
+    [
+      "-v",
+      "error",
+      "-y",
+      "-i",
+      input,
+      "-filter_complex",
+      filters.join(";"),
+      "-map",
+      "[out]",
+      output,
+    ],
+    cwd,
+    signal,
+  );
+  return duration(output, cwd, signal);
+}
+const paceFlights = new Map();
 async function synthesize(segment, c, cwd, signal, remote, billingContext) {
+  if (!c.pace)
+    return synthesizeRaw(segment, c, cwd, signal, remote, billingContext);
+  const slot = path.join(cwd, audioKey(segment, c));
+  // Recheck the durable manifest after a concurrent writer finishes, even if it was cancelled.
+  while (paceFlights.has(slot)) {
+    await paceFlights.get(slot).catch(() => {});
+    signal.throwIfAborted();
+  }
+  const flight = synthesizePaced(
+    segment,
+    c,
+    cwd,
+    signal,
+    remote,
+    billingContext,
+  ).finally(() => paceFlights.delete(slot));
+  paceFlights.set(slot, flight);
+  return flight;
+}
+async function synthesizePaced(
+  segment,
+  c,
+  cwd,
+  signal,
+  remote,
+  billingContext,
+) {
+  const key = audioKey(segment, c),
+    audio = `segment-${key}.wav`,
+    manifest = path.join(cwd, `segment-${key}.json`);
+  if (await exists(path.join(cwd, audio))) {
+    const cached = await fs.readFile(manifest, "utf8").catch((e) => {
+      if (e.code !== "ENOENT") throw e;
+    });
+    if (cached) return { ...segment, ...JSON.parse(cached) };
+  }
+  // Stage the wave and timings together. Concurrent preview/render callers may share this cache.
+  const stage = await fs.mkdtemp(path.join(cwd, "pace-"));
+  try {
+    const rawDir = path.join(
+      cwd,
+      "native-" +
+        hash([
+          segment.text,
+          segment.kind,
+          c.voice,
+          c.pace.speaker,
+          c.rate,
+          c.language,
+          c.ttsProvider,
+        ]),
+    );
+    await fs.mkdir(rawDir, { recursive: true });
+    const slot = rawDir;
+    while (paceFlights.has(slot)) {
+      await paceFlights.get(slot).catch(() => {});
+      signal.throwIfAborted();
+    }
+    const rawConfig = { ...c, pace: undefined };
+    const nativeFlight = synthesizeRaw(
+      segment,
+      rawConfig,
+      rawDir,
+      signal,
+      remote,
+      billingContext,
+    ).finally(() => paceFlights.delete(slot));
+    paceFlights.set(slot, nativeFlight);
+    const native = await nativeFlight;
+    for (const name of new Set(native.captions.map((cue) => cue.file)))
+      await fs.copyFile(path.join(rawDir, name), path.join(stage, name));
+    let trimmed = 0;
+    for (const [i, cue] of native.captions.entries())
+      trimmed += await trimBreaths(cue.file, `breath-${i}.wav`, stage, signal);
+    const {
+      residualTempo,
+      speechCharacters,
+    } = require("../production/opening-rate.mjs");
+    const tempo = residualTempo(
+      speechCharacters(segment.text) / trimmed,
+      c.pace.targetCps,
+    );
+    let seconds = 0;
+    const files = [],
+      captions = [];
+    for (const [i, cue] of native.captions.entries()) {
+      let name = `breath-${i}.wav`;
+      if (tempo !== 1) {
+        const adjusted = `adjusted-${i}.wav`;
+        await run(
+          ffmpeg(),
+          ["-v", "error", "-y", "-i", name, "-af", `atempo=${tempo}`, adjusted],
+          stage,
+          signal,
+        );
+        name = adjusted;
+      }
+      const start = seconds;
+      seconds += await duration(name, stage, signal);
+      captions.push({ text: cue.text, start, end: seconds });
+      files.push(name);
+    }
+    await concatAudio(files, "paced.wav", stage, signal);
+    const total = await duration("paced.wav", stage, signal);
+    captions.at(-1).end = total;
+    const meta = {
+      audio,
+      audioKey: key,
+      duration: total,
+      captions,
+      paceMetrics: {
+        nativeSeconds: native.duration,
+        trimmedSeconds: trimmed,
+        tempo,
+      },
+    };
+    await fs.writeFile(path.join(stage, "meta.json"), JSON.stringify(meta));
+    signal.throwIfAborted();
+    await fs.rename(path.join(stage, "paced.wav"), path.join(cwd, audio));
+    await fs.rename(path.join(stage, "meta.json"), manifest);
+    return { ...segment, ...meta };
+  } finally {
+    await fs.rm(stage, { recursive: true, force: true });
+  }
+}
+async function synthesizeRaw(segment, c, cwd, signal, remote, billingContext) {
   const key = audioKey(segment, c);
   const parts = sentences(segment.text, segment.kind === "narration");
   ensure(parts.length, "文案没有可朗读的内容");
@@ -396,6 +664,31 @@ async function synthesize(segment, c, cwd, signal, remote, billingContext) {
   return { ...segment, audio, audioKey: key, duration: seconds, captions };
 }
 
+async function joinTransition(opening, narration, out, cwd, signal) {
+  await run(
+    ffmpeg(),
+    [
+      "-v",
+      "error",
+      "-y",
+      "-ss",
+      String(Math.max(0, opening.duration - 3)),
+      "-i",
+      opening.audio,
+      "-i",
+      narration.audio,
+      "-filter_complex",
+      "[0:a]asetpts=N/SR/TB[a];[1:a]atrim=end=3.5,asetpts=N/SR/TB[b];[a][b]concat=n=2:v=0:a=1[out]",
+      "-map",
+      "[out]",
+      "-c:a",
+      "pcm_s16le",
+      out,
+    ],
+    cwd,
+    signal,
+  );
+}
 async function shortTourCaptions(narration, cwd, signal) {
   const captions = presentation.shortCaptions(narration.captions);
   if (captions.length === narration.captions.length) return captions;
@@ -733,7 +1026,9 @@ async function render(
       : `${scene.room}${job.sample ? " · 独立测试场景，非在售房源" : ""}`;
     const key = hash([
       "render-v9-cover-title",
-      ...(listingFrame && coverCard && width < height ? ["portrait-cover-safe-zone-v2"] : []),
+      ...(listingFrame && coverCard && width < height
+        ? ["portrait-cover-safe-zone-v2"]
+        : []),
       ...(!openingVideo && !spatialClip ? ["panorama-frame-timing-v2"] : []),
       scene.asset,
       scene.cubeFaces,
@@ -1169,7 +1464,11 @@ module.exports = {
   duration,
   capabilities,
   synthesize,
+  speechTiming,
+  trimBreaths,
+  joinTransition,
   openingDuration,
+  cropIntro,
   openingAudio,
   render,
   panoramaShots,

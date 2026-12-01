@@ -423,6 +423,8 @@ async function fixture(
               }
               return clip;
             }
+            if (method === "panorama.preview-opening-transition")
+              return { url: "/media/transition-fixture.mp3", rate: 1.35 };
             if (method === "panorama.opening-captions")
               return JSON.parse(
                 sessionStorage.getItem("captions-" + input.id) ||
@@ -2235,7 +2237,9 @@ test("贝壳按房源号查询并确认导入精确匹配的房源", async ({ pa
     .getByRole("button", { name: "关闭", exact: true })
     .last()
     .click();
-  await expect(page.getByText(house.title, { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByText(house.title, { exact: true }),
+  ).toBeVisible();
 });
 
 test("贝壳同一房源经两种方式导入后共用详情展示", async ({ page }) => {
@@ -2418,7 +2422,8 @@ test("贝壳浏览器从平台账号检查登录，CLI 未配置时也能按房�
     saved.sellingPoints = ["自定义卖点"];
     delete saved.details.transactionAttributes;
   });
-  await dialog.getByRole("button", { name: "查询房源", exact: true }).click();
+  await expect(dialog.getByText("已在房源中心", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "从贝壳查询补全资料" }).click();
   await dialog.getByRole("button", { name: "补全已有房源" }).click();
   await expect(page.getByText("已补全房源资料")).toBeVisible();
   const saved = await page.evaluate(() =>
@@ -2883,13 +2888,13 @@ test("云南选城、最近城市、已有房源和空壳详情", async ({ page 
   async function seed(empty = false) {
     await page.evaluate((blank) => {
       const s = (window as any).factorySettingsTest;
-      const p = s.workspace.properties.find((p: any) => !p.sample);
+
       s.beikeDetail = {
         city: "昆明",
         returned: 1,
         houses: [
           {
-            id: p.propertyNumber,
+            id: "101140860602",
             title: blank ? "" : "已收录",
             community: blank ? "" : "万兴花园",
             areaSqm: blank ? 0 : 108,
@@ -2908,10 +2913,35 @@ test("云南选城、最近城市、已有房源和空壳详情", async ({ page 
     .locator(".ant-cascader-menu-item")
     .filter({ hasText: "昆明" })
     .click();
-  await dialog.getByLabel("贝壳房源号", { exact: true }).fill("101140860601");
-  await dialog.getByRole("button", { name: "查询房源" }).click();
+  const field = dialog.getByLabel("贝壳房源号", { exact: true });
+  const search = dialog.getByRole("button", { name: "查询房源", exact: true });
+  const remoteCalls = () =>
+    page.evaluate(() =>
+      (window as any).factorySettingsTest.calls
+        .filter((call: { method: string }) =>
+          ["beikeCli.detail", "beikeBrowser.detail"].includes(call.method),
+        )
+        .map((call: { method: string }) => call.method),
+    );
+  await field.fill(" １０１１４０８６０６０１ ");
   await expect(dialog.getByText("已在房源中心", { exact: true })).toBeVisible();
-  await expect(dialog.getByRole("checkbox")).toBeDisabled();
+  await expect(
+    dialog.getByRole("link", { name: "本人房源联调测试" }),
+  ).toHaveAttribute("href", "#/properties/user-property");
+  await field.press("Enter");
+  await expect(search).toBeDisabled();
+  await dialog.getByText("贝壳浏览器", { exact: true }).click();
+  await field.press("Enter");
+  await expect(search).toBeDisabled();
+  expect(await remoteCalls()).toEqual([]);
+  await dialog.getByText("贝壳 CLI", { exact: true }).click();
+  await field.fill("101140860602");
+  await expect(dialog.getByText("已在房源中心", { exact: true })).toHaveCount(
+    0,
+  );
+  await search.click();
+  await expect(dialog.getByRole("checkbox")).toBeChecked();
+  expect(await remoteCalls()).toEqual(["beikeCli.detail"]);
   await seed(true);
   await dialog.getByRole("button", { name: "查询房源" }).click();
   await expect(
@@ -2921,4 +2951,55 @@ test("云南选城、最近城市、已有房源和空壳详情", async ({ page 
   await seed();
   await page.getByRole("button", { name: "导入房源" }).click();
   await expect(dialog.locator(".ant-cascader")).toContainText("昆明");
+});
+
+test("导演配置切换语速档位后试听开场衔接并提交同一档位", async ({ page }) => {
+  await fixture(page, false, true, true);
+  await page.route("**/media/transition-fixture.mp3", (route) =>
+    route.fulfill({
+      path: "apps/desktop/electron/panorama/music/warm-v1.mp3",
+      contentType: "audio/mpeg",
+    }),
+  );
+  await page.goto("/#/studio?propertyId=user-property");
+  const thumbs = page.locator(".wizard-view-image-btn");
+  for (let i = 0; i < 4; i++) await thumbs.nth(i).click();
+  await page.getByLabel("机位列表").getByRole("button").nth(1).click();
+  await thumbs.nth(0).click();
+  await thumbs.nth(1).click();
+  await page.getByRole("button", { name: /下一步：配置风格与配音/ }).click();
+  await page
+    .locator(".wizard-bundle-info")
+    .getByText("短视频带看 · 经纪人开场", { exact: true })
+    .click();
+  await page.getByRole("button", { name: "临时上传 MP4" }).click();
+  const listen = page.getByRole("button", { name: "试听开场衔接" });
+  await listen.click();
+  await expect(page.getByLabel("开场与配音衔接试听")).toBeVisible();
+  await page.getByText("紧凑快节奏", { exact: true }).click();
+  await expect(page.getByLabel("开场与配音衔接试听")).toHaveCount(0);
+  await listen.click();
+  await expect(page.getByLabel("开场与配音衔接试听")).toBeVisible();
+  await page
+    .getByRole("button", { name: /生成 1 条文案并进入统一核对/ })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).factorySettingsTest.calls
+            .filter((c: any) => c.method === "panorama.factory-create")
+            .at(-1)?.input.pacePreset,
+      ),
+    )
+    .toBe("brisk");
+  const inputs = await page.evaluate(() =>
+    (window as any).factorySettingsTest.calls
+      .filter((c: any) => c.method === "panorama.preview-opening-transition")
+      .map((c: any) => [c.input.voiceId, c.input.preset]),
+  );
+  expect(inputs).toEqual([
+    ["voice-1", "match"],
+    ["voice-1", "brisk"],
+  ]);
 });

@@ -1693,7 +1693,7 @@ describe("production queue", () => {
           item.renderOverrides.rate,
         ]),
     ).toEqual([
-      [1.35, 1.35],
+      [1.05, 1.05],
       [0.95, 0.95],
     ]);
     await workflow.handle("user-a", "opening-video-rename", {

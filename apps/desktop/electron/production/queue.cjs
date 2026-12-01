@@ -768,6 +768,9 @@ class ProductionQueue {
       input.sceneIdsByProperty,
       input.voiceId,
       input.openingVideo,
+      ...(input.pacePreset && input.pacePreset !== "match"
+        ? [input.pacePreset]
+        : []),
       ...(input.openingCaptions ? [input.openingCaptions] : []),
       ...(music ? [{ backgroundMusic: music }] : []),
       ...(overrides ? [{ renderOverrides: overrides }] : []),
@@ -907,7 +910,7 @@ class ProductionQueue {
           : undefined;
       const matchedRate =
         recipe.language === "zh-CN" ? openingRate(captions) : undefined;
-      const effectiveOverrides =
+      let effectiveOverrides =
         matchedRate !== undefined && taskOverrides?.rate === undefined
           ? { ...taskOverrides, rate: matchedRate }
           : taskOverrides;
@@ -964,6 +967,28 @@ class ProductionQueue {
         issue("AI 文案服务未配置");
         continue;
       }
+      let pace;
+      if (
+        recipe.language === "zh-CN" &&
+        recipe.videoMode === "avatar" &&
+        openingVideo &&
+        caps.managedVoices &&
+        !sample
+      ) {
+        const calibrated = await this.workflow.openingPace(
+          owner,
+          openingVideo,
+          captions,
+          personal || publicVoice,
+          !!personal,
+          input.pacePreset,
+          taskOverrides?.rate,
+          AbortSignal.timeout(90000),
+        );
+        assertCurrent();
+        pace = calibrated.pace;
+        effectiveOverrides = { ...taskOverrides, rate: calibrated.rate };
+      }
       const resolved = config(
         {
           ...caps.defaultConfig,
@@ -984,6 +1009,7 @@ class ProductionQueue {
           openingVideo:
             recipe.videoMode === "avatar" ? openingVideo : undefined,
           openingCaptions: captions,
+          pace,
           backgroundMusic: music,
         },
         [template],
@@ -1116,6 +1142,7 @@ class ProductionQueue {
         backgroundMusic: item.config.backgroundMusic,
         openingVideo:
           recipe.videoMode === "avatar" ? item.config.openingVideo : undefined,
+        pace: item.config.pace,
         openingCaptions:
           recipe.videoMode === "avatar"
             ? item.config.openingCaptions
