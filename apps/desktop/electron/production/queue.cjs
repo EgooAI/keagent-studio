@@ -1,3 +1,4 @@
+const { openingRate } = require("./opening-rate.mjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { renderShotFrame } = require("./station-projection.cjs");
@@ -899,6 +900,17 @@ class ProductionQueue {
       const taskOverrides = pairOverrides
         ? { ...overrides, ...pairOverrides }
         : overrides;
+      const captions =
+        recipe.videoMode === "avatar" && openingVideo
+          ? (input.openingCaptions ??
+            state.openingAssets?.[openingVideo]?.captions)
+          : undefined;
+      const matchedRate =
+        recipe.language === "zh-CN" ? openingRate(captions) : undefined;
+      const effectiveOverrides =
+        matchedRate !== undefined && taskOverrides?.rate === undefined
+          ? { ...taskOverrides, rate: matchedRate }
+          : taskOverrides;
       const voiceId = currentVoiceId(input.voiceId || defaults.voiceId);
       if (
         !sample &&
@@ -956,7 +968,7 @@ class ProductionQueue {
         {
           ...caps.defaultConfig,
           ...recipe,
-          ...taskOverrides,
+          ...effectiveOverrides,
           templateId: template.id,
           scriptProvider: sample ? "template" : "ai",
           ttsProvider:
@@ -971,8 +983,7 @@ class ProductionQueue {
               : (personal || publicVoice).id,
           openingVideo:
             recipe.videoMode === "avatar" ? openingVideo : undefined,
-          openingCaptions:
-            recipe.videoMode === "avatar" ? input.openingCaptions : undefined,
+          openingCaptions: captions,
           backgroundMusic: music,
         },
         [template],
@@ -1028,7 +1039,7 @@ class ProductionQueue {
         property,
         scenes: structuredClone(scenes),
         config: resolved,
-        ...(taskOverrides ? { renderOverrides: taskOverrides } : {}),
+        ...(effectiveOverrides ? { renderOverrides: effectiveOverrides } : {}),
         templateVersion: template.version,
         templateName: template.name,
         templateSnapshot: { ...template, production },

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, App, Button, Empty, Popconfirm } from "antd";
+import { Alert, App, Button, Empty, Input, Modal, Popconfirm } from "antd";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { FactoryOpeningClip } from "./factoryClient";
@@ -12,6 +12,7 @@ export function OpeningVideos() {
   const [expanded, setExpanded] = useState<string>();
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<{ id: string; name: string }>();
   const videos = useQuery({
     queryKey: ["opening-videos"],
     queryFn: () => request<FactoryOpeningClip[]>("opening-videos"),
@@ -21,7 +22,10 @@ export function OpeningVideos() {
   async function update(id?: string) {
     setBusy(true);
     try {
-      if (id) {
+      if (editing) {
+        await request("opening-video-rename", editing);
+        setEditing(undefined);
+      } else if (id) {
         await request("opening-video-remove", { id });
         if (expanded === id) setExpanded(undefined);
       } else {
@@ -45,6 +49,25 @@ export function OpeningVideos() {
 
   return (
     <>
+      <Modal
+        title="修改开场视频名称"
+        open={!!editing}
+        confirmLoading={busy}
+        okText="保存"
+        cancelText="取消"
+        okButtonProps={{ disabled: !editing?.name.trim() }}
+        onCancel={() => setEditing(undefined)}
+        onOk={() => void update()}
+      >
+        <Input
+          aria-label="开场视频名称"
+          maxLength={80}
+          value={editing?.name}
+          onChange={(e) =>
+            editing && setEditing({ ...editing, name: e.target.value })
+          }
+        />
+      </Modal>
       <h2>开场视频库</h2>
       <p className="muted">
         开场视频可保存到个人素材库，制作时手动选择。支持 2–30 秒、50 MB 以内的
@@ -111,6 +134,13 @@ export function OpeningVideos() {
                     </button>
                   </h3>
                   <p>{clip.duration.toFixed(1)} 秒</p>
+                  <Button
+                    size="small"
+                    disabled={busy || dirty}
+                    onClick={() => setEditing({ id: clip.id, name: clip.name })}
+                  >
+                    改名
+                  </Button>
                   <Popconfirm
                     title="从账号视频库移除这段视频？"
                     okText="移除"

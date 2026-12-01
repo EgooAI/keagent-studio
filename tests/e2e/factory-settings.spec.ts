@@ -441,6 +441,23 @@ async function fixture(
             }
             if (method === "panorama.opening-videos")
               return state.openingVideos;
+            if (method === "panorama.music-categories")
+              return JSON.parse(
+                sessionStorage.getItem("fixture-categories") ?? "[]",
+              );
+            if (method === "panorama.music-category-change") {
+              const cats: string[] = JSON.parse(
+                sessionStorage.getItem("fixture-categories") ?? "[]",
+              );
+              sessionStorage.setItem(
+                "fixture-categories",
+                JSON.stringify([
+                  ...cats.filter((c) => c !== input.previous),
+                  ...(input.name ? [input.name] : []),
+                ]),
+              );
+              return null;
+            }
             if (method.startsWith("panorama.music-")) {
               const tracks = JSON.parse(
                 sessionStorage.getItem("music-tracks") || "[]",
@@ -475,6 +492,7 @@ async function fixture(
               const track = {
                 id: "a".repeat(64) + ".mp3",
                 name: "我的试听",
+                category: input?.category,
                 duration: 45.2,
                 url,
               };
@@ -491,7 +509,19 @@ async function fixture(
                           : track,
                       );
               sessionStorage.setItem("music-tracks", JSON.stringify(next));
-              return track;
+              return method === "panorama.music-import"
+                ? { imported: [track], skipped: 0, failed: [] }
+                : track;
+            }
+            if (method === "panorama.opening-video-rename") {
+              state.openingVideos = state.openingVideos.map((clip: any) =>
+                clip.id === input.id ? { ...clip, name: input.name } : clip,
+              );
+              sessionStorage.setItem(
+                "opening-videos",
+                JSON.stringify(state.openingVideos),
+              );
+              return null;
             }
             if (method === "panorama.opening-video-remove") {
               state.openingVideos = state.openingVideos.filter(
@@ -1220,7 +1250,7 @@ test("背景音乐库和新建视频共用本机曲目，默认不配乐", async
   await expect(page.locator("audio")).toHaveCount(3);
   await page.getByRole("button", { name: "上传音乐" }).click();
   await expect(page.getByText("我的试听", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "改名", exact: true }).click();
+  await page.getByRole("button", { name: "改名 / 分类", exact: true }).click();
   await page.getByRole("textbox", { name: "曲目名称" }).fill("带看配乐");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByText("带看配乐", { exact: true })).toBeVisible();
@@ -2059,7 +2089,7 @@ test("贝壳跨预算勾选按结果城市导入，重试仅提交失败房源",
         .map((call: any) => call.input),
     );
 
-  await expect(city).toHaveValue("北京");
+  await expect(dialog.locator(".ant-cascader")).toContainText("北京");
   await expect(dialog.getByText("按房源号查询", { exact: true })).toBeVisible();
   await expect(dialog.getByLabel("贝壳房源号", { exact: true })).toHaveCount(0);
   await expect(location).toHaveValue("");
@@ -2098,8 +2128,13 @@ test("贝壳跨预算勾选按结果城市导入，重试仅提交失败房源",
   await overBudget.check();
   await expect(withinBudget).toBeChecked();
   await city.click();
-  await page.getByRole("option", { name: "上海", exact: true }).click();
-  await expect(city).toHaveValue("上海");
+  await city.fill("上海");
+  await page
+    .locator(".ant-cascader-menu-item")
+    .filter({ hasText: "上海" })
+    .first()
+    .click();
+  await expect(dialog.locator(".ant-cascader")).toContainText("上海");
   await dialog.getByRole("button", { name: "导入选中（2）" }).click();
   await expect(withinBudget).not.toBeChecked();
   await expect(overBudget).toBeChecked();
@@ -2164,7 +2199,7 @@ test("贝壳按房源号查询并确认导入精确匹配的房源", async ({ pa
   await field.fill("101138285187");
   await submit.click();
   await expect(
-    dialog.getByText("未找到该房源，请核对城市和贝壳房源号。"),
+    dialog.getByText("未查到该房源，请核对城市与房源号是否正确。"),
   ).toBeVisible();
   await expect(add).toHaveCount(0);
 
@@ -2250,6 +2285,11 @@ test("贝壳同一房源经两种方式导入后共用详情展示", async ({ pa
     await dialog.getByText("按房源号查询", { exact: true }).click();
     await dialog.getByText(source, { exact: true }).click();
     await dialog.getByLabel("城市", { exact: true }).fill("广州");
+    await page
+      .locator(".ant-cascader-menu-item")
+      .filter({ hasText: "广州" })
+      .first()
+      .click();
     await dialog.getByLabel("贝壳房源号", { exact: true }).fill(house.id);
     await dialog.getByRole("button", { name: "查询房源", exact: true }).click();
     await dialog.getByRole("button", { name: "导入这套房源" }).click();
@@ -2734,4 +2774,151 @@ test("手动选图从空列表开始并按用户调序提交", async ({ page }) 
       (s) => "user-property-scene-" + s,
     ),
   );
+});
+
+test("工厂选满六镜后切换导航能恢复草稿并清空重来", async ({ page }) => {
+  await fixture(page, false, false, true);
+  await page.goto("/#/studio?propertyId=user-property");
+  async function chooseSix() {
+    const thumbnails = page.locator(".wizard-view-image-btn");
+    await expect(thumbnails).toHaveCount(4);
+    for (let i = 0; i < 4; i++) await thumbnails.nth(i).click();
+    await page.getByLabel("机位列表").getByRole("button").nth(1).click();
+    await thumbnails.nth(0).click();
+    await thumbnails.nth(1).click();
+  }
+  await chooseSix();
+  const slots = page.getByRole("button", { name: /移除第 .* 镜/ });
+  await expect(slots).toHaveCount(6);
+  await page
+    .locator(".sidebar")
+    .getByRole("link", { name: "房源中心" })
+    .click();
+  await page
+    .locator(".sidebar")
+    .getByRole("link", { name: "AI 视频工厂" })
+    .click();
+  await expect(slots).toHaveCount(6);
+  await page.getByRole("button", { name: "清空草稿" }).click();
+  await expect(
+    page.getByRole("button", { name: /下一步：导播选景/ }),
+  ).toBeDisabled();
+  await page.goto("/#/studio?propertyId=user-property");
+  await chooseSix();
+  await page.getByRole("button", { name: /下一步：配置风格与配音/ }).click();
+  await page
+    .getByRole("button", { name: "生成 1 条文案并进入统一核对" })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).factorySettingsTest.calls.filter(
+            (call: any) => call.method === "panorama.factory-create",
+          ).length,
+      ),
+    )
+    .toBe(1);
+  await page
+    .locator(".sidebar")
+    .getByRole("link", { name: "房源中心" })
+    .click();
+  await page
+    .locator(".sidebar")
+    .getByRole("link", { name: "AI 视频工厂" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: /下一步：导播选景/ }),
+  ).toBeDisabled();
+});
+
+test("合集上传、试听互斥和开场改名在设置页生效", async ({ page }) => {
+  await fixture(page, false, true);
+  await page.route("**/media/bgm-test.mp3", (route) =>
+    route.fulfill({
+      path: "apps/desktop/electron/panorama/music/warm-v1.mp3",
+      contentType: "audio/mpeg",
+    }),
+  );
+  await page.goto("/#/settings/music");
+  await page.getByRole("button", { name: "新建合集" }).click();
+  await page.getByRole("textbox", { name: "合集名称" }).fill("高端大平层");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /保\s*存/ })
+    .click();
+  await page.getByRole("button", { name: "上传音乐" }).click();
+  await expect(page.getByText("已导入 1 首音乐，跳过 0 首重复")).toBeVisible();
+  const first = page.getByLabel("试听 暖意"),
+    next = page.getByLabel("试听 我的试听");
+  await first.evaluate((el: HTMLAudioElement) => el.play());
+  await next.evaluate((el: HTMLAudioElement) => el.play());
+  await expect(first).toHaveJSProperty("paused", true);
+  await expect(next).toHaveJSProperty("paused", false);
+  await page.goto("/#/settings/appearance");
+  await page.getByRole("button", { name: "上传并保存视频" }).click();
+  await page
+    .getByRole("button", { name: /^改\s*名$/ })
+    .first()
+    .click();
+  await page
+    .getByRole("textbox", { name: "开场视频名称" })
+    .fill("昆明刚需三房开场");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /保\s*存/ })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "昆明刚需三房开场" }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "昆明刚需三房开场" }),
+  ).toBeVisible();
+});
+
+test("云南选城、最近城市、已有房源和空壳详情", async ({ page }) => {
+  await fixture(page);
+  await page.goto("/#/properties");
+  async function seed(empty = false) {
+    await page.evaluate((blank) => {
+      const s = (window as any).factorySettingsTest;
+      const p = s.workspace.properties.find((p: any) => !p.sample);
+      s.beikeDetail = {
+        city: "昆明",
+        returned: 1,
+        houses: [
+          {
+            id: p.propertyNumber,
+            title: blank ? "" : "已收录",
+            community: blank ? "" : "万兴花园",
+            areaSqm: blank ? 0 : 108,
+            totalPriceWan: blank ? 0 : 250,
+          },
+        ],
+      };
+    }, empty);
+  }
+  await seed();
+  await page.getByRole("button", { name: "导入房源" }).click();
+  const dialog = page.getByRole("dialog", { name: "从贝壳找房" });
+  await dialog.getByText("按房源号查询", { exact: true }).click();
+  await dialog.getByLabel("城市", { exact: true }).fill("云南");
+  await page
+    .locator(".ant-cascader-menu-item")
+    .filter({ hasText: "昆明" })
+    .click();
+  await dialog.getByLabel("贝壳房源号", { exact: true }).fill("101140860601");
+  await dialog.getByRole("button", { name: "查询房源" }).click();
+  await expect(dialog.getByText("已在房源中心", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("checkbox")).toBeDisabled();
+  await seed(true);
+  await dialog.getByRole("button", { name: "查询房源" }).click();
+  await expect(
+    dialog.getByText("未查到该房源，请核对城市与房源号是否正确。"),
+  ).toBeVisible();
+  await page.reload();
+  await seed();
+  await page.getByRole("button", { name: "导入房源" }).click();
+  await expect(dialog.locator(".ant-cascader")).toContainText("昆明");
 });

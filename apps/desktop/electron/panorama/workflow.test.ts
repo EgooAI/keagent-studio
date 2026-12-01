@@ -1253,8 +1253,12 @@ describe("production queue", () => {
       renderOverrides: { speed: 10, rate: 1.1 },
     });
     const items = workflow.store(owner).production.items;
-    expect(items.map((item: any) => [item.config.speed, item.config.rate]))
-      .toEqual([[25, 1.1], [10, 1.1]]);
+    expect(
+      items.map((item: any) => [item.config.speed, item.config.rate]),
+    ).toEqual([
+      [25, 1.1],
+      [10, 1.1],
+    ]);
   });
 
   it("freezes task pacing separately from templates and preserves it across pending retry, copy and review", async () => {
@@ -1656,7 +1660,17 @@ describe("production queue", () => {
     ).toMatchObject({
       issues: [{ error: "请选择本机开场视频" }],
     });
-    expect(await call("create", { ...input, openingVideo: first.id })).toEqual({
+    const fastOpening = [
+      { start: 0, end: 2, text: "今天带大家实地看一套朝南的大三居室" },
+    ];
+    expect(
+      await call("create", {
+        ...input,
+        openingVideo: first.id,
+        openingCaptions: fastOpening,
+        pairs: [{ ...pairs[0], renderOverrides: { rate: 0.95 } }],
+      }),
+    ).toEqual({
       batchId: input.requestId,
       issues: [],
     });
@@ -1665,11 +1679,31 @@ describe("production queue", () => {
         ...input,
         requestId: "temporary-batch",
         openingVideo: temporary.id,
+        openingCaptions: fastOpening,
       }),
     ).toEqual({
       batchId: "temporary-batch",
       issues: [],
     });
+    expect(
+      workflow
+        .store(owner)
+        .production.items.map((item: any) => [
+          item.config.rate,
+          item.renderOverrides.rate,
+        ]),
+    ).toEqual([
+      [1.35, 1.35],
+      [0.95, 0.95],
+    ]);
+    await workflow.handle("user-a", "opening-video-rename", {
+      id: first.id,
+      name: "昆明三房",
+    });
+    const renamed = new PanoramaWorkflow(workflow.root, "", {});
+    expect((await renamed.handle("user-a", "opening-videos"))[0].name).toBe(
+      "昆明三房",
+    );
     await workflow.handle("user-a", "opening-video-remove", { id: first.id });
     expect(await workflow.handle("user-a", "opening-videos")).toMatchObject([
       second,
@@ -1734,8 +1768,50 @@ describe("production queue", () => {
       name: "房源配乐",
     });
 
+    await workflow.handle("user-a", "music-category-change", {
+      action: "create",
+      name: "温馨",
+    });
+    await workflow.handle("user-a", "music-rename", {
+      id: local.id,
+      name: "房源配乐",
+      category: "温馨",
+    });
+    await workflow.handle("user-a", "music-category-change", {
+      action: "rename",
+      previous: "温馨",
+      name: "舒适",
+    });
+    expect(
+      (await workflow.handle("user-a", "music-tracks")).at(-1).category,
+    ).toBe("舒适");
+    await workflow.handle("user-a", "music-category-change", {
+      action: "remove",
+      previous: "舒适",
+    });
+    expect(
+      (await workflow.handle("user-a", "music-tracks")).at(-1).category,
+    ).toBeUndefined();
+    const ten = Array.from({ length: 10 }, (_, i) => {
+      const file = path.join(workflow.root, "track-" + i + ".wav");
+      fs.writeFileSync(file, contents + i);
+      return file;
+    });
+    workflow.dialogs.openMusic.mockResolvedValue([
+      ...ten,
+      source,
+      source + ".txt",
+    ]);
+    const summary = await workflow.handle("user-a", "music-import");
+    expect(summary.imported).toHaveLength(10);
+    expect(summary).toMatchObject({
+      skipped: 1,
+      failed: [{ file: "我的曲目.wav.txt" }],
+    });
     const restarted = new PanoramaWorkflow(workflow.root, "", {});
-    const saved = (await restarted.handle("user-a", "music-tracks")).at(-1);
+    const saved = (await restarted.handle("user-a", "music-tracks")).find(
+      (t: { id: string }) => t.id === local.id,
+    );
     expect(saved).toMatchObject({ id: local.id, name: "房源配乐" });
     expect(await restarted.handle("user-b", "music-tracks")).toHaveLength(3);
     const localURL = new URL(saved.url);
@@ -1762,7 +1838,7 @@ describe("production queue", () => {
       }),
     ).rejects.toThrow("提交标识");
     await workflow.handle("user-a", "music-remove", { id: local.id });
-    expect(await workflow.handle("user-a", "music-tracks")).toHaveLength(3);
+    expect(await workflow.handle("user-a", "music-tracks")).toHaveLength(13);
     expect(await call("create", input)).toMatchObject({ batchId: "music" });
     await expect(
       call("create", { ...input, requestId: "removed" }),

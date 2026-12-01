@@ -46,3 +46,10 @@ func TestParseBeikeDetail(t *testing.T) {
 		t.Fatalf("empty school info should be omitted, got %v", d.School)
 	}
 }
+
+func TestRejectEmptyBeikeDetail(t *testing.T) {
+	rows, err := parseBeikeDetail(`<房源><106119255736>{"基础信息": {}}</106119255736></房源>`)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("empty listing: %v %v", rows, err)
+	}
+}

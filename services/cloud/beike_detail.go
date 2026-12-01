@@ -191,6 +191,9 @@ func parseBeikeDetail(data string) ([]beikeHouseDetail, error) {
 		if community, ok := communities[b.CommunityID]; ok {
 			detail.CommunityInfo = community
 		}
+		if strings.TrimSpace(detail.Title) == "" && strings.TrimSpace(detail.Community) == "" && detail.AreaSqm == 0 && detail.TotalPriceWan == 0 {
+			continue
+		}
 		details = append(details, detail)
 	}
 	return details, nil

@@ -7,6 +7,7 @@ import {
   ServiceRequestError,
   type SessionUser,
 } from "@keagent/api-client";
+import { OwnerContext } from "./lib/owner";
 import App from "./App";
 import "./login.css";
 
@@ -86,17 +87,19 @@ export default function LoginGate() {
     );
   if (user)
     return (
-      <App
-        onLogout={async () => {
-          setBusy(true);
-          try {
-            await authRequest("logout");
-          } finally {
-            lock();
-            setBusy(false);
-          }
-        }}
-      />
+      <OwnerContext.Provider key={user.userId} value={user.userId}>
+        <App
+          onLogout={async () => {
+            setBusy(true);
+            try {
+              await authRequest("logout");
+            } finally {
+              lock();
+              setBusy(false);
+            }
+          }}
+        />
+      </OwnerContext.Provider>
     );
   return (
     <main className="login-page login-gate">

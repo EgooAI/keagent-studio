@@ -53,10 +53,10 @@ function registerAuth(
       openMusic: async () => {
         const result = await dialog.showOpenDialog({
           title: "添加背景音乐",
-          properties: ["openFile"],
+          properties: ["openFile", "multiSelections"],
           filters: [{ name: "MP3 / WAV 音频", extensions: ["mp3", "wav"] }],
         });
-        return result.canceled ? undefined : result.filePaths[0];
+        return result.canceled ? [] : result.filePaths;
       },
       save: async (defaultPath) => {
         const result = await dialog.showSaveDialog({
@@ -673,6 +673,17 @@ function registerAuth(
         },
       );
       if (generation !== identityGeneration) throw new Error("请重新登录");
+      if (
+        [
+          "panorama.opening-video-rename",
+          "panorama.music-category-change",
+          "panorama.music-rename",
+        ].includes(method) ||
+        (method === "panorama.music-import" && result?.imported?.length)
+      )
+        void library
+          .action(identity.userId, "sync")
+          .catch((error) => library.errors.set("sync", error.message));
       return result;
     }
     if (method === "logout") {

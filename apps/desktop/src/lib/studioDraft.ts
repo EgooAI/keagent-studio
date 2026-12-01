@@ -1,0 +1,60 @@
+import type { FactoryBundle } from "../components/factoryClient";
+
+export interface StudioDraft {
+  wizardStep: 1 | 2 | 3;
+  propertyIds: string[];
+  sceneIdsByProperty: Record<string, string[]>;
+  legacyTemplateIds: string[];
+  chosenMix?: FactoryBundle;
+  additionalMixes: string[];
+  voiceId?: string;
+  musicId: string;
+  musicVolume: number;
+  savedOpeningId?: string;
+  temporaryOpeningId?: string;
+  manualRate?: number;
+  excluded: string[];
+}
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+const key = (owner: string) => "keagent.studio-draft.v1." + owner;
+export function readDraft(owner: string): StudioDraft | undefined {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(key(owner)) ?? "null");
+    if (
+      !d ||
+      ![1, 2, 3].includes(d.wizardStep) ||
+      ![
+        d.propertyIds,
+        d.legacyTemplateIds,
+        d.additionalMixes,
+        d.excluded,
+      ].every(strings) ||
+      !d.sceneIdsByProperty ||
+      typeof d.sceneIdsByProperty !== "object" ||
+      !Object.values(d.sceneIdsByProperty).every(strings) ||
+      typeof d.musicId !== "string" ||
+      !Number.isFinite(d.musicVolume) ||
+      d.musicVolume < 0 ||
+      d.musicVolume > 100
+    )
+      return;
+    if (
+      d.chosenMix &&
+      !["edit", "cover", "script"].every(
+        (kind) => typeof d.chosenMix.parts?.[kind]?.id === "string",
+      )
+    )
+      delete d.chosenMix;
+    if (!Number.isFinite(d.manualRate) || d.manualRate < 0.85 || d.manualRate > 1.35) delete d.manualRate;
+    return d;
+  } catch {
+    return undefined;
+  }
+}
+export function saveDraft(owner: string, draft?: StudioDraft) {
+  try {
+    if (draft) sessionStorage.setItem(key(owner), JSON.stringify(draft));
+    else sessionStorage.removeItem(key(owner));
+  } catch {}
+}

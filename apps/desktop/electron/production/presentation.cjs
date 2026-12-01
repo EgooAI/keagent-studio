@@ -272,9 +272,12 @@ function decorate(ass, segment, width, height, theme = {}) {
         0,
       );
     const fit = (size, text) =>
-      Math.min(size * scale, (width * 0.92) / Math.max(1, units(text)));
+      Math.min(
+        size * scale,
+        (width * (width < height ? 0.88 : 0.92)) / Math.max(1, units(text)),
+      );
     const titleSize = Math.min(...headings.map((text) => fit(70, text)));
-    const top = Math.round(height * 0.095);
+    const top = Math.round(height * (width < height ? 0.175 : 0.095));
     const step = Math.round(92 * scale);
     return (
       ass +

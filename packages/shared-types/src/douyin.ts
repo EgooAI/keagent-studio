@@ -247,6 +247,14 @@ export function douyinCaption(description: string, hashtags: string[]): string {
     .filter(Boolean)
     .join(" ");
 }
+export function normalizeHashtags(raw: string[]): string[] {
+  return [
+    ...new Set(
+      raw.flatMap((text) => text.split(/[#\s,，、]+/u)).filter(Boolean),
+    ),
+  ].slice(0, 30);
+}
+
 export function validateDouyinInput(
   input: Pick<
     DouyinPublishInput,
@@ -266,16 +274,20 @@ export function validateDouyinInput(
     return "标题不能为空且最多 30 字符";
   if (typeof input.description !== "string" || !Array.isArray(input.hashtags))
     return "正文或话题格式无效";
+  if (input.hashtags.length > 30) return "最多添加 30 个话题";
   if (
-    input.hashtags.length > 30 ||
     input.hashtags.some(
-      (tag) =>
-        typeof tag !== "string" ||
-        tag.replace(/^#/, "").length > 100 ||
-        !/^#?[^\s#\u0000-\u001f]{1,100}$/u.test(tag),
+      (tag) => typeof tag === "string" && tag.replace(/^#/, "").length > 100,
     )
   )
-    return "话题格式无效";
+    return "单个话题不能超过 100 字";
+  if (
+    input.hashtags.some(
+      (tag) =>
+        typeof tag !== "string" || !/^#?[^\s#\u0000-\u001f]{1,100}$/u.test(tag),
+    )
+  )
+    return "单个话题不能为空，也不能包含空格、内嵌 # 或控制字符";
   if (douyinCaption(input.description, input.hashtags).length > 1000)
     return "正文与话题合计最多 1000 字符";
   if (

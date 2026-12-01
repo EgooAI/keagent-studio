@@ -1,3 +1,7 @@
+import { HashtagInput } from "../components/HashtagInput";
+import { rememberHashtags } from "../lib/hashtagHistory";
+import { OwnerContext } from "../lib/owner";
+import { useContext } from "react";
 import { creditPricingQuery } from "../lib/creditSummary";
 import { useEffect, useRef, useState } from "react";
 import { Link, useBlocker, useParams } from "react-router-dom";
@@ -5,6 +9,7 @@ import {
   Alert,
   App,
   Button,
+  Checkbox,
   Dropdown,
   Empty,
   Form,
@@ -86,11 +91,11 @@ export function PublishDetailPage() {
   );
 }
 interface EditValues {
-  platform: PublishPlatform;
+  platforms: PublishPlatform[];
   title: string;
   description: string;
   hashtags: string[];
-  accountId: string;
+  accountIds: Partial<Record<PublishPlatform, string>>;
   timing: "immediate" | "scheduled";
   scheduleTime?: string;
 }
@@ -195,9 +200,12 @@ function ArtifactPublishDetail({
           .map((id) => artifactExchange.getAsset(id)),
       ),
   });
+  const owner = useContext(OwnerContext);
   const [form] = Form.useForm<EditValues>();
   const values = Form.useWatch([], form) as EditValues | undefined;
-  const platform = values?.platform ?? defaultPlatform;
+  const platforms = values?.platforms ?? [defaultPlatform];
+  const dual = platforms.length > 1;
+  const platform = platforms.includes("channels") ? "channels" : "douyin";
   const platformName = publishPlatformLabels[platform];
   const channels = platform === "channels";
   const [shortTitle, setShortTitle] = useState<string>();
@@ -212,7 +220,10 @@ function ArtifactPublishDetail({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; code?: string }>();
   const [reconciling, setReconciling] = useState<DouyinPublishRecord>();
-  const publishKey = useRef(crypto.randomUUID());
+  const attempts = useRef(
+    new Map<PublishPlatform, { signature: string; key: string }>(),
+  );
+  const [submitted, setSubmitted] = useState<PublishPlatform[]>([]);
   useEffect(() => {
     if (blocker.state !== "blocked") return;
     const dialog = modal.confirm({
@@ -243,7 +254,7 @@ function ArtifactPublishDetail({
         okText: "放弃修改",
         cancelText: "继续编辑",
         onOk: () => {
-          publishKey.current = crypto.randomUUID();
+          attempts.current.clear();
           resetConfiguration();
         },
       });
@@ -260,7 +271,7 @@ function ArtifactPublishDetail({
     setRecordOffset(0);
   }, [artifactId]);
   useEffect(() => {
-    publishKey.current = crypto.randomUUID();
+    attempts.current.clear();
   }, [artifactId, artifact.data?.review.revision]);
   const current = artifact.data;
   const browserOpen =
@@ -287,11 +298,16 @@ function ArtifactPublishDetail({
     ...(active?.artifactId === artifactId ? [active] : []),
   ];
   const artifactInUse = currentTasks.some((task) => isExecuting(task.state));
-  const alreadyInQueue = currentTasks.some(
-    (task) =>
-      (task.platform ?? "douyin") === platform &&
-      (task.state === "queued" || isExecuting(task.state)),
+  const inQueue = (target: PublishPlatform) =>
+    currentTasks.some(
+      (task) =>
+        (task.platform ?? "douyin") === target &&
+        (task.state === "queued" || isExecuting(task.state)),
+    );
+  const pendingPlatforms = platforms.filter(
+    (p) => !inQueue(p) && !submitted.includes(p),
   );
+  const alreadyInQueue = pendingPlatforms.length === 0;
   const deviceExecuting =
     (active && isExecuting(active.state)) ||
     rows.some((row) => isExecuting(row.state));
@@ -313,8 +329,9 @@ function ArtifactPublishDetail({
     scheduled && scheduledAt !== undefined
       ? validatePublishSchedule(platform, scheduledAt)
       : undefined;
-  const publishAction =
-    deviceExecuting || queue?.paused
+  const publishAction = dual
+    ? "同时发布到视频号和抖音"
+    : deviceExecuting || queue?.paused
       ? "加入发布队列"
       : scheduled
         ? scheduledAt && !scheduleIssue
@@ -322,15 +339,19 @@ function ArtifactPublishDetail({
           : "确认定时发布"
         : `立即发布到${platformName}`;
   const deviceId = desktop.data?.deviceId;
-  const publishingAccounts = (accounts.data?.items ?? []).filter(
-    (account) =>
-      (account.platform ?? "douyin") === platform &&
-      !account.unboundAt &&
-      account.deviceId === deviceId,
-  );
-  const accountReady = publishingAccounts.some(
-    (account) =>
-      account.id === values?.accountId && account.loginStatus === "logged_in",
+  const publishingAccounts = (target: PublishPlatform) =>
+    (accounts.data?.items ?? []).filter(
+      (account) =>
+        (account.platform ?? "douyin") === target &&
+        !account.unboundAt &&
+        account.deviceId === deviceId,
+    );
+  const accountReady = pendingPlatforms.every((p) =>
+    publishingAccounts(p).some(
+      (account) =>
+        account.id === values?.accountIds?.[p] &&
+        account.loginStatus === "logged_in",
+    ),
   );
   const local =
     !!deviceId &&
@@ -388,7 +409,7 @@ function ArtifactPublishDetail({
       const code =
         error instanceof ServiceRequestError ? error.code : undefined;
       if (configuring && code === publishVerificationCode)
-        publishKey.current = crypto.randomUUID();
+        attempts.current.delete(platform);
       setError({ message: publishingMessage(error, platform), code });
     } finally {
       void client.invalidateQueries({ queryKey: ["douyin"] });
@@ -424,30 +445,78 @@ function ArtifactPublishDetail({
       edit.timing === "scheduled"
         ? beijingSeconds(edit.scheduleTime || "")
         : undefined;
-    if (scheduledAt !== undefined) {
-      const invalid = validatePublishSchedule(edit.platform, scheduledAt);
-      if (invalid) throw new Error(invalid);
+    const results: string[] = [];
+    const completed: PublishPlatform[] = [];
+    let failed = false;
+    for (const target of edit.platforms) {
+      const name = publishPlatformLabels[target];
+      if (inQueue(target) || submitted.includes(target)) {
+        results.push(name + "已提交，跳过重复入队");
+        continue;
+      }
+      const input = {
+        handoffId: handoff.id,
+        accountId: edit.accountIds[target]!,
+        platform: target,
+        title: edit.title,
+        description: edit.description || "",
+        hashtags: edit.hashtags || [],
+        ...(target === "channels" &&
+          shortTitle !== undefined && { shortTitle }),
+        scheduledAt,
+      };
+      try {
+        const issue =
+          validateDouyinInput(input) ||
+          (scheduledAt !== undefined &&
+            validatePublishSchedule(target, scheduledAt));
+        if (issue) throw new Error(issue);
+        const signature = JSON.stringify(input);
+        let attempt = attempts.current.get(target);
+        if (!attempt || attempt.signature !== signature) {
+          attempt = { signature, key: crypto.randomUUID() };
+          attempts.current.set(target, attempt);
+        }
+        const result = await douyinApi.start({
+          ...input,
+          requestKey: attempt.key,
+        });
+        if (result.state === "failed" || result.state === "canceled") {
+          attempts.current.delete(target);
+          throw new Error(result.errorCode ? publishingFailureText(result.errorCode, result.state, target) : douyinRecordLabel(result));
+        }
+        completed.push(target);
+        rememberHashtags(owner, input.hashtags);
+        results.push(
+          (dual ? name + "：" : "") +
+            (result.state === "queued"
+              ? "已加入发布队列"
+              : douyinRecordLabel(result)),
+        );
+      } catch (error) {
+        if (!dual) throw error;
+        if (
+          error instanceof ServiceRequestError &&
+          error.code === "ALREADY_QUEUED"
+        ) {
+          completed.push(target);
+          results.push(name + "已在队列或等待核对，已跳过");
+        } else {
+          failed = true;
+          results.push(name + "提交失败：" + publishingMessage(error, target));
+        }
+      }
     }
-    const result = await douyinApi.start({
-      requestKey: publishKey.current,
-      handoffId: handoff.id,
-      accountId: edit.accountId,
-      platform: edit.platform,
-      title: edit.title,
-      ...(edit.platform === "channels" &&
-        shortTitle !== undefined && { shortTitle }),
-      description: edit.description || "",
-      hashtags: edit.hashtags || [],
-      scheduledAt,
-    });
-    if (!isExecuting(result.state)) publishKey.current = crypto.randomUUID();
+    if (failed) {
+      setSubmitted((previous) => [...new Set([...previous, ...completed])]);
+      setError({ message: results.join("；") });
+      return;
+    }
     resetConfiguration();
-    setRecordsPlatform(edit.platform);
+    setRecordsPlatform(completed[0] ?? platform);
     setRecordOffset(0);
     setDetailTab("records");
-    message.info(
-      result.state === "queued" ? "已加入发布队列" : douyinRecordLabel(result),
-    );
+    message.info(results.join("；"));
   }
   async function openCreatorManage(record: DouyinPublishRecord) {
     if (record.platform !== "channels")
@@ -468,13 +537,6 @@ function ArtifactPublishDetail({
       setReconciling(undefined);
     });
   }
-  useEffect(() => {
-    if (
-      active?.artifactId === artifactId &&
-      !["running", "submitting"].includes(active.state)
-    )
-      publishKey.current = crypto.randomUUID();
-  }, [active?.id, active?.state, artifactId]);
   if (!current) {
     const status = (
       <>
@@ -652,9 +714,11 @@ function ArtifactPublishDetail({
                   loading={handoffQuery.isFetching}
                   disabled={!canConfigure || busy}
                   onClick={() => {
+                    attempts.current.clear();
+                    setSubmitted([]);
                     form.resetFields();
                     form.setFieldsValue({
-                      platform: defaultPlatform,
+                      platforms: [defaultPlatform],
                       title: current.content.title,
                       description: current.content.script,
                       hashtags: [],
@@ -948,8 +1012,12 @@ function ArtifactPublishDetail({
         }}
       >
         <p>
-          成功发布至本平台将消耗 {pricing.data?.prices.video_publish ?? "…"}{" "}
-          积分。
+          成功发布将消耗{" "}
+          {pricing.data
+            ? pricing.data.prices.video_publish * platforms.length
+            : "…"}{" "}
+          积分（每平台 {pricing.data?.prices.video_publish ?? "…"}{" "}
+          积分，按实际发布成功扣费）。
         </p>
         <p className="muted publish-config-notice">
           <Send size={17} aria-hidden="true" />
@@ -974,44 +1042,43 @@ function ArtifactPublishDetail({
               void act(() => start(edit));
           }}
           initialValues={{
-            platform: defaultPlatform,
+            platforms: [defaultPlatform],
             hashtags: [],
             description: "",
             timing: "immediate",
           }}
           onValuesChange={(changed) => {
-            if (changed.platform) {
-              form.resetFields(["accountId"]);
+            if (changed.platforms) {
               const time = form.getFieldValue("scheduleTime");
               if (
                 time &&
-                changed.platform === "channels" &&
+                changed.platforms.includes("channels") &&
                 !time.endsWith(":00")
               )
                 form.setFieldValue("scheduleTime", time.slice(0, 10));
               else if (
                 time &&
-                changed.platform === "douyin" &&
+                !changed.platforms.includes("channels") &&
                 !time.includes("T")
               )
                 form.setFieldValue("scheduleTime", undefined);
               setError(undefined);
             }
             setDirty(true);
-            publishKey.current = crypto.randomUUID();
           }}
         >
           <Form.Item
-            name="platform"
+            name="platforms"
+            normalize={(next, previous) => (next.length ? next : previous)}
             label="发布平台"
             className="channels-config-platform"
           >
-            <Radio.Group options={publishPlatformOptions} />
+            <Checkbox.Group options={publishPlatformOptions} />
           </Form.Item>
           <div>
             <Form.Item
               name="title"
-              label={channels ? "描述首行" : "标题"}
+              label={dual ? "标题 / 描述首行" : channels ? "描述首行" : "标题"}
               rules={[
                 {
                   required: true,
@@ -1027,11 +1094,7 @@ function ArtifactPublishDetail({
               </Form.Item>
             )}
             <Form.Item name="hashtags" label="话题">
-              <Select
-                mode="tags"
-                tokenSeparators={[" ", ","]}
-                placeholder="输入话题后按回车"
-              />
+              <HashtagInput disabled={busy} />
             </Form.Item>
             {channels && (
               <>
@@ -1047,32 +1110,50 @@ function ArtifactPublishDetail({
                   onShortTitleChange={(value) => {
                     setShortTitle(value);
                     setDirty(true);
-                    publishKey.current = crypto.randomUUID();
                   }}
                 />
               </>
             )}
           </div>
           <div>
-            <Form.Item
-              name="accountId"
-              label="发布账号"
-              rules={[{ required: true, message: `请选择${platformName}账号` }]}
-            >
-              <Select
-                placeholder={`选择当前设备的${platformName}账号`}
-                options={publishingAccounts.map((account) => ({
-                  value: account.id,
-                  disabled: account.loginStatus !== "logged_in",
-                  label: `${account.name}${account.loginStatus !== "logged_in" ? "（需登录）" : ""}`,
-                }))}
-              />
-            </Form.Item>
-            <p className="publish-config-account-link">
-              <Link to="/settings/platforms">
-                添加或重新登录{platformName}账号
-              </Link>
-            </p>
+            {platforms.map((target) => (
+              <div key={target}>
+                <Form.Item
+                  name={["accountIds", target]}
+                  label={
+                    dual ? publishPlatformLabels[target] + "账号" : "发布账号"
+                  }
+                  rules={[
+                    {
+                      required: pendingPlatforms.includes(target),
+                      message:
+                        "请选择" + publishPlatformLabels[target] + "账号",
+                    },
+                  ]}
+                >
+                  <Select
+                    placeholder={
+                      "选择当前设备的" + publishPlatformLabels[target] + "账号"
+                    }
+                    disabled={busy || !pendingPlatforms.includes(target)}
+                    options={publishingAccounts(target).map((account) => ({
+                      value: account.id,
+                      disabled: account.loginStatus !== "logged_in",
+                      label:
+                        account.name +
+                        (account.loginStatus !== "logged_in"
+                          ? "（需登录）"
+                          : ""),
+                    }))}
+                  />
+                </Form.Item>
+                <p className="publish-config-account-link">
+                  <Link to="/settings/platforms">
+                    添加或重新登录{publishPlatformLabels[target]}账号
+                  </Link>
+                </p>
+              </div>
+            ))}
             <Form.Item name="timing" label="发布时间">
               <Radio.Group
                 options={[
@@ -1138,9 +1219,9 @@ function ArtifactPublishDetail({
                   platform !== "channels" && (
                     <Button
                       size="small"
-                      disabled={busy || !values?.accountId}
+                      disabled={busy || !values?.accountIds?.[platform]}
                       onClick={() => {
-                        const accountId = values?.accountId;
+                        const accountId = values?.accountIds?.[platform];
                         if (accountId)
                           void act(() =>
                             douyinDesktop("account.open", { accountId }),

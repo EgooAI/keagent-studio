@@ -16,6 +16,7 @@ import (
 )
 
 const librarySchema = `
+CREATE TABLE IF NOT EXISTS keagent_music_category(owner_id text NOT NULL,name text NOT NULL,PRIMARY KEY(owner_id,name));
 CREATE TABLE IF NOT EXISTS keagent_library_item(owner_id text NOT NULL,kind text NOT NULL,item_id text NOT NULL,revision bigint NOT NULL,title text NOT NULL DEFAULT '',manifest jsonb NOT NULL DEFAULT '{}',deleted_at timestamptz,PRIMARY KEY(owner_id,kind,item_id));
 ALTER TABLE keagent_library_item ADD COLUMN IF NOT EXISTS removed_property jsonb;
 CREATE TABLE IF NOT EXISTS keagent_library_blob(owner_id text NOT NULL,hash text NOT NULL,bytes bigint NOT NULL,md5 text NOT NULL,verified boolean NOT NULL DEFAULT false,touched_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(owner_id,hash));
@@ -36,6 +37,7 @@ type libraryInput struct {
 	Kind, ID, Title string
 	Revision        int64
 	File            libraryFile
+	Changes         []struct{ Add, Remove string }
 	Manifest        libraryManifest
 }
 type ossLibrary struct {
@@ -67,6 +69,24 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 	if json.Unmarshal(body, &in) != nil {
 		return nil, fail(422, "素材参数无效")
 	}
+	listCategories := func(q interface {
+		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	}) ([]string, error) {
+		rs, e := q.QueryContext(ctx, "SELECT name FROM keagent_music_category WHERE owner_id=$1 ORDER BY name", a.UserID)
+		if e != nil {
+			return nil, e
+		}
+		defer rs.Close()
+		names := []string{}
+		for rs.Next() {
+			var name string
+			if e = rs.Scan(&name); e != nil {
+				return nil, e
+			}
+			names = append(names, name)
+		}
+		return names, rs.Err()
+	}
 	store := s.mediaStore
 	if op == "list" {
 		rs, e := s.db.QueryContext(ctx, `SELECT kind,item_id,title,revision,deleted_at IS NOT NULL,COALESCE(deleted_at>now()-interval '7 days',false) AND manifest ? 'files',COALESCE((SELECT sum((f->>'bytes')::bigint) FROM jsonb_array_elements(manifest->'files') f),0),COALESCE(CASE WHEN kind='music' THEN manifest#>'{data}' WHEN kind='opening' THEN manifest#>'{data,clip}' ELSE NULL END,'null'::jsonb) FROM keagent_library_item WHERE owner_id=$1 ORDER BY kind,item_id`, a.UserID)
@@ -85,7 +105,11 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 			}
 			items = append(items, object{"kind": k, "id": i, "title": t, "revision": r, "bytes": b, "deleted": deleted, "recoverable": recoverable, "preview": preview})
 		}
-		return object{"configured": store != nil, "items": items}, rs.Err()
+		if e = rs.Err(); e != nil {
+			return nil, e
+		}
+		names, e := listCategories(s.db)
+		return object{"configured": store != nil, "items": items, "musicCategories": names}, e
 	}
 	if store == nil {
 		return nil, fail(503, "个人云素材库尚未配置 OSS")
@@ -129,7 +153,7 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 		}
 		return object{"ready": true}, nil
 	}
-	if !sourceTaskID.MatchString(in.ID) || (in.Kind != "property" && in.Kind != "film" && in.Kind != "opening" && in.Kind != "music") {
+	if op != "music-categories" && (!sourceTaskID.MatchString(in.ID) || (in.Kind != "property" && in.Kind != "film" && in.Kind != "opening" && in.Kind != "music")) {
 		return nil, fail(422, "素材标识无效")
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -147,6 +171,30 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 	}
 	if _, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,1))", a.UserID); e != nil {
 		return nil, e
+	}
+	if op == "music-categories" {
+		for _, change := range in.Changes {
+			for _, name := range []string{change.Remove, change.Add} {
+				if len([]rune(name)) > 30 || strings.TrimSpace(name) != name || strings.ContainsRune(name, 0) {
+					return nil, fail(422, "合集名称无效")
+				}
+			}
+			if change.Remove != "" {
+				if _, e = tx.ExecContext(ctx, "DELETE FROM keagent_music_category WHERE owner_id=$1 AND name=$2", a.UserID, change.Remove); e != nil {
+					return nil, e
+				}
+			}
+			if change.Add != "" {
+				if _, e = tx.ExecContext(ctx, "INSERT INTO keagent_music_category(owner_id,name) VALUES($1,$2) ON CONFLICT DO NOTHING", a.UserID, change.Add); e != nil {
+					return nil, e
+				}
+			}
+		}
+		names, e := listCategories(tx)
+		if e != nil {
+			return nil, e
+		}
+		return names, tx.Commit()
 	}
 	var rev int64
 	var deleted, recoverable bool

@@ -1,0 +1,281 @@
+{
+  "北京市": {
+    "北京": "beijing"
+  },
+  "上海市": {
+    "上海": "shanghai"
+  },
+  "天津市": {
+    "天津": "tianjin"
+  },
+  "重庆市": {
+    "重庆": "chongqing"
+  },
+  "安徽省": {
+    "安庆": "anqing",
+    "蚌埠": "bengbu",
+    "阜阳": "fuyang",
+    "合肥": "hefei",
+    "六安": "luan",
+    "马鞍山": "maanshan",
+    "芜湖": "wuhu"
+  },
+  "河南省": {
+    "安阳": "anyang",
+    "济源": "jiyuan",
+    "焦作": "jiaozuo",
+    "开封": "kaifeng",
+    "洛阳": "luoyang",
+    "漯河": "tahe",
+    "南阳": "nanyang",
+    "平顶山": "pingdingshan",
+    "濮阳": "puyang",
+    "商丘": "shangqiu",
+    "新乡": "xinxiang",
+    "信阳": "xinyang",
+    "许昌": "xuchang",
+    "郑州": "zhengzhou",
+    "周口": "zhoukou",
+    "驻马店": "zhumadian"
+  },
+  "内蒙古自治区": {
+    "巴彦淖尔": "bayannaoer",
+    "包头": "baotou",
+    "赤峰": "chifeng",
+    "鄂尔多斯": "eerduosi",
+    "呼和浩特": "huhehaote",
+    "通辽": "tongliao",
+    "乌兰察布": "wulanchabu"
+  },
+  "新疆维吾尔自治区": {
+    "巴音郭楞": "bayinguoleng",
+    "乌鲁木齐": "wulumuqi",
+    "伊犁": "yili"
+  },
+  "四川省": {
+    "巴中": "bazhong",
+    "成都": "chengdu",
+    "达州": "dazhou",
+    "德阳": "deyang",
+    "广元": "guangyuan",
+    "乐山": "leshan",
+    "凉山彝族自治州": "liangshanyizuzizhizhou",
+    "泸州": "luzhou",
+    "眉山": "meishan",
+    "绵阳": "mianyang",
+    "南充": "nanchong",
+    "内江": "neijiang",
+    "攀枝花": "panzhihua",
+    "遂宁": "suining",
+    "雅安": "yaan",
+    "宜宾": "yibin",
+    "自贡": "zigong"
+  },
+  "陕西省": {
+    "宝鸡": "baoji",
+    "汉中": "hanzhong",
+    "渭南": "weinan",
+    "西安": "xian",
+    "咸阳": "xianyang",
+    "榆林": "yulin"
+  },
+  "河北省": {
+    "保定": "baoding",
+    "沧州": "cangzhou",
+    "承德": "chengde",
+    "邯郸": "handan",
+    "衡水": "hengshui",
+    "廊坊": "langfang",
+    "秦皇岛": "qinhuangdao",
+    "石家庄": "shijiazhuang",
+    "唐山": "tangshan",
+    "邢台": "xingtai",
+    "张家口": "zhangjiakou",
+    "涿州": "zhuozhou"
+  },
+  "广西壮族自治区": {
+    "北海": "beihai",
+    "防城港": "fangchenggang",
+    "桂林": "guilin",
+    "柳州": "liuzhou",
+    "南宁": "nanning"
+  },
+  "贵州省": {
+    "毕节": "bijie",
+    "贵阳": "guiyang",
+    "黔南": "qiannan",
+    "黔西南布依族苗族自治州": "qianxinanbuyizumiaozuzizhizhou",
+    "遵义": "zunyi"
+  },
+  "湖南省": {
+    "常德": "changde",
+    "郴州": "chenzhou",
+    "长沙": "changsha",
+    "衡阳": "hengyang",
+    "湘潭": "xiangtan",
+    "湘西土家族苗族自治州": "xiangxitujiazumiaozuzizhizhou",
+    "永州": "yongzhou",
+    "岳阳": "yueyang",
+    "株洲": "zhuzhou"
+  },
+  "江苏省": {
+    "常熟": "changshu",
+    "常州": "changzhou",
+    "丹阳": "danyang",
+    "海安": "haian",
+    "海门": "haimen",
+    "淮安": "huaian",
+    "江阴": "jiangyin",
+    "句容": "jurong",
+    "昆山": "kunshan",
+    "连云港": "lianyungang",
+    "南京": "nanjing",
+    "南通": "nantong",
+    "启东": "qidong",
+    "如皋": "rugao",
+    "苏州": "suzhou",
+    "宿迁": "suqian",
+    "无锡": "wuxi",
+    "徐州": "xuzhou",
+    "盐城": "yancheng",
+    "扬州": "yangzhou",
+    "宜兴": "yixing",
+    "张家港": "zhangjiagang",
+    "镇江": "zhenjiang"
+  },
+  "海南省": {
+    "澄迈": "chengmai",
+    "儋州": "danzhou",
+    "海口": "haikou",
+    "乐东": "ledong",
+    "陵水": "lingshui",
+    "三亚": "sanya",
+    "万宁": "wanning",
+    "五指山": "wuzhishan"
+  },
+  "云南省": {
+    "楚雄": "chuxiong",
+    "大理": "dali",
+    "昆明": "kunming",
+    "丽江": "lijiang",
+    "曲靖": "qujing",
+    "西双版纳傣族自治州": "xishuangbannadaizuzizhizhou"
+  },
+  "辽宁省": {
+    "大连": "dalian",
+    "丹东": "dandong",
+    "抚顺": "fushun",
+    "沈阳": "shenyang",
+    "营口": "yingkou"
+  },
+  "山西省": {
+    "大同": "datong",
+    "晋城": "jincheng",
+    "吕梁": "lvliang",
+    "太原": "taiyuan",
+    "忻州": "xinzhou",
+    "运城": "yuncheng",
+    "长治": "changzhi"
+  },
+  "山东省": {
+    "德州": "dezhou",
+    "菏泽": "heze",
+    "济南": "jinan",
+    "济宁": "jining",
+    "临沂": "linyi",
+    "青岛": "qingdao",
+    "青州": "qingzhou",
+    "日照": "rizhao",
+    "寿光": "shouguang",
+    "泰安": "taian",
+    "威海": "weihai",
+    "潍坊": "weifang",
+    "烟台": "yantai",
+    "枣庄": "zaozhuang",
+    "诸城": "zhucheng",
+    "淄博": "zibo"
+  },
+  "广东省": {
+    "东莞": "dongguan",
+    "佛山": "foshan",
+    "广州": "guangzhou",
+    "惠州": "huizhou",
+    "江门": "jiangmen",
+    "清远": "qingyuan",
+    "汕尾": "shanwei",
+    "深圳": "shenzhen",
+    "阳江": "yangjiang",
+    "湛江": "zhanjiang",
+    "肇庆": "zhaoqing",
+    "中山": "zhongshan",
+    "珠海": "zhuhai"
+  },
+  "湖北省": {
+    "鄂州": "ezhou",
+    "黄冈": "huanggang",
+    "黄石": "huangshi",
+    "荆州": "jingzhou",
+    "武汉": "wuhan",
+    "仙桃": "xiantao",
+    "咸宁": "xianning",
+    "襄阳": "xiangyang",
+    "孝感": "xiaogan",
+    "宜昌": "yichang"
+  },
+  "福建省": {
+    "福州": "fuzhou",
+    "龙岩": "longyan",
+    "南平": "nanping",
+    "宁德": "ningde",
+    "莆田": "putian",
+    "泉州": "quanzhou",
+    "厦门": "xiamen",
+    "漳州": "zhangzhou"
+  },
+  "江西省": {
+    "抚州": "fuzhou",
+    "赣州": "ganzhou",
+    "吉安": "jian",
+    "景德镇": "jingdezhen",
+    "九江": "jiujiang",
+    "南昌": "nanchang",
+    "萍乡": "pingxiang",
+    "上饶": "shangrao",
+    "宜春": "yichun"
+  },
+  "黑龙江省": {
+    "哈尔滨": "haerbin"
+  },
+  "浙江省": {
+    "杭州": "hangzhou",
+    "湖州": "huzhou",
+    "嘉兴": "jiaxing",
+    "金华": "jinhua",
+    "宁波": "ningbo",
+    "绍兴": "shaoxing",
+    "台州": "taizhou",
+    "温州": "wenzhou",
+    "义乌": "yiwu",
+    "舟山": "zhoushan"
+  },
+  "吉林省": {
+    "吉林": "jilin",
+    "延边": "yanbian",
+    "长春": "changchun"
+  },
+  "西藏自治区": {
+    "拉萨": "lasa"
+  },
+  "甘肃省": {
+    "兰州": "lanzhou",
+    "临夏": "linxia",
+    "天水": "tianshui",
+    "武威": "wuwei"
+  },
+  "青海省": {
+    "西宁": "xining"
+  },
+  "宁夏回族自治区": {
+    "银川": "yinchuan"
+  }
+}

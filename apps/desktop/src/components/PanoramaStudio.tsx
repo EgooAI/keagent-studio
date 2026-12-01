@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { openingRate } from "../../electron/production/opening-rate.mjs";
+import { OwnerContext } from "../lib/owner";
+import { readDraft, saveDraft } from "../lib/studioDraft";
+import {
+  useContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   keepPreviousData,
   useQuery,
@@ -110,11 +120,25 @@ const actionLabels: Partial<Record<FactoryAction, string>> = {
 type WizardStep = 1 | 2 | 3 | 4 | 5;
 
 export function PanoramaStudio() {
+  const [route] = useSearchParams();
+  const owner = useContext(OwnerContext);
+  return (
+    <StudioWizard
+      key={owner + "/" + (route.get("propertyId") || "")}
+      owner={owner}
+    />
+  );
+}
+
+function StudioWizard({ owner }: { owner: string }) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const initialProperty = params.get("propertyId");
   const initialTaskId = params.get("taskId") || undefined;
 
+  const [draft] = useState(() =>
+    initialTaskId || initialProperty ? undefined : readDraft(owner),
+  );
   // 兼容旧链接 /studio?view=tasks（无具体 taskId）直接跳转至「作品与发布 · 生产进度」
   useEffect(() => {
     if (params.get("view") === "tasks" && !params.get("taskId")) {
@@ -128,7 +152,7 @@ export function PanoramaStudio() {
   const [wizardStep, setWizardStep] = useState<WizardStep>(() => {
     if (initialTaskId) return 4;
     if (initialProperty) return 2;
-    return 1;
+    return draft?.wizardStep ?? 1;
   });
 
   const { modal, message } = App.useApp();
@@ -138,28 +162,48 @@ export function PanoramaStudio() {
   const { data: workspace } = useWorkspace();
 
   const [propertyIds, setPropertyIds] = useState<string[]>(() =>
-    initialProperty ? [initialProperty] : [],
+    initialProperty ? [initialProperty] : (draft?.propertyIds ?? []),
   );
-  const [legacyTemplateIds, setTemplateIds] = useState<string[]>([]);
-  const [chosenMix, setChosenMix] = useState<FactoryBundle>();
-  const [additionalMixes, setAdditionalMixes] = useState<string[]>([]);
+  const [legacyTemplateIds, setTemplateIds] = useState<string[]>(
+    draft?.legacyTemplateIds ?? [],
+  );
+  const [chosenMix, setChosenMix] = useState<FactoryBundle | undefined>(
+    draft?.chosenMix,
+  );
+  const [additionalMixes, setAdditionalMixes] = useState<string[]>(
+    draft?.additionalMixes ?? [],
+  );
   const [knownProperties, setKnownProperties] = useState<
     Record<string, Pick<FactoryProperty, "id" | "title" | "propertyNumber">>
   >({});
-  const [voiceId, setVoiceId] = useState<string>();
-  const [musicId, setMusicId] = useState("");
-  const [musicVolume, setMusicVolume] = useState(15);
+  const [voiceId, setVoiceId] = useState<string | undefined>(draft?.voiceId);
+  const [musicId, setMusicId] = useState(draft?.musicId ?? "");
+  const [musicVolume, setMusicVolume] = useState(draft?.musicVolume ?? 15);
   const backgroundMusic = musicId
     ? { id: musicId, volume: musicVolume }
     : undefined;
   const [openingDirty, setOpeningDirty] = useState(false);
-  const [savedOpeningId, setSavedOpeningId] = useState<string>();
-  const [temporaryOpening, setTemporaryOpening] =
-    useState<FactoryOpeningClip>();
-  const [excluded, setExcluded] = useState(new Set<string>());
+  const [manualRate, setManualRate] = useState<number | undefined>(
+    draft?.manualRate,
+  );
+  const [savedOpeningId, setSavedOpeningId] = useState<string | undefined>(
+    draft?.savedOpeningId,
+  );
+  const [temporaryOpeningId, setTemporaryOpeningId] = useState<string | undefined>(draft?.temporaryOpeningId);
+  const temporaryQuery = useQuery({
+    queryKey: ["temporary-opening", owner, temporaryOpeningId],
+    enabled: !!temporaryOpeningId && desktop,
+    queryFn: () => request<FactoryOpeningClip | null>("opening-clip-get", {id:temporaryOpeningId}),
+  });
+  const temporaryOpening = temporaryQuery.data ?? undefined;
+  function setTemporaryOpening(clip?: FactoryOpeningClip) {
+    if (clip) client.setQueryData(["temporary-opening", owner, clip.id], clip);
+    setTemporaryOpeningId(clip?.id);
+  }
+  const [excluded, setExcluded] = useState(new Set<string>(draft?.excluded));
   const [sceneIdsByProperty, setSceneIdsByProperty] = useState<
     Record<string, string[]>
-  >({});
+  >(draft?.sceneIdsByProperty ?? {});
   const [issues, setIssues] = useState<FactoryIssue[]>([]);
   const submission = useRef<{ signature: string; id: string } | undefined>(
     undefined,
@@ -590,7 +634,86 @@ export function PanoramaStudio() {
   const openingClip =
     temporaryOpening ??
     openingVideos.data?.find((clip) => clip.id === savedOpeningId);
+  const openingCues = useQuery({
+    queryKey: ["opening-captions", openingClip?.id],
+    enabled: false,
+    queryFn: () =>
+      request<NonNullable<FactoryOpeningClip["captions"]>>("opening-captions", {
+        id: openingClip!.id,
+      }),
+  });
+  const measuredRate = avatarTemplate?.config.language === "zh-CN" ? openingRate(openingCues.data ?? openingClip?.captions) : undefined;
   const musicTracks = useMusicTracks(desktop);
+  useEffect(() => {
+    if (!workspace || !propertyIds.length || wizardStep > 3) return;
+    const ids = propertyIds.filter(
+      (id) =>
+        id === "panorama-cc0-sample" ||
+        workspace.properties.some((p) => p.id === id),
+    );
+    if (ids.length !== propertyIds.length) {
+      setPropertyIds(ids);
+      setSceneIdsByProperty((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([id]) => ids.includes(id)),
+        ),
+      );
+      if (!ids.length) setWizardStep(1);
+    }
+  }, [workspace, propertyIds, wizardStep]);
+  useEffect(() => {
+    if (
+      musicTracks.data &&
+      musicId &&
+      !musicTracks.data.some((t) => t.id === musicId)
+    )
+      setMusicId("");
+    if (
+      openingVideos.data &&
+      savedOpeningId &&
+      !openingVideos.data.some((t) => t.id === savedOpeningId)
+    )
+      setSavedOpeningId(undefined);
+  }, [musicTracks.data, musicId, openingVideos.data, savedOpeningId]);
+  useEffect(() => {
+    if (wizardStep === 4 || wizardStep === 5 || initialTaskId) return;
+    saveDraft(
+      owner,
+      propertyIds.length
+        ? {
+            wizardStep,
+            propertyIds,
+            sceneIdsByProperty,
+            legacyTemplateIds,
+            chosenMix,
+            additionalMixes,
+            voiceId,
+            musicId,
+            musicVolume,
+            savedOpeningId,
+            temporaryOpeningId,
+            manualRate,
+            excluded: [...excluded],
+          }
+        : undefined,
+    );
+  }, [
+    owner,
+    initialTaskId,
+    wizardStep,
+    propertyIds,
+    sceneIdsByProperty,
+    legacyTemplateIds,
+    chosenMix,
+    additionalMixes,
+    voiceId,
+    musicId,
+    musicVolume,
+    savedOpeningId,
+    manualRate,
+    temporaryOpeningId,
+    excluded,
+  ]);
   const selectedMusic = musicTracks.data?.find((track) => track.id === musicId);
   const costEstimate = useMemo(
     () => estimateBatchCost(pricing.data, pairs.length),
@@ -744,6 +867,25 @@ export function PanoramaStudio() {
 
   function startNewWizard() {
     const reset = () => {
+      saveDraft(owner);
+      setPropertyIds([]);
+      setSceneIdsByProperty({});
+      setTemplateIds(
+        preferred && !preferred.unavailable ? [templateKey(preferred)] : [],
+      );
+      setChosenMix(undefined);
+      setAdditionalMixes([]);
+      setVoiceId(undefined);
+      setMusicId("");
+      setMusicVolume(15);
+      setSavedOpeningId(undefined);
+      setTemporaryOpening(undefined);
+      setExcluded(new Set());
+      setBatchId(undefined);
+      setManualRate(undefined);
+      setOpeningDirty(false);
+      setPreviewReasons(newPreviewReasons());
+      submission.current = undefined;
       setEdits(undefined);
       setDetailId(undefined);
       setFromPublish(false);
@@ -753,6 +895,8 @@ export function PanoramaStudio() {
         current.delete("view");
         current.delete("taskId");
         current.delete("review");
+        current.delete("propertyId");
+        current.delete("batchId");
         current.delete("from");
         return current;
       });
@@ -778,9 +922,16 @@ export function PanoramaStudio() {
     let openingCaptions;
     if (openingClipId && openingClip) {
       const options = openingCaptionQuery(openingClip);
-      if (client.getQueryState(options.queryKey)?.status === "error")
-        throw new Error("请重试开场字幕识别，或选择使用原片字幕");
-      openingCaptions = await client.fetchQuery(options);
+      openingCaptions =
+        client.getQueryData<FactoryOpeningClip["captions"]>(options.queryKey) ??
+        openingClip.captions;
+      if (
+        !openingCaptions &&
+        client.getQueryState(options.queryKey)?.status !== "error"
+      )
+        openingCaptions = await client
+          .fetchQuery(options)
+          .catch(() => undefined);
     }
     const mixes = library
       ? selectedMixes
@@ -789,11 +940,23 @@ export function PanoramaStudio() {
       : undefined;
     const submittedPairs = pairs.map((pair) => {
       const cr = previewReasons.get(pairKey(pair));
-      const overrides = portraitPanOverrides(pairTemplate(pair));
+      const template = pairTemplate(pair);
+      const overrides = portraitPanOverrides(template);
+      const rate =
+        template?.config.videoMode === "avatar" && openingClipId
+          ? manualRate
+          : undefined;
       return {
         ...pair,
         ...(cr ? { coverReason: cr } : {}),
-        ...(overrides ? { renderOverrides: overrides } : {}),
+        ...(overrides || rate !== undefined
+          ? {
+              renderOverrides: {
+                ...overrides,
+                ...(rate !== undefined && { rate }),
+              },
+            }
+          : {}),
       };
     });
     const signature = JSON.stringify([
@@ -830,6 +993,8 @@ export function PanoramaStudio() {
     });
     setIssues(result.issues);
     if (!result.batchId) return;
+    saveDraft(owner);
+    setWizardStep(4);
     void message.success(
       "已创建 " + pairs.length + " 条任务，正在进入生成前统一核对台",
     );
@@ -1062,10 +1227,21 @@ export function PanoramaStudio() {
             ...(musicId && !selectedMusic
               ? [{ value: musicId, label: "所选曲目不可用", disabled: true }]
               : []),
-            ...["内置音乐", "我的音乐"].map((label, index) => ({
+            ...[
+              ...new Set(
+                (musicTracks.data ?? []).map((t) =>
+                  t.builtin ? "内置音乐" : t.category || "未分类",
+                ),
+              ),
+            ].map((label) => ({
               label,
               options: (musicTracks.data ?? [])
-                .filter((track) => !!track.builtin === (index === 0))
+                .filter(
+                  (track) =>
+                    (track.builtin
+                      ? "内置音乐"
+                      : track.category || "未分类") === label,
+                )
                 .map((track) => ({
                   value: track.id,
                   label: track.name,
@@ -1264,6 +1440,11 @@ export function PanoramaStudio() {
 
           {/* 5 步全画布纯粹创作工坊 */}
           <div className="wizard-shell">
+            {wizardStep <= 3 && propertyIds.length > 0 && (
+              <Button disabled={busy || openingDirty} onClick={startNewWizard}>
+                清空草稿
+              </Button>
+            )}
             {/* 顶部交互式 5 步导轨 */}
             <nav className="wizard-step-rail" aria-label="新建视频五步流程">
               {railSteps.map((item) => {
@@ -1382,6 +1563,53 @@ export function PanoramaStudio() {
                   savedOpeningId={savedOpeningId}
                   temporaryOpening={temporaryOpening}
                   openingClip={openingClip}
+                  rateControl={
+                    openingClip && (
+                      <div>
+                        <label>
+                          后段配音语速{" "}
+                          <input
+                            aria-label="后段配音语速"
+                            type="range"
+                            min={0.85}
+                            max={1.35}
+                            step={0.01}
+                            disabled={busy}
+                            value={
+                              manualRate ??
+                              measuredRate ??
+                              avatarTemplate?.config.rate ??
+                              1
+                            }
+                            onChange={(e) =>
+                              setManualRate(Number(e.target.value))
+                            }
+                          />
+                        </label>
+                        <span>
+                          {manualRate !== undefined
+                            ? "手动调整"
+                            : measuredRate !== undefined
+                              ? "已按开场语速自动匹配"
+                              : "沿用模板语速"}{" "}
+                          {(
+                            manualRate ??
+                            measuredRate ??
+                            avatarTemplate?.config.rate ??
+                            1
+                          ).toFixed(2)}
+                          ×
+                        </span>
+                        <Button
+                          size="small"
+                          disabled={busy || manualRate === undefined}
+                          onClick={() => setManualRate(undefined)}
+                        >
+                          恢复自动匹配
+                        </Button>
+                      </div>
+                    )
+                  }
                   openingDirty={openingDirty}
                   onOpeningDirtyChange={setOpeningDirty}
                   onSelectSavedOpening={(id) => {

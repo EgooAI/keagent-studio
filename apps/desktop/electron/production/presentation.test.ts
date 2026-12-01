@@ -35,6 +35,11 @@ describe("short tour presentation", () => {
     expect(overlay.match(/\\1c&H00D7FF&/g)).toHaveLength(2);
     expect(overlay).toContain("\\1c&HFFFFFF&");
     expect(overlay.match(/\\3c&H000000&/g)).toHaveLength(3);
+    const positions = [...overlay.matchAll(/\\pos\(360,(\d+)\)/g)].map((m) =>
+      Number(m[1]),
+    );
+    expect(positions).toEqual([224, 316, 408]);
+    expect(positions.every((y) => y > 1280 * 0.125)).toBe(true);
     const customCard = presentation.card(
       {
         property,

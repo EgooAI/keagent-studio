@@ -1,5 +1,9 @@
+import { useEffect, useState } from "react";
 import type { Property } from "@keagent/shared-types";
 
+const coverFont = '"Microsoft YaHei", "PingFang SC", sans-serif';
+// ASS font sizes describe the full font height. SVG sizes describe the em square.
+const yaheiMetrics = { em: 2048 / 2703, baseline: 2167 / 2703 };
 const sample = {
   community: "云康园小区",
   areaSqm: 227,
@@ -25,6 +29,20 @@ export function ListingCoverPreview({
   customRows?: [string, string, string];
   showSafeZone?: boolean;
 }) {
+  const [fontMetrics, setFontMetrics] = useState(yaheiMetrics);
+  useEffect(() => {
+    if (landscape) return;
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (!ctx) return;
+    ctx.font = "bold 1024px " + coverFont;
+    const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } =
+      ctx.measureText("房");
+    if (ascent > 0 && descent > 0)
+      setFontMetrics({
+        em: 1024 / (ascent + descent),
+        baseline: ascent / (ascent + descent),
+      });
+  }, [landscape]);
   const width = landscape ? 1280 : 720;
   const height = landscape ? 720 : 1280;
   const rows = customRows ?? [
@@ -37,7 +55,7 @@ export function ListingCoverPreview({
   const fit = (size: number, text: string) =>
     Math.min(
       size,
-      (width * 0.92) /
+      (width * (landscape ? 0.92 : 0.88)) /
         Math.max(
           1,
           Array.from(text).reduce(
@@ -85,15 +103,15 @@ export function ListingCoverPreview({
         }}
         textAnchor="middle"
         fontWeight="bold"
-        fontFamily="Microsoft YaHei, PingFang SC, sans-serif"
+        fontFamily={coverFont}
       >
         {showSafeZone && !landscape && (
           <g opacity="0.55">
             <rect
-              x={width * 0.05}
-              y={height * 0.07}
-              width={width * 0.9}
-              height={height * 0.68}
+              x={0}
+              y={height * 0.125}
+              width={width}
+              height={height * 0.75}
               fill="none"
               stroke="#38bdf8"
               strokeWidth="3"
@@ -109,8 +127,12 @@ export function ListingCoverPreview({
             <text
               key={i}
               x={width / 2}
-              y={height * 0.095 + i * 92 + size * 0.85}
-              fontSize={size}
+              y={
+                Math.round(height * (landscape ? 0.095 : 0.175)) +
+                i * 92 +
+                Math.round(size) * (landscape ? 0.85 : fontMetrics.baseline)
+              }
+              fontSize={Math.round(size) * (landscape ? 1 : fontMetrics.em)}
               fill={i < 2 ? "#ffd700" : "white"}
               stroke="black"
               strokeWidth={Math.max(2, Math.round(size * 0.11)) * 2}

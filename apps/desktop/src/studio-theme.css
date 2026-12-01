@@ -299,12 +299,25 @@
   color: var(--accent);
 }
 
+@media (max-height: 800px) {
+  .sidebar .nav-item {
+    min-height: 38px;
+    padding-block: 6px;
+    margin-bottom: 3px;
+  }
+  .sidebar .brand,
+  .sidebar .sidebar-engine-pill {
+    margin-bottom: 10px;
+  }
+}
+
 .sidebar-bottom {
   border-top: 1px solid var(--line);
-  padding-top: 10px;
+  flex: none;
+  padding: 6px 0 12px;
 }
 .sidebar-credit-card {
-  margin: 8px 4px 2px;
+  margin: 4px 4px 0;
   padding: 10px 12px;
   border-radius: 12px;
   background: linear-gradient(

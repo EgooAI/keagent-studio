@@ -807,22 +807,109 @@ class PanoramaWorkflow {
         }));
     if (method === "state") return this.view(owner, state);
     if (method === "music-tracks") return this.musicTracks(owner, state);
+    if (method === "music-categories") return music.categories(state);
+    if (method === "music-category-change") {
+      const { action, previous } = input;
+      const categories = music.categories(state);
+      domain.ensure(
+        ["create", "rename", "remove"].includes(action),
+        "合集操作无效",
+      );
+      if (action !== "create")
+        domain.ensure(categories.includes(previous), "合集不存在");
+      const name =
+        action !== "remove"
+          ? domain.text(input.name, "合集名称", 30)
+          : undefined;
+      if (name)
+        domain.ensure(
+          !["全部", "未分类", "内置音乐", ...categories].includes(name),
+          "合集名称已使用",
+        );
+      const oldCategories = state.musicCategories;
+      const oldChanges = state.musicCategoryChanges;
+      state.musicCategories = categories.filter(
+        (c) => action === "create" || c !== previous,
+      );
+      if (name) state.musicCategories.push(name);
+      state.musicCategoryChanges = [
+        ...(oldChanges || []),
+        { remove: action === "create" ? undefined : previous, add: name },
+      ];
+      try {
+        this.saveMusicTracks(
+          owner,
+          state,
+          (state.musicTracks ?? []).map((track) =>
+            action !== "create" && track.category === previous
+              ? { ...track, category: name }
+              : track,
+          ),
+        );
+      } catch (e) {
+        state.musicCategories = oldCategories;
+        state.musicCategoryChanges = oldChanges;
+        throw e;
+      }
+      return null;
+    }
     if (method === "music-import") {
       const source = await this.dialogs.openMusic();
       assertCurrent();
-      if (!source) return null;
-      const track = await music.importTrack(
-        this.root,
-        this.directory(owner),
-        source,
-        assertCurrent,
-      );
+      const result = { imported: [], skipped: 0, failed: [] };
+      const pending = [];
+      for (const file of Array.isArray(source)
+        ? source
+        : source
+          ? [source]
+          : []) {
+        try {
+          pending.push(
+            await music.importTrack(
+              this.root,
+              this.directory(owner),
+              file,
+              assertCurrent,
+            ),
+          );
+        } catch (error) {
+          assertCurrent();
+          if (typeof source === "string") throw error;
+          result.failed.push({
+            file: path.basename(file),
+            reason: error.message,
+          });
+        }
+      }
+      assertCurrent();
+      if (input.category)
+        domain.ensure(
+          music.categories(state).includes(input.category),
+          "所选合集已变更，请重试",
+        );
       const tracks = state.musicTracks ?? [];
-      const existing = tracks.find((item) => item.id === track.id);
-      if (!existing) this.saveMusicTracks(owner, state, [...tracks, track]);
-      return existing ?? track;
+      const ids = new Set(tracks.map((track) => track.id));
+      for (const track of pending) {
+        if (ids.has(track.id)) result.skipped++;
+        else {
+          ids.add(track.id);
+          result.imported.push(
+            input.category ? { ...track, category: input.category } : track,
+          );
+        }
+      }
+      if (result.imported.length)
+        this.saveMusicTracks(owner, state, [...tracks, ...result.imported]);
+      if (typeof source === "string")
+        return tracks.find((track) => track.id === pending[0].id) ?? pending[0];
+      return result;
     }
     if (method === "music-rename" || method === "music-remove") {
+      if (method === "music-rename" && input.category)
+        domain.ensure(
+          music.categories(state).includes(input.category),
+          "所选合集不存在",
+        );
       const tracks = state.musicTracks ?? [];
       domain.ensure(
         tracks.some((track) => track.id === input.id),
@@ -836,7 +923,13 @@ class PanoramaWorkflow {
             tracks.filter((track) => track.id !== input.id)
           : tracks.map((track) =>
               track.id === input.id
-                ? { ...track, name: domain.text(input.name, "曲目名称", 80) }
+                ? {
+                    ...track,
+                    name: domain.text(input.name, "曲目名称", 80),
+                    ...(Object.hasOwn(input, "category") && {
+                      category: input.category || undefined,
+                    }),
+                  }
                 : track,
             ),
       );
@@ -849,6 +942,12 @@ class PanoramaWorkflow {
         assertCurrent,
         input.saveToLibrary === true,
       );
+    if (method === "opening-clip-get") {
+      const clip = state.openingAssets?.[input.id];
+      if (!clip || !(await media.exists(this.openingVideoFile(owner, clip.id)))) return null;
+      assertCurrent();
+      return this.openingView(owner, state, clip);
+    }
     if (method === "opening-videos")
       return (state.openingVideos ?? []).map((clip) =>
         this.openingView(owner, state, clip),
@@ -867,6 +966,31 @@ class PanoramaWorkflow {
         input,
         assertCurrent,
       );
+    if (method === "opening-video-rename") {
+      await this.ensureCloudFile?.(owner, "opening", input.id);
+      assertCurrent();
+      const clips = state.openingVideos ?? [];
+      domain.ensure(
+        clips.some((clip) => clip.id === input.id),
+        "本机开场视频不存在",
+      );
+      const name = domain.text(input.name, "开场视频名称", 80);
+      const details = state.openingAssets?.[input.id];
+      if (details) state.openingAssets[input.id] = { ...details, name };
+      try {
+        this.saveOpeningVideos(
+          owner,
+          state,
+          clips.map((clip) =>
+            clip.id === input.id ? { ...clip, name } : clip,
+          ),
+        );
+      } catch (error) {
+        if (details) state.openingAssets[input.id] = details;
+        throw error;
+      }
+      return null;
+    }
     if (method === "opening-video-remove") {
       this.saveOpeningVideos(
         owner,

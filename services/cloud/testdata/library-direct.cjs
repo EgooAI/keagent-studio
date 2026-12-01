@@ -54,10 +54,12 @@ function device(id) {
     id: createHash("sha256").update(audio).digest("hex") + ".mp3",
     name: "测试背景音乐",
     duration: 3,
+    category: "高端质感",
   };
   await fs.mkdir(path.join(a.dir, "music"), { recursive: true });
   await fs.writeFile(path.join(a.dir, "music", track.id), audio);
   a.state.musicTracks.push(track);
+  a.state.musicCategoryChanges = [{ add: "高端质感" }, { add: "空合集" }];
   // A pending failed attempt must not publish an incomplete manifest.
   const missing = path.join(a.dir, "music", track.id);
   await fs.rename(missing, missing + ".hold");
@@ -106,7 +108,13 @@ function device(id) {
   await b.call("sync");
   const key = { kind: "music", id: track.id };
   assert.equal(b.state.musicTracks[0].name, track.name);
+  assert.equal(b.state.musicTracks[0].category, "高端质感");
+  assert.ok(b.state.musicCategories.includes("空合集"));
+  b.state.musicTracks[0] = { ...b.state.musicTracks[0], category: "温馨刚需" };
+  b.state.musicCategoryChanges = [{ remove: "高端质感", add: "温馨刚需" }];
+  await b.call("sync");
   await b.library.ensureLocal("b", "music", track.id);
+  assert.equal(b.state.musicTracks[0].category, "温馨刚需");
   assert.deepEqual(
     await fs.readFile(path.join(b.dir, "music", track.id)),
     audio,

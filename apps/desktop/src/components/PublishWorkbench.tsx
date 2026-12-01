@@ -1,3 +1,7 @@
+import { HashtagInput } from "./HashtagInput";
+import { rememberHashtags } from "../lib/hashtagHistory";
+import { OwnerContext } from "../lib/owner";
+import { useContext } from "react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
@@ -1657,6 +1661,7 @@ function PublishBatch({
   onClose: () => void;
   onQueued: (result: DouyinQueue) => void;
 }) {
+  const owner = useContext(OwnerContext);
   const pricing = useQuery(creditPricingQuery);
   const eligible = accounts.filter(
     (account) => account.loginStatus === "logged_in",
@@ -1697,8 +1702,8 @@ function PublishBatch({
       expectedReviewRevision: artifact.review.revision,
       title: edits[artifact.id]?.title ?? artifact.content.title,
       description: edits[artifact.id]?.description ?? artifact.content.script,
+      hashtags: edits[artifact.id]?.hashtags,
       ...(channels && {
-        hashtags: edits[artifact.id]?.hashtags,
         shortTitle: edits[artifact.id]?.shortTitle,
       }),
     })) || [];
@@ -1733,7 +1738,12 @@ function PublishBatch({
         accountId,
         entries,
       };
-      onQueued(await douyinApi.batch(input));
+      const queue = await douyinApi.batch(input);
+      rememberHashtags(
+        owner,
+        entries.flatMap((entry) => entry.hashtags ?? []),
+      );
+      onQueued(queue);
     } catch (error) {
       setError(publishingMessage(error));
     } finally {
@@ -1828,24 +1838,17 @@ function PublishBatch({
                 }
               />
             </label>
-            {channels && (
-              <label>
-                话题
-                <Select
-                  aria-label={`第 ${index + 1} 条话题`}
-                  mode="tags"
-                  tokenSeparators={[" ", ","]}
-                  placeholder="输入话题后按回车"
-                  value={entry.hashtags ?? []}
-                  disabled={busy}
-                  onChange={(hashtags: string[]) =>
-                    editCopy(entry.artifactId, {
-                      hashtags: hashtags.length ? hashtags : undefined,
-                    })
-                  }
-                />
-              </label>
-            )}
+            <div>
+              话题
+              <HashtagInput
+                label={`第 ${index + 1} 条话题`}
+                value={entry.hashtags ?? []}
+                disabled={busy}
+                onChange={(hashtags) =>
+                  editCopy(entry.artifactId, { hashtags })
+                }
+              />
+            </div>
             <label>
               {channels ? "补充正文" : "发布正文"}
               <Input.TextArea

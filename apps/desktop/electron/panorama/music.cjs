@@ -24,6 +24,15 @@ function file(root, ownerDir, id) {
     : path.join(ownerDir, "music", id);
 }
 
+function categories(state) {
+  return [
+    ...new Set([
+      ...(state.musicCategories ?? []),
+      ...(state.musicTracks ?? []).map((t) => t.category).filter(Boolean),
+    ]),
+  ];
+}
+
 async function install(temp, target) {
   if (await media.exists(target)) return;
   try {
@@ -108,4 +117,4 @@ async function importTrack(root, ownerDir, source, assertCurrent) {
   }
 }
 
-module.exports = { builtIns, file, resolve, importTrack };
+module.exports = { categories, builtIns, file, resolve, importTrack };

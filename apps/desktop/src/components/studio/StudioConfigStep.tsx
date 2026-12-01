@@ -101,6 +101,7 @@ export interface StudioConfigStepProps {
   disabled?: boolean;
   voiceSelect: ReactNode;
   musicSelect: ReactNode;
+  rateControl?: ReactNode;
   needsOpening: boolean;
   openingVideos?: FactoryOpeningClip[];
   openingVideosLoading: boolean;
@@ -144,6 +145,7 @@ export function StudioConfigStep({
   disabled,
   voiceSelect,
   musicSelect,
+  rateControl,
   needsOpening,
   openingVideos,
   openingVideosLoading,
@@ -349,7 +351,8 @@ export function StudioConfigStep({
         <div>
           <h2>配置视频风格、配音与封面样式</h2>
           <p className="muted">
-            竖屏全景横摇默认每镜 4 秒。配音语速沿用剪辑模板，右侧可预览首镜封面。
+            竖屏全景横摇默认每镜 4
+            秒。配音语速沿用剪辑模板，右侧可预览首镜封面。
           </p>
         </div>
         <div className="wizard-step-header-actions">
@@ -595,6 +598,7 @@ export function StudioConfigStep({
               )}
               {openingClip && (
                 <div style={{ marginTop: 12 }}>
+                  {rateControl}
                   <OpeningCaptions
                     key={openingClip.id}
                     onDirtyChange={onOpeningDirtyChange}

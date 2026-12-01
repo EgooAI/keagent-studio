@@ -289,8 +289,33 @@ class CloudLibrary {
   async sync(c) {
     const remote = await c.api("list");
     if (!remote.configured) return remote;
+    if (Array.isArray(remote.musicCategories)) {
+      const changes = c.state.musicCategoryChanges ?? [];
+      let names = remote.musicCategories;
+      if (changes.length) {
+        names = await c.api("music-categories", { changes });
+        // Other edits can be persisted while the network request is in flight.
+        c.state.musicCategoryChanges = (
+          c.state.musicCategoryChanges ?? []
+        ).slice(changes.length);
+      }
+      const merged = new Set(names);
+      for (const change of c.state.musicCategoryChanges ?? []) {
+        if (change.remove) merged.delete(change.remove);
+        if (change.add) merged.add(change.add);
+      }
+      if (
+        changes.length ||
+        JSON.stringify([...merged]) !==
+          JSON.stringify(c.state.musicCategories ?? [])
+      ) {
+        c.state.musicCategories = [...merged];
+        c.save();
+      }
+    }
     this.remoteItems = remote.items;
     const rows = new Map(remote.items.map((i) => [keyOf(i), i]));
+    const before = new Map(catalog(c.state).map((item) => [keyOf(item), item]));
     for (const item of remote.items) {
       if (
         item.deleted ||
@@ -303,6 +328,18 @@ class CloudLibrary {
       const present = (
         item.kind === "opening" ? c.state.openingVideos : c.state.musicTracks
       )?.some((e) => e.id === item.id);
+      const old = before.get(key);
+      if (old && record && !record.deleted && record.revision !== item.revision && record.stamp === stampOf(old)) {
+        // Audio and opening files are content-addressed. Their cloud metadata can change independently.
+        const latest = item.kind === "opening" ? await c.api("get", {kind:item.kind,id:item.id}) : undefined;
+        const current = catalog(c.state).find(entry => keyOf(entry) === key);
+        if (current && record.stamp === stampOf(current)) {
+          attach(this.workflow, c.owner, item, latest?.manifest.data ?? item.preview, c.state);
+          record.revision = latest?.revision ?? item.revision;
+          record.stamp = stampOf(catalog(c.state).find(entry => keyOf(entry) === key));
+          c.save();
+        }
+      }
       if (!present && (!record || record.deleted)) {
         attach(
           this.workflow,
@@ -371,8 +408,16 @@ class CloudLibrary {
           continue;
         }
         this.uploading = key;
-        const files = [];
-        for (const file of await fileNames(item, c.dir)) {
+        // Cloud-only music has immutable audio. Reuse its verified manifest for metadata edits.
+        const metadataOnly =
+          known?.evicted &&
+          item.kind === "music" &&
+          r?.revision === known.revision;
+        const files = metadataOnly
+          ? (await c.api("get", { kind: item.kind, id: item.id })).manifest
+              .files
+          : [];
+        for (const file of metadataOnly ? [] : await fileNames(item, c.dir)) {
           c.assert();
           const filename = path.join(c.dir, file),
             f = { path: file, ...(await fingerprint(filename)) };
@@ -406,7 +451,12 @@ class CloudLibrary {
           revision: known?.revision || 0,
           manifest: { data: item.data, files },
         });
-        c.index[key] = { revision: out.revision, stamp, files };
+        c.index[key] = {
+          revision: out.revision,
+          stamp,
+          files,
+          ...(metadataOnly && { evicted: true }),
+        };
         c.save();
         this.errors.delete(key);
       } catch (e) {

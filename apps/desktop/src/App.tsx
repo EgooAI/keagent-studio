@@ -298,15 +298,13 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
               <Avatar size={44}>{Array.from(profileName)[0]}</Avatar>
               <span>
                 <strong>{profileName}</strong>
-                <small id="sidebar-credit-balance">
-                  {isLive ? "点击管理账号 / 退出" : "演示工作区"}
-                </small>
+                <small>{isLive ? "点击管理账号 / 退出" : "演示工作区"}</small>
               </span>
             </button>
           </Dropdown>
           {isLive && (
             <div className="sidebar-credit-card">
-              <div>
+              <div id="sidebar-credit-balance">
                 <small>可用创作积分</small>
                 <strong>
                   {balance
@@ -316,7 +314,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
                       : "—"}
                 </strong>
               </div>
-              <NavLink to={creditsPath} end>
+              <NavLink to={creditsPath} aria-label="积分兑换" end>
                 兑换 <ArrowRight size={12} aria-hidden="true" />
               </NavLink>
             </div>

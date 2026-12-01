@@ -1,3 +1,4 @@
+import { ListingCoverPreview } from "@keagent/theme/listing-cover";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { RefObject } from "react";
 import { Alert, App, Button, Input, Popconfirm, Space } from "antd";
@@ -65,23 +66,6 @@ export function OpeningPreview({
   const visibleCue =
     cue ??
     (time === 0 && (coverRows || coverOverlay) ? captions[0] : undefined);
-  const svgW = landscape ? 1280 : 720;
-  const svgH = landscape ? 720 : 1280;
-  const fitSvg = (size: number, text: string) =>
-    Math.min(
-      size,
-      (svgW * 0.92) /
-        Math.max(
-          1,
-          Array.from(text).reduce(
-            (sum, ch) => sum + (/^[ -~]$/.test(ch) ? 0.65 : 1),
-            0,
-          ),
-        ),
-    );
-  const svgTitleSize = coverRows
-    ? Math.min(fitSvg(70, coverRows[0]), fitSvg(70, coverRows[1]))
-    : 0;
   return (
     <div className={"opening-preview" + (landscape ? " is-landscape" : "")}>
       <video
@@ -95,43 +79,11 @@ export function OpeningPreview({
         onSeeked={(e) => setTime(e.currentTarget.currentTime)}
       />
       {coverRows && (
-        <svg
-          aria-label={coverRows.join("，")}
-          role="img"
-          viewBox={`0 0 ${svgW} ${svgH}`}
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            pointerEvents: "none",
-          }}
-          textAnchor="middle"
-          fontWeight="bold"
-          fontFamily="Microsoft YaHei, PingFang SC, sans-serif"
-        >
-          {coverRows.map((text, i) => {
-            const size =
-              i < 2
-                ? svgTitleSize
-                : Math.min(fitSvg(49, text), svgTitleSize * 0.82);
-            return (
-              <text
-                key={i}
-                x={svgW / 2}
-                y={svgH * 0.095 + i * 92 + size * 0.85}
-                fontSize={size}
-                fill={i < 2 ? "#ffd700" : "white"}
-                stroke="black"
-                strokeWidth={Math.max(2, Math.round(size * 0.11)) * 2}
-                strokeLinejoin="round"
-                paintOrder="stroke"
-              >
-                {text}
-              </text>
-            );
-          })}
-        </svg>
+        <ListingCoverPreview
+          customRows={coverRows}
+          landscape={landscape}
+          overlayOnly
+        />
       )}
       {!coverRows && coverOverlay && coverOverlay.line1 && (
         <div

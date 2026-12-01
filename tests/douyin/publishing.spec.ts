@@ -475,7 +475,10 @@ async function desktopFixture(
                   __publishKeys?: unknown[];
                 };
                 (requests.__publishKeys ??= []).push(input.requestKey);
-                if (requests.__failPublish)
+                if (
+                  requests.__failPublish ||
+                  Reflect.get(window, "__failTarget") === input.platform
+                )
                   return {
                     ok: false,
                     error: {
@@ -575,7 +578,10 @@ test("fixture UI prepares an approved artifact automatically, edits consumer fie
   await expect(configure).toBeFocused();
   await configure.click();
   await expect(detail).toBeHidden();
-  await config.getByText("抖音", { exact: true }).click();
+  await config.getByRole("checkbox", { name: "抖音", exact: true }).check();
+  await config
+    .getByRole("checkbox", { name: "微信视频号", exact: true })
+    .uncheck();
   await config.getByLabel("发布账号").click();
   await page.getByText(account.name, { exact: true }).click();
   const title = config.getByLabel("标题", { exact: true });
@@ -639,7 +645,9 @@ test("微信视频号默认发布，验证定时整点并显示无公开链接�
   await page.goto(`/#/publish/${fixture.artifact.id}`);
   await page.getByRole("button", { name: "配置发布" }).click();
   const config = page.getByRole("dialog", { name: "配置发布" });
-  await expect(config.getByRole("radio", { name: "微信视频号" })).toBeChecked();
+  await expect(
+    config.getByRole("checkbox", { name: "微信视频号" }),
+  ).toBeChecked();
   await config.getByLabel("发布账号").click();
   await expect(page.getByText(account.name, { exact: true })).toHaveCount(0);
   await page.getByText("测试视频号账号", { exact: true }).click();
@@ -800,7 +808,9 @@ test("缺少视频号账号时引导绑定，保留抖音作为显式选择", as
   await page.goto(`/#/publish/${fixture.artifact.id}`);
   await page.getByRole("button", { name: "配置发布" }).click();
   const config = page.getByRole("dialog", { name: "配置发布" });
-  await expect(config.getByRole("radio", { name: "微信视频号" })).toBeChecked();
+  await expect(
+    config.getByRole("checkbox", { name: "微信视频号" }),
+  ).toBeChecked();
   await expect(
     config.getByRole("button", { name: "立即发布到微信视频号" }),
   ).toBeDisabled();
@@ -823,7 +833,10 @@ for (const executing of ["message", "otherVideo"] as const) {
       .click();
     await page.getByRole("button", { name: "配置发布" }).click();
     const config = page.getByRole("dialog", { name: "配置发布" });
-    await config.getByText("抖音", { exact: true }).click();
+    await config.getByRole("checkbox", { name: "抖音", exact: true }).check();
+    await config
+      .getByRole("checkbox", { name: "微信视频号", exact: true })
+      .uncheck();
     await config.getByLabel("发布账号").click();
     await page.getByText(account.name, { exact: true }).click();
     await config.getByRole("button", { name: "加入发布队列" }).click();
@@ -843,9 +856,11 @@ test("执行中的同一成片不能撤回验收或重复加入同平台队列",
   );
   await page.getByRole("button", { name: "配置发布" }).click();
   const config = page.getByRole("dialog", { name: "配置发布" });
-  await config.getByText("抖音", { exact: true }).click();
-  await config.getByLabel("发布账号").click();
-  await page.getByText(account.name, { exact: true }).click();
+  await config.getByRole("checkbox", { name: "抖音", exact: true }).check();
+  await config
+    .getByRole("checkbox", { name: "微信视频号", exact: true })
+    .uncheck();
+  await expect(config.getByLabel("发布账号")).toBeDisabled();
   await expect(
     config.getByRole("button", { name: "加入发布队列" }),
   ).toBeDisabled();
@@ -863,7 +878,10 @@ test("single-video scheduling validates Beijing time and displays a scheduled re
   const detail = page.getByRole("dialog", { name: "成片详情" });
   await detail.getByRole("button", { name: "配置发布" }).click();
   const config = page.getByRole("dialog", { name: "配置发布" });
-  await config.getByText("抖音", { exact: true }).click();
+  await config.getByRole("checkbox", { name: "抖音", exact: true }).check();
+  await config
+    .getByRole("checkbox", { name: "微信视频号", exact: true })
+    .uncheck();
   const accountInput = config.getByRole("combobox", { name: "发布账号" });
   await accountInput.press("ArrowDown");
   await accountInput.press("Enter");
@@ -1037,7 +1055,10 @@ test("a new acceptance revision requires reopening configuration even after auto
   await configure.click();
   const config = page.getByRole("dialog", { name: "配置发布" });
   await expect(config).toBeVisible();
-  await config.getByText("抖音", { exact: true }).click();
+  await config.getByRole("checkbox", { name: "抖音", exact: true }).check();
+  await config
+    .getByRole("checkbox", { name: "微信视频号", exact: true })
+    .uncheck();
   await config.getByLabel("发布账号").click();
   await page.getByText(account.name, { exact: true }).click();
   await page.evaluate(() => {
@@ -1281,10 +1302,10 @@ test("发布工作台可在详情旁筛选成片，并在明确确认后批量�
   await desktopFixture(page);
   await page.goto("/#/publish");
   await expect(
-    page.getByRole("heading", { name: "发布中心", exact: true }),
+    page.getByRole("heading", { name: "作品与发布", exact: true }),
   ).toBeVisible();
   await page.getByRole("textbox", { name: "搜索成片" }).fill("第二套");
-  const list = page.getByRole("region", { name: "成片列表" });
+  const list = page.getByRole("region", { name: "成片与分发列表" });
   await list
     .getByRole("button", { name: "第二套房源带看", exact: true })
     .waitFor();
@@ -1325,7 +1346,7 @@ test("发布工作台可在详情旁筛选成片，并在明确确认后批量�
     .poll(() => page.evaluate(() => (window as any).__batchRequests.length))
     .toBe(0);
   await batch.getByRole("button", { name: "确认发布 2 条" }).click();
-  const queue = page.getByRole("region", { name: "本机发布队列" });
+  const queue = page.getByRole("region", { name: "本机发布执行队列" });
   await expect(queue.getByText("排队中", { exact: true })).toHaveCount(2);
   const requests = await page.evaluate(() => (window as any).__batchRequests);
   expect(requests).toHaveLength(1);
@@ -1349,6 +1370,7 @@ test("发布工作台可在详情旁筛选成片，并在明确确认后批量�
     .getByRole("button", { name: "取消", exact: true })
     .first()
     .click();
+  await page.getByRole("button", { name: /全部执行历史/ }).click();
   await expect(queue.getByText("已取消", { exact: true })).toBeVisible();
   await page.screenshot({
     path: "output/publish-workbench-1440.png",
@@ -1507,4 +1529,55 @@ test("发布工作区按需显示批量操作，预览和记录独立切换", as
     fullPage: true,
     animations: "disabled",
   });
+});
+
+test("同一成片双发分别入队，失败仅重试对应平台并保留话题历史", async ({
+  page,
+}) => {
+  await desktopFixture(page, true, false, false, undefined, "otherVideo");
+  await page.goto(`/#/publish/${fixture.artifact.id}`);
+  await page.getByRole("button", { name: "配置发布" }).click();
+  const config = page.getByRole("dialog", { name: "配置发布" });
+  await config.getByRole("checkbox", { name: "抖音", exact: true }).check();
+  await config.getByLabel("微信视频号账号", { exact: true }).click();
+  await page.getByText("测试视频号账号", { exact: true }).click();
+  await config.getByLabel("抖音账号", { exact: true }).click();
+  await page.getByText(account.name, { exact: true }).click();
+  const tags = config.getByRole("combobox", { name: "话题" });
+  await tags.fill("#好房#昆明好房#房源实拍");
+  await tags.press("Enter");
+  await page.evaluate(() => Reflect.set(window, "__failTarget", "douyin"));
+  const submit = config.getByRole("button", { name: "同时发布到视频号和抖音" });
+  await submit.click();
+  await expect(
+    config.getByText(/微信视频号：已加入发布队列.*抖音提交失败/),
+  ).toBeVisible();
+  await page.evaluate(() => Reflect.deleteProperty(window, "__failTarget"));
+  await submit.click();
+  await expect(config).toBeHidden();
+  const result = await page.evaluate(() => ({
+    keys: Reflect.get(window, "__publishKeys"),
+    last: Reflect.get(window, "__lastPublishInput"),
+    history: Object.keys(localStorage)
+      .filter((k) => k.startsWith("keagent.hashtags"))
+      .map((k) => JSON.parse(localStorage[k])),
+  }));
+  expect(result.keys).toHaveLength(3);
+  expect(result.keys[0]).not.toBe(result.keys[1]);
+  expect(result.keys[1]).toBe(result.keys[2]);
+  expect(result.last).toMatchObject({
+    platform: "douyin",
+    hashtags: ["好房", "昆明好房", "房源实拍"],
+  });
+  expect(result.history).toContainEqual(["好房", "昆明好房", "房源实拍"]);
+  await page.goto("/#/publish/" + "f".repeat(32));
+  await page.getByRole("button", { name: "配置发布" }).click();
+  const recent = config.getByRole("button", { name: "昆明好房", exact: true });
+  await recent.click();
+  await expect(recent).toBeDisabled();
+  await config.getByRole("button", { name: "管理历史话题" }).click();
+  await page.getByRole("menuitem", { name: "删除 房源实拍" }).click();
+  await expect(
+    config.getByRole("button", { name: "房源实拍", exact: true }),
+  ).toHaveCount(0);
 });

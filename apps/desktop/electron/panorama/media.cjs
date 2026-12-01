@@ -733,6 +733,7 @@ async function render(
       : `${scene.room}${job.sample ? " · 独立测试场景，非在售房源" : ""}`;
     const key = hash([
       "render-v9-cover-title",
+      ...(listingFrame && coverCard && width < height ? ["portrait-cover-safe-zone-v2"] : []),
       ...(!openingVideo && !spatialClip ? ["panorama-frame-timing-v2"] : []),
       scene.asset,
       scene.cubeFaces,

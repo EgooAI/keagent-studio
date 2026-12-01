@@ -105,12 +105,30 @@ test("桌面侧栏显示可用积分并直达兑换，也可按日期查看实�
     return json({});
   });
   await page.goto(base + "/#/dashboard");
-  const sidebar = page.getByRole("complementary");
+  const sidebar = page.locator("aside.sidebar");
   const userMenu = sidebar.getByRole("button", { name: "用户菜单" });
   const redeemLink = sidebar.getByRole("link", { name: "积分兑换" });
-  await expect(userMenu).toHaveAccessibleDescription(/可用积分\s*150/);
+  await expect(userMenu).toHaveAccessibleDescription(/可用创作积分\s*150/);
+  for (const mode of ["dark", "light"]) {
+    if ((await page.locator("html").getAttribute("data-theme")) !== mode)
+      await page.locator(".theme-toggle-btn").click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", mode);
+    for (const [width, height] of [
+      [1280, 720],
+      [1280, 800],
+      [1440, 900],
+    ]) {
+      await page.setViewportSize({ width, height });
+      const box = await sidebar.locator(".sidebar-credit-card").boundingBox();
+      expect(box).toBeTruthy();
+      expect(box!.y + box!.height).toBeLessThanOrEqual(height - 12);
+      await sidebar.screenshot({
+        path: `output/feedback-visual/sidebar-${width}x${height}-${mode}.png`,
+      });
+    }
+  }
   await page.setViewportSize({ width: 600, height: 900 });
-  await expect(userMenu.getByText("150", { exact: true })).toBeVisible();
+  await expect(sidebar.getByText("150", { exact: true })).toBeVisible();
   await redeemLink.click();
   await expect(page).toHaveURL(/#\/settings\/credits$/);
   await expect(redeemLink).toHaveAttribute("aria-current", "page");
@@ -122,7 +140,7 @@ test("桌面侧栏显示可用积分并直达兑换，也可按日期查看实�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("textbox", { name: "兑换码" }).fill("TEST-CREDIT-CODE");
   await page.getByRole("button", { name: /^兑\s*换$/ }).click();
-  await expect(userMenu).toHaveAccessibleDescription(/可用积分\s*170/);
+  await expect(userMenu).toHaveAccessibleDescription(/可用创作积分\s*170/);
 
   const usage = page.getByRole("region", { name: "服务消耗", exact: true });
   await expect(usage.getByLabel("开始日期")).toHaveValue("2026-10-15");
