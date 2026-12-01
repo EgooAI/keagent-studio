@@ -1853,3 +1853,13 @@ svg {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.desktop-update-notice {
+  position: fixed;
+  z-index: 900;
+  top: 16px;
+  right: 16px;
+  width: min(340px, calc(100vw - 32px));
+  filter: drop-shadow(0 4px 12px rgb(0 0 0 / 12%));
+  -webkit-app-region: no-drag;
+}

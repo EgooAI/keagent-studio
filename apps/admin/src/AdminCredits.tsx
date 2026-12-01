@@ -169,7 +169,7 @@ function OwnerBalances({
         <div>
           <h2 id="credits-balances-title">用户积分余额</h2>
           <p className="admin-secondary">
-            按总可用余额排序展示各账号的充值积分与赠送积分；企业客户实付充值请点「实名充值」以自动计算渠道分润。
+            按总可用余额排序。客户实付充值请通过「实名充值」登记收款单，企业版账号后续使用付费积分生成视频时按条分润。
           </p>
         </div>
         <Button
@@ -735,7 +735,7 @@ function CreditOperationDialog({
             validityDays: kind === "granted" ? values.validityDays : undefined,
             note: values.note,
           }),
-        kind === "granted" ? "赠送积分已发放" : "无分润充值积分已补录",
+        kind === "granted" ? "赠送积分已发放" : "付费积分已补录",
       );
     }
     if (ok) {
@@ -762,7 +762,7 @@ function CreditOperationDialog({
         options={[
           { value: "grant_bonus", label: "发放赠送积分" },
           { value: "adjust", label: "正负差错调账" },
-          { value: "grant_purchased", label: "特殊补录（无分润）" },
+          { value: "grant_purchased", label: "特殊补录（仅发积分）" },
         ]}
       />
 
@@ -770,7 +770,7 @@ function CreditOperationDialog({
         <Alert
           type="info"
           showIcon
-          title="赠送积分会按有效期自动过期，且不计入任何代理/店东/招商分润。"
+          title="赠送积分到期自动失效。企业版仅消耗赠分出片时不分润，混用付费积分出片时按条分润。"
           style={{ marginBottom: 16 }}
         />
       )}
@@ -786,7 +786,7 @@ function CreditOperationDialog({
         <Alert
           type="error"
           showIcon
-          title="注意：此处发放的充值积分不生成收款单、不计算渠道分润！正常客户实付充值请点「实名充值」。"
+          title="补录仅发放付费积分。客户实付充值请通过「实名充值」登记收款单。企业版账号后续使用付费积分出片时按条分润，补录的付费积分同样适用。"
           style={{ marginBottom: 16 }}
         />
       )}

@@ -66,7 +66,7 @@ interface DevelopmentItem {
 
 const roleDescriptions: Record<PortalRole, string> = {
   store_owner: "查看本店经营数据、员工出片与发布情况、充值分成与月度结佣。",
-  agent: "查看区域名下门店活跃度、本月拓店阶梯进度、充值分润与月度结佣。",
+  agent: "查看区域名下门店活跃度、本月拓店阶梯进度、视频分润与月度结佣。",
   bd: "查看名下拓展代理/门店/个人清单、招商奖励、长期分润与月度结佣。",
 };
 
@@ -171,7 +171,8 @@ export default function Portal({
       key: "commissions",
       label: "分润明细",
       icon: <Receipt size={17} />,
-      description: "按账期与类型核对每一笔充值分润、拓店/招商奖励与冲红记录。",
+      description:
+        "按账期与类型核对每一笔视频分润、历史充值分润、拓店/招商奖励与冲红记录。",
     },
     {
       key: "settlements",
@@ -358,8 +359,12 @@ export default function Portal({
                         <strong className="admin-kpi-value">
                           {money(ov.monthCommissionFen, true)}
                         </strong>
-                        <span className="portal-kpi-sub">
-                          充值分润 {money(ov.monthRevShareFen, true)} ·
+                        <span
+                          className="portal-kpi-sub"
+                          title="分润金额含本月入账的历史充值分润，条数仅计付费出片。"
+                        >
+                          视频分润 {money(ov.monthRevShareFen, true)}
+                          （本月付费出片 {ov.monthPaidVideos ?? 0} 条）·
                           签约/拓店奖 {money(ov.monthSignupBonusFen, true)}
                         </span>
                       </div>
@@ -421,7 +426,7 @@ export default function Portal({
                           {money(ov.monthTopupFen, true)}
                         </strong>
                         <span className="portal-kpi-sub">
-                          仅计企业实名充值（赠分不计）
+                          企业实名充值额（分润按实际付费出片结算）
                         </span>
                       </div>
                     </div>
@@ -500,7 +505,7 @@ export default function Portal({
                             {ov.bdStoreCount}
                           </strong>
                           <span className="portal-kpi-sub">
-                            每开 1 店奖 ¥500 + 长期 10% 分润
+                            每开 1 店奖 ¥500，后续付费出片按条分润
                           </span>
                         </div>
                         <div className="admin-kpi-card portal-kpi-card">

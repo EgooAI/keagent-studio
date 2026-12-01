@@ -4,22 +4,26 @@ import { useQuery } from "@tanstack/react-query";
 
 declare const __DESKTOP_RELEASE_NOTES__: string;
 
-export function DesktopUpdates() {
+export function useDesktopUpdateState(watch = false) {
   const api = window.desktop?.updates;
-  const { data, refetch, isError } = useQuery({
+  const query = useQuery({
     queryKey: ["desktop-update"],
     queryFn: () => api!.request("state"),
     enabled: !!api,
     refetchInterval: (query) =>
-      query.state.data?.phase === "ready" ? 2000 : false,
+      watch && query.state.data?.phase === "ready" ? 2000 : false,
   });
-  useEffect(
-    () =>
-      api?.subscribe(() => {
-        void refetch();
-      }),
-    [api, refetch],
-  );
+  const { refetch } = query;
+  useEffect(() => {
+    if (!watch || !api) return;
+    return api.subscribe(() => void refetch());
+  }, [api, watch, refetch]);
+  return query;
+}
+
+export function DesktopUpdates() {
+  const api = window.desktop?.updates;
+  const { data, refetch, isError } = useDesktopUpdateState();
   if (!api) return <p>请在 AI来客 桌面端检查版本更新。</p>;
   if (!data) return <p>{isError ? "无法读取桌面更新状态" : "正在读取版本…"}</p>;
   const { phase, nextVersion, percent, busy } = data;

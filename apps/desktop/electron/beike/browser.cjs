@@ -182,7 +182,7 @@ async function visit(page, url, referer) {
   }
 }
 
-async function runPage(page, action, input = {}) {
+async function runPage(page, action, input = {}, interactive = true) {
   const isListing = action === "detail" || action === "vr";
   const target = isListing ? listingURL(input.city, input.number) : account;
   await visit(page, home);
@@ -227,6 +227,10 @@ async function runPage(page, action, input = {}) {
             .isVisible())));
     if (challenge || signingIn) {
       if (signingIn) loginClicked = false;
+      if (challenge && isListing && !interactive)
+        throw new Error(
+          "贝壳要求对该房源进行人工验证，请在贝壳完成验证后重试。",
+        );
       if (challenge && action === "check")
         return { loggedIn: null, verificationRequired: true };
       if (signingIn && !challenge && action !== "login")
@@ -400,39 +404,45 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
       }
       return record;
     }
+    let readingListing = false;
+    async function accountRecord(page, step) {
+      return save(await runPage(page, step));
+    }
     try {
-      const resume = listing && input.loginFirst === true;
-      if (!resume) {
-        const step = listing ? "check" : action;
-        let account;
-        try {
-          account = await withBrowser(step === "check", (page) =>
-            runPage(page, step),
-          );
-        } catch (error) {
-          if (operation.signal.aborted || error.name === "AbortError")
-            throw error;
-          const record = save({ loggedIn: null });
-          if (listing) throw error;
-          return { ...record, error: error.message };
-        }
-        const record = save(account);
-        if (!listing) return record;
+      if (!listing) {
+        // The account settings page can explicitly request a visible login.
+        return await withBrowser(action === "check", (page) =>
+          accountRecord(page, action),
+        );
+      }
+      if (input.loginFirst === true) {
+        await withBrowser(false, (page) => accountRecord(page, "login"));
+      }
+      return await withBrowser(true, async (page) => {
+        const record = await accountRecord(page, "check");
         if (!record.loggedIn)
           return {
             requiresLogin: true,
             verificationRequired: !!record.verificationRequired,
           };
-      }
-      return await withBrowser(false, async (page) => {
-        if (resume) save(await runPage(page, "login"));
-        const result = await runPage(page, action, input);
+        readingListing = true;
+        const result = await runPage(page, action, input, false);
         if (result?.loggedIn === false) {
           save(result);
           return { requiresLogin: true };
         }
         return result;
       });
+    } catch (error) {
+      if (
+        readingListing ||
+        operation.signal.aborted ||
+        error.name === "AbortError"
+      )
+        throw error;
+      const record = save({ loggedIn: null });
+      if (listing) throw error;
+      return { ...record, error: error.message };
     } finally {
       active = undefined;
     }

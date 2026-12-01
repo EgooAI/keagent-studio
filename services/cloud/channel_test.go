@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -59,6 +60,7 @@ func TestWave1V1LegacyMigration(t *testing.T) {
 	if n, _ := chargeBalance(t, s, "old"); n != 900 {
 		t.Fatal(n)
 	}
+	chWrite(t, s, "POST", "orders/topup", object{"userId": "old", "amountFen": 10000})
 	a := actor{UserID: "old", DeviceID: "d"}
 	in, _ := exchangeInputs(t, s, a)
 	before, _ := chargeBalance(t, s, "old")
@@ -81,7 +83,6 @@ func TestWave1V1LegacyMigration(t *testing.T) {
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	chWrite(t, s, "POST", "orders/topup", object{"userId": "old", "amountFen": 10000})
 	if scalar(t, s, `SELECT count(*) FROM keagent_commission_event`) != 0 {
 		t.Fatal("personal recharge created commissions")
 	}
@@ -236,42 +237,32 @@ func TestWave1V4V6TopupRefundAndTransfers(t *testing.T) {
 	if scalar(t, s, `SELECT sum(initial_amount) FROM keagent_credit_lot WHERE source_ref=$1 AND kind='purchased'`, key) != 144000 {
 		t.Fatal("paid credits")
 	}
-	for user, want := range map[string]int64{"agent": 24000, "owner": 18000, "bd": 12000} {
-		if got := scalar(t, s, `SELECT amount_fen FROM keagent_commission_event WHERE order_id=$1 AND beneficiary_user_id=$2`, key, user); got != want {
-			t.Fatal(user, got)
-		}
-	}
-	if scalar(t, s, `SELECT count(*) FROM keagent_commission_event WHERE event_type='topup_rev_share'`) != 3 {
-		t.Fatal("extra commission")
-	}
-	chWrite(t, s, "POST", "partners", object{"id": "a2", "userId": "agent2", "partnerType": "agent", "cityCode": "sh"})
-	chWrite(t, s, "PUT", "stores", object{"id": store, "agentId": "a2"})
-	second := chWrite(t, s, "POST", "orders/topup", object{"userId": "employee", "amountFen": "105"})
-	if scalar(t, s, `SELECT amount_fen FROM keagent_commission_event WHERE order_id=$1 AND beneficiary_user_id='agent2'`, second) != 21 || scalar(t, s, `SELECT amount_fen FROM keagent_commission_event WHERE order_id=$1 AND beneficiary_user_id='agent'`, key) != 24000 {
-		t.Fatal("ownership or rounding")
+	if scalar(t, s, `SELECT count(*) FROM keagent_order WHERE id=$1 AND order_type='credit_topup' AND credits_granted=144000
+	  AND metadata @> jsonb_build_object('storeId',$2::text,'agentId','a','bdId','b','ownerUserId','owner')`, key, store) != 1 ||
+		scalar(t, s, `SELECT count(*) FROM keagent_commission_event WHERE order_id=$1`, key) != 0 {
+		t.Fatal("top-up should record the receipt and store attribution without commission")
 	}
 	if _, err := s.adjustCredits(t.Context(), "employee", -1500, "super", "消费后退款测试"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`UPDATE keagent_commission_event SET billing_month='2024-01' WHERE order_id=$1`, key); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
 		chWrite(t, s, "POST", "orders/"+key+"/refund", object{})
 	}
-	if scalar(t, s, `SELECT count(*) FROM keagent_commission_event WHERE order_id=$1 AND event_type='refund_clawback' AND billing_month=`+billingMonthSQL, key) != 3 || scalar(t, s, `SELECT sum(amount_fen) FROM keagent_commission_event WHERE order_id=$1`, key) != 0 {
-		t.Fatal("refund history")
+	if scalar(t, s, `SELECT count(*) FROM keagent_commission_event WHERE order_id=$1`, key) != 0 ||
+		scalar(t, s, `SELECT count(*) FROM keagent_order WHERE id=$1 AND status='refunded'`, key) != 1 {
+		t.Fatal("unexpected events or status after refund")
 	}
 	if scalar(t, s, `SELECT remaining FROM keagent_credit_lot WHERE source_ref=$1`, key) != 0 {
 		t.Fatal("paid lot not reversed")
 	}
-	if scalar(t, s, `SELECT (metadata->>'shortfall')::bigint FROM keagent_audit WHERE action='credit.topup.refund' AND target_id=$1`, key) != 180 {
+	if scalar(t, s, `SELECT (metadata->>'recovered')::bigint FROM keagent_audit WHERE action='credit.topup.refund' AND target_id=$1`, key) != 143820 ||
+		scalar(t, s, `SELECT (metadata->>'shortfall')::bigint FROM keagent_audit WHERE action='credit.topup.refund' AND target_id=$1`, key) != 180 {
 		t.Fatal("refund shortfall")
 	}
 	if _, err := adminCall(t, s, actor{UserID: "super"}, "POST", "/v1/admin/credits/grant", object{"ownerId": "employee", "kind": "granted", "amount": 100, "validityDays": 30, "note": "手动赠送"}); err != nil {
 		t.Fatal(err)
 	}
-	if scalar(t, s, `SELECT count(*) FROM keagent_commission_event WHERE event_type='topup_rev_share'`) != 6 {
+	if scalar(t, s, `SELECT count(*) FROM keagent_commission_event WHERE event_type='topup_rev_share'`) != 0 {
 		t.Fatal("manual grant created commission")
 	}
 	if scalar(t, s, `SELECT sum(initial_amount) FROM keagent_credit_lot WHERE source='referral_grant'`) != 51000 || scalar(t, s, `SELECT sum(amount_fen) FROM keagent_commission_event WHERE event_type='bd_signup_bonus'`) != 248800 {
@@ -332,5 +323,174 @@ func TestWave1V7PortalIsolation(t *testing.T) {
 				t.Fatal(user, path, r.Code, r.Body.String())
 			}
 		}
+	}
+}
+
+func testCreditHold(t *testing.T, s *server, owner, op, task string, amount int64) creditHold {
+	t.Helper()
+	h, err := s.holdCredits(t.Context(), owner, op, task, amount, task, "v2", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func captureTestHold(t *testing.T, s *server, h creditHold, actual int64) {
+	t.Helper()
+	if err := s.captureHold(t.Context(), h.ID, actual); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVideoShareCreditMixAndReplay(t *testing.T) {
+	s := commercialFixture(t)
+	preparePartners(t, s)
+	store := addStore(t, s)
+	const user = "employee"
+	chWrite(t, s, "POST", "accounts/provision", object{"userId": user, "planType": "enterprise", "storeId": store})
+	count := func() int64 {
+		return scalar(t, s, `SELECT count(*) FROM keagent_commission_event WHERE event_type='video_rev_share'`)
+	}
+	for i := 1; i <= 6; i++ {
+		h := testCreditHold(t, s, user, "video_produce", fmt.Sprintf("granted-%d", i), 180)
+		captureTestHold(t, s, h, 180)
+	}
+	if n, held := chargeBalance(t, s, user); n != 120 || held != 0 || count() != 0 {
+		t.Fatalf("gift-only videos: available=%d held=%d events=%d", n, held, count())
+	}
+	receipt := chWrite(t, s, "POST", "orders/topup", object{"userId": user, "amountFen": 120000})
+	// A capture of zero may release both kinds of credits without earning a commission.
+	free := testCreditHold(t, s, user, "video_produce", "free", 180)
+	captureTestHold(t, s, free, 0)
+	if count() != 0 {
+		t.Fatal("zero capture earned commission")
+	}
+	mixed := testCreditHold(t, s, user, "video_produce", "mixed", 180)
+	if _, err := adminCall(t, s, actor{UserID: "super"}, "POST", "/v1/admin/credits/settle", object{"holdId": mixed.ID, "action": "capture"}); err != nil {
+		t.Fatal(err)
+	}
+	checkVideo := func(task string, purchased, granted int64) {
+		t.Helper()
+		for _, b := range []struct {
+			user, role string
+			fen        int64
+		}{{"owner", "store_owner", 30}, {"agent", "agent", 40}, {"bd", "bd", 20}} {
+			if scalar(t, s, `SELECT count(*) FROM keagent_commission_event e JOIN keagent_credit_hold h ON e.order_id='hold:'||h.id
+			WHERE h.idem_key=$1 AND e.source_user_id=$2 AND e.store_id=$3 AND e.event_type='video_rev_share'
+			  AND e.beneficiary_user_id=$4 AND e.beneficiary_role=$5 AND e.amount_fen=$6 AND e.rate_bps=0
+			  AND e.metadata @> jsonb_build_object('holdId',h.id,'taskId',h.ref_id,'idemKey',h.idem_key,
+			      'purchasedSpent',$7::bigint,'grantedSpent',$8::bigint,'mixed',$8::bigint>0)`, task, user, store, b.user, b.role, b.fen, purchased, granted) != 1 {
+				t.Fatalf("wrong %s share for %s", b.role, task)
+			}
+		}
+	}
+	checkVideo("mixed", 60, 120)
+	a := actor{UserID: user, DeviceID: "d"}
+	in, _ := exchangeInputs(t, s, a)
+	in.Source.Producer = "panorama"
+	in.BillingTaskID = "pure-purchased"
+	artifact := mustExchange(t, s, a, "/v1/artifacts/create", in).(videoArtifact)
+	mustExchange(t, s, a, "/v1/artifacts/create", in)
+	checkVideo("pure-purchased", 180, 0)
+
+	artifact = mustExchange(t, s, a, "/v1/artifacts/review", object{"id": artifact.ID, "expectedRevision": 1, "state": "approved"}).(videoArtifact)
+	handoff := mustExchange(t, s, a, "/v1/artifact-handoffs/create", object{"requestKey": id(), "artifactId": artifact.ID, "expectedReviewRevision": artifact.Review.Revision}).(artifactHandoff)
+	for _, platform := range []string{"douyin", "channels"} {
+		account := id()
+		profile := object{"id": account, "platform": platform, "name": "发布测试", "loginStatus": "logged_in", "platformUserId": platform + "-test"}
+		mustDouyin(t, s, a, "accounts/bind", profile)
+		if platform == "channels" {
+			profile["savedProfile"] = true
+			mustDouyin(t, s, a, "accounts/update", profile)
+		}
+		record := createdDouyin(t, s, a, douyinInput{RequestKey: id(), HandoffID: handoff.ID, AccountID: account, Platform: platform, Title: "测试视频", Hashtags: []string{"房产"}})
+		record.State = "submitting"
+		mustDouyin(t, s, a, "records/report", record)
+		record.State, record.Progress, record.ResultSource = "accepted", 100, "platform"
+		if platform == "douyin" {
+			record.ExternalID, record.URL = "123456789", "https://www.douyin.com/video/123456789"
+		}
+		mustDouyin(t, s, a, "records/report", record)
+		if n := scalar(t, s, `SELECT count(*) FROM keagent_credit_hold WHERE op='video_publish' AND ref_id=$1 AND state='captured' AND amount=60`, record.ID); n != 1 {
+			t.Fatal("publish capture missing", platform)
+		}
+	}
+	failed := testCreditHold(t, s, user, "video_produce", "failed", 180)
+	if err := s.releaseHold(t.Context(), failed.ID); err != nil {
+		t.Fatal(err)
+	}
+	chWrite(t, s, "POST", "orders/"+receipt+"/refund", object{})
+	if count() != 6 || scalar(t, s, `SELECT count(*) FROM keagent_commission_event WHERE event_type='refund_clawback'`) != 0 {
+		t.Fatal("a replay, publish, release or top-up refund changed video commissions")
+	}
+}
+
+func TestVideoShareCaptureBoundaries(t *testing.T) {
+	s := commercialFixture(t)
+	preparePartners(t, s)
+	store := addStore(t, s)
+	chWrite(t, s, "POST", "accounts/provision", object{"userId": "employee", "planType": "enterprise", "storeId": store})
+	chWrite(t, s, "POST", "orders/topup", object{"userId": "employee", "amountFen": 10000})
+	h := testCreditHold(t, s, "employee", "video_produce", "partial", 1500)
+	captureTestHold(t, s, h, 1200) // The purchased portion of this hold was released.
+	if scalar(t, s, `SELECT count(*) FROM keagent_commission_event WHERE event_type='video_rev_share'`) != 0 {
+		t.Fatal("released paid allocation counted")
+	}
+	chWrite(t, s, "POST", "channel/policy", object{"storeOwnerVideoShareFen": 0, "agentVideoShareFen": 73})
+	chWrite(t, s, "PUT", "partners", object{"id": "b", "status": "disabled"})
+	h = testCreditHold(t, s, "employee", "video_produce", "paid", 180)
+	lock, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if err = channelLock(t.Context(), lock, "commercial:offline"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err = s.captureHold(ctx, h.ID, 180); err != nil {
+		t.Fatal(err)
+	}
+	if scalar(t, s, `SELECT count(*) FROM keagent_commission_event WHERE event_type='video_rev_share'`) != 1 ||
+		scalar(t, s, `SELECT amount_fen FROM keagent_commission_event WHERE order_id=$1 AND beneficiary_user_id='agent'`, "hold:"+h.ID) != 73 {
+		t.Fatal("disabled or zero-rate beneficiary paid, or custom policy ignored")
+	}
+	if _, err = s.db.Exec(`DELETE FROM keagent_setting WHERE id='channel_policy'; DROP TABLE keagent_store`); err != nil {
+		t.Fatal(err)
+	}
+	h = testCreditHold(t, s, "employee", "video_produce", "unseeded", 180)
+	captureTestHold(t, s, h, 180)
+	if scalar(t, s, `SELECT count(*) FROM keagent_commission_event WHERE order_id=$1`, "hold:"+h.ID) != 0 {
+		t.Fatal("unseeded policy")
+	}
+}
+
+func TestVideoShareSchemaUpgrade(t *testing.T) {
+	s := commercialFixture(t)
+	_, err := s.db.Exec(`ALTER TABLE keagent_commission_event DROP CONSTRAINT keagent_commission_event_event_type_check,
+	 ADD CONSTRAINT old_type_guard CHECK (event_type IN ('agent_tier_bonus','bd_signup_bonus','topup_rev_share','referral_credits','refund_clawback'));
+	 UPDATE keagent_setting SET payload=(payload-'agentVideoShareFen'-'bdVideoShareFen') || '{"storeOwnerVideoShareFen":0}' WHERE id='channel_policy';
+	 INSERT INTO keagent_commission_event(id,order_id,event_type,beneficiary_role,beneficiary_user_id,billing_month) VALUES ('historical','order','topup_rev_share','bd','bd','2000-01')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := loadChannelPolicy(t.Context(), s.db)
+	if err != nil || policy["agentVideoShareFen"] != 40 || policy["bdVideoShareFen"] != 20 || policy["storeOwnerVideoShareFen"] != 0 {
+		t.Fatal(policy, err)
+	}
+	for range 2 {
+		if _, err = s.db.Exec(channelCommercialSchema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if scalar(t, s, `SELECT count(*) FROM keagent_setting WHERE id='channel_policy' AND payload @> '{"agentVideoShareFen":40,"bdVideoShareFen":20,"storeOwnerVideoShareFen":0}'`) != 1 {
+		t.Fatal("policy migration")
+	}
+	if _, err = s.db.Exec(`INSERT INTO keagent_commission_event(id,order_id,event_type,beneficiary_role,beneficiary_user_id,billing_month) VALUES ('new','hold:1','video_rev_share','bd','bd','2000-01')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE keagent_commission_event SET event_type='invalid'`); err == nil {
+		t.Fatal("event constraint missing")
 	}
 }

@@ -22,7 +22,9 @@ func TestWave2MonthlySettlement(t *testing.T) {
 	chWrite(t, s, "POST", "accounts/provision", object{"userId": "employee", "planType": "enterprise", "storeId": store})
 	// Freeze the original receipt in a past accounting month. Its refund later uses the real current month.
 	receipt := chWrite(t, s, "POST", "orders/topup", object{"userId": "employee", "amountFen": "10000"})
-	if _, err := s.db.Exec("UPDATE keagent_commission_event SET billing_month='2001-01' WHERE order_id=$1", receipt); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO keagent_commission_event(id,order_id,event_type,beneficiary_user_id,beneficiary_role,billing_month,amount_fen,rate_bps)
+	  SELECT gen_random_uuid()::text,$1,'topup_rev_share',u,r,'2001-01',n,n
+	  FROM (VALUES ('agent','agent',2000),('owner','store_owner',1500),('bd','bd',1000)) v(u,r,n)`, receipt); err != nil {
 		t.Fatal(err)
 	}
 	admin := actor{UserID: "super", Role: "admin"}
@@ -129,11 +131,29 @@ func TestWave2MonthlySettlement(t *testing.T) {
 		}
 	}
 	chWrite(t, s, "POST", "orders/"+receipt+"/refund", object{})
-	newReceipt := chWrite(t, s, "POST", "orders/topup", object{"userId": "employee", "amountFen": "5000"})
-	month := settlementString(t, s, "SELECT billing_month FROM keagent_commission_event WHERE order_id=$1 LIMIT 1", newReceipt)
+	chWrite(t, s, "POST", "orders/topup", object{"userId": "employee", "amountFen": "5000"})
+	// The seventh capture consumes the last 120 gifted credits and 60 purchased credits.
+	for i := range 7 {
+		captureTestHold(t, s, testCreditHold(t, s, "employee", "video_produce", fmt.Sprintf("settlement-video-%d", i), 180), 180)
+	}
+	month := settlementString(t, s, "SELECT "+billingMonthSQL)
+	if _, err = s.db.Exec(`INSERT INTO keagent_commission_event(id,order_id,event_type,beneficiary_user_id,beneficiary_role,billing_month,amount_fen)
+	VALUES('legacy-current','legacy-receipt','topup_rev_share','owner','store_owner',$1,750)`, month); err != nil {
+		t.Fatal(err)
+	}
 	current := generate(month)
-	if n := scalar(t, s, "SELECT gross_fen FROM keagent_settlement_item WHERE batch_id=$1 AND beneficiary_user_id='owner'", current); n != -750 {
-		t.Fatalf("cross-month refund %d", n)
+	if n := scalar(t, s, "SELECT gross_fen FROM keagent_settlement_item WHERE batch_id=$1 AND beneficiary_user_id='owner'", current); n != -720 {
+		t.Fatalf("cross-month refund plus legacy and video shares: %d", n)
+	}
+	// 188800 BD agent signup + 50000 BD store signup + 100000 agent store bonus,
+	// plus 90 video commission + 750 legacy commission - 4500 legacy refund.
+	if n := scalar(t, s, `SELECT total_gross_fen FROM keagent_settlement_batch WHERE id=$1`, current); n != 335140 {
+		t.Fatal("mixed monthly settlement", n)
+	}
+	for kind, want := range map[string]int64{"video_rev_share": 3, "topup_rev_share": 1, "agent_tier_bonus": 1, "bd_signup_bonus": 2, "refund_clawback": 3} {
+		if n := scalar(t, s, `SELECT count(*) FROM keagent_commission_event e JOIN keagent_settlement_item i ON i.id=e.settlement_item_id WHERE i.batch_id=$1 AND e.event_type=$2`, current, kind); n != want {
+			t.Fatal(kind, n)
+		}
 	}
 	if n := scalar(t, s, "SELECT total_net_fen FROM keagent_settlement_batch WHERE id=$1", batch); n != 4528 {
 		t.Fatal("refund modified prior batch")

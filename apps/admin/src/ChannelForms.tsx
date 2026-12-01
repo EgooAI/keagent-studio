@@ -10,7 +10,6 @@ import {
   InputNumber,
   Modal,
   Select,
-  Space,
 } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { serviceRequest } from "@keagent/api-client";
@@ -285,7 +284,7 @@ export function ProfileDrawer({
       </p>
       <Alert
         type="info"
-        title="调整归属仅对后续新充值生效，不影响历史已入账分润"
+        title="调整归属后，新结算的付费视频按新归属分润。历史分润保留原归属。"
       />
       <Form
         layout="vertical"
@@ -373,7 +372,6 @@ function TopupDialog({
   const store = dir.storeRows.find((x) => x.id === account?.storeId);
   const pricing = useChannel<{ creditsPerYuan: number }>("credits/pricing");
   const fen = parseYuan(Form.useWatch("amountYuan", form) || "");
-  const preview = (bps: number) => money((fen * BigInt(bps) + 5000n) / 10000n);
   return (
     <Modal
       open
@@ -400,11 +398,6 @@ function TopupDialog({
         }}
       >
         <Choice name="userId" label="充值账号" required options={dir.users} />
-        {account && (
-          <p>
-            {planNames[account.planType]} {store?.name}
-          </p>
-        )}
         <Form.Item
           name="amountYuan"
           label="实付金额（元）"
@@ -420,42 +413,25 @@ function TopupDialog({
           <Input inputMode="decimal" />
         </Form.Item>
         <p>
+          {account &&
+            `${planNames[account.planType]}${store ? " · " + store.name : ""}｜`}
           到账付费积分{" "}
           {pricing.data
             ? ((fen * BigInt(pricing.data.creditsPerYuan)) / 100n).toString()
             : "…"}
+          {account?.planType === "personal" && "，个人版默认不分润。"}
         </p>
-        {account?.planType === "personal" ? (
-          <p>个人版充值不分润</p>
-        ) : (
-          store &&
-          policy.data && (
-            <Space orientation="vertical">
-              {(
-                [
-                  [
-                    "区域代理",
-                    dir.agents.find((x) => x.value === store.agentId)?.label,
-                    policy.data.agentTopupShareBps,
-                  ],
-                  [
-                    "店东",
-                    dir.users.find((x) => x.value === store.ownerUserId)?.label,
-                    policy.data.storeOwnerTopupShareBps,
-                  ],
-                  [
-                    "招商经理",
-                    dir.managers.find((x) => x.value === store.bdId)?.label,
-                    policy.data.bdTopupShareBps,
-                  ],
-                ] as const
-              ).map(([role, who, bps]) => (
-                <span key={role}>
-                  {role} · {who ? who + " · " + preview(bps) : "未绑定"}
-                </span>
-              ))}
-            </Space>
-          )
+        {account?.planType === "enterprise" && (
+          <p>
+            门店使用付费积分生成视频时按条分润，纯赠分出片不分润，混用赠分与付费积分按全额分润。
+            {policy.data && (
+              <>
+                每条代理 {money(policy.data.agentVideoShareFen)} / 店东{" "}
+                {money(policy.data.storeOwnerVideoShareFen)} / 招商{" "}
+                {money(policy.data.bdVideoShareFen)}。
+              </>
+            )}
+          </p>
         )}
         <Form.Item name="payNote" label="收款备注">
           <Input.TextArea />
@@ -479,9 +455,9 @@ export const policyLabels: Record<string, string> = {
   bdAgentBonusFen: "签代理招商奖励（分）",
   bdStoreBonusFen: "开店招商奖励（分）",
   bdPersonalBonusFen: "个人开户招商奖励（分）",
-  agentTopupShareBps: "代理分润（万分比）",
-  storeOwnerTopupShareBps: "店东分润（万分比）",
-  bdTopupShareBps: "招商分润（万分比）",
+  agentVideoShareFen: "每条付费视频代理分润（分）",
+  storeOwnerVideoShareFen: "每条付费视频店东分润（分）",
+  bdVideoShareFen: "每条付费视频招商分润（分）",
   referralStoreCredits: "推荐门店赠分",
   referralPersonalCredits: "推荐个人赠分",
   referralGrantValidityDays: "转介绍赠分有效天数",
@@ -521,13 +497,13 @@ const policyGroups = [
     ],
   },
   {
-    title: "充值分润比例与转介绍激励",
+    title: "付费视频分润与转介绍激励",
     description:
-      "企业版实名充值自动按比例计分润；转介绍奖励发放为赠送积分（不计分润）。",
+      "企业版使用付费积分生成视频时按条分润，单价设为 0 可关闭该角色分润。转介绍奖励发放为赠送积分。",
     keys: [
-      "agentTopupShareBps",
-      "storeOwnerTopupShareBps",
-      "bdTopupShareBps",
+      "agentVideoShareFen",
+      "storeOwnerVideoShareFen",
+      "bdVideoShareFen",
       "referralStoreCredits",
       "referralPersonalCredits",
       "referralGrantValidityDays",
@@ -557,7 +533,9 @@ export function PolicyPanel() {
     );
   }
   const known = new Set<string>(policyGroups.flatMap((g) => [...g.keys]));
-  const extraKeys = Object.keys(p.data).filter((k) => !known.has(k));
+  const extraKeys = Object.keys(p.data).filter(
+    (k) => !known.has(k) && !k.endsWith("TopupShareBps"),
+  );
   const groups = [
     ...policyGroups.map((g) => ({
       ...g,
@@ -606,7 +584,7 @@ export function PolicyPanel() {
           保存招商与分润政策
         </Button>
         <span className="admin-secondary">
-          修改仅对之后新产生的订单、开号和充值生效，不影响历史已入账记录。
+          新政策用于之后的签约、开号和视频扣费结算，历史分润保留入账时的金额。
         </span>
       </div>
     </Form>

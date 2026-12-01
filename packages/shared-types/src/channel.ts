@@ -98,6 +98,7 @@ export interface CommissionEventRow {
     | "agent_tier_bonus"
     | "bd_signup_bonus"
     | "topup_rev_share"
+    | "video_rev_share"
     | "referral_credits"
     | "refund_clawback";
   beneficiaryRole: PortalRole | "referrer";
@@ -195,6 +196,7 @@ export interface PortalOverview {
   monthCommissionFen: Fen;
   monthSignupBonusFen: Fen;
   monthRevShareFen: Fen;
+  monthPaidVideos?: number;
   unsettledCommissionFen: Fen;
   pendingPayoutFen: Fen;
   paidFen: Fen;

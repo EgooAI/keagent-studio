@@ -7,6 +7,7 @@ const {
   dialog,
   Menu,
   Tray,
+  screen,
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -250,14 +251,24 @@ function createWindow() {
   const integratedTitle = ["win32", "darwin"].includes(process.platform);
   const assets = path.join(__dirname, app.isPackaged ? "../dist" : "../public");
   const icon = path.join(assets, "keagent-icon.png");
+  const { workArea } = screen.getPrimaryDisplay();
+  const marginX = workArea.width >= 1120 ? 24 : 0;
+  const marginY = workArea.height >= 700 ? 24 : 0;
+  const width = Math.min(1400, Math.max(960, workArea.width - marginX));
+  const height = Math.min(860, Math.max(600, workArea.height - marginY));
+  const x = workArea.x + Math.max(0, Math.floor((workArea.width - width) / 2));
+  const y =
+    workArea.y + Math.max(0, Math.floor((workArea.height - height) / 2));
   const window = new BrowserWindow({
     show:
       !process.argv.includes("--smoke-test") &&
       !process.argv.includes("--hidden"),
-    width: 1440,
-    height: 940,
-    minWidth: 1080,
-    minHeight: 720,
+    x,
+    y,
+    width,
+    height,
+    minWidth: Math.min(1080, workArea.width),
+    minHeight: Math.min(640, workArea.height),
     title: productName,
     icon,
     titleBarStyle: integratedTitle ? "hidden" : "default",

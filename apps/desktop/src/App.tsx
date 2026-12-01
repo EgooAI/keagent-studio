@@ -37,6 +37,8 @@ import { creditSummaryQuery } from "./lib/creditSummary";
 import { useWorkspace } from "./lib/workspace";
 import DouyinBrowserWorkspace from "./components/DouyinBrowserWorkspace";
 import ChannelsVerification from "./components/ChannelsVerification";
+import { DesktopUpdateNotice } from "./components/DesktopUpdateNotice";
+import { useDesktopUpdateState } from "./components/DesktopUpdates";
 import { useProductionSummary } from "./components/ProductionQueuePanel";
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const PropertiesPage = lazy(() => import("./pages/PropertiesPage"));
@@ -100,26 +102,13 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
   const { message } = AntApp.useApp();
   const { mode: themeMode, toggleMode } = useThemeMode();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [updateReady, setUpdateReady] = useState(false);
-  useEffect(() => {
-    const api = window.desktop?.updates;
-    if (!api) return;
-    let active = true;
-    const refresh = () => {
-      void api
-        .request("state")
-        .then((state) => {
-          if (active) setUpdateReady(state.phase === "ready");
-        })
-        .catch(() => {});
-    };
-    const unsubscribe = api.subscribe(refresh);
-    refresh();
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, []);
+  const { data: update } = useDesktopUpdateState(true);
+  const updateBadge =
+    update?.phase === "ready"
+      ? "可更新"
+      : update?.phase === "downloading"
+        ? "下载中"
+        : undefined;
   useEffect(
     () =>
       demoApi.subscribe(() => {
@@ -177,6 +166,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
       <a className="skip-link" href="#main-content">
         跳至主要内容
       </a>
+      <DesktopUpdateNotice state={update} />
       <aside className="sidebar">
         <Link to="/dashboard" className="brand" aria-label="AI来客 工作台">
           <span className="brand-logo-wrap">
@@ -254,54 +244,6 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
           )}
         </nav>
         <div className="sidebar-bottom">
-          <NavLink
-            to={updateReady ? "/settings/about" : "/settings"}
-            aria-label={updateReady ? "设置，有新版可安装" : "设置"}
-            title={updateReady ? "新版已下载，查看更新" : "设置"}
-            className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
-          >
-            <Settings size={23} strokeWidth={1.9} aria-hidden="true" />
-            <span>{updateReady ? "更新已就绪" : "设置"}</span>
-          </NavLink>
-          <Dropdown
-            trigger={["click"]}
-            placement="topLeft"
-            open={userMenuOpen}
-            onOpenChange={setUserMenuOpen}
-            disabled={!onLogout}
-            menu={{
-              items: onLogout
-                ? [
-                    {
-                      key: "logout",
-                      label: "退出登录",
-                      icon: <LogOut size={16} />,
-                      onClick: () =>
-                        void onLogout().catch((e: Error) =>
-                          message.error(e.message),
-                        ),
-                    },
-                  ]
-                : [],
-            }}
-          >
-            <button
-              type="button"
-              className="sidebar-profile"
-              title={profileName}
-              aria-label="用户菜单"
-              aria-describedby={isLive ? "sidebar-credit-balance" : undefined}
-              aria-haspopup="menu"
-              aria-expanded={userMenuOpen}
-              disabled={!onLogout}
-            >
-              <Avatar size={44}>{Array.from(profileName)[0]}</Avatar>
-              <span>
-                <strong>{profileName}</strong>
-                <small>{isLive ? "点击管理账号 / 退出" : "演示工作区"}</small>
-              </span>
-            </button>
-          </Dropdown>
           {isLive && (
             <div className="sidebar-credit-card">
               <div id="sidebar-credit-balance">
@@ -319,6 +261,59 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
               </NavLink>
             </div>
           )}
+          <div className="sidebar-account-group">
+            <NavLink
+              to={updateBadge ? "/settings/about" : "/settings"}
+              aria-label={updateBadge ? `设置，${updateBadge}` : "设置"}
+              title={updateBadge ? "查看版本更新" : "设置"}
+              className={({ isActive }) =>
+                `nav-item${isActive ? " active" : ""}`
+              }
+            >
+              <Settings size={21} strokeWidth={1.9} aria-hidden="true" />
+              <span>设置</span>
+              {updateBadge && <span className="nav-count">{updateBadge}</span>}
+            </NavLink>
+            <Dropdown
+              trigger={["click"]}
+              placement="topLeft"
+              open={userMenuOpen}
+              onOpenChange={setUserMenuOpen}
+              disabled={!onLogout}
+              menu={{
+                items: onLogout
+                  ? [
+                      {
+                        key: "logout",
+                        label: "退出登录",
+                        icon: <LogOut size={16} />,
+                        onClick: () =>
+                          void onLogout().catch((e: Error) =>
+                            message.error(e.message),
+                          ),
+                      },
+                    ]
+                  : [],
+              }}
+            >
+              <button
+                type="button"
+                className="sidebar-profile"
+                title={profileName}
+                aria-label="用户菜单"
+                aria-describedby={isLive ? "sidebar-credit-balance" : undefined}
+                aria-haspopup="menu"
+                aria-expanded={userMenuOpen}
+                disabled={!onLogout}
+              >
+                <Avatar size={40}>{Array.from(profileName)[0]}</Avatar>
+                <span>
+                  <strong>{profileName}</strong>
+                  <small>{isLive ? "点击管理账号 / 退出" : "演示工作区"}</small>
+                </span>
+              </button>
+            </Dropdown>
+          </div>
         </div>
       </aside>
       <div className="app-workspace">

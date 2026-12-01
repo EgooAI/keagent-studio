@@ -10,8 +10,6 @@ import (
 
 const billingMonthSQL = "to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM')"
 
-func shareFen(amount, bps int64) int64 { return amount/10000*bps + (amount%10000*bps+5000)/10000 }
-
 type receipt struct{ id, source, store string }
 
 func (o receipt) event(ctx context.Context, tx *sql.Tx, kind, role, user string, fen, credits, bps int64) error {
@@ -95,7 +93,7 @@ func signupOrder(ctx context.Context, tx *sql.Tx, a actor, in channelInput, p ch
 	}
 	return nil
 }
-func recordTopup(ctx context.Context, tx *sql.Tx, a actor, in channelInput, p channelPolicy) (string, error) {
+func recordTopup(ctx context.Context, tx *sql.Tx, a actor, in channelInput) (string, error) {
 	tariff, err := loadCreditTariff(ctx, tx)
 	if err != nil {
 		return "", err
@@ -132,27 +130,54 @@ func recordTopup(ctx context.Context, tx *sql.Tx, a actor, in channelInput, p ch
 		return "", err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO keagent_order(id,order_type,target_type,target_id,amount_fen,credits_granted,credit_lot_id,pay_note,operator_id,metadata) VALUES($1,'credit_topup','user',$2,$3,$4,$5,$6,$7,$8)`, o.id, in.UserID, in.AmountFen, credits, lot, in.PayNote, a.UserID, mustJSON(object{"storeId": o.store, "agentId": agent, "bdId": bd, "ownerUserId": owner}))
-	if err != nil {
-		return "", err
-	}
-	agentUser, err := partnerUser(ctx, tx, agent)
-	if err != nil {
-		return "", err
-	}
-	bdUser, err := partnerUser(ctx, tx, bd)
-	if err != nil {
-		return "", err
-	}
-	for _, b := range []struct {
-		role, user string
-		bps        int64
-	}{{"agent", agentUser, p["agentTopupShareBps"]}, {"bd", bdUser, p["bdTopupShareBps"]}, {"store_owner", owner, p["storeOwnerTopupShareBps"]}} {
-		if err = o.event(ctx, tx, "topup_rev_share", b.role, b.user, shareFen(in.AmountFen, b.bps), 0, b.bps); err != nil {
-			return "", err
-		}
-	}
-	return o.id, nil
+	return o.id, err
 }
+
+// Read the current plan, store, active partners and rates in one PostgreSQL snapshot.
+// No commercial advisory lock is needed. An unseeded policy simply yields no events.
+func recordVideoCommissionTx(ctx context.Context, tx *sql.Tx, hold creditHold, captured []creditAllocation) error {
+	if hold.Op != "video_produce" || len(captured) == 0 {
+		return nil
+	}
+	// Check the credit-only data first so an unseeded installation can settle
+	// holds even when its channel tables have not been created yet.
+	var purchased, granted int64
+	err := tx.QueryRowContext(ctx, `
+SELECT coalesce(sum(a.amount) FILTER (WHERE l.kind='purchased'),0),
+       coalesce(sum(a.amount) FILTER (WHERE l.kind='granted'),0)
+FROM jsonb_to_recordset($1::jsonb) AS a("lotId" text, amount bigint)
+JOIN keagent_credit_lot l ON l.id=a."lotId"
+WHERE a.amount>0 AND EXISTS (SELECT 1 FROM keagent_setting WHERE id='channel_policy')`,
+		mustJSON(captured)).Scan(&purchased, &granted)
+	if err != nil || purchased == 0 {
+		return err
+	}
+	meta := object{"holdId": hold.ID, "taskId": hold.RefID, "idemKey": hold.IdemKey,
+		"purchasedSpent": purchased, "grantedSpent": granted, "mixed": granted > 0}
+	_, err = tx.ExecContext(ctx, `
+WITH policy AS (
+  SELECT `+videoPolicySQL+` AS rates FROM keagent_setting WHERE id='channel_policy'
+)
+INSERT INTO keagent_commission_event
+  (id,order_id,event_type,beneficiary_user_id,beneficiary_role,billing_month,amount_fen,store_id,source_user_id,metadata)
+SELECT gen_random_uuid()::text,$1,'video_rev_share',b.user_id,b.role,`+billingMonthSQL+`,
+       b.fen,s.id,p.user_id,$2::jsonb
+FROM keagent_account_profile p
+JOIN keagent_store s ON s.id=p.store_id
+LEFT JOIN keagent_partner agent ON agent.id=s.agent_id AND agent.status='active'
+LEFT JOIN keagent_partner bd ON bd.id=s.bd_id AND bd.status='active'
+CROSS JOIN policy
+CROSS JOIN LATERAL (VALUES
+  ('agent',agent.user_id,(rates->>'agentVideoShareFen')::bigint),
+  ('store_owner',s.owner_user_id,(rates->>'storeOwnerVideoShareFen')::bigint),
+  ('bd',bd.user_id,(rates->>'bdVideoShareFen')::bigint)
+) AS b(role,user_id,fen)
+WHERE p.user_id=$3 AND p.plan_type='enterprise' AND b.user_id<>'' AND b.fen>0
+ON CONFLICT (order_id,event_type,beneficiary_user_id,beneficiary_role) DO NOTHING`,
+		"hold:"+hold.ID, mustJSON(meta), hold.OwnerID)
+	return err
+}
+
 func refundOrder(ctx context.Context, tx *sql.Tx, a actor, key string) error {
 	var status, lot, user, kind string
 	var granted int64
@@ -164,7 +189,7 @@ func refundOrder(ctx context.Context, tx *sql.Tx, a actor, key string) error {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO keagent_commission_event(id,order_id,event_type,beneficiary_user_id,beneficiary_role,billing_month,amount_fen,credit_amount,rate_bps,store_id,source_user_id,metadata)
- SELECT 'refund-'||id,order_id,'refund_clawback',beneficiary_user_id,beneficiary_role,`+billingMonthSQL+`,-amount_fen,-credit_amount,rate_bps,store_id,source_user_id,jsonb_build_object('originalEventId',id) FROM keagent_commission_event WHERE order_id=$1 AND event_type<>'refund_clawback'`, key)
+ SELECT 'refund-'||id,order_id,'refund_clawback',beneficiary_user_id,beneficiary_role,`+billingMonthSQL+`,-amount_fen,-credit_amount,rate_bps,store_id,source_user_id,jsonb_build_object('originalEventId',id) FROM keagent_commission_event WHERE order_id=$1 AND event_type NOT IN ('refund_clawback','video_rev_share')`, key)
 	if err != nil {
 		return err
 	}

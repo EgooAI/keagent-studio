@@ -62,7 +62,7 @@ type channelPolicy map[string]int64
 
 func loadChannelPolicy(ctx context.Context, q rowQuerier) (channelPolicy, error) {
 	var raw []byte
-	if err := q.QueryRowContext(ctx, `SELECT payload FROM keagent_setting WHERE id='channel_policy'`).Scan(&raw); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT `+videoPolicySQL+` FROM keagent_setting WHERE id='channel_policy'`).Scan(&raw); err != nil {
 		return nil, err
 	}
 	var p channelPolicy
@@ -173,7 +173,7 @@ func (s *server) channelAdmin(r *http.Request, a actor, path string, body []byte
 		in.UserID = target
 		err = saveProfile(ctx, tx, a, in, p, false)
 	case path == "orders/topup" && r.Method == "POST":
-		target, err = recordTopup(ctx, tx, a, in, p)
+		target, err = recordTopup(ctx, tx, a, in)
 	case strings.HasPrefix(path, "orders/") && strings.HasSuffix(path, "/refund") && r.Method == "POST":
 		target = strings.TrimSuffix(strings.TrimPrefix(path, "orders/"), "/refund")
 		err = refundOrder(ctx, tx, a, target)

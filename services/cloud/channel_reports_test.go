@@ -51,8 +51,10 @@ func TestCommissionNamesRespectPortalScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	chWrite(t, s, "POST", "channel/policy", object{"accountOpenGrantCredits": 0})
 	chWrite(t, s, "POST", "accounts/provision", object{"userId": "employee", "planType": "enterprise", "storeId": store})
 	chWrite(t, s, "POST", "orders/topup", object{"userId": "employee", "amountFen": "10000"})
+	captureTestHold(t, s, testCreditHold(t, s, "employee", "video_produce", "owner-report", 180), 180)
 	check := func(rows []channelRow, storeName, userName string) {
 		t.Helper()
 		if len(rows) != 1 {
@@ -97,4 +99,56 @@ func TestCommissionNamesRespectPortalScope(t *testing.T) {
 		}
 	}
 	check(ownerEvents, "浦东", "林敏")
+}
+
+func TestPaidVideoReportsAfterAgentTransfer(t *testing.T) {
+	s := commercialFixture(t)
+	preparePartners(t, s)
+	store := addStore(t, s)
+	// The same user also has a store-owner view with no paid videos.
+	chWrite(t, s, "POST", "stores", object{"name": "第二店", "ownerUserId": "agent"})
+	chWrite(t, s, "POST", "channel/policy", object{"accountOpenGrantCredits": 0})
+	chWrite(t, s, "POST", "accounts/provision", object{"userId": "employee", "planType": "enterprise", "storeId": store})
+	chWrite(t, s, "POST", "orders/topup", object{"userId": "employee", "amountFen": 10000})
+	old := testCreditHold(t, s, "employee", "video_produce", "before", 180)
+	captureTestHold(t, s, old, 180)
+	next := testCreditHold(t, s, "employee", "video_produce", "after", 180)
+	chWrite(t, s, "POST", "partners", object{"id": "a2", "partnerType": "agent", "userId": "agent2", "cityCode": "sh"})
+	chWrite(t, s, "PUT", "stores", object{"id": store, "agentId": "a2"})
+	chWrite(t, s, "POST", "channel/policy", object{"agentVideoShareFen": 55})
+	captureTestHold(t, s, next, 180)
+	if _, err := s.db.Exec(`INSERT INTO keagent_commission_event(id,order_id,event_type,beneficiary_user_id,beneficiary_role,billing_month,amount_fen) VALUES('old','old-receipt','topup_rev_share','agent','agent',` + billingMonthSQL + `,2000)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		user, role, rev, hold string
+		count                 int
+	}{
+		{"agent", "agent", "2040", old.ID, 1}, {"agent2", "agent", "55", next.ID, 1},
+		{"agent", "store_owner", "0", "", 0}, {"owner", "store_owner", "60", "", 2}, {"bd", "bd", "40", "", 2},
+	} {
+		r := signedCreditsRequest(t, s, "GET", "/v1/portal/overview?view="+tc.role, nil, tc.user)
+		var overview struct {
+			MonthPaidVideos  int
+			MonthRevShareFen string
+		}
+		if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &overview) != nil || overview.MonthPaidVideos != tc.count || overview.MonthRevShareFen != tc.rev {
+			t.Fatal(tc, r.Code, r.Body.String())
+		}
+		r = signedCreditsRequest(t, s, "GET", "/v1/portal/commissions?eventType=video_rev_share&view="+tc.role, nil, tc.user)
+		var result struct {
+			Items []struct{ OrderID, BeneficiaryUserID, BeneficiaryRole, StoreName, SourceUserName string }
+		}
+		if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &result) != nil || len(result.Items) != tc.count {
+			t.Fatal(tc, r.Code, r.Body.String())
+		}
+		for _, row := range result.Items {
+			if row.BeneficiaryUserID != tc.user || row.BeneficiaryRole != tc.role || tc.hold != "" && row.OrderID != "hold:"+tc.hold {
+				t.Fatal(tc, row)
+			}
+			if tc.user == "agent" && (row.StoreName != "" || row.SourceUserName != "") {
+				t.Fatal("former agent saw transferred store names", row)
+			}
+		}
+	}
 }

@@ -1,6 +1,11 @@
 package main
 
-const defaultChannelPolicy = `{"accountOpenGrantCredits":1200,"accountOpenGrantValidityDays":365,"agentFeeFen":1288800,"storeDeployFeeFen":349900,"storeValidityYears":2,"storeDefaultSeatLimit":10,"personalAnnualFeeFen":44900,"personalValidityYears":1,"agentTierThreshold":5,"agentTierLowFen":100000,"agentTierHighFen":149900,"bdAgentBonusFen":188800,"bdStoreBonusFen":50000,"bdPersonalBonusFen":10000,"agentTopupShareBps":2000,"storeOwnerTopupShareBps":1500,"bdTopupShareBps":1000,"referralStoreCredits":50000,"referralPersonalCredits":1000,"referralGrantValidityDays":365}`
+const videoShareFields = `"agentVideoShareFen":40,"storeOwnerVideoShareFen":30,"bdVideoShareFen":20`
+const videoPolicySQL = `'{` + videoShareFields + `}'::jsonb || payload`
+
+const defaultChannelPolicy = `{"accountOpenGrantCredits":1200,"accountOpenGrantValidityDays":365,"agentFeeFen":1288800,"storeDeployFeeFen":349900,"storeValidityYears":2,"storeDefaultSeatLimit":10,"personalAnnualFeeFen":44900,"personalValidityYears":1,"agentTierThreshold":5,"agentTierLowFen":100000,"agentTierHighFen":149900,"bdAgentBonusFen":188800,"bdStoreBonusFen":50000,"bdPersonalBonusFen":10000,"agentTopupShareBps":2000,"storeOwnerTopupShareBps":1500,"bdTopupShareBps":1000,` + videoShareFields + `,"referralStoreCredits":50000,"referralPersonalCredits":1000,"referralGrantValidityDays":365}`
+
+const commissionEventTypesSQL = `'agent_tier_bonus', 'bd_signup_bonus', 'topup_rev_share', 'video_rev_share', 'referral_credits', 'refund_clawback'`
 
 const channelCommercialSchema = `
 -- 1. 城市区域保护配额（每城 1-3 家）
@@ -99,7 +104,7 @@ CREATE TABLE IF NOT EXISTS keagent_commission_event (
   id text PRIMARY KEY,
   order_id text NOT NULL,
   event_type text NOT NULL CHECK (event_type IN (
-    'agent_tier_bonus', 'bd_signup_bonus', 'topup_rev_share', 'referral_credits', 'refund_clawback'
+    ` + commissionEventTypesSQL + `
   )),
   beneficiary_user_id text NOT NULL,
   beneficiary_role text NOT NULL CHECK (beneficiary_role IN ('agent', 'store_owner', 'bd', 'referrer')),
@@ -113,6 +118,25 @@ CREATE TABLE IF NOT EXISTS keagent_commission_event (
   metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Older installations may have a differently named CHECK on event_type.
+DO $$
+DECLARE old_check name;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('commercial:schema',0));
+  FOR old_check IN
+    SELECT c.conname FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attname='event_type'
+    WHERE c.conrelid='keagent_commission_event'::regclass AND c.contype='c'
+      AND c.conkey=ARRAY[a.attnum] AND strpos(pg_get_constraintdef(c.oid),'video_rev_share')=0
+  LOOP
+    EXECUTE format('ALTER TABLE keagent_commission_event DROP CONSTRAINT %I', old_check);
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='keagent_commission_event'::regclass
+                 AND conname='keagent_commission_event_event_type_check') THEN
+    ALTER TABLE keagent_commission_event ADD CONSTRAINT keagent_commission_event_event_type_check
+      CHECK (event_type IN (` + commissionEventTypesSQL + `));
+  END IF;
+END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS keagent_commission_event_idem_idx
   ON keagent_commission_event(order_id, event_type, beneficiary_user_id, beneficiary_role);
 CREATE INDEX IF NOT EXISTS keagent_commission_beneficiary_idx
@@ -160,7 +184,6 @@ CREATE INDEX IF NOT EXISTS keagent_settlement_item_user_idx
   ON keagent_settlement_item(beneficiary_user_id, billing_month DESC);
 -- Capture only the pre-upgrade population. Future unprovisioned users must stay retryable.
 DO $$ BEGIN
- PERFORM pg_advisory_xact_lock(hashtextextended('commercial:schema',0));
  IF to_regclass('"user"') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM keagent_setting WHERE id='channel_migrated_v1') THEN
  INSERT INTO keagent_account_profile (user_id, plan_type, open_grant_done, note)
 SELECT u.id, 'personal', true, '存量老用户默认个人版迁移'
@@ -175,6 +198,8 @@ AND NOT (',' || COALESCE(u.role, '') || ',' LIKE '%,admin,%');
 END $$;
 WITH seeded AS (INSERT INTO keagent_setting VALUES ('channel_policy','` + defaultChannelPolicy + `') ON CONFLICT DO NOTHING RETURNING id)
 INSERT INTO keagent_audit(id,actor_id,action,target_id) SELECT gen_random_uuid()::text,'system','channel.policy.seed',id FROM seeded;
+UPDATE keagent_setting SET payload=` + videoPolicySQL + `
+WHERE id='channel_policy' AND NOT payload ?& ARRAY['agentVideoShareFen','storeOwnerVideoShareFen','bdVideoShareFen'];
 WITH upgraded AS (INSERT INTO keagent_setting VALUES ('credit_pricing','{"version":2,"prices":{"video_produce":180,"video_publish":60,"voice_clone":0,"script":0,"tts_per_kilo_char":0,"opening":0},"personalMultiplier":1.5,"creditsPerYuan":120}')
 ON CONFLICT (id) DO UPDATE SET payload=excluded.payload || jsonb_build_object('prices',(excluded.payload->'prices') ||
  jsonb_strip_nulls(jsonb_build_object('voice_clone',keagent_setting.payload->'prices'->'voice_clone')))

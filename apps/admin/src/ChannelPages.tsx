@@ -60,7 +60,8 @@ const orderColors: Record<OrderRow["orderType"], string> = {
 export const eventNames: Record<CommissionEventRow["eventType"], string> = {
   agent_tier_bonus: "拓店阶梯奖励",
   bd_signup_bonus: "招商奖励",
-  topup_rev_share: "充值分润",
+  video_rev_share: "视频分润",
+  topup_rev_share: "充值分润（历史）",
   referral_credits: "转介绍赠分",
   refund_clawback: "退单冲红",
 };
@@ -68,7 +69,8 @@ export const eventNames: Record<CommissionEventRow["eventType"], string> = {
 const eventColors: Record<CommissionEventRow["eventType"], string> = {
   agent_tier_bonus: "blue",
   bd_signup_bonus: "purple",
-  topup_rev_share: "green",
+  video_rev_share: "green",
+  topup_rev_share: "default",
   referral_credits: "gold",
   refund_clawback: "red",
 };
@@ -94,9 +96,16 @@ const textField = (
   </Form.Item>
 );
 
-function ShortId({ value }: { value?: string }) {
+function ShortId({
+  value,
+  videoHold = false,
+}: {
+  value?: string;
+  videoHold?: boolean;
+}) {
   if (!value) return <span className="admin-empty-val">—</span>;
-  const short = value.length > 12 ? `${value.slice(0, 8)}…` : value;
+  const display = videoHold ? value.slice("hold:".length) : value;
+  const short = display.length > 12 ? `${display.slice(0, 8)}…` : display;
   return (
     <Tooltip title={value}>
       <Typography.Text
@@ -104,6 +113,7 @@ function ShortId({ value }: { value?: string }) {
         className="admin-code"
         style={{ fontSize: 12 }}
       >
+        {videoHold && "视频扣费 · "}
         {short}
       </Typography.Text>
     </Tooltip>
@@ -736,7 +746,11 @@ export function OrdersPage() {
             render: (_, r) =>
               r.status === "activated" ? (
                 <Popconfirm
-                  title="确认退单并冲红该单全部分润？"
+                  title={
+                    r.orderType === "credit_topup"
+                      ? "确认收回该单剩余积分，并冲红已有的历史充值分润？"
+                      : "确认退单并冲红该单全部分润？"
+                  }
                   okText="确认退单"
                   cancelText="取消"
                   okButtonProps={{ danger: true }}
@@ -813,11 +827,17 @@ export function EventTable({
         r.sourceUserName || <span className="admin-empty-val">—</span>,
     },
     {
-      title: "比例",
-      width: 82,
+      title: "比例 / 说明",
+      width: 138,
       align: "right" as const,
       render: (_: unknown, r: CommissionEventRow) =>
-        r.rateBps > 0 ? (
+        r.eventType === "video_rev_share" ? (
+          r.metadata?.mixed === true ? (
+            "混用赠分+买分"
+          ) : (
+            "付费积分"
+          )
+        ) : r.rateBps > 0 ? (
           <span className="admin-num">{(r.rateBps / 100).toFixed(0)}%</span>
         ) : (
           <span className="admin-empty-val">—</span>
@@ -877,10 +897,13 @@ export function EventTable({
     ...(!portalMode
       ? [
           {
-            title: "来源订单",
-            width: 130,
+            title: "来源订单 / 凭证",
+            width: 185,
             render: (_: unknown, r: CommissionEventRow) => (
-              <ShortId value={r.orderId} />
+              <ShortId
+                value={r.orderId}
+                videoHold={r.orderId.startsWith("hold:")}
+              />
             ),
           },
         ]

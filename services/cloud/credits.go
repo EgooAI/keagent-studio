@@ -582,6 +582,9 @@ func captureHoldTx(ctx context.Context, tx *sql.Tx, holdID string, actual int64)
 	if _, err = tx.ExecContext(ctx, `UPDATE keagent_credit_hold SET state=$2, settled_at=now(), allocation=$3, metadata=metadata || $4::jsonb WHERE id=$1`, hold.ID, creditStateCaptured, mustJSON(captured), mustJSON(settlement)); err != nil {
 		return err
 	}
+	if err = recordVideoCommissionTx(ctx, tx, hold, captured); err != nil {
+		return err
+	}
 	return writeCreditAudit(ctx, tx, hold.OwnerID, "credit.captureHold", holdID, hold.Metadata)
 }
 

@@ -9,6 +9,7 @@ import { launch, listingURL, probe } from "./probe-beike-listing.mjs";
 test("按房源操作实时静默检查登录，按用户保留上次结果", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "beike-accounts-"));
   let signedIn = true;
+  let listingPage = "normal";
   const modes = [];
   const create = () =>
     browser.beikeBrowser("", dir, async (_, profile, headless) => {
@@ -20,11 +21,17 @@ test("按房源操作实时静默检查登录，按用户保留上次结果", as
           body:
             new URL(route.request().url()).pathname === "/"
               ? '<a href="/bj/ershoufang/">北京二手房</a>'
-              : route.request().url().endsWith("/123.html")
-                ? '<script>window.__PRELOADED_STATE__ = {"ershoufangDetail":{"houseInfo":{"houseCode":"123","vrInfo":{"vrUrl":"https://realsee.cn/abc"}}}}</script>'
-                : signedIn
-                  ? '<div class="user_comp"><span class="user_info">欢迎您，13812345678</span></div><a class="logout">退出</a>'
-                  : '<a href="/login">登录</a>',
+              : route.request().url().endsWith("/123.html") &&
+                  listingPage === "expired"
+                ? '<input placeholder="请输入手机号">'
+                : route.request().url().endsWith("/123.html") &&
+                    listingPage === "verification"
+                  ? "<p>人机验证</p>"
+                  : route.request().url().endsWith("/123.html")
+                    ? '<script>window.__PRELOADED_STATE__ = {"ershoufangDetail":{"houseInfo":{"houseCode":"123","houseTitle":"测试房源","houseTotalPrice":"480万","houseArea":"59㎡","vrInfo":{"vrUrl":"https://realsee.cn/abc"}}}}</script>'
+                    : signedIn
+                      ? '<div class="user_comp"><span class="user_info">欢迎您，13812345678</span></div><a class="logout">退出</a>'
+                      : '<a href="/login">登录</a>',
         }),
       );
       return context;
@@ -64,7 +71,16 @@ test("按房源操作实时静默检查登录，按用户保留上次结果", as
       await initial.run("vr", input, "A"),
       /^https:\/\/realsee.cn\/abc/,
     );
-    assert.deepEqual(modes, [true, true, true, false, true, false]);
+    const detail = await initial.run("detail", input, "A");
+    assert.equal(detail.houses[0].id, "123");
+    assert.deepEqual(modes, [true, true, true, false, true, true, true]);
+    listingPage = "expired";
+    assert.equal((await initial.run("detail", input, "A")).requiresLogin, true);
+    assert.equal((await initial.run("record", {}, "A")).loggedIn, false);
+    listingPage = "verification";
+    await assert.rejects(initial.run("vr", input, "A"), /人工验证/);
+    assert.equal((await initial.run("record", {}, "A")).loggedIn, true);
+    assert.deepEqual(modes.slice(-2), [true, true]);
     await assert.rejects(restarted.run("detail", input, "A"), /浏览器启动失败/);
   } finally {
     await rm(dir, { recursive: true, force: true });
