@@ -1259,7 +1259,7 @@ export function PublishWorkbench({
                               <span>{reviewLabels[row.review.state]}</span>
                               {artifactStatus(row)}
                               <small>
-                                {row.deviceReady ? "本机就绪" : "需原设备"} ·{" "}
+                                {row.deviceReady ? "本机就绪" : "本机尚无文件"} ·{" "}
                                 {formatDate(row.createdAt)}
                               </small>
                             </div>
@@ -1303,7 +1303,7 @@ export function PublishWorkbench({
                             本机就绪
                           </span>
                         ) : (
-                          <span className="muted">需原设备</span>
+                          <span className="muted">本机尚无文件</span>
                         ),
                     },
                     {

@@ -117,6 +117,34 @@ function registerAuth(
   let identityGeneration = 0;
   let verifiedUserId;
   const identityListeners = new Set();
+  const library = new (require("./panorama/cloud-library.cjs").CloudLibrary)(
+    workflow,
+    async (route, payload, signal) =>
+      (await request(route, payload, true, signal)).data,
+    () => verifiedUserId,
+  );
+  identityListeners.add(() => library.stop());
+  let lease;
+  const timers = require("node:timers");
+  function renewLease() {
+    timers.clearTimeout(lease);
+    lease = timers.setTimeout(() => {
+      clearAccess();
+    }, 90000);
+    lease.unref();
+  }
+  workflow.ensureCloudProperty = (owner, id) =>
+    verifiedUserId && owner === workflow.owner(verifiedUserId)
+      ? library.ensureProperty(verifiedUserId, id)
+      : undefined;
+  workflow.ensureCloudFile = (owner, kind, id) =>
+    verifiedUserId && owner === workflow.owner(verifiedUserId)
+      ? library.ensureLocal(verifiedUserId, kind, id)
+      : undefined;
+  workflow.cloudProperties = () =>
+    library.remoteItems
+      .filter((i) => i.kind === "property" && !i.deleted)
+      .map((i) => i.id);
   const beike = require("./beike/browser.cjs").beikeBrowser(
     app.isPackaged
       ? process.resourcesPath
@@ -135,6 +163,7 @@ function registerAuth(
   if (!fs.existsSync(installationFile))
     fs.writeFileSync(installationFile, installation, { mode: 0o600 });
   function clearAccess() {
+    timers.clearTimeout(lease);
     workflow.stop();
     for (const listener of identityListeners) listener();
     identityGeneration++;
@@ -227,7 +256,8 @@ function registerAuth(
     });
     if (generation !== identityGeneration) throw new Error("请重新登录");
     if (!response.ok) {
-      if (response.status === 401) clear();
+      if (response.status === 401 || data.error?.code === "DEVICE_REPLACED")
+        clear();
       if (
         business &&
         response.status === 403 &&
@@ -242,7 +272,11 @@ function registerAuth(
         { status: response.status, code: data.error?.code },
       );
     }
-    if (route === "/v1/session") verifiedUserId = data.userId;
+    if (route === "/v1/session") {
+      verifiedUserId = data.userId;
+      renewLease();
+      if (workflow.stores) library.wake(data.userId);
+    }
     if (!business && next && token) {
       token = next;
       save();
@@ -311,11 +345,29 @@ function registerAuth(
         .update(`${installation}:${identity.userId}`)
         .digest("hex");
       try {
-        await request("/v1/devices/register", {
+        const registration = {
           id: deviceId,
           name: require("node:os").hostname(),
           platform: process.platform,
-        });
+        };
+        try {
+          await request("/v1/devices/register", registration);
+        } catch (error) {
+          if (error.code !== "DEVICE_IN_USE") throw error;
+          const choice = await dialog.showMessageBox({
+            type: "question",
+            title: "切换登录设备",
+            message: error.message,
+            buttons: ["取消", "切换到本机"],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          if (choice.response !== 1) throw new Error("已取消切换");
+          await request("/v1/devices/register", {
+            ...registration,
+            takeover: true,
+          });
+        }
         save();
       } catch (error) {
         try {
@@ -335,6 +387,12 @@ function registerAuth(
           id: deviceId,
           name: require("node:os").hostname(),
           platform: process.platform,
+          pendingWork: Boolean(
+            workflow.active?.size ||
+            workflow.queue?.preparing.size ||
+            workflow.queue?.rendering ||
+            library.uploading,
+          ),
         });
         if (generation !== identityGeneration)
           throw new Error("登录状态已变更");
@@ -345,6 +403,10 @@ function registerAuth(
       }
     }
     if (!token) throw new Error("请重新登录");
+    if (method.startsWith("library.")) {
+      const user = (await request("/v1/session")).data.userId;
+      return library.action(user, method.slice(8), args[0]);
+    }
     if (
       [
         "beikeBrowser.detail",
@@ -560,6 +622,34 @@ function registerAuth(
           (p) => p.id === args[0]?.propertyId,
         );
       }
+      if (
+        ["panorama.source-restore", "panorama.property-import"].includes(
+          method,
+        ) &&
+        args[0]?.propertyId !== "panorama-cc0-sample"
+      ) {
+        const owner = workflow.owner(identity.userId);
+        await library
+          .ensureProperty(identity.userId, args[0].propertyId)
+          .catch((e) => {
+            if (
+              !workflow.store(owner).imports[args[0].propertyId] &&
+              ![404, 503].includes(e.status)
+            )
+              throw e;
+          });
+      }
+      if (
+        ["panorama.music-remove", "panorama.opening-video-remove"].includes(
+          method,
+        )
+      ) {
+        await library.removeIfSynced(
+          identity.userId,
+          method === "panorama.music-remove" ? "music" : "opening",
+          args[0].id,
+        );
+      }
       const result = await workflow.handle(
         identity.userId,
         method.slice(9),
@@ -576,7 +666,11 @@ function registerAuth(
     if (method === "logout") {
       clearAccess();
       try {
-        await request("/api/auth/sign-out", {});
+        try {
+          await request("/v1/devices/release", {});
+        } finally {
+          await request("/api/auth/sign-out", {});
+        }
       } finally {
         clear();
       }
@@ -612,6 +706,9 @@ function registerAuth(
         workflow.queue.rendering ||
         workflow.queue.archiving
       );
+    },
+    setCloudMediaBinder(fn) {
+      library.bindMedia = fn;
     },
     setArchiveOutput(register) {
       workflow.archiveOutput = async (userId, jobId, assertCurrent) => {
@@ -650,7 +747,20 @@ function registerAuth(
       const generation = identityGeneration;
       const identity = (await request("/v1/session")).data;
       if (generation !== identityGeneration) throw new Error("请重新登录");
-      return workflow.mediaFile(identity.userId, new URL(requestURL));
+      const url = new URL(requestURL);
+      const [, owner, kind, id, filename] = url.pathname.split("/");
+      if (owner === workflow.owner(identity.userId)) {
+        if (kind === "opening" || kind === "music")
+          await workflow.ensureCloudFile(
+            owner,
+            kind,
+            kind === "opening" ? id.replace(/\.mp4$/, "") : id,
+          );
+        if (kind === "jobs" && ["final.mp4", "cover.jpg"].includes(filename))
+          await workflow.ensureCloudFile(owner, "film", id);
+      }
+      if (generation !== identityGeneration) throw Error("登录状态已变更");
+      return workflow.mediaFile(identity.userId, url);
     },
   };
 }

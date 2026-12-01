@@ -52,10 +52,10 @@ WITH matches AS (
     WHERE owner_id=a.owner_id AND artifact_id=a.id AND COALESCE(payload->>'platform','douyin')=$8
     ORDER BY (state='unknown') DESC,created_at DESC,id DESC LIMIT 1
   ) r ON true
-  LEFT JOIN keagent_media_asset v ON v.owner_id=a.owner_id AND v.id=a.video_asset_id
-  LEFT JOIN keagent_media_asset c ON c.owner_id=a.owner_id AND c.id=a.cover_asset_id
-  LEFT JOIN keagent_media_asset sub ON sub.owner_id=a.owner_id AND sub.id=a.subtitle_asset_id
-  WHERE a.owner_id=$1 AND ($2='' OR a.payload->'review'->>'state'=$2)
+  LEFT JOIN keagent_media_asset v ON v.owner_id=a.owner_id AND v.id=COALESCE((SELECT copy_id FROM keagent_asset_copy WHERE owner_id=a.owner_id AND device_id=$6 AND original_id=a.video_asset_id),a.video_asset_id)
+  LEFT JOIN keagent_media_asset c ON c.owner_id=a.owner_id AND c.id=COALESCE((SELECT copy_id FROM keagent_asset_copy WHERE owner_id=a.owner_id AND device_id=$6 AND original_id=a.cover_asset_id),a.cover_asset_id)
+  LEFT JOIN keagent_media_asset sub ON sub.owner_id=a.owner_id AND sub.id=COALESCE((SELECT copy_id FROM keagent_asset_copy WHERE owner_id=a.owner_id AND device_id=$6 AND original_id=a.subtitle_asset_id),a.subtitle_asset_id)
+  WHERE a.owner_id=$1 AND NOT EXISTS(SELECT 1 FROM keagent_library_item i WHERE i.owner_id=a.owner_id AND i.kind='film' AND i.item_id=a.task_id AND i.deleted_at IS NOT NULL) AND ($2='' OR a.payload->'review'->>'state'=$2)
     AND ($3='' OR strpos(lower(concat_ws(' ',a.payload->'content'->>'title',a.payload->'content'->'property'->>'title')),lower($3))>0)
 ), filtered AS (
   SELECT * FROM matches WHERE ($4='' OR status=$4)

@@ -80,7 +80,7 @@ export function MusicLibrary() {
     <>
       <h2>背景音乐库</h2>
       <p className="muted">
-        添加 MP3 或 WAV（50 MB 以内）。上传的音乐仅保存在本机，按登录账号隔离。
+        添加 MP3 或 WAV（50 MB 以内）。保存的音乐可在同一账号的个人云素材库中同步。
       </p>
       {desktop ? (
         <Button

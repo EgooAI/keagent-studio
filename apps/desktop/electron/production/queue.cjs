@@ -476,7 +476,12 @@ class ProductionQueue {
         material: input.material,
         page: input.page,
         all: input.all === true,
-        readyIds,
+        readyIds: [
+          ...new Set([
+            ...readyIds,
+            ...(this.workflow.cloudProperties?.() || []),
+          ]),
+        ],
         selectedIds: input.selectedIds,
       });
       if (input.all !== true) {
@@ -825,7 +830,7 @@ class ProductionQueue {
     const openingVideo =
       input.openingVideo &&
       (await media.exists(
-        this.workflow.openingVideoFile(owner, input.openingVideo),
+        await this.workflow.readyOpeningFile(owner, input.openingVideo),
       ))
         ? input.openingVideo
         : undefined;
@@ -1305,6 +1310,7 @@ class ProductionQueue {
   }
 
   pump() {
+    if (this.workflow.cloudCleanup) return;
     const scope = this.scope;
     if (!scope) return;
     const { owner } = scope;

@@ -14,6 +14,7 @@ import (
 
 // Metadata only. No file IO, renderer, production scheduler, or platform client.
 const artifactExchangeSchema = `
+CREATE TABLE IF NOT EXISTS keagent_asset_copy(owner_id text NOT NULL,original_id text NOT NULL,device_id text NOT NULL,copy_id text NOT NULL,PRIMARY KEY(owner_id,original_id,device_id));
 CREATE TABLE IF NOT EXISTS keagent_media_asset (
  id text PRIMARY KEY, owner_id text NOT NULL, device_id text NOT NULL, file_token text NOT NULL,
  request_key text NOT NULL, fingerprint text NOT NULL, payload jsonb NOT NULL,
@@ -220,7 +221,7 @@ func readExchangeAsset(ctx context.Context, q exchangeReader, owner, assetID str
 func readExchangeArtifact(ctx context.Context, q exchangeReader, owner, artifactID, lock string) (videoArtifact, error) {
 	var v videoArtifact
 	var raw []byte
-	err := q.QueryRowContext(ctx, `SELECT payload FROM keagent_video_artifact WHERE owner_id=$1 AND id=$2`+lock, owner, artifactID).Scan(&raw)
+	err := q.QueryRowContext(ctx, `SELECT payload FROM keagent_video_artifact a WHERE owner_id=$1 AND id=$2 AND NOT EXISTS(SELECT 1 FROM keagent_library_item i WHERE i.owner_id=a.owner_id AND i.kind='film' AND i.item_id=a.task_id AND i.deleted_at IS NOT NULL)`+lock, owner, artifactID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, exchangeFail(404, "NOT_FOUND", "成片不存在或无权访问")
 	}
@@ -229,6 +230,16 @@ func readExchangeArtifact(ctx context.Context, q exchangeReader, owner, artifact
 	}
 	err = json.Unmarshal(raw, &v)
 	return v, err
+}
+
+// Preserve the original artifact and publishing history while resolving a verified device copy.
+func deviceArtifact(ctx context.Context, q exchangeReader, a actor, id, lock string) (videoArtifact, error) {
+	v, e := readExchangeArtifact(ctx, q, a.UserID, id, lock)
+	if e != nil || a.DeviceID == "" {
+		return v, e
+	}
+	e = q.QueryRowContext(ctx, `SELECT COALESCE((SELECT copy_id FROM keagent_asset_copy WHERE owner_id=$1 AND device_id=$2 AND original_id=$3),$3),COALESCE((SELECT copy_id FROM keagent_asset_copy WHERE owner_id=$1 AND device_id=$2 AND original_id=$4),$4),COALESCE((SELECT copy_id FROM keagent_asset_copy WHERE owner_id=$1 AND device_id=$2 AND original_id=$5),$5)`, a.UserID, a.DeviceID, v.Assets.Video, v.Assets.Cover, v.Assets.Subtitle).Scan(&v.Assets.Video, &v.Assets.Cover, &v.Assets.Subtitle)
+	return v, e
 }
 func readArtifactAssets(ctx context.Context, q exchangeReader, a actor, refs artifactAssets, requireAvailable bool) ([]mediaAsset, error) {
 	kinds := map[string]string{refs.Video: "video", refs.Cover: "cover"}
@@ -489,7 +500,7 @@ func (s *server) createExchangeHandoff(ctx context.Context, a actor, body []byte
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	artifact, err := readExchangeArtifact(ctx, tx, a.UserID, input.ArtifactID, " FOR SHARE")
+	artifact, err := deviceArtifact(ctx, tx, a, input.ArtifactID, " FOR SHARE")
 	if err != nil {
 		return nil, err
 	}
@@ -529,7 +540,7 @@ func (s *server) listExchangeArtifacts(ctx context.Context, a actor, body []byte
 	if input.Limit < 1 || input.Limit > 100 || input.Offset < 0 || input.Offset > 1000000 || (input.Review != "" && !validReview(input.Review)) || (input.Producer != "" && !producerName.MatchString(input.Producer)) {
 		return nil, exchangeFail(422, "INVALID_INPUT", "成片列表筛选无效")
 	}
-	where := ` WHERE owner_id=$1 AND ($2='' OR payload->'review'->>'state'=$2) AND ($3='' OR producer=$3)`
+	where := ` WHERE owner_id=$1 AND NOT EXISTS(SELECT 1 FROM keagent_library_item i WHERE i.owner_id=keagent_video_artifact.owner_id AND i.kind='film' AND i.item_id=keagent_video_artifact.task_id AND i.deleted_at IS NOT NULL) AND ($2='' OR payload->'review'->>'state'=$2) AND ($3='' OR producer=$3)`
 	var total int
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM keagent_video_artifact`+where, a.UserID, input.Review, input.Producer).Scan(&total); err != nil {
 		return nil, err
@@ -581,7 +592,7 @@ func (s *server) artifactExchange(ctx context.Context, a actor, path string, bod
 			return readExchangeAsset(ctx, s.db, a.UserID, input.ID, false)
 		}
 		if path == "/v1/artifacts/get" {
-			return readExchangeArtifact(ctx, s.db, a.UserID, input.ID, "")
+			return deviceArtifact(ctx, s.db, a, input.ID, "")
 		}
 		var v artifactHandoff
 		var raw []byte

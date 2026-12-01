@@ -68,7 +68,10 @@ export function DeletePropertyButton({
         <p>
           {property.title}（房源号 {property.propertyNumber}）
         </p>
-        <p>删除后无法撤销，需重新录入。已有视频、历史任务及本机素材会保留。</p>
+        <p>
+          房源档案将从账号移除。如果已有云端素材包，可在存储管理的回收站中于 7
+          天内一并恢复。已有成片和历史任务保留。
+        </p>
       </Modal>
     </>
   );

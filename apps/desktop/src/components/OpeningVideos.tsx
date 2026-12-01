@@ -47,8 +47,8 @@ export function OpeningVideos() {
     <>
       <h2>开场视频库</h2>
       <p className="muted">
-        可在本机保存多段开场视频，制作时手动选择。支持 2–30 秒、50 MB 以内的
-        MP4。视频保存在本机，自动识别仅将原声音轨发送至阿里云百炼。
+        开场视频可保存到个人素材库，制作时手动选择。支持 2–30 秒、50 MB 以内的
+        MP4。配置云存储后，已保存的视频会同步；字幕识别仅将原声音轨提交至阿里云百炼。
       </p>
       {!window.desktop && (
         <Alert type="info" showIcon title="请在桌面客户端管理开场视频" />
@@ -112,7 +112,7 @@ export function OpeningVideos() {
                   </h3>
                   <p>{clip.duration.toFixed(1)} 秒</p>
                   <Popconfirm
-                    title="从视频库移除这段视频？"
+                    title="从账号视频库移除这段视频？"
                     okText="移除"
                     cancelText="取消"
                     onConfirm={() => update(clip.id)}

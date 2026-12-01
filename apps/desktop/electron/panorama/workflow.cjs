@@ -377,7 +377,7 @@ class PanoramaWorkflow {
     }
   }
   async openingCaptionAction(owner, state, method, input, assertCurrent) {
-    const file = this.openingVideoFile(owner, input.id);
+    const file = await this.readyOpeningFile(owner, input.id);
     const clip =
       state.openingAssets?.[input.id] ??
       state.openingVideos?.find((v) => v.id === input.id);
@@ -518,7 +518,8 @@ class PanoramaWorkflow {
       ...(state.musicTracks ?? []),
     ].map((track) => ({ ...track, url: this.url(owner, `music/${track.id}`) }));
   }
-  resolveMusic(owner, id) {
+  async resolveMusic(owner, id) {
+    await this.ensureCloudFile?.(owner, "music", id);
     return music.resolve(this.root, this.directory(owner), id);
   }
   async batchMusic(owner, id) {
@@ -541,6 +542,10 @@ class PanoramaWorkflow {
   }
   openingVideoURL(owner, id) {
     return this.url(owner, `opening/${id}.mp4`);
+  }
+  async readyOpeningFile(owner, id) {
+    await this.ensureCloudFile?.(owner, "opening", id);
+    return this.openingVideoFile(owner, id);
   }
   openingVideoFile(owner, id) {
     domain.ensure(
@@ -750,6 +755,7 @@ class PanoramaWorkflow {
     productionItem,
   ) {
     assertCurrent();
+    domain.ensure(!this.cloudCleanup, "正在释放本机空间，请稍后重试");
     const owner = this.owner(userId);
     const state = this.store(owner);
     if (method.startsWith("factory-"))
@@ -1227,6 +1233,7 @@ class PanoramaWorkflow {
     }
     if (method === "export") {
       domain.ensure(job.status === "succeeded", "任务尚未生成成片");
+      await this.ensureCloudFile?.(owner, "film", job.id);
       const output = await this.dialogs.save("全景讲解.mp4");
       assertCurrent();
       if (output)
@@ -1334,7 +1341,9 @@ class PanoramaWorkflow {
       );
       if (c.openingVideo)
         domain.ensure(
-          await media.exists(this.openingVideoFile(owner, c.openingVideo)),
+          await media.exists(
+            await this.readyOpeningFile(owner, c.openingVideo),
+          ),
           "本机开场视频已丢失，请重新上传",
         );
       assertCurrent();
@@ -1635,7 +1644,7 @@ class PanoramaWorkflow {
       await this.resolveMusic(owner, draft.config.backgroundMusic.id);
     if (clip) {
       domain.ensure(
-        await media.exists(this.openingVideoFile(owner, clip)),
+        await media.exists(await this.readyOpeningFile(owner, clip)),
         "本机开场视频已丢失，请重新导入原视频后重试",
       );
     } else {
@@ -1682,7 +1691,7 @@ class PanoramaWorkflow {
       if (job.config.openingVideo)
         audio.push({
           ...(await media.openingAudio(
-            this.openingVideoFile(owner, job.config.openingVideo),
+            await this.readyOpeningFile(owner, job.config.openingVideo),
             job.config.openingVideo,
             cache,
             signal,

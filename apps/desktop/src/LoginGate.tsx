@@ -27,6 +27,7 @@ export default function LoginGate() {
     if (!monitorSession) return;
     let active = true;
     let pending = false;
+    let lastVerified = Date.now();
     const invalidate = () => {
       active = false;
       lock();
@@ -37,6 +38,7 @@ export default function LoginGate() {
       try {
         const session = await authRequest<SessionUser>("session");
         if (!active) return;
+        lastVerified = Date.now();
         setUser(session);
         setChecking(false);
         setRetrying(false);
@@ -49,7 +51,10 @@ export default function LoginGate() {
           setError(e.status === 403 ? e.message : "");
           invalidate();
         } else {
-          setRetrying(true);
+          if (Date.now() - lastVerified > 90000) {
+            setError("请联网验证当前电脑的登录资格");
+            invalidate();
+          } else setRetrying(true);
         }
       } finally {
         pending = false;

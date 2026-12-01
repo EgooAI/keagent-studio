@@ -13,6 +13,11 @@ async function load(
   if (property.id === "panorama-cc0-sample")
     return (await workflow.loadSample(owner, assertCurrent)).scenes;
   const state = workflow.store(owner);
+  if (
+    !state.imports[property.id] ||
+    state.cloudLibrary?.["property:" + property.id]?.evicted
+  )
+    await workflow.ensureCloudProperty?.(owner, property.id);
   const saved = state.imports[property.id];
   const panoramas = Array.isArray(property.panoramas) ? property.panoramas : [];
   const images = panoramas.map((url) => ({ url, kind: "panorama" }));

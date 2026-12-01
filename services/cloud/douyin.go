@@ -429,7 +429,7 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 		if in.Batch {
 			lock = " FOR UPDATE"
 		}
-		current, e := readExchangeArtifact(ctx, tx, a.UserID, handoff.Artifact.ID, lock)
+		current, e := deviceArtifact(ctx, tx, a, handoff.Artifact.ID, lock)
 		if e != nil {
 			return nil, e
 		}

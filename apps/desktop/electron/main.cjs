@@ -140,6 +140,50 @@ function returnWindowSetup(window) {
       },
       devOrigin,
     );
+  identity.setCloudMediaBinder(async (taskId, dir, files, assertCurrent) => {
+    const expected = await identity.publishingIdentity();
+    const assets = {};
+    for (const file of files) {
+      assertCurrent();
+      const kind = file.path.endsWith(".mp4")
+        ? "video"
+        : file.path.endsWith(".jpg")
+          ? "cover"
+          : "subtitle";
+      const key = require("node:crypto")
+        .createHash("sha256")
+        .update(
+          JSON.stringify([
+            "cloud-copy",
+            expected.deviceId,
+            taskId,
+            kind,
+            file.hash,
+          ]),
+        )
+        .digest("hex");
+      const local = await artifactMedia.registry.ingest(
+        key,
+        path.join(dir, file.path),
+        kind,
+      );
+      await artifactMedia.registry.assertIdentity(expected);
+      if (local.metadata.sha256 !== file.hash) throw Error("本机成片校验失败");
+      const copy = await exchange.registerAsset({
+        requestKey: key,
+        fileToken: local.fileToken,
+        ...local.metadata,
+      });
+      await artifactMedia.registry.bind(copy);
+      assets[kind] = copy.id;
+    }
+    assertCurrent();
+    return identity.businessRequest("/v1/library/bind", {
+      kind: "film",
+      id: taskId,
+      manifest: { data: assets },
+    });
+  });
   identity.setArchiveOutput((output, expected) =>
     artifactMedia.service.register(output, expected),
   );

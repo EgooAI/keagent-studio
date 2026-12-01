@@ -1,3 +1,4 @@
+import { CloudLibrary } from "../components/CloudLibrary";
 import { DesktopUpdates } from "../components/DesktopUpdates";
 import DouyinAccounts from "../components/DouyinAccounts";
 import { useEffect, useState } from "react";
@@ -459,7 +460,7 @@ export default function SettingsPage() {
   );
   const storage = (
     <>
-      <h2>本地存储与下载</h2>
+      {isLive && window.desktop ? <CloudLibrary /> : <h2>本地存储与下载</h2>}
       <Descriptions
         column={1}
         items={[
@@ -479,7 +480,7 @@ export default function SettingsPage() {
             key: "storage",
             label: "存储方式",
             children: isLive
-              ? "账号资料与创作偏好保存在业务服务；制作素材、文案、配音和成片保存在本机，并按登录账号隔离。"
+              ? "保存的个人素材和完成的成片可同步到私有云库。草稿、渲染进度和平台登录资料保存在本机。"
               : "浏览器本地存储；真实 SQLite 尚未接入",
           },
         ]}
@@ -515,7 +516,7 @@ export default function SettingsPage() {
           <strong>使用本人素材，保留明确授权</strong>
           <p>
             {isLive
-              ? "本人声音须确认授权后才提交复刻。移除本应用音色不会自动释放供应商槽位。经纪人开场视频只保存在本机。平台账号由本人在客户端连接，发布前确认目标账号和成片。"
+              ? "本人声音须确认授权后才提交复刻。移除本应用音色不会自动释放供应商槽位。存入素材库的开场视频可在同账号下同步。平台账号由本人在客户端连接，发布前确认目标账号和成片。"
               : "使用本人声音素材需要确认授权。当前演示不上传选择的文件，不读取平台真实账号，也不向陌生用户发送消息。"}
           </p>
         </div>
@@ -613,7 +614,7 @@ export default function SettingsPage() {
       ),
     },
     { key: "theme", label: "主题设置", children: <ThemeSettings /> },
-    { key: "storage", label: "本地存储", children: storage },
+    { key: "storage", label: "存储管理", children: storage },
     { key: "privacy", label: "隐私和授权", children: privacy },
     { key: "about", label: "软件更新与关于", children: about },
   ];

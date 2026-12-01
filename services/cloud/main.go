@@ -35,6 +35,7 @@ type actor struct {
 	Nonce     string `json:"nonce"`
 }
 type server struct {
+	mediaStore    *ossLibrary
 	db            *sql.DB
 	secret        string
 	nonces        sync.Map
@@ -96,7 +97,7 @@ func initial(name string) object {
 	return w
 }
 
-const schema = aiSettingsSchema + minimaxOpeningSchema + creditSchema + creditPilotSchema + providerUsageSchema + `
+const schema = desktopSessionSchema + librarySchema + aiSettingsSchema + minimaxOpeningSchema + creditSchema + creditPilotSchema + providerUsageSchema + `
 CREATE TABLE IF NOT EXISTS keagent_workspace (owner_id text PRIMARY KEY, payload jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS keagent_resource (id text PRIMARY KEY, payload jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS keagent_factory_mix (
@@ -211,9 +212,21 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
+	var displaced bool
+	if s.db != nil {
+		err = s.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM keagent_retired_desktop_session WHERE owner_id=$1 AND session_id=$2)", a.UserID, a.SessionID).Scan(&displaced)
+	}
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	if displaced {
+		respond(w, nil, exchangeFail(403, "DEVICE_REPLACED", "账号已切换到其他电脑，请重新登录"))
+		return
+	}
 	if a.DeviceID != "" && r.URL.Path != "/v1/devices/register" {
 		var valid bool
-		err = s.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM keagent_device WHERE id=$1 AND owner_id=$2 AND session_id=$3 AND NOT revoked)`, a.DeviceID, a.UserID, a.SessionID).Scan(&valid)
+		err = s.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM keagent_device WHERE id=$1 AND owner_id=$2 AND session_id=$3 AND NOT revoked AND NOT EXISTS(SELECT 1 FROM keagent_active_desktop WHERE owner_id=$2 AND (device_id<>$1 OR session_id<>$3)))`, a.DeviceID, a.UserID, a.SessionID).Scan(&valid)
 		if err != nil {
 			respond(w, nil, err)
 			return
@@ -222,6 +235,15 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(w, nil, fail(403, "设备已解绑，请重新登录或联系管理员"))
 			return
 		}
+	}
+	if op, ok := strings.CutPrefix(r.URL.Path, "/v1/library/"); ok {
+		if r.Method != "POST" || a.DeviceID == "" {
+			respond(w, nil, fail(403, "请使用当前登录的桌面端"))
+			return
+		}
+		v, e := s.library(r.Context(), a, op, body)
+		respond(w, v, e)
+		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/panorama/") || strings.HasPrefix(r.URL.Path, "/v1/voices/") || strings.HasPrefix(r.URL.Path, "/v1/beike-cli/") {
 		ctx, err := s.activeAI(r.Context())
@@ -337,25 +359,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(w, v, e)
 		return
 	}
+	if r.Method == "POST" && r.URL.Path == "/v1/devices/release" {
+		_, e := s.db.ExecContext(r.Context(), "DELETE FROM keagent_active_desktop WHERE owner_id=$1 AND device_id=$2 AND session_id=$3", a.UserID, a.DeviceID, a.SessionID)
+		respond(w, object{"ok": e == nil}, e)
+		return
+	}
 	if r.Method == "POST" && r.URL.Path == "/v1/devices/register" {
-		var input struct {
-			Name     string
-			Platform string
-			ID       string
-		}
-		if json.Unmarshal(body, &input) != nil || len(input.Name) > 100 || len(input.Platform) > 50 {
-			respond(w, nil, fail(422, "设备资料无效"))
-			return
-		}
-		if input.ID == "" {
-			input.ID = id()
-		}
-		var deviceID string
-		err = s.db.QueryRowContext(r.Context(), `INSERT INTO keagent_device(id,owner_id,session_id,name,platform) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET seen_at=now(),session_id=EXCLUDED.session_id WHERE keagent_device.owner_id=EXCLUDED.owner_id AND NOT keagent_device.revoked RETURNING id`, input.ID, a.UserID, a.SessionID, input.Name, input.Platform).Scan(&deviceID)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = fail(403, "设备已解绑或不属于当前账号，请联系管理员")
-		}
-		respond(w, object{"id": deviceID}, err)
+		v, e := s.registerDesktop(r.Context(), a, body)
+		respond(w, v, e)
 		return
 	}
 	if r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/v1/commands/") {
@@ -548,7 +559,11 @@ func (s *server) command(ctx context.Context, a actor, cmd string, args []any) (
 		if len(args) != 1 || strings.TrimSpace(propertyID) == "" {
 			return nil, fail(422, "请选择要删除的房源")
 		}
+		removed, _ := json.Marshal(find(w["properties"], propertyID))
 		if err := deleteProperty(w, propertyID); err != nil {
+			return nil, err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_library_item(owner_id,kind,item_id,revision,deleted_at,removed_property) VALUES($1,'property',$2,1,now(),$3) ON CONFLICT(owner_id,kind,item_id) DO UPDATE SET removed_property=excluded.removed_property,deleted_at=now(),revision=keagent_library_item.revision+1`, a.UserID, propertyID, removed); err != nil {
 			return nil, err
 		}
 		result = object{"id": propertyID}
@@ -1258,7 +1273,8 @@ func main() {
 	if origins == "" {
 		origins = "http://127.0.0.1:5174,http://127.0.0.1:5173"
 	}
-	s := &server{db: db, secret: secret, jwt: verifier, origins: strings.Split(origins, ",")}
+	s := &server{mediaStore: configuredLibrary(), db: db, secret: secret, jwt: verifier, origins: strings.Split(origins, ",")}
+	go s.libraryJanitor(context.Background())
 	go s.work(context.Background())
 	go s.douyinBackground(context.Background())
 	go s.runAIProbes(context.Background())

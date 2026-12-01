@@ -184,7 +184,7 @@ function ArtifactPublishDetail({
     refetchInterval: 5000,
   });
   const assets = useQuery({
-    queryKey: ["douyin", "assets", artifactId, artifact.data?.id],
+    queryKey: ["douyin", "assets", artifactId, artifact.data?.assets],
     enabled: !!artifact.data,
     queryFn: () =>
       Promise.all(
@@ -500,7 +500,7 @@ function ArtifactPublishDetail({
   )
     previewStatus = "暂时无法预览成片";
   else if (assets.data && deviceId && !local)
-    previewStatus = "请在原设备通过「更多」恢复文件";
+    previewStatus = "可通过「更多」取回已同步的成片";
   const restoreLabels = {
     video: "恢复视频文件",
     cover: "恢复封面文件",
@@ -520,6 +520,24 @@ function ArtifactPublishDetail({
       }))
     : [];
   const moreItems: MenuProps["items"] = [
+    ...(!local && window.desktop
+      ? [
+          {
+            key: "cloud",
+            label: "从个人云库取回到本机发布",
+            disabled: busy,
+            onClick: () =>
+              void act(async () => {
+                await window.desktop!.request("library.publish", [
+                  { kind: "film", id: current.source.taskId },
+                ]);
+                await client.invalidateQueries({ queryKey: ["douyin"] });
+                await assets.refetch();
+                message.success("已取回成片，可以使用本机平台账号发布");
+              }),
+          },
+        ]
+      : []),
     ...(approved
       ? [
           {
