@@ -10,7 +10,7 @@ export interface CreditSummary {
     amount: number;
     op: string;
     refId: string;
-    metadata?: { note?: string; spent?: number };
+    metadata?: { source?: string; note?: string; spent?: number };
     createdAt: string;
   }[];
 }

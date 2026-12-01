@@ -34,6 +34,7 @@ import {
   X,
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { creditPricingQuery } from "../lib/creditSummary";
 import { artifactExchange } from "@keagent/api-client";
 import {
   douyinStateLabels,
@@ -1259,8 +1260,8 @@ export function PublishWorkbench({
                               <span>{reviewLabels[row.review.state]}</span>
                               {artifactStatus(row)}
                               <small>
-                                {row.deviceReady ? "本机就绪" : "本机尚无文件"} ·{" "}
-                                {formatDate(row.createdAt)}
+                                {row.deviceReady ? "本机就绪" : "本机尚无文件"}{" "}
+                                · {formatDate(row.createdAt)}
                               </small>
                             </div>
                           )}
@@ -1656,6 +1657,7 @@ function PublishBatch({
   onClose: () => void;
   onQueued: (result: DouyinQueue) => void;
 }) {
+  const pricing = useQuery(creditPricingQuery);
   const eligible = accounts.filter(
     (account) => account.loginStatus === "logged_in",
   );
@@ -1772,6 +1774,12 @@ function PublishBatch({
             : "逐条确认视频描述和短标题后，成片将按顺序在后台发布。"
         }
       />
+      <p>
+        每成功发布一个平台消耗 {pricing.data?.prices.video_publish ?? "…"}{" "}
+        积分，本批预计{" "}
+        {pricing.data ? pricing.data.prices.video_publish * rows.length : "…"}{" "}
+        积分。
+      </p>
       <div className="publish-batch-account">
         <label htmlFor="publish-batch-account-id">发布账号</label>
         <Select

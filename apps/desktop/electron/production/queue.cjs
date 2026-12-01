@@ -1187,6 +1187,7 @@ class ProductionQueue {
       else {
         patch({ phase: "canceled", error: undefined });
         this.preparing.get(item.id)?.controller.abort();
+        await this.workflow.releaseVideoHold(owner, item.id);
       }
     } else if (action === "retry") {
       ensure(
@@ -1460,7 +1461,7 @@ class ProductionQueue {
       }
     };
     void execute()
-      .catch((error) => {
+      .catch(async (error) => {
         if (
           generation !== this.generation ||
           controller?.signal.aborted ||
@@ -1477,10 +1478,9 @@ class ProductionQueue {
             : "failed";
         try {
           assertCurrent();
-          patch({
-            phase,
-            error: reason(error),
-          });
+          patch({ phase, error: reason(error) });
+          if (phase === "failed" || phase === "archiveFailed")
+            await this.workflow.releaseVideoHold(owner, item.id);
         } catch (checkpointError) {
           if (generation !== this.generation) return;
           item.phase = phase;

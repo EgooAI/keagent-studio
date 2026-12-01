@@ -7,7 +7,7 @@ import {
 const pricing: CreditPricing = {
   version: "default",
   prices: {
-    opening: 100,
+    video_produce: 180,
     voice_clone: 200,
     script: 5,
     tts_per_kilo_char: 10,
@@ -18,15 +18,17 @@ const pricing: CreditPricing = {
 it("estimates per-task cost from current prices", () => {
   const estimate = estimateBatchCost(pricing, 3);
   expect(estimate).toBeDefined();
-  // 文案 5 + 配音 10（600 字按 1 个千字计）
-  expect(estimate?.perTask).toBe(15);
-  expect(estimate?.total).toBe(45);
-  expect(estimate?.items.map((item) => item.label)).toEqual(["文案", "配音"]);
+  expect(estimate?.perTask).toBe(180);
+  expect(estimate?.total).toBe(540);
+  expect(estimate?.items.map((item) => item.label)).toEqual(["视频制作"]);
 });
 
-it("rounds the narration estimate up to whole kilo-char units", () => {
-  const estimate = estimateBatchCost(pricing, 1, 1001);
-  expect(estimate?.perTask).toBe(25);
+it("uses the effective personal production price", () => {
+  const estimate = estimateBatchCost(
+    { ...pricing, prices: { video_produce: 270 } },
+    1,
+  );
+  expect(estimate?.perTask).toBe(270);
 });
 
 it("returns no estimate without pricing, tasks or chargeable items", () => {
@@ -39,6 +41,6 @@ it("returns no estimate without pricing, tasks or chargeable items", () => {
 it("renders a summary line with the breakdown", () => {
   const estimate = estimateBatchCost(pricing, 2);
   expect(estimate && estimateSummaryText(estimate)).toBe(
-    "预计消耗约 30 积分（每条 15：文案 5 + 配音 10）",
+    "预计消耗约 360 积分（每条 180：视频制作 180）",
   );
 });

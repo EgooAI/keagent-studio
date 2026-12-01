@@ -29,7 +29,6 @@ import {
   estimateBatchCost,
   estimateBreakdownText,
   estimateSummaryText,
-  ESTIMATED_CHARS_PER_VIDEO,
 } from "../lib/creditEstimate";
 import { creditPricingQuery } from "../lib/creditSummary";
 import { useVoiceLibrary } from "../lib/voiceLibrary";
@@ -537,16 +536,21 @@ export function PanoramaStudio() {
     );
   }
   const shotProperties = propertyIds.map((id) => {
-    const previews = pairs.filter((p) => p.propertyId === id).flatMap((p) => {
-      const template = pairTemplate(p);
-      if (!template || template.config.cameraMode === "spatial") return [];
-      return [{
-        key: templateKey(template),
-        name: template.name,
-        video: template.config.aspectRatio,
-        speed: portraitPanOverrides(template)?.speed ?? template.config.speed,
-      }];
-    });
+    const previews = pairs
+      .filter((p) => p.propertyId === id)
+      .flatMap((p) => {
+        const template = pairTemplate(p);
+        if (!template || template.config.cameraMode === "spatial") return [];
+        return [
+          {
+            key: templateKey(template),
+            name: template.name,
+            video: template.config.aspectRatio,
+            speed:
+              portraitPanOverrides(template)?.speed ?? template.config.speed,
+          },
+        ];
+      });
     return {
       id,
       title: propertyTitle(id),
@@ -1580,7 +1584,7 @@ export function PanoramaStudio() {
                       </span>
                       {costEstimate && (
                         <Tooltip
-                          title={`${estimateSummaryText(costEstimate)}。按每条约 ${ESTIMATED_CHARS_PER_VIDEO} 字估算。`}
+                          title={`${estimateSummaryText(costEstimate)} · ${pricing.data?.planType === "enterprise" ? "企业版" : "个人版"}`}
                         >
                           <span className="wizard-footer-credits">
                             <Sparkles size={13} /> 预计约 {costEstimate.total}{" "}

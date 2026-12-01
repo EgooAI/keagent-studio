@@ -142,13 +142,22 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
         queryKey: creditSummaryQuery.queryKey,
       });
       message.warning({
-        content: "积分不足，请点击左下角「积分兑换」。",
+        key: "insufficient-credits",
+        content: "积分不足，请联系管理员充值或前往积分兑换。",
         onClick: () => navigate(creditsPath),
       });
     };
     window.addEventListener(insufficientCreditsEvent, onInsufficient);
-    return () =>
+    const expired = () =>
+      message.warning({
+        key: "account-expired",
+        content: "账号服务已到期，请联系管理员续费",
+      });
+    window.addEventListener("keagent:account-expired", expired);
+    return () => {
+      window.removeEventListener("keagent:account-expired", expired);
       window.removeEventListener(insufficientCreditsEvent, onInsufficient);
+    };
   }, [message, navigate, queryClient]);
   const production = useProductionSummary(true);
   const demoActiveTasks =

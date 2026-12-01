@@ -1,4 +1,10 @@
 const { contextBridge, ipcRenderer } = require("electron");
+ipcRenderer.on("credits:problem", (_, code) => {
+  if (code === "CREDITS_INSUFFICIENT")
+    window.dispatchEvent(new Event("keagent:insufficient-credits"));
+  if (code === "ACCOUNT_EXPIRED")
+    window.dispatchEvent(new Event("keagent:account-expired"));
+});
 contextBridge.exposeInMainWorld(
   "desktop",
   Object.freeze({

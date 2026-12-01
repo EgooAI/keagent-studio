@@ -69,9 +69,11 @@ function registerAuth(
     async (operation, payload, signal) => {
       signal?.throwIfAborted();
       const result = await request(
-        operation === "voice-list"
-          ? "/v1/voices/list"
-          : `/v1/panorama/${operation}`,
+        operation === "release-video-hold"
+          ? "/v1/credits/release-video-hold"
+          : operation === "voice-list"
+            ? "/v1/voices/list"
+            : `/v1/panorama/${operation}`,
         payload,
         true,
         signal,
@@ -80,6 +82,8 @@ function registerAuth(
       return result.data;
     },
   );
+  workflow.isCurrentOwner = (owner) =>
+    verifiedUserId && workflow.owner(verifiedUserId) === owner;
   if (releaseOrigin)
     workflow.desktopConfig =
       require("./panorama/desktop-config.cjs").desktopConfig(
@@ -256,6 +260,14 @@ function registerAuth(
     });
     if (generation !== identityGeneration) throw new Error("请重新登录");
     if (!response.ok) {
+      if (
+        ["CREDITS_INSUFFICIENT", "ACCOUNT_EXPIRED"].includes(data.error?.code)
+      ) {
+        for (const win of require("electron").BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed())
+            win.webContents.send("credits:problem", data.error.code);
+        }
+      }
       if (response.status === 401 || data.error?.code === "DEVICE_REPLACED")
         clear();
       if (

@@ -19,9 +19,16 @@ const ledgerLabels: Record<string, string> = {
   expire: "过期",
 };
 
+const sourceLabels: Record<string, string> = {
+  account_open_grant: "开号赠送",
+  referral_grant: "转介绍奖励",
+  topup_order: "账号充值",
+};
 const opLabels: Record<string, string> = {
   opening: "MiniMax 开场",
   voice_clone: "声音复刻",
+  video_produce: "视频制作",
+  video_publish: "平台发布",
   script: "AI 文案",
   tts: "云端配音",
   image_expand: "AI 扩图（已下线）",
@@ -79,7 +86,7 @@ function CreditWallet() {
       </header>
       <p>
         AI
-        文案、配音和声音复刻按实际调用消耗积分。本机开场视频、视频合成与平台发布不消耗积分。
+        每条视频制作完成后扣费，每成功发布到一个平台再扣一次。失败或取消且未生成成片的任务会退回冻结积分。
       </p>
       {summary.error && (
         <Alert
@@ -186,7 +193,11 @@ function CreditWallet() {
           {
             title: "说明",
             render: (record: NonNullable<CreditSummary["ledger"]>[number]) =>
-              record.metadata?.note || opLabels[record.op] || record.op || "—",
+              sourceLabels[record.metadata?.source || ""] ||
+              record.metadata?.note ||
+              opLabels[record.op] ||
+              record.op ||
+              "—",
           },
           {
             title: "时间",

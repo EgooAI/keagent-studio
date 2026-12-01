@@ -1,3 +1,4 @@
+import { creditPricingQuery } from "../lib/creditSummary";
 import { useEffect, useRef, useState } from "react";
 import { Link, useBlocker, useParams } from "react-router-dom";
 import {
@@ -162,6 +163,7 @@ function ArtifactPublishDetail({
   defaultPlatform?: PublishPlatform;
   surface?: PublishDetailSurface;
 }) {
+  const pricing = useQuery(creditPricingQuery);
   const embedded = !!surface;
   const client = useQueryClient();
   const { message, modal } = App.useApp();
@@ -945,6 +947,10 @@ function ArtifactPublishDetail({
           }
         }}
       >
+        <p>
+          成功发布至本平台将消耗 {pricing.data?.prices.video_publish ?? "…"}{" "}
+          积分。
+        </p>
         <p className="muted publish-config-notice">
           <Send size={17} aria-hidden="true" />
           <span>

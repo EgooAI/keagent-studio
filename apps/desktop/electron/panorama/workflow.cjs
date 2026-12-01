@@ -1256,6 +1256,7 @@ class PanoramaWorkflow {
     preparationSignal,
     refreshedTemplate,
   ) {
+    let mayHaveProduceHold = false;
     const storedItem = item;
     if (refreshedTemplate) item = { ...item, ...refreshedTemplate };
     const state = this.store(owner);
@@ -1404,114 +1405,114 @@ class PanoramaWorkflow {
       const expected = wholeNarration
         ? [{ id: "narration", kind: "narration", sceneId: scenes[0].id }]
         : domain.segments(property, scenes, c);
-      const segments =
-        preparing && !property.sample
+      mayHaveProduceHold = preparing && !property.sample;
+      const segments = mayHaveProduceHold
+        ? domain.validateSegments(
+            await this.remote(
+              wholeNarration ? "script-narration" : "script-vision",
+              {
+                billingContext,
+                ...(wholeNarration
+                  ? {
+                      narrationRate: c.rate,
+                      shotCount: scenes.length,
+                    }
+                  : {}),
+                property: {
+                  ...Object.fromEntries(
+                    [
+                      "title",
+                      "propertyNumber",
+                      "city",
+                      "district",
+                      "community",
+                      "layout",
+                      "areaSqm",
+                      "priceCents",
+                      "description",
+                      "sellingPoints",
+                      "lastVerifiedAt",
+                      ...(!wholeNarration ? ["details", "source"] : []),
+                    ].map((key) => [key, property[key]]),
+                  ),
+                  ...(wholeNarration && property.details
+                    ? {
+                        details: Object.fromEntries(
+                          [
+                            "floor",
+                            "orientation",
+                            "elevator",
+                            "buildingAge",
+                            "transactionAttributes",
+                            "listingStatus",
+                          ].map((key) => [key, property.details[key]]),
+                        ),
+                      }
+                    : {}),
+                },
+                templateId: templateSnapshot.id,
+                templateVersion: templateSnapshot.version,
+                openingRecipe:
+                  !!c.openingVideo || !!templateSnapshot.production.opening,
+                ...(c.openingVideo
+                  ? {
+                      omitOpening: true,
+                      openingText: Array.from(
+                        (c.openingCaptions || [])
+                          .map((cue) => cue.text)
+                          .join(" "),
+                      )
+                        .slice(0, 300)
+                        .join(""),
+                    }
+                  : {}),
+                ...(wholeNarration
+                  ? {}
+                  : {
+                      images: await factory.scriptImages(
+                        this,
+                        owner,
+                        scenes,
+                        state.imports[property.id]?.references || [],
+                        signal,
+                        c,
+                      ),
+                    }),
+              },
+              AbortSignal.any([signal, AbortSignal.timeout(65000)]),
+            ),
+            expected,
+            c.language,
+          )
+        : c.scriptProvider === "ai"
           ? domain.validateSegments(
               await this.remote(
-                wholeNarration ? "script-narration" : "script-vision",
+                "script",
                 {
                   billingContext,
-                  ...(wholeNarration
-                    ? {
-                        narrationRate: c.rate,
-                        shotCount: scenes.length,
-                      }
-                    : {}),
-                  property: {
-                    ...Object.fromEntries(
-                      [
-                        "title",
-                        "propertyNumber",
-                        "city",
-                        "district",
-                        "community",
-                        "layout",
-                        "areaSqm",
-                        "priceCents",
-                        "description",
-                        "sellingPoints",
-                        "lastVerifiedAt",
-                        ...(!wholeNarration ? ["details", "source"] : []),
-                      ].map((key) => [key, property[key]]),
+                  property,
+                  scenes: scenes.map(({ room, description }) => ({
+                    room,
+                    description,
+                  })),
+                  template: Object.fromEntries(
+                    Object.entries(c).filter(
+                      ([key]) =>
+                        key !== "backgroundMusic" &&
+                        (!c.openingVideo ||
+                          (key !== "openingVideo" &&
+                            key !== "openingCaptions" &&
+                            key !== "openingTemplate")),
                     ),
-                    ...(wholeNarration && property.details
-                      ? {
-                          details: Object.fromEntries(
-                            [
-                              "floor",
-                              "orientation",
-                              "elevator",
-                              "buildingAge",
-                              "transactionAttributes",
-                              "listingStatus",
-                            ].map((key) => [key, property.details[key]]),
-                          ),
-                        }
-                      : {}),
-                  },
-                  templateId: templateSnapshot.id,
-                  templateVersion: templateSnapshot.version,
-                  openingRecipe:
-                    !!c.openingVideo || !!templateSnapshot.production.opening,
-                  ...(c.openingVideo
-                    ? {
-                        omitOpening: true,
-                        openingText: Array.from(
-                          (c.openingCaptions || [])
-                            .map((cue) => cue.text)
-                            .join(" "),
-                        )
-                          .slice(0, 300)
-                          .join(""),
-                      }
-                    : {}),
-                  ...(wholeNarration
-                    ? {}
-                    : {
-                        images: await factory.scriptImages(
-                          this,
-                          owner,
-                          scenes,
-                          state.imports[property.id]?.references || [],
-                          signal,
-                          c,
-                        ),
-                      }),
+                  ),
+                  language: c.language,
+                  segments: expected,
                 },
                 AbortSignal.any([signal, AbortSignal.timeout(65000)]),
               ),
               expected,
-              c.language,
             )
-          : c.scriptProvider === "ai"
-            ? domain.validateSegments(
-                await this.remote(
-                  "script",
-                  {
-                    billingContext,
-                    property,
-                    scenes: scenes.map(({ room, description }) => ({
-                      room,
-                      description,
-                    })),
-                    template: Object.fromEntries(
-                      Object.entries(c).filter(
-                        ([key]) =>
-                          key !== "backgroundMusic" &&
-                          (!c.openingVideo ||
-                            (key !== "openingVideo" &&
-                              key !== "openingCaptions" &&
-                              key !== "openingTemplate")),
-                      ),
-                    ),
-                    language: c.language,
-                    segments: expected,
-                  },
-                  AbortSignal.any([signal, AbortSignal.timeout(65000)]),
-                ),
-                expected,
-              )
-            : domain.validateSegments(expected, expected);
+          : domain.validateSegments(expected, expected);
       assertCurrent();
       const draft = {
         id: draftId,
@@ -1553,6 +1554,10 @@ class PanoramaWorkflow {
         throw error;
       }
       return this.draftView(owner, draft);
+    } catch (error) {
+      if (!item && mayHaveProduceHold)
+        await this.releaseVideoHold(owner, billingContext.taskId);
+      throw error;
     } finally {
       this.previews.delete(controller);
     }
@@ -1652,6 +1657,19 @@ class PanoramaWorkflow {
         draft.config.videoMode !== "avatar" || draft.config.roomOpening,
         "请选择开场视频，或改用房源画面开场",
       );
+    }
+  }
+  async releaseVideoHold(owner, taskId) {
+    if (
+      !this.remote ||
+      !taskId ||
+      (this.isCurrentOwner && !this.isCurrentOwner(owner))
+    )
+      return;
+    try {
+      await this.remote("release-video-hold", { taskId });
+    } catch (error) {
+      console.warn("视频任务积分释放未完成", error.message);
     }
   }
   billingContext(draftId, productionItem) {
@@ -1766,7 +1784,8 @@ class PanoramaWorkflow {
       });
       this.persist(owner);
     })()
-      .catch((error) => {
+      .catch(async (error) => {
+        await this.releaseVideoHold(owner, billingContext.taskId);
         if (job.status !== "canceled") {
           job.status = "failed";
           job.error = signal.aborted

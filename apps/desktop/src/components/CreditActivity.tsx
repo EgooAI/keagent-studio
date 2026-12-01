@@ -34,6 +34,8 @@ interface CreditActivityResponse {
 const stageLabels: Record<string, string> = {
   "script-narration": "房源资料整篇口播",
   "script-vision": "看图写文案",
+  video_produce: "视频制作",
+  video_publish: "平台发布",
   script: "AI 文案",
   tts: "云端配音",
   "opening-submit": "MiniMax 开场",
