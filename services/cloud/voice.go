@@ -307,7 +307,11 @@ func (s *server) voices(ctx context.Context, a actor, operation string, body []b
 			return nil, replayErr
 		}
 		// 新提交：先冻结再落库，余额不足时干净地 402。
-		prices, priceVersion, err := readCreditPricing(ctx, s.db)
+		if err := requireActiveAccount(ctx, s.db, a); err != nil {
+			return nil, err
+		}
+		pricing, err := effectivePricingForUser(ctx, s.db, a.UserID)
+		prices, priceVersion := pricing.Prices, pricing.Version
 		if err != nil {
 			return nil, err
 		}

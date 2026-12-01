@@ -94,6 +94,7 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 		if err != nil {
 			return nil, err
 		}
+
 	}
 	switch operation {
 	case "image-submit", "image-query":
@@ -265,11 +266,18 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 		if err := validateVoiceSynthesis(input); err != nil {
 			return nil, err
 		}
-		prices, priceVersion, err := readCreditPricing(ctx, s.db)
+		if err := s.ensureVideoProduceHold(ctx, a); err != nil {
+			return nil, err
+		}
+		pricing, err := effectivePricingForUser(ctx, s.db, a.UserID)
+		prices, priceVersion := pricing.Prices, pricing.Version
 		if err != nil {
 			return nil, err
 		}
 		perKilo := prices["tts_per_kilo_char"]
+		if billingTaskFromContext(ctx).TaskID != "" {
+			perKilo = 0
+		}
 		characters := int64(len([]rune(str(input["text"]))))
 		quantity := (characters + 999) / 1000
 		ref, metadata := creditChargeDetails(ctx, "", "kilo_char", quantity, perKilo)

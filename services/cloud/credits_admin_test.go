@@ -96,7 +96,7 @@ func TestAdminCreditUsage(t *testing.T) {
 	if obj(usage)["total"] != int64(45) {
 		t.Fatalf("usage total: %#v", usage)
 	}
-	expected := map[string]int64{"script": 15, "tts": 30, "opening": 0, "voice_clone": 0}
+	expected := map[string]int64{"script": 15, "tts": 30, "opening": 0, "voice_clone": 0, "video_produce": 0, "video_publish": 0}
 	items := rows(obj(usage)["items"])
 	if len(items) != len(expected) {
 		t.Fatalf("services missing: %#v", items)
@@ -263,7 +263,7 @@ func TestAdminCreditPricingAndWelcome(t *testing.T) {
 	admin := actor{UserID: "admin-1", Role: "admin"}
 
 	configured, err := adminCall(t, s, admin, "GET", "/v1/admin/credits/pricing", nil)
-	if err != nil || obj(configured)["version"] != "default" {
+	if err != nil || obj(configured)["version"] != "v2" {
 		t.Fatalf("default pricing: %#v %v", configured, err)
 	}
 	if _, err = adminCall(t, s, admin, "PUT", "/v1/admin/credits/pricing", object{"prices": object{"opening": 150, "bogus": 3}}); err == nil {
@@ -272,7 +272,7 @@ func TestAdminCreditPricingAndWelcome(t *testing.T) {
 	if _, err = adminCall(t, s, admin, "PUT", "/v1/admin/credits/pricing", object{"prices": object{"image_expand": 3}}); err == nil {
 		t.Fatal("retired image expansion price accepted")
 	}
-	if _, err = s.db.ExecContext(t.Context(), `INSERT INTO keagent_setting(id,payload) VALUES('credit_pricing','{"version":1,"prices":{"opening":150,"script":8}}')`); err != nil {
+	if _, err = s.db.ExecContext(t.Context(), `INSERT INTO keagent_setting(id,payload) VALUES('credit_pricing','{"version":1,"prices":{"opening":150,"script":8}}') ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = adminCall(t, s, admin, "PUT", "/v1/admin/credits/pricing", object{"prices": object{"opening": 0, "script": 10}})

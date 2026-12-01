@@ -160,6 +160,18 @@ func TestAdminQueriesPostgres(t *testing.T) {
 	CREATE TEMP TABLE keagent_workspace (owner_id text,payload jsonb);
 	CREATE TEMP TABLE keagent_audit (id text,actor_id text,action text,target_id text,metadata jsonb,created_at timestamptz);
 	CREATE TEMP TABLE "adminAuditLog" (id text,"actorId" text,"targetId" text,action text,"createdAt" timestamptz,"operationId" text,status text,reason text);
+ CREATE TEMP TABLE keagent_partner(partner_type text,status text);
+ CREATE TEMP TABLE keagent_store(id text,status text,expires_at timestamptz);
+ CREATE TEMP TABLE keagent_account_profile(user_id text,store_id text,plan_type text);
+ CREATE TEMP TABLE keagent_video_artifact(owner_id text,payload jsonb);
+ CREATE TEMP TABLE keagent_order(order_type text,status text,activated_at timestamptz,amount_fen bigint);
+ CREATE TEMP TABLE keagent_commission_event(settlement_item_id text,amount_fen bigint);
+ INSERT INTO keagent_partner VALUES ('agent','active'),('agent','disabled'),('bd','active');
+ INSERT INTO keagent_store VALUES ('open','active',null),('producing','active',now()+interval '1 year'),('old','active',now()-interval '1 day'),('closed','disabled',null);
+ INSERT INTO keagent_account_profile VALUES ('staff','producing','enterprise');
+ INSERT INTO keagent_video_artifact VALUES ('staff',jsonb_build_object('createdAt',now()));
+ INSERT INTO keagent_order VALUES ('credit_topup','activated',date_trunc('month',now(),'Asia/Shanghai'),12001),('credit_topup','activated',date_trunc('month',now(),'Asia/Shanghai')-interval '1 second',10000),('credit_topup','refunded',now(),900),('agent_fee','activated',now(),1000);
+ INSERT INTO keagent_commission_event VALUES ('',9007199254740999),('',-3),('item',100),('',0);
 	INSERT INTO "user" VALUES ('u1','搜索用户','viewer@example.test','user',false,NULL,'2026-11-01T00:00:00Z'),('u2','管理员','admin@example.test','admin',false,NULL,'2026-11-02T00:00:00Z');
 	INSERT INTO keagent_device VALUES ('d1','u1','工作电脑','win32',false,'2026-11-01T00:00:00Z'),('d2','missing-owner','旧电脑','win32',true,'2026-11-02T00:00:00Z');
 	INSERT INTO keagent_resource VALUES ('r1','{"id":"r1","name":"资源一","type":"prompt","version":"1","published":true,"publishedOnce":true}'),('r2','{"id":"r2","name":"资源二","type":"style","version":"1","published":false,"publishedOnce":true}');
@@ -242,6 +254,9 @@ func TestAdminQueriesPostgres(t *testing.T) {
 	result, err = queryAdminOverview(t.Context(), tx)
 	if err != nil || result["users"] != 2 || result["devices"] != 1 || result["publishedResources"] != 1 || result["failedTasks"] != 1 {
 		t.Fatal("overview totals incorrect", result, err)
+	}
+	if result["activeAgents"] != 1 || result["activeStores"] != 2 || result["monthTopupFen"] != "12001" || result["unsettledCommissionFen"] != "9007199254740996" || result["zeroOutputStores7d"] != 1 {
+		t.Fatal("commercial overview", result)
 	}
 	for i := 0; i < 105; i++ {
 		if _, err = tx.ExecContext(t.Context(), `INSERT INTO "user" VALUES ($1,$1,$1||'@example.test','user',false,NULL,now())`, fmt.Sprintf("extra-%03d", i)); err != nil {

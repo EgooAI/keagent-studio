@@ -122,6 +122,7 @@ func expectExchangeStatus(t *testing.T, err error, status int) {
 }
 func exchangeInputs(t *testing.T, s *server, a actor) (createArtifactInput, []registerAssetInput) {
 	t.Helper()
+	grantForTest(t, s, a.UserID, creditKindPurchased, 5000, 0)
 	fixture := exchangeFixture(t)
 	refs := artifactAssets{}
 	inputs := []registerAssetInput{}
@@ -187,6 +188,14 @@ func TestExchangeArtifactBillingTaskAttributionOnReplay(t *testing.T) {
 	err := s.db.QueryRowContext(t.Context(), `SELECT owner_id,task_id FROM keagent_credit_artifact_task WHERE artifact_id=$1`, artifact.ID).Scan(&ownerID, &taskID)
 	if err != nil || ownerID != a.UserID || taskID != "factory-task-1" {
 		t.Fatalf("stored attribution = %q, %q, %v", ownerID, taskID, err)
+	}
+	before, _ := chargeBalance(t, s, a.UserID)
+	input.Source.TaskID = "rerender-job"
+	input.BillingTaskID = taskID
+	input.RequestKey = id()
+	mustExchange(t, s, a, "/v1/artifacts/create", input)
+	if after, _ := chargeBalance(t, s, a.UserID); after != before {
+		t.Fatal("re-render charged again after late attribution")
 	}
 }
 func TestExchangeIsolationImmutabilityAndReceipt(t *testing.T) {

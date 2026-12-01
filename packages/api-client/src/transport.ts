@@ -129,6 +129,7 @@ function notifyInsufficientCreditsFromResponse(status: number, data: unknown) {
 export async function serviceRequest<T>(
   path: string,
   body?: unknown,
+  method: "GET" | "POST" | "PUT" = body === undefined ? "GET" : "POST",
 ): Promise<T> {
   if (!path.startsWith("/v1/") && !path.startsWith("/api/"))
     throw new Error("无效的服务路径");
@@ -136,7 +137,7 @@ export async function serviceRequest<T>(
   const generation = identityGeneration;
   const send = (token: string) =>
     fetch((business ? businessBaseURL : authBaseURL) + path, {
-      method: body === undefined ? "GET" : "POST",
+      method,
       credentials: business ? "omit" : "include",
       headers: {
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -170,13 +171,16 @@ export async function serviceRequest<T>(
       clearAccessToken();
       window.dispatchEvent(new Event("keagent:unauthorized"));
     }
+    notifyInsufficientCreditsFromResponse(response.status, data);
+    if (data.error?.code === "ACCOUNT_EXPIRED")
+      window.dispatchEvent(new Event("keagent:account-expired"));
     throw new ServiceRequestError(
       data.error?.message || data.message || "请求失败",
       response.status,
       data.error?.code,
     );
   }
-  notifyInsufficientCreditsFromResponse(response.status, data);
+
   return data as T;
 }
 export async function authRequest<T>(

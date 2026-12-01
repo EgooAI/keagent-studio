@@ -73,11 +73,11 @@ const (
 	creditStateReleased = "released"
 )
 
-var creditOps = map[string]bool{"opening": true, "voice_clone": true, "script": true, "tts": true}
+var creditOps = map[string]bool{"opening": true, "voice_clone": true, "script": true, "tts": true, "video_produce": true, "video_publish": true}
 
-var creditSources = map[string]bool{"welcome": true, "admin_grant": true, "code": true, "order": true, "release": true}
+var creditSources = map[string]bool{"welcome": true, "admin_grant": true, "code": true, "order": true, "release": true, "account_open_grant": true, "referral_grant": true, "topup_order": true}
 
-var defaultCreditPrices = map[string]int64{"opening": 100, "voice_clone": 200, "script": 5, "tts_per_kilo_char": 10}
+var defaultCreditPrices = map[string]int64{"opening": 0, "voice_clone": 0, "script": 0, "tts_per_kilo_char": 0, "video_produce": 180, "video_publish": 60}
 
 var creditCodePattern = regexp.MustCompile(`^[A-Z0-9][A-Z0-9-]{7,63}$`)
 
@@ -116,33 +116,36 @@ func isUniqueViolation(err error) bool {
 }
 
 // readCreditPricing 读取后台价目配置，未配置或单项缺失时回落到默认值。
-func readCreditPricing(ctx context.Context, q rowQuerier) (map[string]int64, string, error) {
-	prices := make(map[string]int64, len(defaultCreditPrices))
-	for k, v := range defaultCreditPrices {
-		prices[k] = v
-	}
-	version := "default"
+type creditTariff struct {
+	Version            int64            `json:"version"`
+	Prices             map[string]int64 `json:"prices"`
+	PersonalMultiplier json.Number      `json:"personalMultiplier"`
+	CreditsPerYuan     int64            `json:"creditsPerYuan"`
+}
+
+func loadCreditTariff(ctx context.Context, q rowQuerier) (creditTariff, error) {
+	t := creditTariff{Version: 2, Prices: map[string]int64{}, PersonalMultiplier: "1.5", CreditsPerYuan: 120}
 	var raw []byte
 	err := q.QueryRowContext(ctx, `SELECT payload FROM keagent_setting WHERE id='credit_pricing'`).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return prices, version, nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return t, err
 	}
-	if err != nil {
-		return nil, "", err
+	if err == nil && (json.Unmarshal(raw, &t) != nil || t.Version < 1 || t.CreditsPerYuan <= 0) {
+		return t, fail(500, "积分价目配置无效")
 	}
-	var stored struct {
-		Version int64            `json:"version"`
-		Prices  map[string]int64 `json:"prices"`
-	}
-	if json.Unmarshal(raw, &stored) != nil || stored.Version < 1 {
-		return nil, "", fail(500, "积分价目配置无效")
-	}
-	for k, v := range stored.Prices {
-		if _, known := defaultCreditPrices[k]; known && v >= 0 {
-			prices[k] = v
+	prices := make(map[string]int64, len(defaultCreditPrices))
+	for op, base := range defaultCreditPrices {
+		prices[op] = base
+		if v, ok := t.Prices[op]; ok && v >= 0 {
+			prices[op] = v
 		}
 	}
-	return prices, fmt.Sprintf("v%d", stored.Version), nil
+	t.Prices = prices
+	return t, nil
+}
+func readCreditPricing(ctx context.Context, q rowQuerier) (map[string]int64, string, error) {
+	t, err := loadCreditTariff(ctx, q)
+	return t.Prices, fmt.Sprintf("v%d", t.Version), err
 }
 
 // grantCredits 在事务内发放一个积分批次并写流水。赠送积分必须带未来过期时间。
@@ -166,7 +169,10 @@ func grantCredits(ctx context.Context, tx *sql.Tx, ownerID, kind string, amount 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO keagent_credit_lot(id,owner_id,kind,initial_amount,remaining,expires_at,source,source_ref) VALUES($1,$2,$3,$4,$4,$5,$6,$7)`, lotID, ownerID, kind, amount, expires, source, sourceRef); err != nil {
 		return "", err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,ref_id,operator_id,metadata) VALUES($1,$2,'grant',$3,$4,$5,$6,$7)`, id(), ownerID, lotID, amount, sourceRef, operatorID, mustJSON(object{"note": note})); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,ref_id,operator_id,metadata) VALUES($1,$2,'grant',$3,$4,$5,$6,$7)`, id(), ownerID, lotID, amount, sourceRef, operatorID, mustJSON(object{"note": note, "source": source})); err != nil {
+		return "", err
+	}
+	if err := writeCreditAudit(ctx, tx, operatorID, "credit.lot.grant", lotID, object{"ownerId": ownerID, "source": source, "sourceRef": sourceRef, "amount": amount}); err != nil {
 		return "", err
 	}
 	return lotID, nil
@@ -206,6 +212,9 @@ func expireCreditsTx(ctx context.Context, tx *sql.Tx, ownerID string) (int64, er
 	}
 	for _, e := range lots {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount) VALUES($1,$2,'expire',$3,$4)`, id(), e.ownerID, e.lotID, -e.remaining); err != nil {
+			return 0, err
+		}
+		if err = writeCreditAudit(ctx, tx, "system", "credit.expire", e.lotID, object{"ownerId": e.ownerID, "amount": e.remaining}); err != nil {
 			return 0, err
 		}
 	}
@@ -263,7 +272,7 @@ func (s *server) releaseAllStaleHolds(ctx context.Context) (int64, error) {
 
 // releaseStaleHolds 释放长时间未收尾的悬挂冻结（供应商结果未知且用户未再操作），防止余额永久占用。
 func releaseStaleHolds(ctx context.Context, tx *sql.Tx) (int64, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, owner_id, allocation FROM keagent_credit_hold WHERE state='held' AND created_at<now()-interval '7 days' FOR UPDATE`)
+	rows, err := tx.QueryContext(ctx, `SELECT id, owner_id, allocation FROM keagent_credit_hold WHERE state='held' AND op<>'video_publish' AND created_at<now()-interval '7 days' FOR UPDATE`)
 	if err != nil {
 		return 0, err
 	}
@@ -292,6 +301,9 @@ func releaseStaleHolds(ctx context.Context, tx *sql.Tx) (int64, error) {
 			return 0, err
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE keagent_credit_hold SET state=$2, settled_at=now(), metadata=metadata || $3::jsonb WHERE id=$1`, h.id, creditStateReleased, mustJSON(object{"releaseReason": "stale_hold"})); err != nil {
+			return 0, err
+		}
+		if err = writeCreditAudit(ctx, tx, "system", "credit.stale.release", h.id, object{"ownerId": h.ownerID}); err != nil {
 			return 0, err
 		}
 	}
@@ -327,9 +339,16 @@ func (s *server) chargeSync(ctx context.Context, ownerID, op, refID string, amou
 
 // chargedScript AI 文案生成的扣费封装：幂等键取请求内容哈希，同内容重放不重复扣费。
 func (s *server) chargedScript(ctx context.Context, a actor, input object, run func(context.Context) (any, error)) (any, error) {
-	prices, version, err := readCreditPricing(ctx, s.db)
+	if err := s.ensureVideoProduceHold(ctx, a); err != nil {
+		return nil, err
+	}
+	pricing, err := effectivePricingForUser(ctx, s.db, a.UserID)
+	prices, version := pricing.Prices, pricing.Version
 	if err != nil {
 		return nil, err
+	}
+	if billingTaskFromContext(ctx).TaskID != "" {
+		return run(ctx)
 	}
 	ref, metadata := creditChargeDetails(ctx, "", "request", 1, prices["script"])
 	return s.chargeSync(ctx, a.UserID, "script", ref, prices["script"], digestBytes(mustJSON(input)), version, metadata, run)
@@ -420,47 +439,48 @@ func releaseAllocation(ctx context.Context, tx *sql.Tx, ownerID, holdID string, 
 // holdCredits 冻结积分。幂等键 (owner, op, idemKey) 已存在时直接返回原冻结单，
 // 调用方需按返回的 State 决定是否继续调用供应商：held 才可以发起，captured 表示已结算成功。
 func (s *server) holdCredits(ctx context.Context, ownerID, op, refID string, amount int64, idemKey, priceVersion string, meta object) (creditHold, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return creditHold{}, err
+	}
+	defer tx.Rollback()
+	h, err := holdCreditsTx(ctx, tx, ownerID, op, refID, amount, idemKey, priceVersion, meta)
+	if err != nil {
+		return h, err
+	}
+	return h, tx.Commit()
+}
+
+func holdCreditsTx(ctx context.Context, tx *sql.Tx, ownerID, op, refID string, amount int64, idemKey, priceVersion string, meta object) (creditHold, error) {
 	if !creditOps[op] {
 		return creditHold{}, fail(422, "计费操作无效")
 	}
-	if amount <= 0 {
+	if amount < 0 || (amount == 0 && op != "video_produce" && op != "video_publish") {
 		return creditHold{}, fail(422, "冻结积分必须大于零")
 	}
-	if idemKey == "" || len(idemKey) > 128 {
+	if idemKey == "" || len(idemKey) > 256 {
 		return creditHold{}, fail(422, "幂等键无效")
 	}
 	if meta == nil {
 		meta = object{}
 	}
-	for attempt := 0; attempt < 2; attempt++ {
-		hold, retryable, err := s.holdCreditsOnce(ctx, ownerID, op, refID, amount, idemKey, priceVersion, meta)
-		if err == nil || !retryable {
-			return hold, err
-		}
+	if err := channelLock(ctx, tx, "billing:"+ownerID+":"+op+":"+idemKey); err != nil {
+		return creditHold{}, err
 	}
-	return creditHold{}, errors.New("积分冻结重试后仍未成功")
-}
-
-func (s *server) holdCreditsOnce(ctx context.Context, ownerID, op, refID string, amount int64, idemKey, priceVersion string, meta object) (hold creditHold, retryable bool, err error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return creditHold{}, false, err
-	}
-	defer tx.Rollback()
-	existing, scanErr := scanHoldRow(tx.QueryRowContext(ctx, `SELECT id,owner_id,op,ref_id,amount,state,allocation,idem_key,price_version,metadata,created_at,settled_at FROM keagent_credit_hold WHERE owner_id=$1 AND op=$2 AND idem_key=$3 AND state<>'released'`, ownerID, op, idemKey))
+	existing, scanErr := scanHoldRow(tx.QueryRowContext(ctx, `SELECT id,owner_id,op,ref_id,amount,state,allocation,idem_key,price_version,metadata,created_at,settled_at FROM keagent_credit_hold WHERE owner_id=$1 AND op=$2 AND idem_key=$3 AND state<>'released' FOR UPDATE`, ownerID, op, idemKey))
 	if scanErr == nil {
-		return existing, false, nil
+		return existing, nil
 	}
 	if !errors.Is(scanErr, sql.ErrNoRows) {
-		return creditHold{}, false, scanErr
+		return creditHold{}, scanErr
 	}
-	if _, err = expireCreditsTx(ctx, tx, ownerID); err != nil {
-		return creditHold{}, false, err
+	if _, err := expireCreditsTx(ctx, tx, ownerID); err != nil {
+		return creditHold{}, err
 	}
 	// 先扣将过期的赠送积分，再扣充值积分；FOR UPDATE 保证并发下批次按同一顺序锁定。
-	rows, err := tx.QueryContext(ctx, `SELECT id, remaining FROM keagent_credit_lot WHERE owner_id=$1 AND remaining>0 ORDER BY expires_at ASC NULLS LAST, created_at ASC FOR UPDATE`, ownerID)
+	rows, err := tx.QueryContext(ctx, `SELECT id, remaining FROM keagent_credit_lot WHERE owner_id=$1 AND remaining>0 AND (expires_at IS NULL OR expires_at>now()) ORDER BY expires_at ASC NULLS LAST, created_at ASC,id FOR UPDATE`, ownerID)
 	if err != nil {
-		return creditHold{}, false, err
+		return creditHold{}, err
 	}
 	type lotAmount struct {
 		id        string
@@ -471,13 +491,13 @@ func (s *server) holdCreditsOnce(ctx context.Context, ownerID, op, refID string,
 		var l lotAmount
 		if err = rows.Scan(&l.id, &l.remaining); err != nil {
 			rows.Close()
-			return creditHold{}, false, err
+			return creditHold{}, err
 		}
 		lots = append(lots, l)
 	}
 	rows.Close()
 	if err = rows.Err(); err != nil {
-		return creditHold{}, false, err
+		return creditHold{}, err
 	}
 	allocation := []creditAllocation{}
 	remaining := amount
@@ -490,38 +510,27 @@ func (s *server) holdCreditsOnce(ctx context.Context, ownerID, op, refID string,
 			take = remaining
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE keagent_credit_lot SET remaining=remaining-$2, held=held+$2 WHERE id=$1`, l.id, take); err != nil {
-			return creditHold{}, false, err
+			return creditHold{}, err
 		}
 		allocation = append(allocation, creditAllocation{LotID: l.id, Amount: take})
 		remaining -= take
 	}
 	if remaining > 0 {
-		// 并发同幂等键可能在等锁期间已被其它事务创建，重新检查后再判不足。
-		existing, existingErr := scanHoldRow(tx.QueryRowContext(ctx, `SELECT id,owner_id,op,ref_id,amount,state,allocation,idem_key,price_version,metadata,created_at,settled_at FROM keagent_credit_hold WHERE owner_id=$1 AND op=$2 AND idem_key=$3`, ownerID, op, idemKey))
-		if existingErr == nil {
-			return existing, false, nil
-		}
-		if !errors.Is(existingErr, sql.ErrNoRows) {
-			return creditHold{}, false, existingErr
-		}
-		return creditHold{}, false, creditFail(402, "CREDITS_INSUFFICIENT", "积分不足，请先充值或兑换")
+		return creditHold{}, creditFail(402, "CREDITS_INSUFFICIENT", "积分不足，请先充值或兑换")
 	}
 	holdID := id()
 	if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_credit_hold(id,owner_id,op,ref_id,amount,state,allocation,idem_key,price_version,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, holdID, ownerID, op, refID, amount, creditStateHeld, mustJSON(allocation), idemKey, priceVersion, mustJSON(meta)); err != nil {
-		if isUniqueViolation(err) {
-			return creditHold{}, true, nil // 并发同幂等键：重试读取已有冻结单
-		}
-		return creditHold{}, false, err
+		return creditHold{}, err
 	}
 	for _, a := range allocation {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,op,ref_id,idem_key,price_version,metadata) VALUES($1,$2,'hold',$3,$4,$5,$6,$7,$8,$9)`, id(), ownerID, a.LotID, -a.Amount, op, refID, idemKey, priceVersion, mustJSON(meta)); err != nil {
-			return creditHold{}, false, err
+			return creditHold{}, err
 		}
 	}
-	if err = tx.Commit(); err != nil {
-		return creditHold{}, false, err
+	if err = writeCreditAudit(ctx, tx, ownerID, "credit.hold", holdID, meta); err != nil {
+		return creditHold{}, err
 	}
-	return creditHold{ID: holdID, OwnerID: ownerID, Op: op, RefID: refID, Amount: amount, State: creditStateHeld, Allocation: allocation, IdemKey: idemKey, PriceVersion: priceVersion, Metadata: meta}, false, nil
+	return creditHold{ID: holdID, OwnerID: ownerID, Op: op, RefID: refID, Amount: amount, State: creditStateHeld, Allocation: allocation, IdemKey: idemKey, PriceVersion: priceVersion, Metadata: meta}, nil
 }
 
 // captureHold 结算冻结单：actual 为实际消耗，差额退回；actual 为 0 表示全额释放。
@@ -535,6 +544,12 @@ func (s *server) captureHold(ctx context.Context, holdID string, actual int64) e
 		return err
 	}
 	defer tx.Rollback()
+	if err = captureHoldTx(ctx, tx, holdID, actual); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func captureHoldTx(ctx context.Context, tx *sql.Tx, holdID string, actual int64) error {
 	hold, err := lockHold(ctx, tx, holdID)
 	if err != nil {
 		return err
@@ -567,7 +582,7 @@ func (s *server) captureHold(ctx context.Context, holdID string, actual int64) e
 	if _, err = tx.ExecContext(ctx, `UPDATE keagent_credit_hold SET state=$2, settled_at=now(), allocation=$3, metadata=metadata || $4::jsonb WHERE id=$1`, hold.ID, creditStateCaptured, mustJSON(captured), mustJSON(settlement)); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return writeCreditAudit(ctx, tx, hold.OwnerID, "credit.captureHold", holdID, hold.Metadata)
 }
 
 // releaseHold 全额释放冻结单。已释放的重复释放直接返回成功（幂等）。
@@ -581,6 +596,12 @@ func (s *server) releaseHoldWithReason(ctx context.Context, holdID, releaseReaso
 		return err
 	}
 	defer tx.Rollback()
+	if err = releaseHoldWithReasonTx(ctx, tx, holdID, releaseReason); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func releaseHoldWithReasonTx(ctx context.Context, tx *sql.Tx, holdID string, releaseReason string) error {
 	hold, err := lockHold(ctx, tx, holdID)
 	if err != nil {
 		return err
@@ -597,7 +618,7 @@ func (s *server) releaseHoldWithReason(ctx context.Context, holdID, releaseReaso
 	if _, err = tx.ExecContext(ctx, `UPDATE keagent_credit_hold SET state=$2, settled_at=now(), metadata=metadata || $3::jsonb WHERE id=$1`, hold.ID, creditStateReleased, mustJSON(object{"releaseReason": releaseReason})); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return writeCreditAudit(ctx, tx, hold.OwnerID, "credit.releaseHoldWithReason", holdID, hold.Metadata)
 }
 
 // adjustCredits 后台差错调整：正数发放充值积分，负数按“先扣将过期的”从可用余额直接扣减（不动冻结中的额度）。
@@ -672,6 +693,9 @@ func (s *server) adjustCredits(ctx context.Context, ownerID string, delta int64,
 	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(remaining),0) FROM keagent_credit_lot WHERE owner_id=$1`, ownerID).Scan(&balance); err != nil {
 		return nil, err
 	}
+	if err = writeCreditAudit(ctx, tx, operatorID, "credit.adjust", ownerID, object{"delta": delta, "note": note}); err != nil {
+		return nil, err
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -705,6 +729,9 @@ func (s *server) redeemCreditCode(ctx context.Context, ownerID, rawCode string) 
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,ref_id,metadata) VALUES($1,$2,'redeem',$3,$4,$5,$6)`, id(), ownerID, lotID, amount, batchID, mustJSON(object{"codeHash": codeHash[:12]})); err != nil {
+		return nil, err
+	}
+	if err = writeCreditAudit(ctx, tx, ownerID, "credit.redeem", lotID, object{"batchId": batchID, "amount": amount}); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {

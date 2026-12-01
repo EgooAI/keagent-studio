@@ -375,6 +375,9 @@ func (s *server) createExchangeArtifact(ctx context.Context, a actor, body []byt
 		return nil, err
 	}
 	defer tx.Rollback()
+	if err = requireActiveAccount(ctx, tx, a); err != nil {
+		return nil, err
+	}
 	if _, err = readArtifactAssets(ctx, tx, a, input.Assets, false); err != nil {
 		return nil, err
 	}
@@ -408,9 +411,46 @@ func (s *server) createExchangeArtifact(ctx context.Context, a actor, body []byt
 	} else if err = auditArtifact(ctx, tx, a, "artifact.create", v.ID, object{"source": v.Source}); err != nil {
 		return nil, err
 	}
+	fallbackKey := input.Source.Producer + ":" + input.Source.TaskID
+	charge := n > 0
 	if billingTaskID != "" {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_credit_artifact_task(artifact_id,owner_id,task_id)
-			VALUES($1,$2,$3) ON CONFLICT(artifact_id) DO NOTHING`, v.ID, a.UserID, billingTaskID); err != nil {
+		result, err := tx.ExecContext(ctx, `INSERT INTO keagent_credit_artifact_task(artifact_id,owner_id,task_id) VALUES($1,$2,$3) ON CONFLICT(artifact_id) DO UPDATE SET task_id=excluded.task_id WHERE keagent_credit_artifact_task.task_id=$4 AND excluded.task_id<>$4`, v.ID, a.UserID, billingTaskID, fallbackKey)
+		if err != nil {
+			return nil, err
+		}
+		linked, err := result.RowsAffected()
+		if err != nil {
+			return nil, err
+		}
+		if !charge && linked > 0 {
+			var billed bool
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM keagent_credit_hold WHERE owner_id=$1 AND op='video_produce' AND idem_key=$2 AND state='captured')`, a.UserID, fallbackKey).Scan(&billed); err != nil {
+				return nil, err
+			}
+			charge = !billed
+			if billed {
+				if err = releaseHoldByKeyTx(ctx, tx, a.UserID, "video_produce", billingTaskID, "artifact_already_billed"); err != nil {
+					return nil, err
+				}
+			}
+			if err = writeCreditAudit(ctx, tx, a.UserID, "credit.artifact.link", v.ID, object{"taskId": billingTaskID}); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		billingTaskID = fallbackKey
+		if charge {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_credit_artifact_task(artifact_id,owner_id,task_id) VALUES($1,$2,$3)`, v.ID, a.UserID, billingTaskID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if charge {
+		h, err := pricedVideoHold(ctx, tx, a, "video_produce", billingTaskID, billingTaskID, object{"artifactId": v.ID})
+		if err != nil {
+			return nil, err
+		}
+		if err = captureHoldTx(ctx, tx, h.ID, h.Amount); err != nil {
 			return nil, err
 		}
 	}

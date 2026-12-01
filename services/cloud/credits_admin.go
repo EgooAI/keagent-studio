@@ -37,11 +37,11 @@ func (s *server) adminCredits(r *http.Request, a actor, kind string, body []byte
 		case "credits/holds":
 			return s.adminCreditHolds(ctx)
 		case "credits/pricing":
-			prices, version, err := readCreditPricing(ctx, s.db)
+			tariff, err := loadCreditTariff(ctx, s.db)
 			if err != nil {
 				return nil, err
 			}
-			return object{"prices": prices, "version": version}, nil
+			return object{"prices": tariff.Prices, "version": fmt.Sprintf("v%d", tariff.Version), "personalMultiplier": tariff.PersonalMultiplier, "creditsPerYuan": tariff.CreditsPerYuan}, nil
 		case "credits/welcome":
 			return adminReadSetting(ctx, s.db, "credit_welcome", object{"enabled": false, "amount": int64(0), "validityDays": 30})
 		case "credit-codes":
@@ -119,34 +119,54 @@ func (s *server) adminCreditList(ctx context.Context, query url.Values) (any, er
 	if v, err := strconvAtoiLimit(query.Get("offset"), 1<<30); err == nil && v >= 0 {
 		offset = int(v)
 	}
+	search := strings.TrimSpace(query.Get("q"))
+	planType := strings.TrimSpace(query.Get("planType"))
+	if planType != "" && planType != "enterprise" && planType != "personal" {
+		return nil, fail(422, "版本筛选参数无效")
+	}
+	const fromWhere = `
+FROM (
+  SELECT l.owner_id,
+         COALESCE(u.name,'') AS name,
+         COALESCE(u.email,'') AS email,
+         COALESCE(p.plan_type,'personal') AS plan_type,
+         COALESCE(st.name,'') AS store_name,
+         COALESCE(SUM(CASE WHEN l.kind='purchased' THEN l.remaining ELSE 0 END),0) AS purchased_available,
+         COALESCE(SUM(CASE WHEN l.kind='purchased' THEN l.held ELSE 0 END),0) AS purchased_held,
+         COALESCE(SUM(CASE WHEN l.kind='granted' THEN l.remaining ELSE 0 END),0) AS granted_available,
+         COALESCE(SUM(CASE WHEN l.kind='granted' THEN l.held ELSE 0 END),0) AS granted_held,
+         MIN(CASE WHEN l.kind='granted' AND l.remaining>0 THEN l.expires_at END) AS next_expiry
+  FROM keagent_credit_lot l
+  LEFT JOIN "user" u ON u.id=l.owner_id
+  LEFT JOIN keagent_account_profile p ON p.user_id=l.owner_id
+  LEFT JOIN keagent_store st ON st.id=p.store_id
+  GROUP BY l.owner_id, u.name, u.email, p.plan_type, st.name
+) summary
+WHERE ($1='' OR strpos(lower(concat_ws(' ', summary.name, summary.email, summary.store_name, summary.owner_id)), lower($1))>0)
+  AND ($2='' OR summary.plan_type=$2)`
 	var total int64
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT owner_id) FROM keagent_credit_lot`).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) `+fromWhere, search, planType).Scan(&total); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT l.owner_id, u.name, u.email,
-       COALESCE(SUM(CASE WHEN l.kind='purchased' THEN l.remaining ELSE 0 END),0),
-       COALESCE(SUM(CASE WHEN l.kind='purchased' THEN l.held ELSE 0 END),0),
-       COALESCE(SUM(CASE WHEN l.kind='granted' THEN l.remaining ELSE 0 END),0),
-       COALESCE(SUM(CASE WHEN l.kind='granted' THEN l.held ELSE 0 END),0),
-       MIN(CASE WHEN l.kind='granted' AND l.remaining>0 THEN l.expires_at END)
-FROM keagent_credit_lot l LEFT JOIN "user" u ON u.id=l.owner_id
-GROUP BY l.owner_id, u.name, u.email
-ORDER BY l.owner_id LIMIT $1 OFFSET $2`, limit, offset)
+SELECT owner_id, name, email, plan_type, store_name,
+       purchased_available, purchased_held, granted_available, granted_held, next_expiry`+fromWhere+`
+ORDER BY (purchased_available + granted_available) DESC, owner_id LIMIT $3 OFFSET $4`, search, planType, limit, offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	items := []any{}
 	for rows.Next() {
-		var ownerID, name, email sql.NullString
+		var ownerID, name, email, pType, storeName string
 		var purchasedAvailable, purchasedHeld, grantedAvailable, grantedHeld int64
 		var nextExpiry sql.NullTime
-		if err = rows.Scan(&ownerID, &name, &email, &purchasedAvailable, &purchasedHeld, &grantedAvailable, &grantedHeld, &nextExpiry); err != nil {
+		if err = rows.Scan(&ownerID, &name, &email, &pType, &storeName, &purchasedAvailable, &purchasedHeld, &grantedAvailable, &grantedHeld, &nextExpiry); err != nil {
 			return nil, err
 		}
 		item := object{
-			"ownerId": ownerID.String, "name": name.String, "email": email.String,
+			"ownerId": ownerID, "name": name, "email": email,
+			"planType": pType, "storeName": storeName,
 			"purchasedAvailable": purchasedAvailable, "purchasedHeld": purchasedHeld,
 			"grantedAvailable": grantedAvailable, "grantedHeld": grantedHeld,
 		}
@@ -163,6 +183,20 @@ ORDER BY l.owner_id LIMIT $1 OFFSET $2`, limit, offset)
 
 func (s *server) adminCreditOwnerDetail(ctx context.Context, ownerID string) (any, error) {
 	detail := object{"ownerId": ownerID}
+	var name, email, planType, storeName string
+	err := s.db.QueryRowContext(ctx, `
+SELECT COALESCE(u.name,''), COALESCE(u.email,''), COALESCE(p.plan_type,'personal'), COALESCE(st.name,'')
+FROM "user" u
+LEFT JOIN keagent_account_profile p ON p.user_id=u.id
+LEFT JOIN keagent_store st ON st.id=p.store_id
+WHERE u.id=$1`, ownerID).Scan(&name, &email, &planType, &storeName)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	detail["name"] = name
+	detail["email"] = email
+	detail["planType"] = planType
+	detail["storeName"] = storeName
 	lotRows, err := s.db.QueryContext(ctx, `
 SELECT id, kind, initial_amount, remaining, held, expires_at, source, created_at
 FROM keagent_credit_lot WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 100`, ownerID)
@@ -221,7 +255,7 @@ ORDER BY created_at DESC LIMIT 50`, ownerID)
 	detail["holds"] = holds
 
 	ledgerRows, err := s.db.QueryContext(ctx, `
-SELECT kind, amount, op, ref_id, operator_id, metadata, created_at
+SELECT id, kind, amount, op, ref_id, operator_id, metadata, created_at
 FROM keagent_credit_ledger WHERE owner_id=$1
 ORDER BY created_at DESC, id DESC LIMIT 50`, ownerID)
 	if err != nil {
@@ -229,17 +263,17 @@ ORDER BY created_at DESC, id DESC LIMIT 50`, ownerID)
 	}
 	ledger := []any{}
 	for ledgerRows.Next() {
-		var kind, op, refID, operatorID string
+		var ledgerID, kind, op, refID, operatorID string
 		var amount int64
 		var metadataRaw []byte
 		var createdAt time.Time
-		if err = ledgerRows.Scan(&kind, &amount, &op, &refID, &operatorID, &metadataRaw, &createdAt); err != nil {
+		if err = ledgerRows.Scan(&ledgerID, &kind, &amount, &op, &refID, &operatorID, &metadataRaw, &createdAt); err != nil {
 			ledgerRows.Close()
 			return nil, err
 		}
 		meta := object{}
 		_ = json.Unmarshal(metadataRaw, &meta)
-		ledger = append(ledger, object{"kind": kind, "amount": amount, "op": op, "refId": refID, "operatorId": operatorID, "metadata": meta, "createdAt": createdAt.UTC().Format(time.RFC3339)})
+		ledger = append(ledger, object{"id": ledgerID, "kind": kind, "amount": amount, "op": op, "refId": refID, "operatorId": operatorID, "metadata": meta, "createdAt": createdAt.UTC().Format(time.RFC3339)})
 	}
 	ledgerRows.Close()
 	if err = ledgerRows.Err(); err != nil {
@@ -340,14 +374,7 @@ func (s *server) adminCreditAdjust(ctx context.Context, a actor, input object) (
 	if !exists {
 		return nil, fail(404, "用户不存在")
 	}
-	result, err := s.adjustCredits(ctx, ownerID, delta, a.UserID, note)
-	if err != nil {
-		return nil, err
-	}
-	if err = writeCreditAudit(ctx, s.db, a.UserID, "credit.adjust", ownerID, object{"delta": delta, "note": note}); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return s.adjustCredits(ctx, ownerID, delta, a.UserID, note)
 }
 
 func (s *server) adminCreditSettle(ctx context.Context, a actor, input object) (any, error) {
@@ -358,7 +385,12 @@ func (s *server) adminCreditSettle(ctx context.Context, a actor, input object) (
 	}
 	var ownerID, state string
 	var amount int64
-	err := s.db.QueryRowContext(ctx, `SELECT owner_id, amount, state FROM keagent_credit_hold WHERE id=$1`, holdID).Scan(&ownerID, &amount, &state)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `SELECT owner_id, amount, state FROM keagent_credit_hold WHERE id=$1 FOR UPDATE`, holdID).Scan(&ownerID, &amount, &state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fail(404, "冻结单不存在")
 	}
@@ -369,17 +401,17 @@ func (s *server) adminCreditSettle(ctx context.Context, a actor, input object) (
 		return nil, fail(409, "冻结单已收尾，无需处理")
 	}
 	if action == "capture" {
-		err = s.captureHold(ctx, holdID, amount)
+		err = captureHoldTx(ctx, tx, holdID, amount)
 	} else {
-		err = s.releaseHold(ctx, holdID)
+		err = releaseHoldWithReasonTx(ctx, tx, holdID, "manual")
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err = writeCreditAudit(ctx, s.db, a.UserID, "credit.settle."+action, ownerID, object{"holdId": holdID, "amount": amount}); err != nil {
+	if err = writeCreditAudit(ctx, tx, a.UserID, "credit.settle."+action, ownerID, object{"holdId": holdID, "amount": amount}); err != nil {
 		return nil, err
 	}
-	return object{"holdId": holdID, "state": map[string]string{"capture": creditStateCaptured, "release": creditStateReleased}[action]}, nil
+	return object{"holdId": holdID, "state": map[string]string{"capture": creditStateCaptured, "release": creditStateReleased}[action]}, tx.Commit()
 }
 
 var creditCodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -557,7 +589,7 @@ func (s *server) adminCreditPricingUpdate(ctx context.Context, a actor, input ob
 		stored.Prices[key] = price
 	}
 	next := object{"version": stored.Version + 1, "prices": stored.Prices}
-	if _, err = tx.ExecContext(ctx, `UPDATE keagent_setting SET payload=$1 WHERE id='credit_pricing'`, mustJSON(next)); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE keagent_setting SET payload=payload || $1::jsonb WHERE id='credit_pricing'`, mustJSON(next)); err != nil {
 		return nil, err
 	}
 	if err = writeCreditAudit(ctx, tx, a.UserID, "credit.pricing.update", "credit_pricing", next); err != nil {

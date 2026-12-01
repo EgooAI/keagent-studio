@@ -487,17 +487,17 @@ func TestCreditSummaryAndWelcomeGrant(t *testing.T) {
 func TestCreditPricingConfig(t *testing.T) {
 	s := creditTestServer(t)
 	prices, version, err := readCreditPricing(t.Context(), s.db)
-	if err != nil || version != "default" || prices["opening"] != 100 {
+	if err != nil || version != "v2" || prices["opening"] != 0 {
 		t.Fatalf("default pricing: %#v %s %v", prices, version, err)
 	}
-	if _, err = s.db.ExecContext(t.Context(), `INSERT INTO keagent_setting(id,payload) VALUES('credit_pricing',$1)`, []byte(`{"version":2,"prices":{"opening":150,"script":0,"image_expand":99}}`)); err != nil {
+	if _, err = s.db.ExecContext(t.Context(), `INSERT INTO keagent_setting(id,payload) VALUES('credit_pricing',$1) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`, []byte(`{"version":2,"prices":{"opening":150,"script":0,"image_expand":99}}`)); err != nil {
 		t.Fatal(err)
 	}
 	prices, version, err = readCreditPricing(t.Context(), s.db)
 	if err != nil || version != "v2" {
 		t.Fatalf("configured pricing version: %s %v", version, err)
 	}
-	if prices["opening"] != 150 || prices["script"] != 0 || prices["voice_clone"] != 200 {
+	if prices["opening"] != 150 || prices["script"] != 0 || prices["voice_clone"] != 0 {
 		t.Fatalf("configured pricing merge wrong: %#v", prices)
 	}
 	if _, exists := prices["image_expand"]; exists {
@@ -592,7 +592,7 @@ func TestCreditsRoutes(t *testing.T) {
 	}
 	var priced object
 	if json.Unmarshal(w.Body.Bytes(), &priced) != nil ||
-		priced["version"] != "default" || obj(priced["prices"])["script"] != float64(5) {
+		priced["version"] != "v2" || obj(priced["prices"])["video_produce"] != float64(270) {
 		t.Fatalf("pricing wrong: %s", w.Body.String())
 	}
 

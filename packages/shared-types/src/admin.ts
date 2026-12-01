@@ -131,6 +131,11 @@ export interface AdminAIManagement {
   reusedTtsTestAt?: string | null;
 }
 export interface AdminOverview {
+  activeAgents: number;
+  activeStores: number;
+  monthTopupFen: string;
+  unsettledCommissionFen: string;
+  zeroOutputStores7d: number;
   users: number;
   devices: number;
   publishedResources: number;

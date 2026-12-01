@@ -23,12 +23,13 @@ func TestArtifactMediaElectronAgainstSharedAPI(t *testing.T) {
 		t.Fatal("FFPROBE_PATH must identify the test media probe")
 	}
 	s := exchangeTestServer(t)
+	grantForTest(t, s, "fixture-owner", creditKindPurchased, 5000, 0)
 	grantFile := filepath.Join(t.TempDir(), "comment-grants.json")
 	if err := os.WriteFile(grantFile, []byte("[]"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("KEAGENT_COMMENT_GRANTS_FILE", grantFile)
-	if _, err := s.db.Exec(douyinSchema + collectionSchema); err != nil {
+	if _, err := s.db.Exec(douyinSchema + collectionSchema + leadSchema); err != nil {
 		t.Fatal(err)
 	}
 	s.secret = "artifact-registry-integration-" + id()

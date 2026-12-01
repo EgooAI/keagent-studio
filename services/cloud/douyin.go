@@ -186,7 +186,36 @@ func readDouyinRecord(ctx context.Context, q exchangeReader, owner, recordID str
 	err = json.Unmarshal(raw, &v)
 	return v, err
 }
+
+// A late platform receipt may follow an interrupted attempt whose hold the sweeper already released.
+func capturePublishedRecord(ctx context.Context, tx *sql.Tx, v douyinRecord) error {
+	var state, version string
+	var amount int64
+	err := tx.QueryRowContext(ctx, `SELECT state,amount,price_version FROM keagent_credit_hold WHERE owner_id=$1 AND op='video_publish' AND idem_key=$2 ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE`, v.OwnerID, v.RequestKey).Scan(&state, &amount, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} // Publication created before per-platform billing.
+	if err != nil {
+		return err
+	}
+	if state == "released" {
+		if _, err = holdCreditsTx(ctx, tx, v.OwnerID, "video_publish", v.ID, amount, v.RequestKey, version, object{"platform": v.Platform, "artifactId": v.ArtifactID}); err != nil {
+			return err
+		}
+	}
+	return captureHoldByKeyTx(ctx, tx, v.OwnerID, "video_publish", v.RequestKey)
+}
 func writeDouyinRecord(ctx context.Context, tx *sql.Tx, v douyinRecord) error {
+	if v.State == "accepted" {
+		if err := capturePublishedRecord(ctx, tx, v); err != nil {
+			return err
+		}
+	}
+	if v.State == "failed" || v.State == "canceled" {
+		if err := releaseHoldByKeyTx(ctx, tx, v.OwnerID, "video_publish", v.RequestKey, "publish_"+v.State); err != nil {
+			return err
+		}
+	}
 	raw, _ := json.Marshal(v)
 	_, err := tx.ExecContext(ctx, `UPDATE keagent_douyin_publish SET payload=$3,state=$4,heartbeat_at=now() WHERE owner_id=$1 AND id=$2`, v.OwnerID, v.ID, raw, v.State)
 	return err
@@ -492,6 +521,9 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 			}
 		}
 		v := douyinRecord{douyinInput: in, ID: id(), OwnerID: a.UserID, DeviceID: a.DeviceID, ArtifactID: current.ID, State: "running", CreatedAt: now(), UpdatedAt: now(), Logs: []douyinLog{}}
+		if _, err = pricedVideoHold(ctx, tx, a, "video_publish", v.ID, in.RequestKey, object{"platform": platform, "artifactId": current.ID}); err != nil {
+			return nil, err
+		}
 		raw, _ := json.Marshal(v)
 		_, err = tx.ExecContext(ctx, `INSERT INTO keagent_douyin_publish(id,owner_id,device_id,artifact_id,handoff_id,request_key,fingerprint,state,payload) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, v.ID, a.UserID, a.DeviceID, v.ArtifactID, in.HandoffID, in.RequestKey, in.fingerprint(), v.State, raw)
 		result = object{"record": v, "created": true}
@@ -715,10 +747,42 @@ func observeDouyin(ctx context.Context, tx *sql.Tx, v douyinRecord) error {
 }
 
 func (s *server) sweepDouyin(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE keagent_douyin_publish SET state=CASE WHEN state='submitting' THEN 'unknown' ELSE 'failed' END,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rr, err := tx.QueryContext(ctx, `UPDATE keagent_douyin_publish SET state=CASE WHEN state='submitting' THEN 'unknown' ELSE 'failed' END,
  payload=payload || jsonb_build_object('state',CASE WHEN state='submitting' THEN 'unknown' ELSE 'failed' END,'errorCode',CASE WHEN state='submitting' THEN 'PUBLISH_OUTCOME_UNKNOWN' ELSE 'INTERRUPTED' END,'updatedAt',$1::text)
- WHERE state IN('running','submitting') AND heartbeat_at < now()-interval '90 seconds'`, now())
-	return err
+ WHERE state IN('running','submitting') AND heartbeat_at < now()-interval '90 seconds' RETURNING owner_id,request_key,state`, now())
+	if err != nil {
+		return err
+	}
+	type stale struct{ owner, key, state string }
+	var records []stale
+	for rr.Next() {
+		var v stale
+		if err = rr.Scan(&v.owner, &v.key, &v.state); err != nil {
+			rr.Close()
+			return err
+		}
+		records = append(records, v)
+	}
+	rr.Close()
+	if err = rr.Err(); err != nil {
+		return err
+	}
+	for _, v := range records {
+		if err = writeCreditAudit(ctx, tx, "system", "publish.timeout", v.key, object{"state": v.state, "ownerId": v.owner}); err != nil {
+			return err
+		}
+		if v.state == "failed" {
+			if err = releaseHoldByKeyTx(ctx, tx, v.owner, "video_publish", v.key, "publish_failed"); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *server) adminDouyin(r *http.Request, a actor, body []byte) (any, error) {

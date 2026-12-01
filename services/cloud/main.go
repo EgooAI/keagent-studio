@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS keagent_device (id text PRIMARY KEY, owner_id text NO
 CREATE TABLE IF NOT EXISTS keagent_setting (id text PRIMARY KEY, payload jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS keagent_audit (id text PRIMARY KEY, actor_id text NOT NULL, action text NOT NULL, target_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE keagent_audit ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
-`
+` + channelCommercialSchema
 
 func (s *server) verify(r *http.Request, body []byte) (actor, error) {
 	var a actor
@@ -253,6 +253,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		r = r.WithContext(ctx)
 	}
+	if strings.HasPrefix(r.URL.Path, "/v1/portal/") {
+		v, e := s.portal(r, a)
+		respond(w, v, e)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/v1/admin/") {
 		if !strings.Contains(","+a.Role+",", ",admin,") {
 			respond(w, nil, fail(403, "需要管理员权限"))
@@ -287,12 +292,17 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/v1/credits/pricing" {
-		prices, version, e := readCreditPricing(r.Context(), s.db)
+		pricing, e := effectivePricingForUser(r.Context(), s.db, a.UserID)
 		if e != nil {
 			respond(w, nil, e)
 			return
 		}
-		respond(w, object{"prices": prices, "version": version}, nil)
+		respond(w, pricing, nil)
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/v1/credits/release-video-hold" {
+		v, e := s.releaseVideoHold(r.Context(), a, body)
+		respond(w, v, e)
 		return
 	}
 	if r.Method == "POST" && r.URL.Path == "/v1/credits/redeem" {
@@ -696,6 +706,12 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 		return s.adminDouyin(r, a, body)
 	}
 	kind := strings.TrimPrefix(r.URL.Path, "/v1/admin/")
+	if kind == "settlements" || strings.HasPrefix(kind, "settlements/") {
+		return s.settlements(r, a, kind, body)
+	}
+	if channelRoute(kind) {
+		return s.channelAdmin(r, a, kind, body)
+	}
 	if kind == "ai-config" || strings.HasPrefix(kind, "ai-config/") {
 		return s.manageAI(r, a, kind, body)
 	}

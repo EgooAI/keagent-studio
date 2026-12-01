@@ -90,7 +90,10 @@ func TestChargeSyncSettlesReleasesAndReplays(t *testing.T) {
 
 func TestPanoramaTTSCreditsPerKiloChar(t *testing.T) {
 	s := chargeTestServer(t)
-	grantForTest(t, s, "u1", creditKindPurchased, 25, 0)
+	if _, err := s.db.Exec(`UPDATE keagent_setting SET payload=jsonb_set(payload,'{prices,tts_per_kilo_char}','10') WHERE id='credit_pricing'`); err != nil {
+		t.Fatal(err)
+	}
+	grantForTest(t, s, "u1", creditKindPurchased, 35, 0)
 	var synthCalls atomic.Int32
 	s.speech = func(_ context.Context, operation string, _ object, _ string) ([]byte, error) {
 		if operation != qwenSynthesis {
@@ -107,7 +110,7 @@ func TestPanoramaTTSCreditsPerKiloChar(t *testing.T) {
 		}
 		return obj(value), nil
 	}
-	text := strings.Repeat("好", 1500) // ceil(1500/1000)=2 千字 → 默认 20
+	text := strings.Repeat("好", 1500) // ceil(1500/1000)=2 千字 → 个人价 30
 	result, err := call(text)
 	if err == nil {
 		_, err = json.Marshal(result["pcm"])
@@ -225,6 +228,9 @@ func TestRetiredOpeningQuerySettlesHistoricalHold(t *testing.T) {
 
 func TestVoiceCloneCreditsLifecycle(t *testing.T) {
 	s := chargeTestServer(t)
+	if _, err := s.db.Exec(`UPDATE keagent_setting SET payload=jsonb_set(payload,'{prices,voice_clone}','133') WHERE id='credit_pricing'`); err != nil {
+		t.Fatal(err)
+	}
 	configureBailianTest(t)
 	grantForTest(t, s, "u1", creditKindPurchased, 200, 0)
 	status := "DEPLOYING"

@@ -1,3 +1,4 @@
+export * from "./channel";
 export * from "./douyin";
 export * from "./comment-observation";
 export type * from "./collection";

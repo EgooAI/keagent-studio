@@ -84,6 +84,24 @@ func TestDouyinScheduledPublishRecord(t *testing.T) {
 
 func TestChannelsAndDouyinMayPublishSameArtifact(t *testing.T) {
 	s, a, input := douyinFixture(t)
+	// Wave 1 V3: subsequent platform attempts use the current enterprise plan.
+	if _, err := s.db.Exec(`INSERT INTO keagent_store(id,name) VALUES('enterprise-store','门店')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO keagent_account_profile(user_id,plan_type,store_id) VALUES($1,'enterprise','enterprise-store')`, a.UserID); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := chargeBalance(t, s, a.UserID)
+	failed := createdDouyin(t, s, a, input)
+	if after, held := chargeBalance(t, s, a.UserID); after != before-60 || held != 60 {
+		t.Fatal("publish hold", after, held)
+	}
+	failed.State = "failed"
+	mustDouyin(t, s, a, "records/report", failed)
+	if after, held := chargeBalance(t, s, a.UserID); after != before || held != 0 {
+		t.Fatal("failed publish refund", after, held)
+	}
+	input.RequestKey = id()
 	input.Batch = true
 	first := createdDouyin(t, s, a, input)
 	first.State = "submitting"
@@ -118,6 +136,9 @@ func TestChannelsAndDouyinMayPublishSameArtifact(t *testing.T) {
 	list := mustDouyin(t, s, a, "records/list", object{"platform": "channels"}).(object)
 	if list["total"] != 1 {
 		t.Fatalf("unexpected Channels record count %v", list["total"])
+	}
+	if after, held := chargeBalance(t, s, a.UserID); after != before-120 || held != 0 {
+		t.Fatal("two successful platforms", after, held)
 	}
 	var observed bool
 	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM keagent_douyin_observation WHERE record_id=$1)`, record.ID).Scan(&observed); err != nil || observed {

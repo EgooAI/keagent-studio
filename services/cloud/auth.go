@@ -182,7 +182,7 @@ func (s *server) cors(w http.ResponseWriter, r *http.Request) bool {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 	}
 	if r.Method == "OPTIONS" {
-		if origin == "" || (r.Header.Get("Access-Control-Request-Method") != "GET" && r.Header.Get("Access-Control-Request-Method") != "POST") {
+		if origin == "" || (r.Header.Get("Access-Control-Request-Method") != "GET" && r.Header.Get("Access-Control-Request-Method") != "POST" && !(strings.HasPrefix(r.URL.Path, "/v1/admin/") && r.Header.Get("Access-Control-Request-Method") == "PUT")) {
 			respond(w, nil, fail(403, "跨域请求无效"))
 			return false
 		}
@@ -194,7 +194,7 @@ func (s *server) cors(w http.ResponseWriter, r *http.Request) bool {
 				return false
 			}
 		}
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT")
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Keagent-Device")
 		w.Header().Set("Access-Control-Max-Age", "300")
 		w.WriteHeader(http.StatusNoContent)

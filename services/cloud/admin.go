@@ -301,6 +301,23 @@ func queryAdminOverview(ctx context.Context, db adminQuerier) (object, error) {
 		return nil, err
 	}
 	out["users"], out["devices"], out["publishedResources"], out["failedTasks"] = users, devices, resources, failed
+	var activeAgents, activeStores, zeroOutput int
+	var monthTopup, unsettled string
+	err = db.QueryRowContext(ctx, `WITH active_stores AS (
+   SELECT id FROM keagent_store WHERE status='active' AND (expires_at IS NULL OR expires_at>now())
+ ) SELECT
+ (SELECT count(*) FROM keagent_partner WHERE partner_type='agent' AND status='active'),
+ count(*),
+ (SELECT coalesce(sum(amount_fen),0)::text FROM keagent_order WHERE order_type='credit_topup' AND status='activated'
+  AND to_char(activated_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM')=`+billingMonthSQL+`),
+ (SELECT coalesce(sum(amount_fen),0)::text FROM keagent_commission_event WHERE settlement_item_id='' AND amount_fen<>0),
+ count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM keagent_account_profile p JOIN keagent_video_artifact v ON v.owner_id=p.user_id
+  WHERE p.store_id=active_stores.id AND p.plan_type='enterprise' AND (v.payload->>'createdAt')::timestamptz BETWEEN now()-interval '7 days' AND now()))
+ FROM active_stores`).Scan(&activeAgents, &activeStores, &monthTopup, &unsettled, &zeroOutput)
+	if err != nil {
+		return nil, err
+	}
+	out["activeAgents"], out["activeStores"], out["monthTopupFen"], out["unsettledCommissionFen"], out["zeroOutputStores7d"] = activeAgents, activeStores, monthTopup, unsettled, zeroOutput
 	out["recentFailedTasks"], out["services"] = list["items"], aiServicesFor(ctx)
 	return out, nil
 }
