@@ -679,6 +679,10 @@ a {
   gap: 16px;
 }
 
+.admin-kpi-grid.admin-channel-kpis {
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+}
+
 .admin-kpi-grid.admin-publish-kpis {
   grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
 }
@@ -1944,4 +1948,181 @@ a.admin-kpi-card:hover .admin-kpi-arrow {
 }
 .admin-clip-subtitle.large {
   font-size: 1.12em;
+}
+
+/* ==================== Channel & Multi-Role Portal ==================== */
+
+.admin-channel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.admin-channel-kpis {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.admin-progress-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 156px;
+}
+
+.admin-progress-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.admin-progress-cell .ant-progress {
+  margin: 0;
+  line-height: 1;
+}
+
+.admin-summary-strip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--admin-ink-secondary);
+}
+
+.admin-summary-strip strong {
+  color: var(--admin-ink);
+  font-weight: 650;
+}
+
+.admin-event-summary {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.admin-event-summary-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  min-width: 148px;
+  background: var(--admin-subtle);
+  border: 1px solid var(--admin-line);
+  border-radius: 10px;
+}
+
+.admin-event-summary-item span {
+  font-size: 12px;
+  color: var(--admin-muted);
+}
+
+.admin-event-summary-item strong {
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--admin-ink);
+}
+
+.admin-policy-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 18px;
+}
+
+.admin-policy-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.portal-role-box {
+  padding: 0 14px 12px;
+  border-bottom: 1px solid var(--admin-line);
+  margin-bottom: 8px;
+  flex-shrink: 0;
+}
+
+.portal-role-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--admin-muted);
+  margin-bottom: 6px;
+}
+
+.portal-role-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--admin-subtle);
+  border: 1px solid var(--admin-line);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--admin-muted);
+}
+
+.portal-heading-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.portal-section-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--admin-ink-secondary);
+  margin: 0 0 10px;
+  letter-spacing: 0.01em;
+}
+
+.portal-kpi-card {
+  cursor: default;
+}
+
+.portal-kpi-card:hover {
+  transform: none;
+  border-color: var(--admin-line);
+  box-shadow: var(--admin-shadow-xs);
+}
+
+.portal-kpi-primary {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 5%, var(--admin-surface)),
+    var(--admin-surface)
+  );
+  border-color: var(--accent-border);
+}
+
+.portal-kpi-sub {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--admin-muted);
+  line-height: 1.45;
+}
+
+.portal-tier-card .ant-progress {
+  margin-bottom: 0;
+}
+
+@media (max-width: 1280px) {
+  .admin-channel-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .admin-policy-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .admin-channel-kpis,
+  .admin-policy-grid {
+    grid-template-columns: 1fr;
+  }
 }

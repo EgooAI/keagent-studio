@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   App,
   Button,
+  Checkbox,
   Descriptions,
   Drawer,
   Empty,
   Form,
   Input,
+  InputNumber,
   Modal,
   Select,
   Space,
@@ -18,11 +20,29 @@ import {
   Tooltip,
   Typography,
 } from "antd";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Plus, RefreshCw } from "lucide-react";
+import { Plus, RefreshCw, UserPlus } from "lucide-react";
 import { serviceRequest, type SessionUser } from "@keagent/api-client";
-import type { AdminDevice, AdminUser } from "@keagent/shared-types";
+import type {
+  AccountProfile,
+  AdminDevice,
+  AdminUser,
+  StoreRow,
+} from "@keagent/shared-types";
+import {
+  Choice,
+  localDate,
+  money,
+  planNames,
+  ProfileDrawer,
+  ProfileFields,
+  profileValues,
+  TopupButton,
+  useChannel,
+  useChannelSave,
+  useDirectory,
+} from "./ChannelForms";
 import {
   auth,
   dateTime,
@@ -35,56 +55,55 @@ import {
   userLabel,
 } from "./admin-api";
 import AdminUserSelect from "./AdminUserSelect";
+import {
+  ExpiryBadge,
+  storeActivityColumns,
+  StoreStatusTag,
+} from "./StoreActivity";
 
 const passwordLengthRule = { min: 8, message: "至少 8 个字符" };
 
-export default function AdminUsers({
-  currentUser,
-  pendingExit,
-  setPendingExit,
-}: {
-  currentUser: SessionUser;
-  pendingExit: AdminUser | null;
-  setPendingExit: (user: AdminUser | null) => void;
-}) {
-  const { params, setParams } = useAdminParams();
-  const tab = params.get("tab") === "devices" ? "devices" : "users";
+type AccountRowLike = {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  banned: boolean;
+  banReason?: string | null;
+  createdAt?: string;
+};
+
+type CreatePreset = {
+  planType: "enterprise" | "personal";
+  storeId?: string;
+  storeName?: string;
+  lockedPlan?: boolean;
+};
+
+function toAdminUser(a: AccountProfile): AdminUser {
+  return {
+    id: a.userId,
+    name: a.name || "",
+    email: a.email || "",
+    role: a.role || "user",
+    banned: !!a.banned,
+    banReason: null,
+    createdAt: a.createdAt || "",
+  };
+}
+
+function IdentityTags({ profile }: { profile?: AccountProfile }) {
+  if (!profile) return null;
   return (
     <>
-      <Tabs
-        activeKey={tab}
-        onChange={(key) =>
-          setParams({
-            tab: key === "devices" ? "devices" : undefined,
-            q: undefined,
-            role: undefined,
-            banned: undefined,
-            ownerId: undefined,
-            revoked: undefined,
-          })
-        }
-        items={[
-          {
-            key: "users",
-            label: "用户",
-            children: (
-              <UsersTable
-                currentUser={currentUser}
-                pendingExit={pendingExit}
-                setPendingExit={setPendingExit}
-              />
-            ),
-          },
-          { key: "devices", label: "设备", children: <DevicesTable /> },
-        ]}
-        destroyOnHidden
-      />
-      <UserDetail />
+      {profile.isStoreOwner && <Tag color="cyan">店东</Tag>}
+      {profile.isAgent && <Tag color="blue">区域代理</Tag>}
+      {profile.isBd && <Tag color="purple">招商经理</Tag>}
     </>
   );
 }
 
-function UsersTable({
+function useAccountOperations({
   currentUser,
   pendingExit,
   setPendingExit,
@@ -94,24 +113,40 @@ function UsersTable({
   setPendingExit: (user: AdminUser | null) => void;
 }) {
   const { modal, message } = App.useApp();
-  const { params, setParams } = useAdminParams();
-  const query = useAdminList("users");
   const action = useAdminAction();
-  const [createOpen, setCreateOpen] = useState(false);
+  const client = useQueryClient();
+  const [editing, setEditing] = useState<AccountProfile | null>(null);
   const [resetUser, setResetUser] = useState<AdminUser | null>(null);
+  const [createPreset, setCreatePreset] = useState<CreatePreset | null>(null);
   const [createForm] = Form.useForm<{
     name: string;
     email: string;
     password: string;
+    planType: "enterprise" | "personal";
+    storeId?: string;
   }>();
   const [passwordForm] = Form.useForm<{ password: string; confirm: string }>();
 
-  function confirmExit(row: AdminUser) {
+  useEffect(() => {
+    if (createPreset) {
+      createForm.resetFields();
+      createForm.setFieldsValue({
+        planType: createPreset.planType,
+        storeId: createPreset.storeId,
+      });
+    }
+  }, [createPreset, createForm]);
+
+  function openCreate(preset: CreatePreset) {
+    setCreatePreset(preset);
+  }
+
+  function confirmExit(row: AccountRowLike) {
     modal.confirm({
       title: "强制退出该用户？",
       content: (
         <p>
-          {userLabel(row)}{" "}
+          {userLabel(row as AdminUser)}{" "}
           的所有登录会话将立即失效，用户需要重新登录。不会删除业务数据。
         </p>
       ),
@@ -129,13 +164,14 @@ function UsersTable({
       },
     });
   }
-  function toggleUser(row: AdminUser) {
+
+  function toggleUser(row: AccountRowLike) {
     let reason = "管理员停用账号";
     modal.confirm({
       title: row.banned ? "启用该用户？" : "停用该用户并强制退出？",
       content: (
         <>
-          <p>{userLabel(row)}</p>
+          <p>{userLabel(row as AdminUser)}</p>
           <p>
             {row.banned
               ? "启用后，用户可以重新登录使用客户端。"
@@ -179,6 +215,7 @@ function UsersTable({
       },
     });
   }
+
   async function resetPassword() {
     if (!resetUser) return;
     let values;
@@ -207,6 +244,953 @@ function UsersTable({
       setResetUser(null);
     }
   }
+
+  function renderModals() {
+    const createTitle = createPreset?.storeName
+      ? `在「${createPreset.storeName}」新增企业账号`
+      : createPreset?.planType === "personal" && createPreset.lockedPlan
+        ? "新增个人客户"
+        : "创建普通用户";
+
+    return (
+      <>
+        {editing && (
+          <ProfileDrawer profile={editing} close={() => setEditing(null)} />
+        )}
+        <Modal
+          title={createTitle}
+          open={!!createPreset}
+          onCancel={() => {
+            if (!action.busy) {
+              setCreatePreset(null);
+              createForm.resetFields();
+            }
+          }}
+          onOk={() => createForm.submit()}
+          okText="确认创建"
+          cancelText="取消"
+          confirmLoading={action.busy}
+          destroyOnHidden
+        >
+          <p className="admin-secondary">
+            开通后，用户使用邮箱和初始密码登录客户端，并自动获得开号赠送积分。
+          </p>
+          <Form
+            form={createForm}
+            initialValues={{
+              planType: createPreset?.planType ?? "personal",
+              storeId: createPreset?.storeId,
+            }}
+            layout="vertical"
+            className="admin-block"
+            onFinish={async (values) => {
+              if (
+                await action.run(async () => {
+                  const made = await unwrap(
+                    auth.admin.createUser({
+                      name: values.name.trim(),
+                      email: values.email.trim(),
+                      password: values.password,
+                      role: "user",
+                    }),
+                  );
+                  setCreatePreset(null);
+                  try {
+                    await serviceRequest("/v1/admin/accounts/provision", {
+                      ...profileValues(values),
+                      userId: made.user.id,
+                    });
+                  } catch (error) {
+                    throw new Error(
+                      "账号已创建，请在「全部账号」补全归属并发放积分。" +
+                        (error instanceof Error ? error.message : ""),
+                    );
+                  } finally {
+                    await client.invalidateQueries({ queryKey: ["admin"] });
+                  }
+                }, "账号已开通")
+              ) {
+                setCreatePreset(null);
+                createForm.resetFields();
+              }
+            }}
+          >
+            <ProfileFields
+              opening
+              lockedPlan={
+                createPreset?.lockedPlan ? createPreset.planType : undefined
+              }
+              lockedStoreId={createPreset?.storeId}
+            />
+            <Form.Item
+              name="name"
+              label="用户姓名"
+              rules={[
+                { required: true, whitespace: true, message: "请输入用户姓名" },
+                { max: 60 },
+              ]}
+            >
+              <Input autoComplete="off" />
+            </Form.Item>
+            <Form.Item
+              name="email"
+              label="登录邮箱"
+              rules={[
+                { required: true, type: "email", message: "请输入有效邮箱" },
+              ]}
+            >
+              <Input autoComplete="off" />
+            </Form.Item>
+            <Form.Item
+              name="password"
+              label="初始密码"
+              rules={[
+                { required: true, message: "请输入初始密码" },
+                passwordLengthRule,
+              ]}
+            >
+              <Input.Password autoComplete="new-password" />
+            </Form.Item>
+          </Form>
+        </Modal>
+
+        <Modal
+          title="重置密码并强制退出"
+          open={!!resetUser}
+          onCancel={() => {
+            if (!action.busy) {
+              setResetUser(null);
+              passwordForm.resetFields();
+            }
+          }}
+          onOk={() => void resetPassword()}
+          okText="确认重置并强制退出"
+          cancelText="取消"
+          confirmLoading={action.busy}
+          destroyOnHidden
+        >
+          <p>{resetUser ? userLabel(resetUser) : ""}</p>
+          <Alert
+            type="warning"
+            showIcon
+            title="新密码将立即生效"
+            description="随后撤销该用户的全部登录会话，用户需要使用新密码重新登录。"
+          />
+          <Form form={passwordForm} layout="vertical" className="admin-block">
+            <Form.Item
+              name="password"
+              label="新密码"
+              rules={[
+                { required: true, message: "请输入新密码" },
+                passwordLengthRule,
+              ]}
+            >
+              <Input.Password autoComplete="new-password" />
+            </Form.Item>
+            <Form.Item
+              name="confirm"
+              label="确认新密码"
+              dependencies={["password"]}
+              rules={[
+                { required: true, message: "请再次输入新密码" },
+                ({ getFieldValue }) => ({
+                  validator: (_, value) =>
+                    !value || getFieldValue("password") === value
+                      ? Promise.resolve()
+                      : Promise.reject(new Error("两次密码不一致")),
+                }),
+              ]}
+            >
+              <Input.Password autoComplete="new-password" />
+            </Form.Item>
+          </Form>
+        </Modal>
+      </>
+    );
+  }
+
+  return {
+    action,
+    currentUser,
+    pendingExit,
+    setEditing,
+    setResetUser,
+    openCreate,
+    confirmExit,
+    toggleUser,
+    renderModals,
+  };
+}
+
+type AccountOps = ReturnType<typeof useAccountOperations>;
+
+function StoreMembersSubtable({
+  store,
+  members,
+  ownerProfile,
+  ops,
+}: {
+  store: StoreRow;
+  members: AccountProfile[];
+  ownerProfile?: AccountProfile;
+  ops: AccountOps;
+}) {
+  const { setParams } = useAdminParams();
+  const { save, busy } = useChannelSave();
+  const isFull = store.seatsUsed >= store.seatLimit;
+  const ownerNotInStore =
+    ownerProfile &&
+    !(
+      ownerProfile.planType === "enterprise" &&
+      ownerProfile.storeId === store.id
+    );
+
+  return (
+    <div className="admin-subpanel">
+      <div className="admin-toolbar" style={{ marginBottom: 12 }}>
+        <Space wrap size={10}>
+          <strong>「{store.name}」企业成员</strong>
+          <Tag color={isFull ? "red" : "blue"} className="admin-num">
+            席位 {members.length} / {store.seatLimit}
+          </Tag>
+          {ownerProfile && (
+            <span className="admin-secondary" style={{ marginTop: 0 }}>
+              店东：{ownerProfile.name}（{ownerProfile.email}）
+            </span>
+          )}
+        </Space>
+        <Space wrap>
+          {ownerNotInStore && !isFull && (
+            <Button
+              size="small"
+              loading={busy}
+              onClick={() =>
+                void save(
+                  "accounts/" +
+                    encodeURIComponent(ownerProfile.userId) +
+                    "/profile",
+                  {
+                    planType: "enterprise",
+                    storeId: store.id,
+                    userId: ownerProfile.userId,
+                  },
+                  "PUT",
+                )
+              }
+            >
+              将店东划入本店企业席位
+            </Button>
+          )}
+          <Button
+            size="small"
+            type="primary"
+            icon={<UserPlus size={14} />}
+            disabled={isFull || store.status !== "active"}
+            onClick={() =>
+              ops.openCreate({
+                planType: "enterprise",
+                storeId: store.id,
+                storeName: store.name,
+                lockedPlan: true,
+              })
+            }
+          >
+            {isFull ? "席位已满" : "在本店新增账号"}
+          </Button>
+        </Space>
+      </div>
+      <Table<AccountProfile>
+        size="small"
+        rowKey="userId"
+        dataSource={members}
+        pagination={false}
+        scroll={{ x: "max-content" }}
+        locale={{
+          emptyText: (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="该门店暂未绑定企业成员，可点击右上角「在本店新增账号」，或从「个人客户」移入。"
+            />
+          ),
+        }}
+        columns={[
+          {
+            title: "成员",
+            width: 240,
+            render: (_, m) => (
+              <div className="admin-user-cell">
+                <div className="admin-user-cell-head">
+                  <Button
+                    type="link"
+                    className="admin-cell-link"
+                    onClick={() => setParams({ userId: m.userId }, false)}
+                  >
+                    {m.name || "未命名用户"}
+                  </Button>
+                  {m.userId === store.ownerUserId && (
+                    <Tag color="cyan">店东</Tag>
+                  )}
+                  {!m.openGrantDone && <Tag color="orange">待补档</Tag>}
+                </div>
+                <span className="admin-secondary">{m.email}</span>
+              </div>
+            ),
+          },
+          {
+            title: "充值 / 赠送积分",
+            align: "right",
+            width: 150,
+            render: (_, m) => (
+              <span className="admin-num">
+                <strong>{(m.purchased ?? 0).toLocaleString("zh-CN")}</strong> /{" "}
+                {(m.granted ?? 0).toLocaleString("zh-CN")}
+              </span>
+            ),
+          },
+          {
+            title: "到期时间",
+            width: 185,
+            render: (_, m) => (
+              <ExpiryBadge expiresAt={m.expiresAt || store.expiresAt} />
+            ),
+          },
+          {
+            title: "状态",
+            width: 84,
+            render: (_, m) => (
+              <Tag color={m.banned ? "default" : "green"}>
+                {m.banned ? "已停用" : "正常"}
+              </Tag>
+            ),
+          },
+          {
+            title: "操作",
+            align: "right",
+            width: 290,
+            render: (_, m) => {
+              const row = toAdminUser(m);
+              const isSelf = m.userId === ops.currentUser.userId;
+              return (
+                <Space className="admin-row-actions" size={2}>
+                  <TopupButton userId={m.userId} buttonType="link" />
+                  <Button type="link" onClick={() => ops.setEditing(m)}>
+                    {m.openGrantDone ? "调整归属" : "补档发分"}
+                  </Button>
+                  <Button
+                    type="link"
+                    disabled={ops.action.busy || isSelf || !!ops.pendingExit}
+                    onClick={() => ops.setResetUser(row)}
+                  >
+                    重置密码
+                  </Button>
+                  <Button
+                    type="link"
+                    danger={!m.banned}
+                    disabled={ops.action.busy || isSelf}
+                    onClick={() => ops.toggleUser(row)}
+                  >
+                    {m.banned ? "启用" : "停用"}
+                  </Button>
+                </Space>
+              );
+            },
+          },
+        ]}
+      />
+    </div>
+  );
+}
+
+function StoresAndEnterpriseTab({ ops }: { ops: AccountOps }) {
+  const dir = useDirectory();
+  const storesQuery = useChannel<StoreRow[]>("stores");
+  const { save, busy } = useChannelSave();
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [editingStore, setEditingStore] = useState<Partial<StoreRow> | null>(
+    null,
+  );
+  const [newStoreId, setNewStoreId] = useState("");
+  const [storeForm] = Form.useForm();
+
+  const membersByStore = useMemo(() => {
+    const map = new Map<string, AccountProfile[]>();
+    for (const a of dir.accounts) {
+      if (a.planType === "enterprise" && a.storeId) {
+        const list = map.get(a.storeId) ?? [];
+        list.push(a);
+        map.set(a.storeId, list);
+      }
+    }
+    return map;
+  }, [dir.accounts]);
+
+  const accountById = useMemo(
+    () => new Map(dir.accounts.map((a) => [a.userId, a])),
+    [dir.accounts],
+  );
+
+  const label = (opts: { label: string; value: string }[], v?: string) =>
+    (v && opts.find((x) => x.value === v)?.label) || (
+      <span className="admin-empty-val">—</span>
+    );
+
+  const filteredStores = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (storesQuery.data ?? []).filter((s) => {
+      if (statusFilter && s.status !== statusFilter) return false;
+      if (!q) return true;
+      const owner = accountById.get(s.ownerUserId);
+      const members = membersByStore.get(s.id) ?? [];
+      const hay = [
+        s.name,
+        s.cityName,
+        s.cityCode,
+        owner?.name,
+        owner?.email,
+        ...members.flatMap((m) => [m.name, m.email]),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [storesQuery.data, search, statusFilter, accountById, membersByStore]);
+
+  const totalEnterpriseUsers = useMemo(
+    () =>
+      dir.accounts.filter((a) => a.planType === "enterprise" && !!a.storeId)
+        .length,
+    [dir.accounts],
+  );
+
+  function openStoreModal(row: Partial<StoreRow>) {
+    setNewStoreId(crypto.randomUUID());
+    storeForm.resetFields();
+    storeForm.setFieldsValue({
+      ...row,
+      expiresAt: localDate(row.expiresAt),
+      status: row.status || "active",
+    });
+    setEditingStore(row);
+  }
+
+  const isExisting = !!editingStore?.id;
+
+  return (
+    <section className="admin-panel admin-table-panel">
+      <div className="admin-section-heading">
+        <div>
+          <h2>门店与企业用户（按店东聚合）</h2>
+          <p className="admin-secondary">
+            点击任意门店左侧展开箭头，即可直接查看该店东名下全部企业账号，并在店内开号、充值、改密或停用。
+          </p>
+        </div>
+        <Space wrap>
+          <Button
+            icon={<RefreshCw size={14} />}
+            loading={storesQuery.isFetching}
+            onClick={() => void storesQuery.refetch()}
+          >
+            刷新
+          </Button>
+          <Button
+            type="primary"
+            icon={<Plus size={15} />}
+            onClick={() => openStoreModal({})}
+          >
+            新增门店
+          </Button>
+        </Space>
+      </div>
+
+      <div className="admin-filter-strip">
+        <Space wrap>
+          <Input.Search
+            placeholder="搜索门店名、城市、店东或成员姓名/邮箱"
+            allowClear
+            style={{ width: 290 }}
+            onSearch={setSearch}
+            onChange={(e) => !e.target.value && setSearch("")}
+          />
+          <Select
+            placeholder="全部门店状态"
+            allowClear
+            style={{ width: 140 }}
+            value={statusFilter || undefined}
+            onChange={(v) => setStatusFilter(v || "")}
+            options={[
+              { value: "active", label: "有效" },
+              { value: "pending", label: "待开通" },
+              { value: "disabled", label: "已停用" },
+              { value: "expired", label: "已到期" },
+            ]}
+          />
+        </Space>
+        <div className="admin-summary-strip">
+          <span>
+            门店 <strong>{filteredStores.length}</strong> 家
+          </span>
+          <span>
+            在店企业账号 <strong>{totalEnterpriseUsers}</strong> 个
+          </span>
+        </div>
+      </div>
+
+      {storesQuery.error && (
+        <Alert
+          className="admin-notice"
+          type="error"
+          showIcon
+          title="门店列表加载失败"
+          description={storesQuery.error.message}
+        />
+      )}
+
+      <Table<StoreRow>
+        size="small"
+        rowKey="id"
+        loading={storesQuery.isLoading}
+        dataSource={filteredStores}
+        scroll={{ x: "max-content" }}
+        locale={{ emptyText: <Empty description="暂无符合条件的门店" /> }}
+        pagination={{ pageSize: 15, hideOnSinglePage: true }}
+        expandable={{
+          expandedRowRender: (store) => (
+            <StoreMembersSubtable
+              store={store}
+              members={membersByStore.get(store.id) ?? []}
+              ownerProfile={accountById.get(store.ownerUserId)}
+              ops={ops}
+            />
+          ),
+        }}
+        columns={[
+          {
+            title: "门店",
+            width: 190,
+            render: (_, row) => (
+              <div className="admin-user-cell">
+                <strong style={{ fontWeight: 550 }}>{row.name}</strong>
+                <span className="admin-secondary">
+                  {row.cityName || row.cityCode || "未填城市"}
+                </span>
+              </div>
+            ),
+          },
+          {
+            title: "状态",
+            dataIndex: "status",
+            width: 88,
+            render: (v: StoreRow["status"]) => <StoreStatusTag status={v} />,
+          },
+          {
+            title: "店东",
+            render: (_, row) => {
+              const owner = accountById.get(row.ownerUserId);
+              if (!owner) return <span className="admin-empty-val">—</span>;
+              return (
+                <div className="admin-user-cell">
+                  <strong style={{ fontWeight: 550 }}>
+                    {owner.name || "未命名"}
+                  </strong>
+                  <span className="admin-secondary">{owner.email}</span>
+                </div>
+              );
+            },
+          },
+          {
+            title: "代理 / 招商",
+            width: 170,
+            render: (_, row) => (
+              <div className="admin-user-cell">
+                <span>代理：{label(dir.agents, row.agentId)}</span>
+                <span className="admin-secondary">
+                  招商：{label(dir.managers, row.bdId)}
+                </span>
+              </div>
+            ),
+          },
+          {
+            title: "企业席位",
+            width: 96,
+            render: (_, row) => (
+              <Tag
+                color={row.seatsUsed >= row.seatLimit ? "red" : "blue"}
+                className="admin-num"
+              >
+                {row.seatsUsed} / {row.seatLimit}
+              </Tag>
+            ),
+          },
+          {
+            title: "本月充值",
+            align: "right",
+            width: 118,
+            render: (_, row) => (
+              <span className="admin-num">
+                {money(row.monthTopupFen ?? "0", true)}
+              </span>
+            ),
+          },
+          ...storeActivityColumns,
+          {
+            title: "到期时间",
+            width: 185,
+            render: (_, row) => <ExpiryBadge expiresAt={row.expiresAt} />,
+          },
+          {
+            title: "操作",
+            width: 148,
+            align: "right",
+            render: (_, row) => (
+              <Space className="admin-row-actions" size={2}>
+                <Button type="link" onClick={() => openStoreModal(row)}>
+                  编辑门店
+                </Button>
+                <Button
+                  type="link"
+                  disabled={
+                    row.seatsUsed >= row.seatLimit || row.status !== "active"
+                  }
+                  onClick={() =>
+                    ops.openCreate({
+                      planType: "enterprise",
+                      storeId: row.id,
+                      storeName: row.name,
+                      lockedPlan: true,
+                    })
+                  }
+                >
+                  + 开号
+                </Button>
+              </Space>
+            ),
+          },
+        ]}
+      />
+
+      <Modal
+        open={!!editingStore}
+        title={isExisting ? "编辑门店" : "新增企业门店"}
+        onCancel={() => setEditingStore(null)}
+        onOk={() => storeForm.submit()}
+        confirmLoading={busy}
+        forceRender
+      >
+        <Form
+          form={storeForm}
+          layout="vertical"
+          onFinish={async (v) => {
+            const body: Record<string, unknown> = {
+              ...v,
+              id: editingStore?.id || newStoreId,
+              expiresAt: v.expiresAt
+                ? new Date(v.expiresAt).toISOString()
+                : null,
+            };
+            for (const k of [
+              "agentId",
+              "bdId",
+              "ownerUserId",
+              "referrerUserId",
+            ]) {
+              if (k in v) body[k] = v[k] || "";
+            }
+            if (await save("stores", body, isExisting ? "PUT" : "POST")) {
+              setEditingStore(null);
+            }
+          }}
+        >
+          <Alert
+            className="admin-notice"
+            type="info"
+            showIcon
+            title="指定店东后该账号可登录只读渠道后台；展开本门店即可直接管理店东与全部企业成员。"
+          />
+          <Form.Item
+            name="name"
+            label="门店名称"
+            rules={[{ required: true, message: "请输入门店名称" }]}
+          >
+            <Input />
+          </Form.Item>
+          <Choice name="ownerUserId" label="店东账号" options={dir.users} />
+          <Choice name="agentId" label="区域代理" options={dir.agents} />
+          <Choice name="bdId" label="招商经理" options={dir.managers} />
+          <Choice name="referrerUserId" label="转介绍人" options={dir.users} />
+          <Choice name="cityCode" label="城市" options={dir.cities} />
+          <Form.Item name="expiresAt" label="到期时间">
+            <Input type="datetime-local" />
+          </Form.Item>
+          {isExisting && (
+            <Form.Item name="seatLimit" label="席位上限">
+              <InputNumber min={1} max={200} style={{ width: "100%" }} />
+            </Form.Item>
+          )}
+          <Choice
+            name="status"
+            label="状态"
+            options={[
+              { value: "active", label: "有效" },
+              { value: "pending", label: "待开通" },
+              { value: "disabled", label: "停用" },
+              { value: "expired", label: "到期" },
+            ]}
+          />
+          {!isExisting && (
+            <>
+              <Form.Item name="recordOrder" valuePropName="checked">
+                <Checkbox>同步登记 3,499 门店部署收款并发放奖励</Checkbox>
+              </Form.Item>
+              <Form.Item name="payNote" label="收款备注">
+                <Input />
+              </Form.Item>
+            </>
+          )}
+          <Form.Item name="note" label="备注">
+            <Input />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </section>
+  );
+}
+
+function PersonalCustomersTab({ ops }: { ops: AccountOps }) {
+  const { setParams } = useAdminParams();
+  const accountsQuery = useChannel<AccountProfile[]>("accounts");
+  const [search, setSearch] = useState("");
+  const [filterState, setFilterState] = useState("");
+
+  const personalRows = useMemo(
+    () =>
+      (accountsQuery.data ?? []).filter(
+        (a) => a.planType === "personal" && !(a.role || "").includes("admin"),
+      ),
+    [accountsQuery.data],
+  );
+
+  const nowMs = Date.now();
+  const expiringCount = personalRows.filter((a) => {
+    if (!a.expiresAt) return false;
+    const diff = Date.parse(a.expiresAt) - nowMs;
+    return diff > 0 && diff <= 30 * 24 * 60 * 60 * 1000;
+  }).length;
+  const expiredCount = personalRows.filter(
+    (a) => a.expiresAt && Date.parse(a.expiresAt) <= nowMs,
+  ).length;
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return personalRows.filter((a) => {
+      if (filterState === "active" && a.banned) return false;
+      if (filterState === "banned" && !a.banned) return false;
+      if (filterState === "expired") {
+        if (!a.expiresAt || Date.parse(a.expiresAt) > nowMs) return false;
+      }
+      if (filterState === "expiring") {
+        if (!a.expiresAt) return false;
+        const diff = Date.parse(a.expiresAt) - nowMs;
+        if (diff <= 0 || diff > 30 * 24 * 60 * 60 * 1000) return false;
+      }
+      if (filterState === "unprovisioned" && a.openGrantDone) return false;
+      if (!q) return true;
+      return [a.name, a.email, a.bdName, a.userId]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [personalRows, search, filterState, nowMs]);
+
+  return (
+    <section className="admin-panel admin-table-panel">
+      <div className="admin-section-heading">
+        <div>
+          <h2>个人客户（449 元/年 · 独立账号）</h2>
+          <p className="admin-secondary">
+            独立管理的个人版经纪人账号（单价为企业版
+            ×1.5，充值默认不分润）；可随时点击「转入门店/调整」将其划入企业门店。
+          </p>
+        </div>
+        <Space wrap>
+          <Button
+            icon={<RefreshCw size={14} />}
+            loading={accountsQuery.isFetching}
+            onClick={() => void accountsQuery.refetch()}
+          >
+            刷新
+          </Button>
+          <Button
+            type="primary"
+            icon={<Plus size={15} />}
+            onClick={() =>
+              ops.openCreate({ planType: "personal", lockedPlan: true })
+            }
+          >
+            新增个人客户
+          </Button>
+        </Space>
+      </div>
+
+      <div className="admin-filter-strip">
+        <Space wrap>
+          <Input.Search
+            placeholder="搜索个人客户姓名、邮箱或招商经理"
+            allowClear
+            style={{ width: 270 }}
+            onSearch={setSearch}
+            onChange={(e) => !e.target.value && setSearch("")}
+          />
+          <Select
+            placeholder="全部状态"
+            allowClear
+            style={{ width: 150 }}
+            value={filterState || undefined}
+            onChange={(v) => setFilterState(v || "")}
+            options={[
+              { value: "active", label: "正常" },
+              { value: "expiring", label: "30 天内到期" },
+              { value: "expired", label: "已到期" },
+              { value: "unprovisioned", label: "待补档发分" },
+              { value: "banned", label: "已停用" },
+            ]}
+          />
+        </Space>
+        <div className="admin-summary-strip">
+          <span>
+            个人客户 <strong>{personalRows.length}</strong> 位
+          </span>
+          {expiringCount > 0 && (
+            <Tag color="orange" style={{ margin: 0 }}>
+              30 天内到期 {expiringCount}
+            </Tag>
+          )}
+          {expiredCount > 0 && (
+            <Tag color="red" style={{ margin: 0 }}>
+              已到期 {expiredCount}
+            </Tag>
+          )}
+        </div>
+      </div>
+
+      {accountsQuery.error && (
+        <Alert
+          className="admin-notice"
+          type="error"
+          showIcon
+          title="个人客户加载失败"
+          description={accountsQuery.error.message}
+        />
+      )}
+
+      <Table<AccountProfile>
+        size="small"
+        rowKey="userId"
+        loading={accountsQuery.isLoading}
+        dataSource={filtered}
+        scroll={{ x: "max-content" }}
+        locale={{ emptyText: <Empty description="暂无符合条件的个人客户" /> }}
+        pagination={{ pageSize: 15, hideOnSinglePage: true }}
+        columns={[
+          {
+            title: "客户",
+            width: 260,
+            render: (_, a) => (
+              <div className="admin-user-cell">
+                <div className="admin-user-cell-head">
+                  <Button
+                    type="link"
+                    className="admin-cell-link"
+                    onClick={() => setParams({ userId: a.userId }, false)}
+                  >
+                    {a.name || "未命名用户"}
+                  </Button>
+                  <IdentityTags profile={a} />
+                  {!a.openGrantDone && <Tag color="orange">待补档</Tag>}
+                </div>
+                <span className="admin-secondary">{a.email}</span>
+              </div>
+            ),
+          },
+          {
+            title: "充值 / 赠送积分",
+            align: "right",
+            width: 150,
+            render: (_, a) => (
+              <span className="admin-num">
+                <strong>{(a.purchased ?? 0).toLocaleString("zh-CN")}</strong> /{" "}
+                {(a.granted ?? 0).toLocaleString("zh-CN")}
+              </span>
+            ),
+          },
+          {
+            title: "直属招商经理",
+            width: 140,
+            render: (_, a) =>
+              a.bdName || <span className="admin-empty-val">—</span>,
+          },
+          {
+            title: "到期时间",
+            width: 195,
+            render: (_, a) => <ExpiryBadge expiresAt={a.expiresAt} />,
+          },
+          {
+            title: "状态",
+            width: 84,
+            render: (_, a) => (
+              <Tag color={a.banned ? "default" : "green"}>
+                {a.banned ? "已停用" : "正常"}
+              </Tag>
+            ),
+          },
+          {
+            title: "操作",
+            align: "right",
+            width: 310,
+            render: (_, a) => {
+              const row = toAdminUser(a);
+              const isSelf = a.userId === ops.currentUser.userId;
+              return (
+                <Space className="admin-row-actions" size={2}>
+                  <TopupButton userId={a.userId} buttonType="link" />
+                  <Button type="link" onClick={() => ops.setEditing(a)}>
+                    {a.openGrantDone ? "转入门店/续期" : "补档发分"}
+                  </Button>
+                  <Button
+                    type="link"
+                    disabled={ops.action.busy || isSelf || !!ops.pendingExit}
+                    onClick={() => ops.setResetUser(row)}
+                  >
+                    重置密码
+                  </Button>
+                  <Button
+                    type="link"
+                    danger={!a.banned}
+                    disabled={ops.action.busy || isSelf}
+                    onClick={() => ops.toggleUser(row)}
+                  >
+                    {a.banned ? "启用" : "停用"}
+                  </Button>
+                </Space>
+              );
+            },
+          },
+        ]}
+      />
+    </section>
+  );
+}
+
+function AllUsersTab({ ops }: { ops: AccountOps }) {
+  const { params, setParams } = useAdminParams();
+  const query = useAdminList("users");
+  const profiles = useChannel<AccountProfile[]>("accounts");
+  const profileByUser = new Map(
+    (profiles.data ?? []).map((p) => [p.userId, p]),
+  );
+
   return (
     <section
       className="admin-panel admin-table-panel"
@@ -214,18 +1198,15 @@ function UsersTable({
     >
       <div className="admin-section-heading">
         <div>
-          <h2 id="admin-users-list">用户账号</h2>
+          <h2 id="admin-users-list">全部账号与管理员</h2>
           <p className="admin-secondary">
-            账号由管理员开通。停用和强制退出会立即影响用户登录，房源与制作记录会保留。
+            全局检索任意账号（含企业版、个人版、渠道合作方与系统管理员），支持补全归属、停用与强制退出。
           </p>
         </div>
         <Button
           type="primary"
           icon={<Plus size={15} />}
-          onClick={() => {
-            createForm.resetFields();
-            setCreateOpen(true);
-          }}
+          onClick={() => ops.openCreate({ planType: "personal" })}
         >
           创建用户
         </Button>
@@ -285,11 +1266,12 @@ function UsersTable({
         />
       )}
       <Table<AdminUser>
+        size="small"
         rowKey="id"
         loading={query.isPending || query.isFetching}
         dataSource={query.data?.items || []}
         pagination={listPagination(query.data, params, setParams)}
-        scroll={{ x: 880 }}
+        scroll={{ x: 1320 }}
         locale={{
           emptyText: (
             <Empty description="没有符合条件的用户。可调整搜索或账号筛选。" />
@@ -300,30 +1282,67 @@ function UsersTable({
             title: "用户",
             key: "user",
             width: 280,
-            render: (_, row) => (
-              <div className="admin-user-cell">
-                <div className="admin-user-cell-head">
-                  <Button
-                    type="link"
-                    className="admin-cell-link"
-                    onClick={() => setParams({ userId: row.id }, false)}
-                  >
-                    {row.name || "未命名用户"}
-                  </Button>
-                  {row.id === currentUser.userId && (
-                    <Tooltip title="不能在此停用、重置密码或强制退出自己。">
-                      <Tag color="blue">当前账号</Tag>
-                    </Tooltip>
-                  )}
+            render: (_, row) => {
+              const p = profileByUser.get(row.id);
+              return (
+                <div className="admin-user-cell">
+                  <div className="admin-user-cell-head">
+                    <Button
+                      type="link"
+                      className="admin-cell-link"
+                      onClick={() => setParams({ userId: row.id }, false)}
+                    >
+                      {row.name || "未命名用户"}
+                    </Button>
+                    {row.id === ops.currentUser.userId && (
+                      <Tooltip title="不能在此停用、重置密码或强制退出自己。">
+                        <Tag color="blue">当前账号</Tag>
+                      </Tooltip>
+                    )}
+                    <IdentityTags profile={p} />
+                  </div>
+                  <span className="admin-secondary">{row.email}</span>
                 </div>
-                <span className="admin-secondary">{row.email}</span>
-              </div>
+              );
+            },
+          },
+          {
+            title: "版本",
+            width: 96,
+            render: (_, row) => {
+              const p = profileByUser.get(row.id);
+              if (row.role.includes("admin"))
+                return <span className="admin-empty-val">—</span>;
+              if (p && !p.openGrantDone)
+                return <Tag color="orange">待补档</Tag>;
+              return p ? (
+                <Tag color={p.planType === "enterprise" ? "blue" : "default"}>
+                  {planNames[p.planType]}
+                </Tag>
+              ) : (
+                "—"
+              );
+            },
+          },
+          {
+            title: "所属门店",
+            width: 150,
+            render: (_, row) =>
+              profileByUser.get(row.id)?.storeName || (
+                <span className="admin-empty-val">—</span>
+              ),
+          },
+          {
+            title: "到期时间",
+            width: 195,
+            render: (_, row) => (
+              <ExpiryBadge expiresAt={profileByUser.get(row.id)?.expiresAt} />
             ),
           },
           {
             title: "角色",
             dataIndex: "role",
-            width: 120,
+            width: 110,
             render: (value: string) => (
               <Tag color={value.includes("admin") ? "purple" : "default"}>
                 {roleLabel(value)}
@@ -331,9 +1350,9 @@ function UsersTable({
             ),
           },
           {
-            title: "账号状态",
+            title: "状态",
             key: "state",
-            width: 110,
+            width: 90,
             render: (_, row) => (
               <Tag color={row.banned ? "default" : "green"}>
                 {row.banned ? "已停用" : "正常"}
@@ -343,174 +1362,60 @@ function UsersTable({
           {
             title: "创建时间",
             dataIndex: "createdAt",
-            width: 180,
+            width: 170,
             render: dateTime,
           },
           {
             title: "操作",
             align: "right",
             key: "actions",
-            width: 224,
-            render: (_, row) => (
-              <Space className="admin-row-actions" size={4}>
-                <Button
-                  type="link"
-                  disabled={action.busy || row.id === currentUser.userId}
-                  danger={!row.banned}
-                  onClick={() => toggleUser(row)}
-                >
-                  {row.banned ? "启用" : "停用"}
-                </Button>
-                <Button
-                  type="link"
-                  disabled={
-                    action.busy ||
-                    row.id === currentUser.userId ||
-                    !!pendingExit
-                  }
-                  onClick={() => {
-                    passwordForm.resetFields();
-                    setResetUser(row);
-                  }}
-                >
-                  重置密码
-                </Button>
-                <Button
-                  type="link"
-                  disabled={action.busy || row.id === currentUser.userId}
-                  onClick={() => confirmExit(row)}
-                >
-                  强制退出
-                </Button>
-              </Space>
-            ),
+            width: 280,
+            render: (_, row) => {
+              const p = profileByUser.get(row.id);
+              return (
+                <Space className="admin-row-actions" size={2}>
+                  <TopupButton userId={row.id} buttonType="link" />
+                  {p && (
+                    <Button type="link" onClick={() => ops.setEditing(p)}>
+                      {p.openGrantDone ? "调整归属" : "补档发分"}
+                    </Button>
+                  )}
+                  <Button
+                    type="link"
+                    disabled={
+                      ops.action.busy || row.id === ops.currentUser.userId
+                    }
+                    danger={!row.banned}
+                    onClick={() => ops.toggleUser(row)}
+                  >
+                    {row.banned ? "启用" : "停用"}
+                  </Button>
+                  <Button
+                    type="link"
+                    disabled={
+                      ops.action.busy ||
+                      row.id === ops.currentUser.userId ||
+                      !!ops.pendingExit
+                    }
+                    onClick={() => ops.setResetUser(row)}
+                  >
+                    重置密码
+                  </Button>
+                  <Button
+                    type="link"
+                    disabled={
+                      ops.action.busy || row.id === ops.currentUser.userId
+                    }
+                    onClick={() => ops.confirmExit(row)}
+                  >
+                    强退
+                  </Button>
+                </Space>
+              );
+            },
           },
         ]}
       />
-      <Modal
-        title="创建普通用户"
-        open={createOpen}
-        onCancel={() => {
-          if (!action.busy) {
-            setCreateOpen(false);
-            createForm.resetFields();
-          }
-        }}
-        onOk={() => createForm.submit()}
-        okText="确认创建"
-        cancelText="取消"
-        confirmLoading={action.busy}
-        destroyOnHidden
-      >
-        <p className="admin-secondary">
-          开通后，用户使用邮箱和初始密码登录客户端。新账号的角色为普通用户。
-        </p>
-        <Form
-          form={createForm}
-          layout="vertical"
-          className="admin-block"
-          onFinish={async (values) => {
-            if (
-              await action.run(
-                () =>
-                  unwrap(
-                    auth.admin.createUser({
-                      ...values,
-                      name: values.name.trim(),
-                      email: values.email.trim(),
-                      role: "user",
-                    }),
-                  ),
-                "用户已创建",
-              )
-            ) {
-              setCreateOpen(false);
-              createForm.resetFields();
-            }
-          }}
-        >
-          <Form.Item
-            name="name"
-            label="用户姓名"
-            rules={[
-              { required: true, whitespace: true, message: "请输入用户姓名" },
-              { max: 60 },
-            ]}
-          >
-            <Input autoComplete="off" />
-          </Form.Item>
-          <Form.Item
-            name="email"
-            label="登录邮箱"
-            rules={[
-              { required: true, type: "email", message: "请输入有效邮箱" },
-            ]}
-          >
-            <Input autoComplete="off" />
-          </Form.Item>
-          <Form.Item
-            name="password"
-            label="初始密码"
-            rules={[
-              { required: true, message: "请输入初始密码" },
-              passwordLengthRule,
-            ]}
-          >
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
-        </Form>
-      </Modal>
-      <Modal
-        title="重置密码并强制退出"
-        open={!!resetUser}
-        onCancel={() => {
-          if (!action.busy) {
-            setResetUser(null);
-            passwordForm.resetFields();
-          }
-        }}
-        onOk={() => void resetPassword()}
-        okText="确认重置并强制退出"
-        cancelText="取消"
-        confirmLoading={action.busy}
-        destroyOnHidden
-      >
-        <p>{resetUser ? userLabel(resetUser) : ""}</p>
-        <Alert
-          type="warning"
-          showIcon
-          title="新密码将立即生效"
-          description="随后撤销该用户的全部登录会话，用户需要使用新密码重新登录。"
-        />
-        <Form form={passwordForm} layout="vertical" className="admin-block">
-          <Form.Item
-            name="password"
-            label="新密码"
-            rules={[
-              { required: true, message: "请输入新密码" },
-              passwordLengthRule,
-            ]}
-          >
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
-          <Form.Item
-            name="confirm"
-            label="确认新密码"
-            dependencies={["password"]}
-            rules={[
-              { required: true, message: "请再次输入新密码" },
-              ({ getFieldValue }) => ({
-                validator: (_, value) =>
-                  !value || getFieldValue("password") === value
-                    ? Promise.resolve()
-                    : Promise.reject(new Error("两次密码不一致")),
-              }),
-            ]}
-          >
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
-        </Form>
-      </Modal>
     </section>
   );
 }
@@ -527,7 +1432,7 @@ function DevicesTable() {
     >
       <div className="admin-section-heading">
         <div>
-          <h2 id="admin-devices-list">用户设备</h2>
+          <h2 id="admin-devices-list">绑定设备</h2>
           <p className="admin-secondary">
             最近活动为设备最后一次上报时间。解绑会撤销设备的业务访问权限，本机文件会保留。
           </p>
@@ -581,6 +1486,7 @@ function DevicesTable() {
         />
       )}
       <Table<AdminDevice>
+        size="small"
         rowKey="id"
         loading={query.isPending || query.isFetching}
         dataSource={query.data?.items || []}
@@ -798,10 +1704,76 @@ function UserDetail() {
             </Link>
           </Space>
           <p className="admin-secondary admin-block">
-            仅展示账号资料，不显示登录凭据。账号操作请在用户列表中执行。
+            仅展示账号资料，不显示登录凭据。
           </p>
         </>
       )}
     </Drawer>
+  );
+}
+
+const validTabs = ["stores", "personal", "all", "devices"];
+
+export default function AdminUsers({
+  currentUser,
+  pendingExit,
+  setPendingExit,
+}: {
+  currentUser: SessionUser;
+  pendingExit: AdminUser | null;
+  setPendingExit: (user: AdminUser | null) => void;
+}) {
+  const { params, setParams } = useAdminParams();
+  const rawTab = params.get("tab") || "stores";
+  const tab =
+    rawTab === "users" ? "all" : validTabs.includes(rawTab) ? rawTab : "stores";
+
+  const ops = useAccountOperations({
+    currentUser,
+    pendingExit,
+    setPendingExit,
+  });
+
+  return (
+    <>
+      <Tabs
+        activeKey={tab}
+        onChange={(key) =>
+          setParams({
+            tab: key === "stores" ? undefined : key,
+            q: undefined,
+            role: undefined,
+            banned: undefined,
+            ownerId: undefined,
+            revoked: undefined,
+          })
+        }
+        items={[
+          {
+            key: "stores",
+            label: "门店与企业用户",
+            children: <StoresAndEnterpriseTab ops={ops} />,
+          },
+          {
+            key: "personal",
+            label: "个人客户",
+            children: <PersonalCustomersTab ops={ops} />,
+          },
+          {
+            key: "all",
+            label: "全部账号与管理员",
+            children: <AllUsersTab ops={ops} />,
+          },
+          {
+            key: "devices",
+            label: "绑定设备",
+            children: <DevicesTable />,
+          },
+        ]}
+        destroyOnHidden
+      />
+      <UserDetail />
+      {ops.renderModals()}
+    </>
   );
 }

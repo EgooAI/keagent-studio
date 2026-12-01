@@ -1,3 +1,4 @@
+import { Navigate } from "react-router-dom";
 import { Alert, App, Button, Form, Input, Skeleton, Tabs } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { serviceRequest } from "@keagent/api-client";
@@ -14,10 +15,13 @@ const mailKey = ["admin", "douyin", "settings"];
 
 export default function AdminSettings() {
   const { params, setParams } = useAdminParams();
+  if (params.get("tab") === "policy") {
+    return <Navigate replace to="/admin/commissions?tab=policy" />;
+  }
 
   return (
     <Tabs
-      activeKey={params.get("tab") === "appearance" ? "appearance" : "mail"}
+      activeKey={params.get("tab") || "mail"}
       onChange={(tab) => setParams({ tab }, false)}
       destroyOnHidden
       items={[

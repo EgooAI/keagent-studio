@@ -1,3 +1,6 @@
+import Portal from "./Portal";
+import { ChannelFinancePage } from "./Settlements";
+import { PartnersPage, OrdersPage } from "./ChannelPages";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -23,23 +26,28 @@ import {
 } from "react-router-dom";
 import {
   Boxes,
+  Building2,
   ClipboardList,
   Coins,
   Cpu,
+  Eye,
   LayoutDashboard,
   LogOut,
+  Receipt,
   Settings,
   ShieldAlert,
   ShieldCheck,
-  Users,
+  Store,
   Video,
+  Wallet,
 } from "lucide-react";
 import {
   authRequest,
+  serviceRequest,
   clearAccessToken,
   type SessionUser,
 } from "@keagent/api-client";
-import type { AdminUser } from "@keagent/shared-types";
+import type { AdminUser, PortalMe } from "@keagent/shared-types";
 import AdminUsers from "./AdminUsers";
 import AdminTasks from "./AdminTasks";
 import AdminPublishing from "./AdminPublishing";
@@ -57,14 +65,36 @@ const pages = [
     label: "管理工作台",
     group: "总览",
     icon: <LayoutDashboard size={17} />,
-    description: "掌握账号、设备与视频制作情况。",
+    description: "掌握平台运行状态与招商渠道核心经营指标。",
   },
   {
     key: "users",
-    label: "用户与设备",
-    group: "运营与生产",
-    icon: <Users size={17} />,
-    description: "开通或停用用户账号，处理登录问题，查看并解绑用户设备。",
+    label: "门店与用户",
+    group: "招商与渠道",
+    icon: <Store size={17} />,
+    description:
+      "按店东统一管理门店与企业成员，分类查看个人客户、全部账号及绑定设备。",
+  },
+  {
+    key: "partners",
+    label: "区域与代理",
+    group: "招商与渠道",
+    icon: <Building2 size={17} />,
+    description: "管理城市代理保护名额、区域代理与招商经理签约。",
+  },
+  {
+    key: "orders",
+    label: "合作与充值",
+    group: "招商与渠道",
+    icon: <Receipt size={17} />,
+    description: "登记代理费、门店部署、个人年费及实名充值入账与退单冲红。",
+  },
+  {
+    key: "commissions",
+    label: "分润与结佣",
+    group: "招商与渠道",
+    icon: <Wallet size={17} />,
+    description: "查看分润明细、按月生成结佣单与维护招商分润政策。",
   },
   {
     key: "resources",
@@ -89,26 +119,26 @@ const pages = [
     description: "配置、测试和启用制作服务，维护用户可以选择的公共音色。",
   },
   {
-    key: "audit",
-    label: "操作记录",
-    group: "审计与商业化",
-    icon: <ShieldCheck size={17} />,
-    description:
-      "追溯谁在什么时间对哪个对象做了什么，区分业务操作与账号安全记录。",
+    key: "publishing",
+    label: "发布统计",
+    group: "运营与生产",
+    icon: <Video size={17} />,
+    description: "汇总各平台的发布尝试，查看排期、回执和执行日志。",
   },
   {
     key: "credits",
     label: "积分管理",
-    group: "审计与商业化",
+    group: "计费与审计",
     icon: <Coins size={17} />,
-    description: "发放和调整积分、对账在途扣费、维护价目与兑换码。",
+    description: "查看积分余额与流水、对账在途扣费、维护价目与供应商成本。",
   },
   {
-    key: "publishing",
-    label: "发布统计",
-    group: "审计与商业化",
-    icon: <Video size={17} />,
-    description: "汇总各平台的发布尝试，查看排期、回执和执行日志。",
+    key: "audit",
+    label: "操作记录",
+    group: "计费与审计",
+    icon: <ShieldCheck size={17} />,
+    description:
+      "追溯谁在什么时间对哪个对象做了什么，区分业务操作与账号安全记录。",
   },
   {
     key: "settings",
@@ -119,7 +149,13 @@ const pages = [
   },
 ];
 
-const menuGroups = ["总览", "运营与生产", "审计与商业化", "系统"] as const;
+const menuGroups = [
+  "总览",
+  "招商与渠道",
+  "运营与生产",
+  "计费与审计",
+  "系统",
+] as const;
 
 const menuItems: MenuProps["items"] = menuGroups.map((group) => ({
   type: "group",
@@ -138,6 +174,8 @@ const menuItems: MenuProps["items"] = menuGroups.map((group) => ({
 export default function LiveAdmin() {
   const client = useQueryClient();
   const { message } = App.useApp();
+  const [portal, setPortal] = useState<PortalMe | null>(null);
+  const [portalMode, setPortalMode] = useState(false);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
@@ -157,15 +195,20 @@ export default function LiveAdmin() {
   async function session() {
     try {
       const value = await authRequest<SessionUser>("session");
+      const context = await serviceRequest<PortalMe>("/v1/portal/me");
       if (!mounted.current) return;
-      if (identity.current !== `${value.userId}:${value.role}`)
-        clearAdminState();
-      identity.current = `${value.userId}:${value.role}`;
+      const nextIdentity = `${value.userId}:${value.role}:${context.roles.join(",")}`;
+      if (identity.current !== nextIdentity) clearAdminState();
+      identity.current = nextIdentity;
+      setPortal(context);
+      if (!context.roles.length) setPortalMode(false);
       setUser(value);
     } catch {
       if (!mounted.current) return;
       clearAdminState();
       identity.current = "";
+      setPortal(null);
+      setPortalMode(false);
       setUser(null);
     } finally {
       if (mounted.current) setReady(true);
@@ -178,6 +221,8 @@ export default function LiveAdmin() {
     const lock = () => {
       clearAdminState();
       identity.current = "";
+      setPortal(null);
+      setPortalMode(false);
       setUser(null);
       clearAccessToken();
     };
@@ -194,6 +239,8 @@ export default function LiveAdmin() {
       await authRequest("logout");
       clearAdminState();
       identity.current = "";
+      setPortal(null);
+      setPortalMode(false);
       setUser(null);
     } catch (problem) {
       message.error(
@@ -229,7 +276,7 @@ export default function LiveAdmin() {
             <div>
               <h1 id="admin-login-title">登录 AI来客管理后台</h1>
               <p className="admin-secondary">
-                使用管理员账号维护用户、公共模板与云端服务。
+                使用平台管理员、店东、区域代理或招商经理账号登录。
               </p>
             </div>
           </div>
@@ -289,7 +336,24 @@ export default function LiveAdmin() {
         </section>
       </main>
     );
-  if (!user.role.split(",").includes("admin"))
+  if (portal && portal.roles.length && (!portal.isAdmin || portalMode))
+    return (
+      <Portal
+        key={user.userId}
+        user={user}
+        me={portal}
+        logout={() => void logout()}
+        onReturnAdmin={
+          portal.isAdmin
+            ? () => {
+                setPortalMode(false);
+                navigate("/admin/dashboard");
+              }
+            : undefined
+        }
+      />
+    );
+  if (!portal?.isAdmin)
     return (
       <main className="admin-login">
         <section
@@ -299,9 +363,11 @@ export default function LiveAdmin() {
           <div className="admin-denied-icon" aria-hidden="true">
             <ShieldAlert size={26} />
           </div>
-          <h1 id="admin-denied-title">当前账号没有管理权限</h1>
+          <h1 id="admin-denied-title">当前账号没有后台查看权限</h1>
           <p className="admin-denied-email">{user.email}</p>
-          <p className="admin-secondary">请使用管理员账号登录。</p>
+          <p className="admin-secondary">
+            仅平台管理员、店东、区域代理和招商经理可登录查看后台数据；普通经纪人账号请使用桌面客户端。如需开通渠道或店东查看权限，请联系平台管理员。
+          </p>
           <Button
             type="primary"
             size="large"
@@ -387,6 +453,17 @@ export default function LiveAdmin() {
               </div>
             )}
             <Space wrap className="admin-account-controls">
+              {portal.roles.length > 0 && (
+                <Button
+                  icon={<Eye size={15} />}
+                  onClick={() => {
+                    setPortalMode(true);
+                    navigate("/portal/overview");
+                  }}
+                >
+                  切换渠道视角
+                </Button>
+              )}
               {user.email && (
                 <span className="admin-account-email">{user.email}</span>
               )}
@@ -431,6 +508,13 @@ export default function LiveAdmin() {
             />
           )}
           <Routes>
+            <Route path="/admin/partners" element={<PartnersPage />} />
+            <Route
+              path="/admin/stores"
+              element={<Navigate replace to="/admin/users" />}
+            />
+            <Route path="/admin/orders" element={<OrdersPage />} />
+            <Route path="/admin/commissions" element={<ChannelFinancePage />} />
             <Route path="/admin/dashboard" element={<AdminDashboard />} />
             <Route
               path="/admin/users"
@@ -439,7 +523,11 @@ export default function LiveAdmin() {
                   currentUser={user}
                   pendingExit={pendingExit}
                   setPendingExit={(value) => {
-                    if (identity.current === `${user.userId}:${user.role}`)
+                    if (
+                      identity.current.startsWith(
+                        `${user.userId}:${user.role}:`,
+                      )
+                    )
                       setPendingExit(value);
                   }}
                 />

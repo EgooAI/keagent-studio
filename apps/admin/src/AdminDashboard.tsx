@@ -5,14 +5,19 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Boxes,
+  Building2,
   CheckCircle2,
   CircleAlert,
+  Coins,
   Laptop,
   RefreshCw,
+  Store,
   Users,
+  Wallet,
 } from "lucide-react";
 import { serviceRequest } from "@keagent/api-client";
 import { stageLabels, type AdminOverview } from "@keagent/shared-types";
+import { money } from "./ChannelForms";
 import { dateTime, userLabel } from "./admin-api";
 import {
   AIState,
@@ -66,7 +71,7 @@ export default function AdminDashboard() {
   return (
     <div className="admin-workbench-layout">
       <section className="admin-kpi-grid" aria-label="业务指标">
-        <Link className="admin-kpi-card" to="/admin/users">
+        <Link className="admin-kpi-card" to="/admin/users?tab=all">
           <div className="admin-kpi-top">
             <span className="admin-kpi-label">
               <span className="admin-kpi-icon" aria-hidden="true">
@@ -153,6 +158,127 @@ export default function AdminDashboard() {
         </Link>
       </section>
 
+      <section
+        className="admin-channel-section"
+        aria-label="招商与渠道经营指标"
+      >
+        <div className="admin-section-heading" style={{ marginBottom: 12 }}>
+          <div>
+            <h2>招商与渠道经营概览</h2>
+            <p className="admin-secondary">
+              聚焦区域代理、企业门店、本月实收充值与待归集分润。
+            </p>
+          </div>
+          <Link to="/admin/partners">进入招商与渠道 →</Link>
+        </div>
+        <div className="admin-kpi-grid admin-channel-kpis">
+          <Link className="admin-kpi-card" to="/admin/partners">
+            <div className="admin-kpi-top">
+              <span className="admin-kpi-label">
+                <span className="admin-kpi-icon" aria-hidden="true">
+                  <Building2 size={16} />
+                </span>
+                有效区域代理
+              </span>
+              <ArrowUpRight
+                size={15}
+                className="admin-kpi-arrow"
+                aria-hidden="true"
+              />
+            </div>
+            <strong className="admin-kpi-value">{data.activeAgents}</strong>
+          </Link>
+          <Link className="admin-kpi-card" to="/admin/stores">
+            <div className="admin-kpi-top">
+              <span className="admin-kpi-label">
+                <span
+                  className="admin-kpi-icon admin-kpi-icon-success"
+                  aria-hidden="true"
+                >
+                  <Store size={16} />
+                </span>
+                有效企业门店
+              </span>
+              <ArrowUpRight
+                size={15}
+                className="admin-kpi-arrow"
+                aria-hidden="true"
+              />
+            </div>
+            <strong className="admin-kpi-value">{data.activeStores}</strong>
+          </Link>
+          <Link className="admin-kpi-card" to="/admin/orders">
+            <div className="admin-kpi-top">
+              <span className="admin-kpi-label">
+                <span
+                  className="admin-kpi-icon admin-kpi-icon-success"
+                  aria-hidden="true"
+                >
+                  <Coins size={16} />
+                </span>
+                本月实付充值
+              </span>
+              <ArrowUpRight
+                size={15}
+                className="admin-kpi-arrow"
+                aria-hidden="true"
+              />
+            </div>
+            <strong className="admin-kpi-value">
+              {money(data.monthTopupFen, true)}
+            </strong>
+          </Link>
+          <Link className="admin-kpi-card" to="/admin/commissions">
+            <div className="admin-kpi-top">
+              <span className="admin-kpi-label">
+                <span className="admin-kpi-icon" aria-hidden="true">
+                  <Wallet size={16} />
+                </span>
+                待归集分润
+              </span>
+              <ArrowUpRight
+                size={15}
+                className="admin-kpi-arrow"
+                aria-hidden="true"
+              />
+            </div>
+            <strong className="admin-kpi-value">
+              {money(data.unsettledCommissionFen, true)}
+            </strong>
+          </Link>
+          <Link className="admin-kpi-card" to="/admin/stores">
+            <div className="admin-kpi-top">
+              <span className="admin-kpi-label">
+                <span
+                  className={
+                    data.zeroOutputStores7d > 0
+                      ? "admin-kpi-icon admin-kpi-icon-danger"
+                      : "admin-kpi-icon admin-kpi-icon-success"
+                  }
+                  aria-hidden="true"
+                >
+                  <AlertTriangle size={16} />
+                </span>
+                近 7 日零产出门店
+              </span>
+              <ArrowUpRight
+                size={15}
+                className="admin-kpi-arrow"
+                aria-hidden="true"
+              />
+            </div>
+            <strong
+              className={
+                data.zeroOutputStores7d > 0
+                  ? "admin-kpi-value admin-kpi-value-danger"
+                  : "admin-kpi-value"
+              }
+            >
+              {data.zeroOutputStores7d}
+            </strong>
+          </Link>
+        </div>
+      </section>
       <div className="admin-workbench-grid">
         <section
           className="admin-panel"
