@@ -1478,7 +1478,8 @@ test("公共模板可独立发布封面并与已上架的剪辑和文案组合",
   ]) {
     await bundle.getByLabel(label, { exact: true }).click();
     await page
-      .getByRole("option", { name: option + " · v1.0.0", exact: true })
+      .locator(".ant-select-dropdown:visible")
+      .getByText(option + " · v1.0.0", { exact: true })
       .click();
   }
   await bundle.getByRole("button", { name: "保存草稿" }).click();
@@ -1527,8 +1528,14 @@ test("公共模板可独立发布封面并与已上架的剪辑和文案组合",
   );
   await copy.getByLabel("封面模板", { exact: true }).click();
   await page
-    .getByRole("option", { name: "品牌封面 · v1.0.0", exact: true })
+    .locator(".ant-select-dropdown:visible")
+    .getByText("品牌封面 · v1.0.0", { exact: true })
     .click();
+  await expect(
+    copy.locator(".ant-select").filter({
+      has: page.getByLabel("封面模板", { exact: true }),
+    }),
+  ).toContainText("品牌封面 · v1.0.0");
   await copy.getByRole("button", { name: "保存草稿" }).click();
   await expect(
     page.getByRole("heading", { name: "门店带看（副本）", exact: true }),

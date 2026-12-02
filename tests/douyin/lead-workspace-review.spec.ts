@@ -71,6 +71,12 @@ test("从当前账号读取已识别线索，保存草稿和单独重试不创�
           tabs: [],
           resolverAvailable: true,
         };
+      if (op === "lead/settings/trial")
+        data = {
+          analysis: { limit: 200, used: 0, remaining: 200 },
+          draft: { limit: 50, used: 0, remaining: 50 },
+          resetsAt: new Date(Date.now() + 86400000).toISOString(),
+        };
       if (op === "accounts/list") data = { items: [] };
       if (op === "social.status")
         data = {

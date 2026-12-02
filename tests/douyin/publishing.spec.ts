@@ -1160,14 +1160,20 @@ test("刷新后成片列表和本机队列都显示人工确认已发布", async
   });
   await page.goto("/#/publish");
   await page.getByText("抖音", { exact: true }).click();
-  const list = page.getByRole("region", { name: "成片列表" });
-  await expect(list.getByText("已发布", { exact: true })).toBeVisible();
+  const list = page.getByRole("region", { name: "成片与分发列表" });
+  await list.getByRole("button", { name: /^已发布/ }).click();
+  await expect(
+    list.getByRole("row").getByText("已发布", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "刷新", exact: true }).click();
-  await expect(list.getByText("已发布", { exact: true })).toBeVisible();
-  await page.getByText("本机队列", { exact: true }).click();
+  await expect(
+    list.getByRole("row").getByText("已发布", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /03 · 发布执行队列/ }).click();
+  await page.getByRole("button", { name: /查看历史记录/ }).click();
   await expect(
     page
-      .getByRole("region", { name: "本机发布队列" })
+      .getByRole("region", { name: "本机发布执行队列" })
       .getByText("已发布", { exact: true }),
   ).toBeVisible();
   await expect(
@@ -1251,6 +1257,8 @@ test("admin publishing diagnostics link to mail settings with retry and recipien
     const url = new URL(route.request().url());
     let data: unknown = {};
     if (url.pathname === "/v1/session") data = session;
+    else if (url.pathname === "/v1/portal/me")
+      data = { isAdmin: true, roles: [], agent: null, bd: null, shop: null };
     else if (url.pathname.endsWith("/publishing/records"))
       data = { items: [record], total: 1, limit: 20, offset: 0 };
     else if (url.pathname.endsWith("/publishing/summary"))
