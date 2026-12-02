@@ -251,6 +251,27 @@ async function fixture(page: Page) {
       route.fulfill({ status, headers: cors, json: body });
     if (route.request().method() === "OPTIONS")
       return route.fulfill({ status: 204, headers: cors });
+    if (
+      [
+        "accounts",
+        "partners",
+        "stores",
+        "regions",
+        "orders",
+        "settlements",
+      ].some((name) => url.pathname === "/v1/admin/" + name)
+    )
+      return json([]);
+    if (url.pathname === "/v1/admin/commissions")
+      return json({ items: [], totalFen: "0" });
+    if (url.pathname === "/v1/portal/me")
+      return json({
+        isAdmin: !state.deny,
+        roles: [],
+        agent: null,
+        bd: null,
+        ownedStores: [],
+      });
     if (url.pathname === "/v1/session")
       return json({ ...admin, role: state.deny ? "user" : "admin" });
     if (url.pathname === "/v1/admin/publishing/summary")
@@ -1049,7 +1070,11 @@ test("百炼语音保持一个配置入口并验证共享密钥", async ({ page 
     await aiConfigFixture(page);
   await page.goto(adminBase + "/#/admin/ai");
   const table = page.getByRole("table");
-  await expect(table.getByRole("rowheader")).toHaveCount(4);
+  await expect(table.getByRole("rowheader")).toHaveText([
+    /多模态文案/,
+    /百炼语音/,
+    /贝壳找房/,
+  ]);
   await expect(table.getByRole("button", { name: "管理百炼语音" })).toHaveCount(
     1,
   );
@@ -1198,13 +1223,16 @@ test("管理入口职责明确，真实路由和旧入口可恢复", async ({ pa
   await fixture(page);
   const menus = [
     ["dashboard", "管理工作台"],
-    ["users", "用户与设备"],
+    ["users", "门店与用户"],
+    ["partners", "区域与代理"],
+    ["orders", "合作与充值"],
+    ["commissions", "分润与结佣"],
     ["resources", "公共模板"],
     ["tasks", "云端任务"],
     ["ai", "AI 服务"],
-    ["audit", "操作记录"],
-    ["credits", "积分管理"],
     ["publishing", "发布统计"],
+    ["credits", "积分管理"],
+    ["audit", "操作记录"],
     ["settings", "设置"],
   ];
   await page.goto(adminBase);
@@ -1233,7 +1261,7 @@ test("管理入口职责明确，真实路由和旧入口可恢复", async ({ pa
   await page.goto(adminBase + "/#/admin/devices");
   await expect(page).toHaveURL(/admin\/users\?tab=devices/);
   await expect(
-    page.getByRole("tab", { name: "设备", exact: true }),
+    page.getByRole("tab", { name: "绑定设备", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
   await expect(
     page.getByRole("columnheader", { name: /^最近活动/ }),
@@ -1261,7 +1289,7 @@ test("工作台指标跳转到筛选结果，近期失败任务直达详情", as
   const metrics = page.getByRole("region", { name: "业务指标" });
   await expect(metrics.getByRole("link", { name: /用户账号/ })).toHaveAttribute(
     "href",
-    "#/admin/users",
+    "#/admin/users?tab=all",
   );
   await expect(
     metrics.getByRole("link", { name: /已绑定设备/ }),
@@ -1312,7 +1340,7 @@ test("旧外观链接进入设置，刷新后保留主题", async ({ page }) => 
 
 test("服务端分页可查第123位用户，搜索和刷新保留URL", async ({ page }) => {
   const data = await fixture(page);
-  await page.goto(adminBase + "/#/admin/users?limit=20&offset=120");
+  await page.goto(adminBase + "/#/admin/users?tab=all&limit=20&offset=120");
   await expect(
     page.locator(`tr[data-row-key="${data.owner.id}"]`),
   ).toContainText(data.owner.email);
@@ -1322,7 +1350,7 @@ test("服务端分页可查第123位用户，搜索和刷新保留URL", async ({
   ).toContainText(data.owner.email);
   await expect(page).toHaveURL(/offset=120/);
   await page.goto(
-    `${adminBase}/#/admin/users?q=${data.owner.email}&role=user&banned=false`,
+    `${adminBase}/#/admin/users?tab=all&q=${data.owner.email}&role=user&banned=false`,
   );
   await expect(page.locator("tr[data-row-key]")).toHaveCount(1);
   await expect
@@ -1371,7 +1399,10 @@ test("普通用户不会挂载管理查询", async ({ page }) => {
   data.state.deny = true;
   await page.goto(adminBase + "/#/admin/dashboard");
   await expect(
-    page.getByText("当前账号没有管理权限", { exact: true }),
+    page.getByRole("heading", {
+      name: "当前账号没有后台查看权限",
+      exact: true,
+    }),
   ).toBeVisible();
   expect(
     data.requests.filter((request) => request.startsWith("/v1/admin/")),
@@ -1385,7 +1416,7 @@ test("快速切页时，迟到的用户查询不会覆盖任务列表", async ({
     (response) =>
       response.url().includes("/users/list") && !response.url().includes("q="),
   );
-  await page.goto(adminBase + "/#/admin/users");
+  await page.goto(adminBase + "/#/admin/users?tab=all");
   await expect
     .poll(() =>
       data.requests.some((request) =>
@@ -1879,7 +1910,7 @@ test("密码重置部分成功后跨主页面仍保留提醒，重试不重复�
 }) => {
   const data = await fixture(page);
   data.state.revokeFailures = 1;
-  await page.goto(adminBase + "/#/admin/users");
+  await page.goto(adminBase + "/#/admin/users?tab=all");
   await page
     .locator('tr[data-row-key="user-0"]')
     .getByRole("button", { name: "重置密码", exact: true })
@@ -1908,7 +1939,8 @@ test("密码重置部分成功后跨主页面仍保留提醒，重试不重复�
   await expect(
     page.getByText("密码已更改，但强制退出未完成", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("menuitem", { name: "用户与设备", exact: true }).click();
+  await page.getByRole("menuitem", { name: "门店与用户", exact: true }).click();
+  await page.getByRole("tab", { name: "全部账号与管理员" }).click();
   await expect(
     page.getByText("密码已更改，但强制退出未完成", { exact: true }),
   ).toBeVisible();
@@ -1929,7 +1961,7 @@ test("密码重置部分成功后跨主页面仍保留提醒，重试不重复�
 
 test("会话失效立即关闭停用确认，不保留旧管理操作", async ({ page }) => {
   const data = await fixture(page);
-  await page.goto(adminBase + "/#/admin/users");
+  await page.goto(adminBase + "/#/admin/users?tab=all");
   await page
     .locator('tr[data-row-key="user-0"]')
     .getByRole("button", { name: "停用", exact: true })

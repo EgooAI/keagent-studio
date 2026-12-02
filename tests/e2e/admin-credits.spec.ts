@@ -29,6 +29,20 @@ async function fixture(page: Page) {
       route.fulfill({ status, headers, json: body });
     if (route.request().method() === "OPTIONS")
       return route.fulfill({ status: 204, headers });
+    if (
+      ["accounts", "partners", "stores", "regions"].some(
+        (name) => url.pathname === "/v1/admin/" + name,
+      )
+    )
+      return json([]);
+    if (url.pathname === "/v1/portal/me")
+      return json({
+        isAdmin: true,
+        roles: [],
+        agent: null,
+        bd: null,
+        ownedStores: [],
+      });
     if (url.pathname === "/v1/session")
       return json({ userId: "admin", name: "测试管理员", role: "admin" });
     if (url.pathname === "/v1/admin/credits/packs") {
@@ -129,8 +143,9 @@ test.use({ timezoneId: "America/Los_Angeles" });
 test("后台启用试点积分包并按配置面额生成兑换码", async ({ page }) => {
   await fixture(page);
   await page.goto(adminBase + "/#/admin/credits");
-  await page.getByRole("tab", { name: "试点积分包" }).click();
-  const tab = page.getByRole("tabpanel", { name: "试点积分包" });
+  await page.getByRole("tab", { name: "兑换码与试用" }).click();
+  const tab = page.getByRole("tabpanel", { name: "兑换码与试用" });
+  await tab.getByText("试点积分包", { exact: true }).click();
   await tab.getByRole("switch", { name: "启用体验包" }).click();
   await tab.getByLabel("面额（积分）", { exact: true }).first().fill("300");
   await tab.getByLabel("普通房源视频参考用量（积分／条）").fill("150");
@@ -138,7 +153,7 @@ test("后台启用试点积分包并按配置面额生成兑换码", async ({ pa
   await tab.getByRole("button", { name: "保存积分包" }).click();
   await expect(page.getByText("试点积分包已保存")).toBeVisible();
 
-  await page.getByRole("tab", { name: "兑换码批次" }).click();
+  await tab.getByText("兑换码批次", { exact: true }).click();
   await page.getByRole("button", { name: "生成兑换码批次" }).click();
   const dialog = page.getByRole("dialog", { name: "生成兑换码批次" });
   await dialog.getByLabel("关联试点积分包").click();
@@ -154,13 +169,18 @@ test("后台启用试点积分包并按配置面额生成兑换码", async ({ pa
 test("价目界面移除旧开场计价，历史服务消耗仍可查看", async ({ page }) => {
   await fixture(page);
   await page.goto(adminBase + "/#/admin/credits");
+  await page.getByRole("tab", { name: "消耗与成本" }).click();
   await expect(
-    page.getByRole("row", { name: "MiniMax 开场 0", exact: true }),
-  ).toBeVisible();
-  await page.getByRole("tab", { name: "价目与赠送" }).click();
-  const pricing = page.getByRole("tabpanel", { name: "价目与赠送" });
+    page
+      .getByRole("row")
+      .filter({ hasText: "MiniMax 开场（已停用）" })
+      .getByRole("cell")
+      .last(),
+  ).toHaveText("0");
+  await page.getByRole("tab", { name: "计费价目" }).click();
+  const pricing = page.getByRole("tabpanel", { name: "计费价目" });
   await expect(
-    pricing.getByText("AI 文案（每次）", { exact: true }),
+    pricing.getByText("视频制作（每条）", { exact: true }),
   ).toBeVisible();
   await expect(pricing.getByText(/MiniMax|opening/)).toHaveCount(0);
 });
@@ -171,7 +191,8 @@ test("服务消耗按北京时间默认最近30天，支持范围、空结果和
   const { requests, state } = await fixture(page);
   await page.clock.setFixedTime(new Date("2026-11-12T16:30:00Z"));
   await page.goto(adminBase + "/#/admin/credits");
-  await expect(page.getByRole("tab", { name: "服务消耗" })).toHaveAttribute(
+  await page.getByRole("tab", { name: "消耗与成本" }).click();
+  await expect(page.getByRole("tab", { name: "消耗与成本" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -181,11 +202,19 @@ test("服务消耗按北京时间默认最近30天，支持范围、空结果和
     page.getByText("合计消耗 45 积分", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("row", { name: "AI 文案 15", exact: true }),
-  ).toBeVisible();
+    page
+      .getByRole("row")
+      .filter({ hasText: "AI 文案（历史项）" })
+      .getByRole("cell")
+      .last(),
+  ).toHaveText("15");
   await expect(
-    page.getByRole("row", { name: "MiniMax 开场 0", exact: true }),
-  ).toBeVisible();
+    page
+      .getByRole("row")
+      .filter({ hasText: "MiniMax 开场（已停用）" })
+      .getByRole("cell")
+      .last(),
+  ).toHaveText("0");
   await expect(page.getByText("AI 扩图", { exact: false })).toHaveCount(0);
 
   for (const width of [1440, 390]) {
@@ -242,8 +271,12 @@ test("服务消耗按北京时间默认最近30天，支持范围、空结果和
   state.historicalExpansion = 8;
   await page.getByRole("button", { name: /^刷\s*新$/ }).click();
   await expect(
-    page.getByRole("row", { name: "AI 扩图（已下线） 8", exact: true }),
-  ).toBeVisible();
+    page
+      .getByRole("row")
+      .filter({ hasText: "AI 扩图（已下线）" })
+      .getByRole("cell")
+      .last(),
+  ).toHaveText("8");
 });
 
 test("积分流水分别显示真实消耗和余额变动", async ({ page }) => {
@@ -251,14 +284,18 @@ test("积分流水分别显示真实消耗和余额变动", async ({ page }) => 
   await page.goto(adminBase + "/#/admin/credits");
   await page.getByRole("tab", { name: "用户余额", exact: true }).click();
   await page.getByRole("button", { name: /^明\s*细$/ }).click();
-  const drawer = page.getByRole("dialog", { name: "积分明细" });
+  const drawer = page.getByRole("dialog", { name: /积分明细/ });
   await expect(
-    drawer.getByRole("columnheader", { name: "实际消耗" }),
+    drawer.getByRole("columnheader", { name: "实扣消耗" }),
   ).toBeVisible();
-  const capture = drawer.getByRole("row").filter({ hasText: "capture" });
+  const capture = drawer
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "消耗", exact: true }) });
   await expect(capture.getByRole("cell").nth(1)).toHaveText("0");
   await expect(capture.getByRole("cell").nth(2)).toHaveText("15");
-  const hold = drawer.getByRole("row").filter({ hasText: "hold" });
+  const hold = drawer
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "冻结", exact: true }) });
   await expect(hold.getByRole("cell").nth(1)).toHaveText("-20");
   await expect(hold.getByRole("cell").nth(2)).toHaveText("—");
   await page.screenshot({

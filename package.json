@@ -20,7 +20,9 @@
     "prepare:channels": "node scripts/provision-channels-worker.mjs && node scripts/provision-channels-browser.mjs",
     "prepare:desktop-package": "pnpm prepare:channels && pnpm build:publishing && pnpm --filter @keagent/desktop build && node scripts/build-desktop-updater.mjs && node scripts/prepare-desktop-package.mjs",
     "package:desktop": "pnpm prepare:desktop-package && electron-builder --dir",
-    "package:desktop:installer": "node scripts/provision-desktop-media.mjs && pnpm prepare:desktop-package --installer && electron-builder --config scripts/desktop-installer.cjs --publish never",
+    "regression:local": "node scripts/local-regression.mjs",
+    "package:desktop:installer": "node scripts/local-regression.mjs --package",
+    "package:desktop:installer:build": "node scripts/provision-desktop-media.mjs && pnpm prepare:desktop-package --installer && electron-builder --config scripts/desktop-installer.cjs --publish never",
     "preview": "pnpm --filter @keagent/desktop preview",
     "build:publishing": "pnpm build:artifact-media && vite build --config publishing.vite.config.ts",
     "build:artifact-media": "vite build --config artifact-media.vite.config.ts"

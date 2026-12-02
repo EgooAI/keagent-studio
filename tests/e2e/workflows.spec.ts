@@ -5,7 +5,7 @@ test.beforeEach(async ({ page }) => {
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await expect(
-    page.getByRole("heading", { name: "林悦的创作工作台" }),
+    page.getByRole("heading", { name: "林悦的创作空间" }),
   ).toBeVisible();
 });
 
@@ -15,7 +15,7 @@ test("网页提示使用桌面客户端，并保留房源入口", async ({ page 
     page.getByRole("heading", { name: "AI 视频工厂", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText("请在桌面客户端制作视频", { exact: true }),
+    page.getByText("请在本地桌面客户端制作视频", { exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: /条文案/ })).toHaveCount(0);
   await expect(page.locator("video")).toHaveCount(0);
@@ -123,7 +123,7 @@ test("修改已完成文案后仍能查看历史成片与原发布记录", async
   await expect(
     page.getByText("文案已保存，下游内容将使用新修订重新生成"),
   ).toBeVisible();
-  await page.getByRole("link", { name: "发布中心", exact: true }).click();
+  await page.getByRole("link", { name: "作品与发布", exact: true }).click();
   await page.getByRole("link", { name: "仁恒滨江园", exact: true }).click();
   await expect(page.locator("video")).toBeVisible();
   await expect(

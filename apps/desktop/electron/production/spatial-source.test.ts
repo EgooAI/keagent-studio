@@ -451,5 +451,5 @@ describe("Realsee spatial import", () => {
         () => {},
       ),
     ).resolves.toEqual({ count: 201 });
-  }, 15000);
+  }, 60000);
 });

@@ -46,7 +46,7 @@ test("桌面会话在短暂断网后保留工作台，失效后停在登录页",
     sidebar.getByRole("link", { name: "AI来客 工作台" }),
   ).toBeVisible();
   await expect(
-    sidebar.getByText("房产创作工作台", { exact: true }),
+    sidebar.getByText("AI 房产创作引擎", { exact: true }),
   ).toBeVisible();
   await expect(page).toHaveTitle("AI来客 · 房产创作工作台");
   // A remount would discard unsaved component state as well as this marker.

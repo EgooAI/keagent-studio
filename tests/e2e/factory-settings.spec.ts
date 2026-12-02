@@ -847,6 +847,26 @@ async function fixture(
   );
 }
 
+test("视频工厂从选房进入导播，返回保留选择，取消后禁止继续", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/#/studio/create");
+  const property = page.getByRole("button", { name: /房源号 101140860601/ });
+  const next = page.getByRole("button", { name: "下一步：导播选景" });
+  await expect(next).toBeDisabled();
+  await property.click();
+  await expect(property).toHaveAttribute("aria-pressed", "true");
+  await next.click();
+  await expect(
+    page.getByRole("button", { name: "下一步：配置风格与配音" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "上一步", exact: true }).click();
+  await expect(property).toHaveAttribute("aria-pressed", "true");
+  await property.click();
+  await expect(next).toBeDisabled();
+});
+
 test("先显示本机推荐搭配，云端同步后替换已删除的搭配", async ({ page }) => {
   await fixture(page, false, false, true, true);
   await page.goto("/#/studio/create");

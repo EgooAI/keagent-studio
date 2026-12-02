@@ -18,9 +18,6 @@ on:
       notary_run:
         description: Resume an existing signed Mac build (original run ID)
         type: string
-      baseline_run:
-        description: Optional previous packaging run for the Mac upgrade test
-        type: string
 
 concurrency:
   group: desktop-installers-${{ inputs.notary_run || github.run_id }}
@@ -60,17 +57,13 @@ jobs:
       - env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: pnpm package:desktop:installer
+        run: pnpm package:desktop:installer:build
       - name: Check Windows installer
         shell: pwsh
         run: |
           if (!(Test-Path release/latest.yml) -or !(Test-Path release/*.exe.blockmap)) { throw 'Missing Windows update feed' }
           $installer = Get-ChildItem -LiteralPath release -Filter '*.exe'
           if (@($installer).Count -ne 1) { throw 'Expected one Windows installer' }
-          $target = Join-Path $env:RUNNER_TEMP 'AI-Laike-Smoke'
-          $installation = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$target" -WindowStyle Hidden -Wait -PassThru
-          if ($installation.ExitCode -ne 0) { throw "Installer failed: $($installation.ExitCode)" }
-          node scripts/douyin-package-smoke.mjs (Join-Path $target 'AI来客.exe')
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: AI-Laike-windows-x64
@@ -98,8 +91,7 @@ jobs:
             jq -r '[.artifacts[] | select(.expired == false) | .name] |
               "signed=\(contains(["mac-signed"]))",
               "receipt=\(contains(["mac-notary-receipt"]))",
-              "installer=\(contains(["AI-Laike-mac-arm64"]))",
-              "indexed=\(any(.[]; startswith("mac-verified-")))"' >> "$GITHUB_OUTPUT"
+              "installer=\(contains(["AI-Laike-mac-arm64"]))"' >> "$GITHUB_OUTPUT"
       - *checkout
       - *node
       - *python
@@ -110,7 +102,6 @@ jobs:
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          BASELINE_RUN: ${{ inputs.baseline_run }}
         run: |
           if [[ "${{ steps.saved.outputs.receipt }}" == true ]]; then
             echo "The signed archive for this receipt is missing; start a new build." >&2
@@ -123,7 +114,7 @@ jobs:
           mkdir payload
           mv release/*-arm64.zip "payload/AI-Laike-$GITHUB_RUN_ID.zip"
           cp output/desktop-app/package.json payload/app-package.json
-          jq -n --arg origin "$KEAGENT_PUBLIC_ORIGIN" --arg updateOrigin "$KEAGENT_UPDATE_ORIGIN" --arg baseline "$BASELINE_RUN" '{origin:$origin,updateOrigin:$updateOrigin,baseline:$baseline}' > payload/build.json
+          jq -n --arg origin "$KEAGENT_PUBLIC_ORIGIN" --arg updateOrigin "$KEAGENT_UPDATE_ORIGIN" '{origin:$origin,updateOrigin:$updateOrigin}' > payload/build.json
           (cd payload && shasum -a 256 *.zip > sha256.txt)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.saved.outputs.signed != 'true'
@@ -225,11 +216,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ inputs.notary_run || github.run_id }}
-          BASELINE_RUN: ${{ inputs.baseline_run }}
           DELAY: ${{ needs.mac-status.outputs.delay }}
         run: |
           sleep "$DELAY"
-          gh workflow run desktop-installers.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f notary_run="$SOURCE_RUN" -f baseline_run="$BASELINE_RUN"
+          gh workflow run desktop-installers.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f notary_run="$SOURCE_RUN"
 
   mac-finish:
     needs: mac-status
@@ -278,16 +268,6 @@ jobs:
           done
           spctl --assess --type execute --verbose "$mount/AI来客.app"
           xcrun stapler validate "$mount/AI来客.app"
-          node scripts/douyin-package-smoke.mjs "$mount/AI来客.app/Contents/MacOS/AI来客"
-      - name: Find the previous Mac package
-        id: baseline
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASELINE_OVERRIDE: ${{ inputs.baseline_run }}
-        run: bash scripts/mac-upgrade-baseline.sh
-      - name: Verify full and differential installation and relaunch
-        if: steps.baseline.outputs.run != ''
-        run: node scripts/verify-mac-upgrade.mjs baseline release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.saved.outputs.installer != 'true'
         with:
@@ -299,10 +279,3 @@ jobs:
             release/latest-mac.yml
           if-no-files-found: error
           compression-level: 0
-      - name: Index the verified version for future upgrade tests
-        if: steps.saved.outputs.indexed != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: mac-verified-${{ steps.baseline.outputs.version }}
-          path: release/latest-mac.yml
-          if-no-files-found: error
