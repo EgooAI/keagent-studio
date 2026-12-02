@@ -57,9 +57,9 @@ export function publishingFailureText(
         : "请管理员使用微信扫描当前任务的实名验证二维码。";
   if (code === publishVerificationCode)
     return state === "unknown"
-      ? "请在抖音账号浏览器按页面提示接收并输入验证码，或完成其他安全验证。验证后，先到创作者中心核对发布结果。"
+      ? "人工验证未完成，尚未取得发布回执。请先到创作者中心核对发布结果，避免重复发布。"
       : state === "failed"
-        ? "请在抖音账号浏览器按页面提示接收并输入验证码，或完成其他安全验证。验证后，返回工作台重新发布。"
+        ? "人工验证未完成，本次尚未提交。可返回工作台重新发布。"
         : "请在抖音账号浏览器按页面提示完成安全验证。";
   const labels: Record<string, string> = {
     EXECUTION_FAILED: "发布执行失败，请查看账号浏览器后重新操作。",
@@ -68,8 +68,12 @@ export function publishingFailureText(
       "等待抖音网页完成上传超时，请查看账号浏览器中的进度。",
     COVER_UPLOAD_FAILED:
       "抖音未确认封面上传，发布已停止。请检查成片封面及执行步骤。",
+    PUBLISH_BUTTON_BLOCKED:
+      "抖音页面上的发布按钮无法点击，本次尚未提交。请检查创作者中心的弹窗或提示。",
+    DESKTOP_ACK_TIMEOUT: "等待桌面端确认提交超时，本次尚未点击发布。",
+    PUBLISH_CLICK_TIMEOUT: "点击抖音发布按钮超时，请到创作者中心核对作品状态。",
     INVALID_SCHEDULE: "预约时间超出可排期范围，请重新选择。",
-    SCHEDULE_TIME_MISMATCH: "抖音页面未保留预约时间，已停止提交。",
+    SCHEDULE_TIME_MISMATCH: "抖音发布方式或预约时间与任务不一致，已停止提交。",
     USER_CONFIRMED_SCHEDULE_CANCELED: "已记录抖音预约取消，可以重新安排。",
     PUBLISH_TEXT_MISMATCH: "抖音网页中的文案与任务不一致，已停止提交。",
     LOGIN_REQUIRED: "抖音登录已失效，请重新登录后再发布。",
@@ -86,7 +90,7 @@ export function publishingFailureText(
     INTERRUPTED: "发布过程已中断，请检查账号和文件后重新操作。",
     SESSION_CHANGED: "应用登录状态已变化，本次操作已停止。",
     ACCOUNT_CHANGED: "浏览器内的抖音账号已改变，请先解绑原账号再换号。",
-    ACCOUNT_NOT_SAVED: "请先在账号浏览器点击保存账号。",
+    ACCOUNT_NOT_SAVED: "请到平台账号页点击「发布登录」，确认本机发布账号。",
     ACCOUNT_UNAVAILABLE: "发布账号不可用，请检查抖音账号是否已登录并保存。",
     ARTIFACT_ALREADY_SUBMITTED: "该成片已有发布提交或正在执行，已跳过。",
     OUTCOME_UNRESOLVED: "这份成片上次的发布结果待核对，请在详情中检查。",

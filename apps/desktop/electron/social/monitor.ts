@@ -53,7 +53,9 @@ export class WorkMonitor {
   }
   async status(identity: PublishingIdentity) {
     const accounts = (await this.browser.socialAccounts(identity)).filter(
-      (a) => a.loginStatus === "logged_in" && a.platform !== "channels",
+      (a) =>
+        (a.socialLoginStatus ?? a.loginStatus) === "logged_in" &&
+        a.platform !== "channels",
     );
     return {
       health: "ready",
@@ -95,7 +97,9 @@ export class WorkMonitor {
     )
       throw new PublishingError("CONSENT_REQUIRED", "请确认作品评论的来源授权");
     const account = (await this.browser.socialAccounts(identity)).find(
-      (a) => a.id === input.accountId && a.loginStatus === "logged_in",
+      (a) =>
+        a.id === input.accountId &&
+        (a.socialLoginStatus ?? a.loginStatus) === "logged_in",
     );
     if (!account)
       throw new PublishingError(

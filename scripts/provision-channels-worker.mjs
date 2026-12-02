@@ -42,6 +42,8 @@ for (const [name, hash] of Object.entries(source.sha256)) {
 }
 for (const file of [
   "worker.py",
+  "douyin_publish.py",
+  "douyin_verification.py",
   "browser-probe.mp4",
   "utils/log.py",
   "patchright/__init__.py",

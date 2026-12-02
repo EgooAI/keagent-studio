@@ -17,7 +17,7 @@ const child = spawn(
 const timeout = setTimeout(() => {
   child.kill();
   process.exitCode = 1;
-}, 60000);
+}, 180000);
 child.on("exit", (code) => {
   clearTimeout(timeout);
   process.exitCode = code ?? 1;

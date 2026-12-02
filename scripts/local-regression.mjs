@@ -129,7 +129,38 @@ if (mode !== "--verify-package") {
     "scripts/local-go-regression.mjs",
   ]);
   step("准备贝壳测试浏览器", bin, [pnpm, "prepare:channels"]);
+  if (checkDouyin)
+    step(
+      "抖音独立浏览器发布",
+      path.join(
+        root,
+        "output",
+        "channels-build",
+        "chrome-venv",
+        "Scripts",
+        "python.exe",
+      ),
+      ["-X", "utf8", "scripts/test-douyin-standalone.py"],
+    );
   step("贝壳、全景、网关和脚本测试", bin, ["--test", ...nodeTests]);
+  if (checkDouyin) {
+    step("构建桌面发布模块", bin, [pnpm, "build:publishing"]);
+    for (const stage of [
+      "before_submit_resolved",
+      "after_click_resolved",
+      "before_submit",
+      "after_click",
+    ]) {
+      step(
+        `抖音短信验证 ${stage}`,
+        bin,
+        ["scripts/douyin-electron-integration.mjs"],
+        {
+          env: { ...testEnv, DOUYIN_TEST_VERIFICATION: stage },
+        },
+      );
+    }
+  }
   step("桌面和后台操作回归", bin, [
     pnpm,
     "test:e2e",

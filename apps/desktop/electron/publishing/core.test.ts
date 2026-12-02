@@ -8,6 +8,7 @@ import type {
 } from "@keagent/shared-types";
 import {
   DirectPublisher,
+  ConfirmedPublishRejection,
   PublishingError,
   validateHandoff,
   type PublishPorts,
@@ -183,6 +184,31 @@ describe("direct artifact publishing boundary", () => {
     });
     expect(h.ports.snapshot).not.toHaveBeenCalled();
     expect(h.ports.cloud).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["wait_desktop_ack", "DESKTOP_ACK_TIMEOUT", "failed"],
+    ["click_publish_button", "PUBLISH_CLICK_TIMEOUT", "unknown"],
+  ])("persists the specific failure at %s", async (step, code, state) => {
+    const h = harness();
+    h.ports.publish = vi.fn(async (_a, _i, _f, _s, steps, before) => {
+      steps.record("started", step, step);
+      await before();
+      const error =
+        state === "failed"
+          ? new ConfirmedPublishRejection(code, step)
+          : new PublishingError(code, step);
+      steps.record("failed", step, step, { error });
+      throw error;
+    });
+    await h.publisher.start(h.input);
+    await h.publisher.idle();
+    const record = h.reports.at(-1);
+    expect(record?.state).toBe(state);
+    expect(record?.logs.at(-1)).toMatchObject({
+      step,
+      status: "failed",
+      errorCode: code,
+    });
   });
   it("rechecks acceptance immediately before submitting", async () => {
     const h = harness();

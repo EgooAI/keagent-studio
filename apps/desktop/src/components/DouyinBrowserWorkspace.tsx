@@ -99,7 +99,9 @@ export default function DouyinBrowserWorkspace() {
         </Button>
         <Tabs
           activeKey={tab.accountId}
-          onChange={(accountId) => void action("account.open", { accountId })}
+          onChange={(accountId) =>
+            void action("account.open", { accountId, purpose: "social" })
+          }
           items={tabs.map((value) => ({
             key: value.accountId,
             label: (
@@ -176,7 +178,7 @@ export default function DouyinBrowserWorkspace() {
             void action("account.save", { accountId: tab.accountId })
           }
         >
-          {tab.saved ? "重新检查账号" : "保存账号"}
+          {tab.saved ? "重新检查评论账号" : "保存评论账号"}
         </Button>
       </div>
       {locked && (

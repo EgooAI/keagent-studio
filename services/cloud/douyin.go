@@ -317,6 +317,7 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 			SavedProfile   bool   `json:"savedProfile,omitempty"`
 			PlatformUserID string `json:"platformUserId,omitempty"`
 			LoginStatus    string `json:"loginStatus"`
+			SessionPurpose string `json:"sessionPurpose,omitempty"`
 		}
 		if err = decodeExchange(body, &in); err != nil {
 			return nil, err
@@ -375,7 +376,25 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 				account["savedProfile"] = true
 			}
 			account["name"] = in.Name
-			account["loginStatus"] = in.LoginStatus
+			switch in.SessionPurpose {
+			case "social", "publish":
+				if operation != "accounts/update" || account["platform"] != "douyin" {
+					return nil, exchangeFail(422, "INVALID_INPUT", "账号用途无效")
+				}
+				if in.SessionPurpose == "social" {
+					account["socialLoginStatus"] = in.LoginStatus
+				} else {
+					if account["socialLoginStatus"] == nil {
+						account["socialLoginStatus"] = account["loginStatus"]
+					}
+					account["loginStatus"] = in.LoginStatus
+					account["publishCheckedAt"] = now()
+				}
+			case "":
+				account["loginStatus"] = in.LoginStatus
+			default:
+				return nil, exchangeFail(422, "INVALID_INPUT", "账号用途无效")
+			}
 			account["lastCheckedAt"] = now()
 			if in.PlatformUserID != "" {
 				if prior := str(account["platformUserId"]); prior != "" && prior != in.PlatformUserID {
@@ -684,7 +703,16 @@ func douyinTransition(prior, next douyinRecord) bool {
 	case "running":
 		return next.State == "running" || next.State == "submitting" || next.State == "failed" || next.State == "canceled"
 	case "submitting":
-		return next.State == "submitting" || next.State == "accepted" || next.State == "unknown" || (next.State == "failed" && next.ErrorCode == "PLATFORM_REJECTED")
+		if next.State == "failed" {
+			switch next.ErrorCode {
+			case "PLATFORM_REJECTED":
+				return true
+			case "DESKTOP_ACK_TIMEOUT", "PUBLISH_TEXT_MISMATCH", "SCHEDULE_TIME_MISMATCH":
+				// The Douyin worker stopped before the create request reached the platform.
+				return prior.Platform == "douyin" || prior.Platform == ""
+			}
+		}
+		return next.State == "submitting" || next.State == "accepted" || next.State == "unknown"
 	case "unknown":
 		return next.State == "unknown" || next.State == "accepted"
 	case "failed":

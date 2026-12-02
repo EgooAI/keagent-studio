@@ -29,10 +29,6 @@ import {
   createDouyinLoginDetector,
 } from "./plugins/checkLogin/douyin";
 import {
-  publishFromCreatorPage,
-  withCreatorVerification,
-} from "./plugins/publish/opencli/douyin/publish";
-import {
   PublishingError,
   type PublishFiles,
   type PublishingIdentity,
@@ -59,6 +55,8 @@ export class DouyinBrowser {
     string,
     {
       action: "login" | "manage";
+      platform: SocialPlatform;
+      workUrl?: string;
       controller: AbortController;
       ready: Promise<void>;
       done: Promise<DouyinAccount>;
@@ -71,10 +69,62 @@ export class DouyinBrowser {
     requestKey: string;
   };
   private loginError?: { accountId: string; message: string };
+  private verificationWaits = new Map<
+    string,
+    { identity: PublishingIdentity; expiresAt: number; requestKey?: string }
+  >();
+  verificationState(identity: PublishingIdentity) {
+    return [...this.verificationWaits].flatMap(([accountId, wait]) =>
+      samePublisher(wait.identity, identity)
+        ? [
+            {
+              accountId,
+              expiresAt: wait.expiresAt,
+              requestKey: wait.requestKey,
+            },
+          ]
+        : [],
+    );
+  }
+  private verificationListener(
+    accountId: string,
+    identity: PublishingIdentity,
+    signal: AbortSignal,
+    requestKey?: string,
+  ) {
+    let notifiedAt: number | undefined;
+    return (expiresAt?: number) => {
+      if (expiresAt) {
+        if (signal.aborted) return;
+        notifiedAt = expiresAt;
+        this.verificationWaits.set(accountId, {
+          expiresAt,
+          identity,
+          requestKey,
+        });
+      } else {
+        if (
+          !notifiedAt ||
+          this.verificationWaits.get(accountId)?.expiresAt !== notifiedAt
+        )
+          return;
+        this.verificationWaits.delete(accountId);
+        notifiedAt = undefined;
+      }
+      this.changed();
+    };
+  }
   get channelsState() {
     return {
       channelsLoginAccountIds: [...this.chromeWindows]
-        .filter(([, job]) => job.action === "login")
+        .filter(
+          ([, job]) => job.action === "login" && job.platform === "channels",
+        )
+        .map(([id]) => id),
+      douyinLoginAccountIds: [...this.chromeWindows]
+        .filter(
+          ([, job]) => job.action === "login" && job.platform === "douyin",
+        )
         .map(([id]) => id),
       channelsLoginError: this.loginError,
       channelsVerificationAccountId: this.qr?.accountId,
@@ -176,7 +226,7 @@ export class DouyinBrowser {
           a.deviceId === identity.deviceId &&
           (a.platform ?? "douyin") === "douyin" &&
           !a.unboundAt &&
-          a.loginStatus === "logged_in" &&
+          (a.socialLoginStatus ?? a.loginStatus) === "logged_in" &&
           a.platformUserId &&
           this.profiles.isSaved(this.profileFor(identity, a.id)),
       )
@@ -253,9 +303,9 @@ export class DouyinBrowser {
         : this.lifetime.signal,
     );
   }
-  async open(accountId: string) {
+  async open(accountId: string, social = false) {
     const account = await this.owned(accountId);
-    if (account.platform === "channels") {
+    if (!social || account.platform === "channels") {
       const opened = this.chromeWindows.get(accountId);
       if (opened) return opened.ready;
       return this.run(accountId, true, async () => {
@@ -264,6 +314,7 @@ export class DouyinBrowser {
         if (this.profiles.hasChannelsBrowserState(profile)) {
           const state = await this.chrome(
             {
+              platform: account.platform ?? "douyin",
               action: "check",
               profileDir: this.profiles.chromePath(profile),
               expectedAccountId: account.platformUserId,
@@ -291,11 +342,13 @@ export class DouyinBrowser {
     account: DouyinAccount,
     identity: PublishingIdentity,
     signal = this.lifetime.signal,
+    workUrl?: string,
   ) {
     const existing = this.chromeWindows.get(account.id);
     if (existing) {
-      if (existing.action === action) return existing;
-      throw new PublishingError("ACCOUNT_BUSY", "请先关闭当前账号的视频号窗口");
+      if (existing.action === action && existing.workUrl === workUrl)
+        return existing;
+      throw new PublishingError("ACCOUNT_BUSY", "请先关闭当前账号的发布窗口");
     }
     const controller = new AbortController();
     const lifetime = AbortSignal.any([
@@ -314,17 +367,26 @@ export class DouyinBrowser {
     const done = this.chrome(
       {
         action,
+        workUrl,
+        platform: account.platform ?? "douyin",
         profileDir: this.profiles.chromePath(profile),
         expectedAccountId: account.platformUserId,
       },
       lifetime,
-      { opened },
+      {
+        opened,
+        verificationWait: this.verificationListener(
+          account.id,
+          identity,
+          lifetime,
+        ),
+      },
     )
       .then(async (result) => {
         lifetime.throwIfAborted();
         if (action === "manage") return account;
         if (!result || result.status !== "logged_in")
-          throw new PublishingError("LOGIN_REQUIRED", "视频号尚未完成登录");
+          throw new PublishingError("LOGIN_REQUIRED", "发布账号尚未完成登录");
         const saved = await this.registerAccount(
           account,
           profile,
@@ -348,7 +410,7 @@ export class DouyinBrowser {
             message:
               error instanceof PublishingError
                 ? error.message
-                : "请检查视频号登录窗口后重试",
+                : "请检查发布登录窗口后重试",
           };
         throw error;
       })
@@ -358,7 +420,14 @@ export class DouyinBrowser {
         this.changed();
       });
     void done.catch(() => {});
-    const entry = { action, ready, done, controller };
+    const entry = {
+      action,
+      workUrl,
+      ready,
+      done,
+      controller,
+      platform: account.platform ?? "douyin",
+    };
     this.chromeWindows.set(account.id, entry);
     this.changed();
     return entry;
@@ -405,7 +474,7 @@ export class DouyinBrowser {
       const profile = this.profileFor(identity, accountId);
       if (
         !account.platformUserId ||
-        account.loginStatus !== "logged_in" ||
+        (account.socialLoginStatus ?? account.loginStatus) !== "logged_in" ||
         !this.profiles.isSaved(profile)
       )
         throw new PublishingError(
@@ -485,20 +554,25 @@ export class DouyinBrowser {
   ): Promise<DouyinAccount> {
     const account = await this.owned(accountId);
     const identity = await this.identity();
-    if (account.platform === "channels") {
+    if (
+      account.platform === "channels" ||
+      reason === "manual" ||
+      reason === "publish"
+    ) {
       const existing = this.chromeWindows.get(accountId);
       if (existing) {
         if (reason === "publish" && existing.action === "login")
           return existing.done;
         throw new PublishingError(
           "ACCOUNT_BUSY",
-          "请先完成当前视频号窗口中的操作",
+          "请先完成当前发布窗口中的操作",
         );
       }
       const profile = this.profileFor(identity, accountId);
       const result = await this.chrome(
         {
           action: "check",
+          platform: account.platform ?? "douyin",
           profileDir: this.profiles.chromePath(profile),
           expectedAccountId: account.platformUserId,
         },
@@ -508,7 +582,10 @@ export class DouyinBrowser {
         throw new PublishingError("LOGIN_REQUIRED", "未获取视频号登录状态");
       if (
         reason === "publish" &&
-        (result.status === "expired" || result.status === "logged_out")
+        (result.status === "expired" ||
+          result.status === "logged_out" ||
+          (account.platform !== "channels" &&
+            result.status === "verification_required"))
       )
         return this.chromeWindow("login", account, identity).done;
       return this.registerAccount(
@@ -531,6 +608,7 @@ export class DouyinBrowser {
       result,
       reason === "save",
       identity,
+      true,
     );
   }
   private async registerAccount(
@@ -539,6 +617,7 @@ export class DouyinBrowser {
     result: LoginCheckResult,
     save: boolean,
     expected: PublishingIdentity,
+    social = false,
   ) {
     if (!samePublisher(expected, await this.identity()))
       throw new PublishingError("SESSION_CHANGED", "登录已变更");
@@ -549,8 +628,7 @@ export class DouyinBrowser {
         "LOGIN_REQUIRED",
         result.errorMessage || "请先在浏览器完成登录或验证",
       );
-    const apiIdentity =
-      platform === "douyin" ? result.checks?.account_api : result;
+    const apiIdentity = social ? result.checks?.account_api : result;
     const platformUserId =
       apiIdentity?.status === "logged_in" ? apiIdentity.accountId : undefined;
     if (save && (!platformUserId || platformUserId === accountId))
@@ -559,14 +637,13 @@ export class DouyinBrowser {
         "无法确认平台账号身份，请刷新账号首页后重试",
       );
     if (
-      platform === "channels" &&
       account.platformUserId &&
       platformUserId &&
       account.platformUserId !== platformUserId
     )
       throw new PublishingError(
         "ACCOUNT_CHANGED",
-        "当前视频号与已绑定账号不一致",
+        "当前平台账号与已绑定账号不一致",
       );
     if (save && !this.profiles.isSaved(profile)) {
       const identity = await this.identity();
@@ -593,6 +670,9 @@ export class DouyinBrowser {
       id: accountId,
       name: result.nickname || account.name,
       loginStatus: result.status,
+      ...(platform === "douyin"
+        ? { sessionPurpose: social ? "social" : "publish" }
+        : {}),
       ...(save ? { savedProfile: true } : {}),
       ...(platformUserId && platformUserId !== accountId
         ? { platformUserId }
@@ -601,11 +681,11 @@ export class DouyinBrowser {
     if (save) {
       if (!samePublisher(expected, await this.identity()))
         throw new PublishingError("SESSION_CHANGED", "登录已变更");
-      if (platform !== "channels") {
+      if (social) {
         await this.require(accountId).view.flushSession();
         this.require(accountId).view.markSaved();
       } else this.loginError = undefined;
-      this.profiles.save(profile);
+      if (social || platform === "channels") this.profiles.save(profile);
     }
     this.changed();
     return saved;
@@ -616,27 +696,21 @@ export class DouyinBrowser {
     recordId?: string,
   ): Promise<void> {
     const account = await this.owned(accountId);
-    if (account.platform === "channels") {
+    if (
+      action === "closeLogin" ||
+      (account.platform === "channels" && action === "close")
+    ) {
       const current = this.chromeWindows.get(accountId);
-      if (action === "close") {
-        current?.controller.abort();
-        await current?.done.catch(() => {});
-        return;
-      }
-      if (action !== "manage")
-        throw new PublishingError("INVALID_INPUT", "请在视频号助手中查看详情");
-      if (current?.action === "manage") return current.ready;
-      return this.run(accountId, true, async () => {
-        await this.chromeWindow("manage", account, await this.identity()).ready;
-      });
+      current?.controller.abort();
+      await current?.done.catch(() => {});
+      return;
     }
-    return this.run(accountId, true, async () => {
-      await this.owned(accountId);
-      const { view } = this.require(accountId);
-      if (action === "back") view.goBack();
-      else if (action === "forward") view.goForward();
-      else if (action === "reload") await view.reload();
-      else if (action === "post") {
+    if (
+      action === "manage" ||
+      (action === "post" && account.platform !== "channels")
+    ) {
+      let workUrl: string | undefined;
+      if (action === "post") {
         if (!recordId || !/^[a-f0-9]{32}$/.test(recordId))
           throw new PublishingError("INVALID_INPUT", "发布记录无效", 422);
         const record = await this.cloud<DouyinPublishRecord>("records/get", {
@@ -645,18 +719,31 @@ export class DouyinBrowser {
         if (
           record.accountId !== accountId ||
           !/^https:\/\/www\.douyin\.com\/video\/[0-9]{5,30}$/.test(
-            record.url || "",
+            record.url ?? "",
           )
         )
           throw new PublishingError("INVALID_INPUT", "作品引用无效", 422);
-        await view.navigate(record.url!);
-        this.selectManual(accountId);
-      } else if (action === "manage") {
-        await view.navigate(
-          "https://creator.douyin.com/creator-micro/content/manage",
-        );
-        this.selectManual(accountId);
-      } else if (action === "close") {
+        workUrl = record.url;
+      }
+      return this.run(accountId, true, async () => {
+        await this.chromeWindow(
+          "manage",
+          account,
+          await this.identity(),
+          this.lifetime.signal,
+          workUrl,
+        ).ready;
+      });
+    }
+    if (account.platform === "channels")
+      throw new PublishingError("INVALID_INPUT", "请在视频号助手中查看详情");
+    return this.run(accountId, true, async () => {
+      await this.owned(accountId);
+      const { view } = this.require(accountId);
+      if (action === "back") view.goBack();
+      else if (action === "forward") view.goForward();
+      else if (action === "reload") await view.reload();
+      else if (action === "close") {
         view.destroy();
         this.views.delete(accountId);
         if (this.active === accountId) this.selectManual();
@@ -668,51 +755,23 @@ export class DouyinBrowser {
     return this.run(accountId, true, async () => {
       const identity = await this.identity();
       const account = await this.owned(accountId);
-      if (account.platform === "channels") {
-        const current = this.chromeWindows.get(accountId);
-        current?.controller.abort();
-        await current?.done.catch(() => {});
-        if (!samePublisher(identity, await this.identity()))
-          throw new PublishingError("SESSION_CHANGED", "登录已变更");
-      }
+      const current = this.chromeWindows.get(accountId);
+      current?.controller.abort();
+      await current?.done.catch(() => {});
+      if (!samePublisher(identity, await this.identity()))
+        throw new PublishingError("SESSION_CHANGED", "登录已变更");
       await this.cloud("accounts/unbind", {
         id: accountId,
         name: account.name,
         loginStatus: account.loginStatus,
       });
-      if (account.platform === "channels") {
-        await this.profiles.delete(this.profileFor(identity, accountId));
-        if (this.loginError?.accountId === accountId)
-          this.loginError = undefined;
-        this.changed();
-        return;
-      }
-      const { profile, view } = await this.ensureForDeletion(accountId);
-      view.destroy();
+      this.views.get(accountId)?.view.destroy();
       this.views.delete(accountId);
       if (this.active === accountId) this.selectManual();
-      await this.profiles.delete(profile);
+      await this.profiles.delete(this.profileFor(identity, accountId));
+      if (this.loginError?.accountId === accountId) this.loginError = undefined;
       this.changed();
     });
-  }
-  private async ensureForDeletion(accountId: string) {
-    const existing = this.views.get(accountId);
-    if (existing) return existing;
-    const current = await this.identity();
-    const profile = this.profileFor(current, accountId);
-    const opened = await this.profiles.open(profile, { proxyMode: "system" });
-    const view = new BrowserView(
-      this.window,
-      profile,
-      opened.session,
-      false,
-      opened.saved,
-      this.root,
-      () => {},
-      () => {},
-      () => {},
-    );
-    return { profile, view };
   }
   async publish(
     accountId: string,
@@ -736,29 +795,60 @@ export class DouyinBrowser {
             "所选账号与发布平台不一致",
             422,
           );
-        if (platform === "channels") {
-          const identity = await this.identity();
-          const profile = this.profileFor(identity, accountId);
-          if (!account.platformUserId || !this.profiles.isSaved(profile))
-            throw new PublishingError(
-              "ACCOUNT_NOT_SAVED",
-              "请先登录并保存视频号",
-            );
-          const job = {
-            action: "publish" as const,
-            profileDir: this.profiles.chromePath(profile),
-            expectedAccountId: account.platformUserId,
-            input,
-            files,
-          };
-          const active = this.chromeWindows.get(accountId);
-          if (active && active.action !== "login")
-            throw new PublishingError("ACCOUNT_BUSY", "请先关闭视频号管理窗口");
-          if (active) await active.done;
-          const publish = () =>
-            this.chrome(job, signal, {
-              beforeSubmit,
+        const identity = await this.identity();
+        const profile = this.profileFor(identity, accountId);
+        if (
+          !account.platformUserId ||
+          (platform === "channels" && !this.profiles.isSaved(profile))
+        )
+          throw new PublishingError(
+            "ACCOUNT_NOT_SAVED",
+            "请先登录并保存发布账号",
+          );
+        const active = this.chromeWindows.get(accountId);
+        if (active && active.action !== "login")
+          throw new PublishingError("ACCOUNT_BUSY", "请先关闭账号管理窗口");
+        if (active) await active.done;
+        const job = {
+          platform,
+          action: "publish" as const,
+          interactive: platform === "douyin",
+          profileDir: this.profiles.chromePath(profile),
+          expectedAccountId: account.platformUserId,
+          input,
+          files,
+        };
+        let externalId: string | undefined;
+        let submitted = false;
+        const publish = async () => {
+          let currentStep: string | undefined;
+          try {
+            await this.chrome(job, signal, {
+              beforeSubmit: async () => {
+                if (submitted)
+                  throw new PublishingError(
+                    "ALREADY_SUBMITTED",
+                    "该任务已提交",
+                  );
+                submitted = true;
+                await beforeSubmit();
+              },
               progress: onProgress,
+              verificationWait: this.verificationListener(
+                accountId,
+                identity,
+                signal,
+                input.requestKey,
+              ),
+              step: (step) => {
+                if (currentStep)
+                  steps.record("completed", currentStep, currentStep);
+                steps.record("started", step, step);
+                currentStep = step;
+              },
+              receipt: (id) => {
+                externalId = id;
+              },
               verification: (file) => {
                 this.qr = file
                   ? { accountId, file, identity, requestKey: input.requestKey }
@@ -766,83 +856,55 @@ export class DouyinBrowser {
                 this.changed();
               },
             });
-          await steps.run(
-            "platform_publish",
-            "通过视频号助手发布视频",
-            async () => {
-              try {
-                await publish();
-              } catch (error) {
-                if (!(error instanceof ChannelsLoginExpired)) throw error;
-                await this.chromeWindow("login", account, identity, signal)
-                  .done;
-                signal.throwIfAborted();
-                await publish();
-              }
-            },
-          );
-          return {};
-        }
-        const view = await steps.run(
-          "check_login",
-          "检查抖音登录",
+            if (currentStep)
+              steps.record("completed", currentStep, currentStep);
+          } catch (error) {
+            if (currentStep)
+              steps.record("failed", currentStep, currentStep, {
+                error,
+                errorCode:
+                  error instanceof PublishingError
+                    ? error.code
+                    : "EXECUTION_FAILED",
+              });
+            throw error;
+          }
+        };
+        await steps.run(
+          "platform_publish",
+          platform === "channels"
+            ? "通过视频号助手发布视频"
+            : "通过独立浏览器发布抖音视频",
           async () => {
-            const { view, profile } = await this.ensure(accountId);
-            const login = await this.detection.check(
-              profile,
-              "douyin",
-              "task_execution",
-            );
-            if (login.status === "verification_required")
-              throw new PublishingError(
-                "VERIFICATION_REQUIRED",
-                "抖音需要完成安全验证",
-              );
-            if (login.status !== "logged_in")
-              throw new PublishingError(
-                "LOGIN_REQUIRED",
-                "抖音登录失效或需要人工验证",
-              );
-            if (
-              account.platformUserId &&
-              login.checks?.account_api?.accountId !== account.platformUserId
-            )
-              throw new PublishingError(
-                "ACCOUNT_CHANGED",
-                "浏览器中的抖音账号已改变，请先解绑原账号再换号",
-              );
-            if (!this.profiles.isSaved(profile))
-              throw new PublishingError(
-                "ACCOUNT_NOT_SAVED",
-                "请先在账号浏览器点击保存账号",
-              );
-            return view;
+            try {
+              await publish();
+            } catch (error) {
+              if (submitted) throw error;
+              if (
+                !(error instanceof ChannelsLoginExpired) &&
+                !(
+                  platform === "douyin" &&
+                  error instanceof PublishingError &&
+                  error.code === "LOGIN_REQUIRED"
+                )
+              )
+                throw error;
+              await this.chromeWindow("login", account, identity, signal).done;
+              signal.throwIfAborted();
+              await publish();
+            }
           },
         );
-
-        view.setVisible(false);
-        this.changed();
-        const page = view.createOpenCliPage(steps);
-        const result = await steps.run(
-          "platform_publish",
-          "执行抖音网页发布",
-          () =>
-            page.withPublishViewport(() =>
-              withCreatorVerification(page, signal, (publishingSignal) =>
-                publishFromCreatorPage(
-                  page,
-                  input,
-                  files,
-                  publishingSignal,
-                  steps,
-                  beforeSubmit,
-                  onProgress,
-                ),
-              ),
-            ),
-        );
-        await view.flushSession().catch(() => {});
-        return result;
+        if (platform === "channels") return {};
+        if (!externalId)
+          throw new PublishingError(
+            "RECEIPT_UNCONFIRMED",
+            "未获取抖音作品回执",
+          );
+        return {
+          externalId,
+          url: "https://www.douyin.com/video/" + externalId,
+        };
       },
       signal,
     );
@@ -887,17 +949,23 @@ export class DouyinBrowser {
             "ACCOUNT_UNAVAILABLE",
             "此账号不属于所选平台",
           );
-        if (account.loginStatus === "verification_required")
+        if (
+          (account.socialLoginStatus ?? account.loginStatus) ===
+          "verification_required"
+        )
           throw new PublishingError(
             "VERIFICATION_REQUIRED",
             "该账号需要人工完成安全验证",
           );
-        if (account.loginStatus === "risk_controlled")
+        if (
+          (account.socialLoginStatus ?? account.loginStatus) ===
+          "risk_controlled"
+        )
           throw new PublishingError(
             "ACCESS_RESTRICTED",
             "当前账号处于平台访问限制状态",
           );
-        if (account.loginStatus !== "logged_in")
+        if ((account.socialLoginStatus ?? account.loginStatus) !== "logged_in")
           throw new PublishingError(
             "LOGIN_REQUIRED",
             "请先在账号浏览器确认登录并保存账号",
@@ -986,6 +1054,7 @@ export class DouyinBrowser {
     this.loginError = undefined;
     for (const job of this.chromeWindows.values()) job.controller.abort();
     this.chromeWindows.clear();
+    this.verificationWaits.clear();
     this.lifetime.abort(new PublishingError("INTERRUPTED", "浏览器执行已中断"));
     this.lifetime = new AbortController();
     this.coordinator.reset();

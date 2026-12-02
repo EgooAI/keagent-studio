@@ -45,6 +45,7 @@ import {
 import { ChannelsCopyFields } from "../components/ChannelsCopyFields";
 import { PageHeader } from "../components/common";
 import PublishExecutionSteps from "../components/PublishExecutionSteps";
+import DouyinVerificationNotice from "../components/DouyinVerificationNotice";
 import {
   PublishWorkbench,
   reviewLabels,
@@ -483,7 +484,11 @@ function ArtifactPublishDetail({
         });
         if (result.state === "failed" || result.state === "canceled") {
           attempts.current.delete(target);
-          throw new Error(result.errorCode ? publishingFailureText(result.errorCode, result.state, target) : douyinRecordLabel(result));
+          throw new Error(
+            result.errorCode
+              ? publishingFailureText(result.errorCode, result.state, target)
+              : douyinRecordLabel(result),
+          );
         }
         completed.push(target);
         rememberHashtags(owner, input.hashtags);
@@ -519,8 +524,6 @@ function ArtifactPublishDetail({
     message.info(results.join("；"));
   }
   async function openCreatorManage(record: DouyinPublishRecord) {
-    if (record.platform !== "channels")
-      await douyinDesktop("account.open", { accountId: record.accountId });
     await douyinDesktop("browser.action", {
       accountId: record.accountId,
       action: "manage",
@@ -783,19 +786,6 @@ function ArtifactPublishDetail({
               percent={active.progress}
               status={active.state === "failed" ? "exception" : undefined}
             />
-            {isExecuting(active.state) && active.platform !== "channels" && (
-              <Button
-                onClick={() =>
-                  void act(async () => {
-                    await douyinDesktop("account.open", {
-                      accountId: active.accountId,
-                    });
-                  })
-                }
-              >
-                查看账号浏览器
-              </Button>
-            )}
           </section>
         )}
       <section
@@ -805,6 +795,21 @@ function ArtifactPublishDetail({
         hidden={detailTab !== "records"}
       >
         <h2>这份成片的发布记录</h2>
+        <DouyinVerificationNotice
+          waits={desktop.data?.douyinVerificationWaits?.filter(
+            (wait) =>
+              !!surface &&
+              recordsPlatform === "douyin" &&
+              (wait.requestKey
+                ? localRecord?.artifactId === artifactId &&
+                  localRecord.requestKey === wait.requestKey
+                : queue?.rows.some(
+                    (row) =>
+                      row.artifactId === artifactId &&
+                      row.accountId === wait.accountId,
+                  )),
+          )}
+        />
         <Segmented<PublishPlatform>
           aria-label="记录平台"
           value={recordsPlatform}
@@ -878,9 +883,6 @@ function ArtifactPublishDetail({
                       if (desktopPublishingAvailable()) {
                         event.preventDefault();
                         void act(async () => {
-                          await douyinDesktop("account.open", {
-                            accountId: record.accountId,
-                          });
                           await douyinDesktop("browser.action", {
                             accountId: record.accountId,
                             action: "post",
@@ -912,6 +914,7 @@ function ArtifactPublishDetail({
                   onClick={() =>
                     void act(() =>
                       douyinDesktop("account.open", {
+                        purpose: "verification",
                         accountId: record.accountId,
                       }),
                     )
@@ -1024,7 +1027,7 @@ function ArtifactPublishDetail({
           <span>
             {channels
               ? "视频号将在后台提交。如需管理员扫码，工作台会提示。"
-              : "可见范围、下载权限和同步选项沿用抖音页面当前设置。成片封面将上传为抖音竖封面。"}
+              : "发布时会打开抖音浏览器，如需验证，请在窗口内完成。可见范围、下载权限和同步选项沿用页面当前设置。成片封面将上传为抖音竖封面。"}
           </span>
         </p>
         <Form

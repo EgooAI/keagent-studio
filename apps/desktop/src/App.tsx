@@ -37,6 +37,7 @@ import { creditSummaryQuery } from "./lib/creditSummary";
 import { useWorkspace } from "./lib/workspace";
 import DouyinBrowserWorkspace from "./components/DouyinBrowserWorkspace";
 import ChannelsVerification from "./components/ChannelsVerification";
+import { DesktopDouyinVerificationNotice } from "./components/DouyinVerificationNotice";
 import { DesktopUpdateNotice } from "./components/DesktopUpdateNotice";
 import { useDesktopUpdateState } from "./components/DesktopUpdates";
 import { useProductionSummary } from "./components/ProductionQueuePanel";
@@ -319,6 +320,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
       <div className="app-workspace">
         <main id="main-content" className="app-main" tabIndex={-1}>
           {isLive && <ChannelsVerification />}
+          {isLive && <DesktopDouyinVerificationNotice />}
           {error ? (
             <div className="panel error-boundary">
               <Alert

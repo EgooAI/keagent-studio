@@ -5,11 +5,18 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import type { DouyinPublishInput } from "@keagent/shared-types";
-import { PublishingError, type PublishFiles } from "../../core";
+import {
+  ConfirmedPublishRejection,
+  PublishingError,
+  type PublishFiles,
+} from "../../core";
 import type { LoginCheckResult } from "../../runtime/login/contracts";
 import { channelsSelf } from "../checkLogin/channels";
 
 interface ChromeJob {
+  platform?: "douyin" | "channels";
+  interactive?: boolean;
+  workUrl?: string;
   action: "login" | "check" | "publish" | "manage";
   profileDir: string;
   expectedAccountId?: string;
@@ -17,9 +24,12 @@ interface ChromeJob {
   files?: PublishFiles;
 }
 interface ChromeEvents {
+  step?: (step: string) => void;
+  receipt?: (id: string) => void;
   opened?: () => void;
   beforeSubmit?: () => Promise<void>;
   verification?: (qr: string | undefined) => void;
+  verificationWait?: (expiresAt?: number) => void;
   progress?: (value: number) => void;
 }
 const errors: Record<string, string> = {
@@ -36,6 +46,23 @@ const errors: Record<string, string> = {
   PROFILE_BUSY: "请关闭该账号正在使用的视频号窗口后重试",
   LOGIN_CLOSED: "视频号窗口已关闭",
 };
+const douyinErrors: Record<string, string> = {
+  LOGIN_REQUIRED: "请在抖音发布窗口完成登录",
+  ACCOUNT_IDENTITY_UNAVAILABLE:
+    "无法核对当前抖音账号，请检查创作者中心的登录状态",
+  ACCOUNT_MISMATCH: "当前抖音号与已绑定账号不一致",
+  VERIFICATION_REQUIRED: "请在抖音窗口完成人工验证",
+  SCHEDULE_TIME_MISMATCH: "抖音页面的预约时间与任务不一致",
+  VIDEO_UPLOAD_TIMEOUT: "等待抖音上传超时",
+  MEDIA_UNAVAILABLE: "视频或封面文件不可用",
+  VIDEO_UPLOAD_FAILED: "抖音网页报告视频上传失败",
+  COVER_UPLOAD_FAILED: "抖音未确认竖版封面",
+  PUBLISH_BUTTON_BLOCKED: "抖音发布按钮无法点击，本次尚未提交",
+  PUBLISH_TEXT_MISMATCH: "抖音页面的标题、正文或话题与任务不一致",
+  DESKTOP_ACK_TIMEOUT: "等待桌面端确认提交超时，本次尚未点击发布",
+  PUBLISH_CLICK_TIMEOUT: "点击抖音发布按钮超时，请核对作品状态",
+  RECEIPT_UNCONFIRMED: "尚未取得抖音作品回执",
+};
 export class ChannelsLoginExpired extends PublishingError {
   constructor() {
     super("LOGIN_REQUIRED", errors.LOGIN_REQUIRED);
@@ -46,7 +73,14 @@ export async function runChannelsChrome(
   job: ChromeJob,
   signal: AbortSignal,
   events: ChromeEvents = {},
+  spawnProcess = spawn,
 ): Promise<LoginCheckResult | undefined> {
+  const platform = job.platform ?? "channels";
+  const label = platform === "douyin" ? "抖音" : "视频号";
+  const message = (code: string) =>
+    platform === "douyin"
+      ? (douyinErrors[code] ?? errors[code]?.replaceAll("视频号", "抖音"))
+      : errors[code];
   signal.throwIfAborted();
   await mkdir(job.profileDir, { recursive: true, mode: 0o700 });
   const diagnostics = path.join(path.dirname(job.profileDir), "debug");
@@ -57,7 +91,7 @@ export async function runChannelsChrome(
     const root = app.isPackaged
       ? process.resourcesPath
       : path.resolve(__dirname, "../../../../../output");
-    const worker = spawn(
+    const worker = spawnProcess(
       path.join(
         root,
         "channels-runtime",
@@ -74,7 +108,7 @@ export async function runChannelsChrome(
     const exited = once(worker, "close").catch(() => {
       throw new PublishingError(
         "EXECUTION_FAILED",
-        "视频号执行程序无法启动，请检查桌面安装包",
+        label + "执行程序无法启动，请检查桌面安装包",
       );
     });
     void exited.catch(() => {});
@@ -90,12 +124,34 @@ export async function runChannelsChrome(
     signal.addEventListener("abort", stop, { once: true });
     try {
       const lines = createInterface({ input: worker.stdout });
+      // Deliver human prompts even while the normal event consumer awaits desktop acknowledgement.
+      if (platform === "douyin" && events.verificationWait) {
+        lines.on("line", (line) => {
+          let event;
+          try {
+            event = JSON.parse(line);
+          } catch {
+            return; // The ordered consumer below handles malformed worker output.
+          }
+          if (
+            event?.event === "verificationWait" &&
+            Number.isSafeInteger(event.expiresAt)
+          )
+            events.verificationWait?.(event.expiresAt);
+          if (event?.event === "verificationCleared")
+            events.verificationWait?.();
+        });
+      }
       worker.stdin.write(
         JSON.stringify({
           action: job.action,
+          platform,
+          interactive: job.interactive,
+          workUrl: job.workUrl,
           profileDir: job.profileDir,
           expectedAccountId: job.expectedAccountId,
-          accountProbe: channelsSelf.toString(),
+          accountProbe:
+            platform === "channels" ? channelsSelf.toString() : undefined,
           debugDir,
           input: job.input,
           videoPath: job.files?.video,
@@ -122,7 +178,7 @@ export async function runChannelsChrome(
                 "verification_required",
               ].includes(event.status)
             )
-              throw new Error("视频号登录状态无效");
+              throw new Error(label + "登录状态无效");
             if (
               event.status === "logged_in" &&
               (typeof event.id !== "string" ||
@@ -130,7 +186,7 @@ export async function runChannelsChrome(
             )
               throw new PublishingError(
                 "ACCOUNT_IDENTITY_UNAVAILABLE",
-                "无法确认当前视频号身份",
+                "无法确认当前" + label + "身份",
               );
             if (
               job.expectedAccountId &&
@@ -139,10 +195,10 @@ export async function runChannelsChrome(
             )
               throw new PublishingError(
                 "ACCOUNT_CHANGED",
-                errors.ACCOUNT_CHANGED,
+                message("ACCOUNT_CHANGED"),
               );
             account = {
-              platform: "channels",
+              platform,
               status: event.status,
               accountId: event.id,
               nickname:
@@ -160,18 +216,62 @@ export async function runChannelsChrome(
           case "verificationDone":
             events.verification?.(undefined);
             break;
+          case "step":
+            if (
+              platform === "douyin" &&
+              [
+                "check_login",
+                "upload_video",
+                "fill_publish_form",
+                "upload_cover",
+                "set_scheduled_time",
+                "wait_publish_ready",
+                "verify_publish_form",
+                "submit_page_request",
+                "wait_desktop_ack",
+                "click_publish_button",
+                "verify_publish_receipt",
+              ].includes(event.step)
+            )
+              events.step?.(event.step);
+            break;
           case "progress":
             if (Number.isFinite(event.value)) events.progress?.(event.value);
             break;
           case "beforeSubmit":
             if (!events.beforeSubmit || submitting)
               throw new Error("视频号提交确认无效");
-            await events.beforeSubmit();
+            try {
+              await events.beforeSubmit();
+            } catch (error) {
+              if (
+                platform === "douyin" &&
+                error instanceof Error &&
+                error.name === "TimeoutError"
+              )
+                throw new ConfirmedPublishRejection(
+                  "DESKTOP_ACK_TIMEOUT",
+                  douyinErrors.DESKTOP_ACK_TIMEOUT,
+                );
+              throw error;
+            }
             signal.throwIfAborted();
             submitting = true;
             worker.stdin.write('{"ok":true}\n');
             break;
           case "accepted":
+            if (platform === "douyin") {
+              if (
+                !submitting ||
+                typeof event.externalId !== "string" ||
+                !/^\d{5,30}$/.test(event.externalId)
+              )
+                throw new PublishingError(
+                  "RECEIPT_UNCONFIRMED",
+                  "抖音回执缺少作品 ID",
+                );
+              events.receipt?.(event.externalId);
+            }
             accepted = submitting;
             break;
           case "error": {
@@ -180,15 +280,33 @@ export async function runChannelsChrome(
               event.code === "LOGIN_REQUIRED" &&
               event.stage === "preflight"
             )
-              throw new ChannelsLoginExpired();
+              throw platform === "channels"
+                ? new ChannelsLoginExpired()
+                : new PublishingError(
+                    "LOGIN_REQUIRED",
+                    douyinErrors.LOGIN_REQUIRED,
+                  );
+            if (
+              platform === "douyin" &&
+              submitting &&
+              [
+                "PLATFORM_REJECTED",
+                "SCHEDULE_TIME_MISMATCH",
+                "PUBLISH_TEXT_MISMATCH",
+                "DESKTOP_ACK_TIMEOUT",
+              ].includes(event.code)
+            )
+              throw new ConfirmedPublishRejection(
+                event.code,
+                message(event.code) ?? "抖音明确拒绝了本次提交",
+              );
             const code =
-              typeof event.code === "string" &&
-              Object.hasOwn(errors, event.code)
+              typeof event.code === "string" && message(event.code)
                 ? event.code
                 : "EXECUTION_FAILED";
             throw new PublishingError(
               code === "ACCOUNT_MISMATCH" ? "ACCOUNT_CHANGED" : code,
-              errors[code] ?? "视频号助手未完成操作，请检查浏览器与账号状态",
+              message(code) ?? label + "未完成操作，请检查发布浏览器与账号状态",
             );
           }
         }
@@ -200,7 +318,10 @@ export async function runChannelsChrome(
         (job.action === "publish" && !accepted) ||
         ((job.action === "check" || job.action === "login") && !account)
       )
-        throw new PublishingError("EXECUTION_FAILED", "视频号浏览器操作已中断");
+        throw new PublishingError(
+          "EXECUTION_FAILED",
+          label + "浏览器操作已中断",
+        );
       return account;
     } finally {
       signal.removeEventListener("abort", stop);
@@ -208,6 +329,7 @@ export async function runChannelsChrome(
       await exited.catch(() => {});
       clearTimeout(terminate);
       events.verification?.(undefined);
+      events.verificationWait?.();
     }
   } finally {
     await rm(debugDir, { recursive: true, force: true, maxRetries: 5 });

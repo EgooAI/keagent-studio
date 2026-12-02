@@ -1469,6 +1469,7 @@ export function PublishWorkbench({
                                 disabled={busy}
                                 onClick={() => {
                                   void douyinDesktop("account.open", {
+                                    purpose: "verification",
                                     accountId: row.accountId,
                                   }).catch((error: unknown) =>
                                     message.error(publishingMessage(error)),
@@ -1780,7 +1781,7 @@ function PublishBatch({
         title={`确认后按列表顺序发布到同一${publishPlatformLabels[platform]}账号`}
         description={
           platform === "douyin"
-            ? "可见范围、下载权限和同步选项沿用抖音页面当前设置。每条成片的封面将上传为抖音竖封面。标题和正文可逐条修改，成片验收版本会在执行时重新核对。"
+            ? "轮到每条成片时会打开抖音浏览器，如需验证，请在窗口内完成。可见范围、下载权限和同步选项沿用页面当前设置。每条成片的封面将上传为抖音竖封面。标题和正文可逐条修改，成片验收版本会在执行时重新核对。"
             : "逐条确认视频描述和短标题后，成片将按顺序在后台发布。"
         }
       />

@@ -17,7 +17,7 @@ import {
 } from "./core";
 import { desktopErrorMessage } from "./errors";
 import { DouyinBrowser } from "./browser";
-import type { runChannelsChrome } from "./plugins/publish/channels";
+import { runChannelsChrome } from "./plugins/publish/channels";
 import { PublishingFiles } from "./files";
 import { PublishQueue, samePublisher } from "./queue";
 import type {
@@ -30,6 +30,8 @@ import type {
   DouyinAccount,
   MediaAsset,
 } from "@keagent/shared-types";
+
+export { runChannelsChrome };
 
 export interface PublishingDependencies {
   updateClosing?(): boolean;
@@ -338,6 +340,7 @@ export function registerPublishing(
       tabs: browser.tabs(),
       activeAccountId: browser.active,
       ...browser.channelsState,
+      douyinVerificationWaits: browser.verificationState(identity),
       queue: queue.view(identity),
       activeRecord:
         publisher.active?.ownerId === identity.userId &&
@@ -526,7 +529,9 @@ export function registerPublishing(
           await browser.open(id);
           data = { id };
         } else if (method === "account.open") {
-          await browser.open(accountId);
+          if (value.purpose === "verification")
+            await browser.action(accountId, "manage");
+          else await browser.open(accountId, value.purpose === "social");
           data = await state();
         } else if (method === "channels.verification") {
           const record = publisher.active;

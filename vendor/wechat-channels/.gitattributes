@@ -2,3 +2,5 @@
 /uploader/base_video.py -text
 /uploader/tencent_uploader/main.py -text
 /utils/base_social_media.py -text
+uploader/douyin_form.py text eol=lf
+/upstream/douyin_uploader/main.py -text

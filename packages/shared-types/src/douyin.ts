@@ -14,6 +14,8 @@ export interface DouyinAccount {
   name: string;
   platformUserId?: string;
   loginStatus: string;
+  socialLoginStatus?: string;
+  publishCheckedAt?: string;
   lastCheckedAt: string;
   unboundAt?: string;
 }
@@ -81,9 +83,15 @@ export interface DouyinDesktopState {
   resolverAvailable: boolean;
   tabs: DouyinBrowserTab[];
   activeAccountId?: string;
+  douyinLoginAccountIds?: string[];
   channelsLoginAccountIds?: string[];
   channelsLoginError?: { accountId: string; message: string };
   channelsVerificationAccountId?: string;
+  douyinVerificationWaits?: {
+    accountId: string;
+    expiresAt: number;
+    requestKey?: string;
+  }[];
   activeRecord?: DouyinPublishRecord;
   queue?: DouyinQueue;
 }

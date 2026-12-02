@@ -30,24 +30,29 @@ export default function DouyinAccounts() {
   const { message } = App.useApp();
   const [busy, setBusy] = useState("");
   const [removing, setRemoving] = useState<DouyinAccount>();
-  const loginIds = desktop.data?.channelsLoginAccountIds ?? [];
+  const channelsIds = desktop.data?.channelsLoginAccountIds ?? [];
+  const loginIds = [
+    ...channelsIds,
+    ...(desktop.data?.douyinLoginAccountIds ?? []),
+  ];
   const loginError = desktop.data?.channelsLoginError;
   async function run(
     method: string,
     accountId = "",
     platform?: SocialPlatform,
-    action?: "close",
+    action?: "close" | "closeLogin",
+    purpose?: "social",
   ) {
     setBusy(method + accountId);
     try {
       const result = await douyinDesktop<{ loginStatus?: string } | null>(
         method,
-        { accountId, platform, action },
+        { accountId, platform, action, purpose },
       );
-      if (method === "account.check" && platform === "channels") {
+      if (method === "account.check") {
         if (result?.loginStatus === "logged_in")
-          message.success("视频号已登录，账号已保存");
-        else message.info("当前视频号未登录，请点击「扫码登录」。");
+          message.success("发布账号已登录并保存");
+        else message.info("发布登录尚未确认，请打开发布登录窗口。");
       }
     } catch (error) {
       message.error(publishingMessage(error, platform));
@@ -105,14 +110,23 @@ export default function DouyinAccounts() {
           key={accountId}
           type="info"
           showIcon
-          title="等待微信扫码登录"
-          description="请用微信扫描视频号助手窗口中的二维码。登录成功后会自动保存账号并返回 AI来客。"
+          title={
+            channelsIds.includes(accountId)
+              ? "等待微信扫码登录"
+              : "等待抖音发布账号登录"
+          }
+          description="请在平台的独立浏览器窗口完成登录。确认账号后会自动返回 AI来客。"
           action={
             <Button
               size="small"
               disabled={!!busy}
               onClick={() =>
-                void run("browser.action", accountId, "channels", "close")
+                void run(
+                  "browser.action",
+                  accountId,
+                  channelsIds.includes(accountId) ? "channels" : "douyin",
+                  channelsIds.includes(accountId) ? "close" : "closeLogin",
+                )
               }
             >
               取消登录
@@ -124,7 +138,7 @@ export default function DouyinAccounts() {
         <Alert
           type="error"
           showIcon
-          title="视频号登录未完成"
+          title="发布账号登录未完成"
           description={loginError.message}
         />
       )}
@@ -155,8 +169,18 @@ export default function DouyinAccounts() {
                     account.loginStatus === "logged_in" ? "green" : "default"
                   }
                 >
-                  {labels[account.loginStatus] || "待检查"}
+                  {account.platform !== "channels" ? "发布：" : ""}
+                  {account.platform !== "channels" && !account.publishCheckedAt
+                    ? "待确认"
+                    : labels[account.loginStatus] || "待检查"}
                 </Tag>
+                {account.platform !== "channels" && (
+                  <Tag>
+                    评论：
+                    {labels[account.socialLoginStatus ?? account.loginStatus] ||
+                      "待检查"}
+                  </Tag>
+                )}
                 {!local && <Tag>其他设备</Tag>}
                 <p className="muted">
                   {account.platformUserId
@@ -170,12 +194,14 @@ export default function DouyinAccounts() {
                 <Button
                   disabled={unavailable}
                   onClick={() =>
-                    void run("account.open", account.id, account.platform)
+                    void run(
+                      "account.open",
+                      account.id,
+                      account.platform ?? "douyin",
+                    )
                   }
                 >
-                  {account.platform === "channels"
-                    ? "扫码登录"
-                    : "打开 / 重新登录"}
+                  {account.platform === "channels" ? "扫码登录" : "发布登录"}
                 </Button>
                 <Button
                   disabled={unavailable}
@@ -186,6 +212,22 @@ export default function DouyinAccounts() {
                 >
                   {account.platform === "channels" ? "检查并保存" : "检查"}
                 </Button>
+                {account.platform !== "channels" && (
+                  <Button
+                    disabled={unavailable}
+                    onClick={() =>
+                      void run(
+                        "account.open",
+                        account.id,
+                        "douyin",
+                        undefined,
+                        "social",
+                      )
+                    }
+                  >
+                    评论登录
+                  </Button>
+                )}
                 <Button
                   danger
                   disabled={unavailable}

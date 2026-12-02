@@ -23,6 +23,7 @@ from uploader.tencent_uploader.main import (
     TencentVideo,
     format_str_for_short_title,
 )
+import douyin_publish
 from utils.log import tencent_logger
 
 
@@ -318,9 +319,12 @@ async def run_job(job, commands):
     if action == "publish":
         os.chdir(absolute_directory(job["debugDir"]))
     async with async_playwright() as playwright:
-        context = await launch_chrome(playwright, profile, headless=action in ("check", "publish"))
+        context = await launch_chrome(playwright, profile, headless=action in ("check", "publish") and not job.get("interactive"))
         try:
-            result = await perform_action(context, job, commands)
+            if job.get("platform") == "douyin":
+                result = await douyin_publish.perform(context, job, commands, emit)
+            else:
+                result = await perform_action(context, job, commands)
         finally:
             await context.close()
     emit(**result)
@@ -446,7 +450,7 @@ async def main():
 
 
 def report_error(error):
-    if isinstance(error, JobError):
+    if isinstance(error, (JobError, douyin_publish.DouyinError)):
         stage = {"stage": error.stage} if error.stage else {}
         emit("error", code=error.code, message=str(error), **stage)
         return

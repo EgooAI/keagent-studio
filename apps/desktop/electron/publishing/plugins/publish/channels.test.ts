@@ -74,3 +74,59 @@ it("实名等待只提供固定二维码路径，取消用 EOF 关闭自己的�
   expect(verification).toHaveBeenLastCalledWith(undefined);
   expect(child.kill).not.toHaveBeenCalled();
 });
+
+it("抖音仅在提交获准且收到有效作品 ID 后回传结果", async () => {
+  const { profileDir, child } = await setup();
+  const beforeSubmit = vi.fn(async () => {});
+  const receipt = vi.fn();
+  const running = runChannelsChrome(
+    {
+      platform: "douyin",
+      action: "publish",
+      profileDir,
+      expectedAccountId: "test-id",
+    },
+    new AbortController().signal,
+    { beforeSubmit, receipt },
+  );
+  child.stdout.write('{"event":"beforeSubmit"}\n');
+  await vi.waitFor(() => expect(beforeSubmit).toHaveBeenCalledOnce());
+  child.stdout.end('{"event":"accepted","externalId":"7987654321098765432"}\n');
+  child.emit("close", 0);
+  await running;
+  expect(receipt).toHaveBeenCalledWith("7987654321098765432");
+});
+
+it("缺少作品 ID 时不把页面完成事件记为抖音发布成功", async () => {
+  const { profileDir, child } = await setup();
+  const receipt = vi.fn();
+  const running = runChannelsChrome(
+    { platform: "douyin", action: "publish", profileDir },
+    new AbortController().signal,
+    { beforeSubmit: async () => {}, receipt },
+  );
+  child.stdout.write('{"event":"beforeSubmit"}\n{"event":"accepted"}\n');
+  await expect(running).rejects.toMatchObject({ code: "RECEIPT_UNCONFIRMED" });
+  expect(receipt).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["wait_desktop_ack", "DESKTOP_ACK_TIMEOUT"],
+  ["click_publish_button", "PUBLISH_CLICK_TIMEOUT"],
+])("将 %s 的超时步骤和原因传给桌面执行记录", async (step, code) => {
+  const { profileDir, child } = await setup();
+  const onStep = vi.fn();
+  const running = runChannelsChrome(
+    { platform: "douyin", action: "publish", profileDir },
+    new AbortController().signal,
+    { beforeSubmit: async () => {}, step: onStep },
+  );
+  child.stdout.write(
+    '{"event":"step","step":"wait_desktop_ack"}\n{"event":"beforeSubmit"}\n',
+  );
+  if (step === "click_publish_button")
+    child.stdout.write(JSON.stringify({ event: "step", step }) + "\n");
+  child.stdout.write(JSON.stringify({ event: "error", code }) + "\n");
+  await expect(running).rejects.toMatchObject({ code });
+  expect(onStep).toHaveBeenLastCalledWith(step);
+});

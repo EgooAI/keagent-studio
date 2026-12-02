@@ -237,13 +237,18 @@ function creatorForm(videoHash, coverHash) {
           el('cover-editor').classList.add('dy-creator-content-modal-content-animate-hide');
           el('cover-layer').classList.add('closing');
           el('cover-mask').hidden = false;
+          el('cover-result').textContent = '封面上传成功';
           el('applied-preview').src = imageURL;
         } else {
           el('cover-editor').hidden = true;
           el('cover-result').textContent = '封面上传成功';
         }
-        if (${verificationStage === "before_submit"})
-          setTimeout(() => { el('verification').hidden = false; }, 500);
+        if (${verificationStage?.startsWith("before_submit") || false})
+          setTimeout(() => {
+            el('verification').hidden = false;
+            if (${verificationStage === "before_submit_resolved"})
+              setTimeout(() => { el('verification').hidden = true; el('submit').disabled = false; }, 4500);
+          }, 300);
       }, 600);
     };
     if (${directCover}) el('skip-horizontal').onclick = () => {
@@ -262,7 +267,7 @@ function creatorForm(videoHash, coverHash) {
       setTimeout(() => {
         uploaded = ${!failVideo};
         el('uploadStatus').textContent = uploaded ? '重新上传' : '上传失败，重新上传';
-        el('submit').disabled = !uploaded || ${verificationStage === "before_submit"};
+        el('submit').disabled = !uploaded || ${verificationStage?.startsWith("before_submit") || false};
       }, 600);
     };
     el('title').oninput = () => { if (!uploaded) el('title').value = ''; };
@@ -275,10 +280,14 @@ function creatorForm(videoHash, coverHash) {
       el('caption').textContent = caption.replaceAll('\\n', '');
     };
     el('submit').onclick = async () => {
+      if (el('submit').dataset.clicked) throw new Error('Repeated publish click');
+      el('submit').dataset.clicked = '1';
       el('submit').disabled = true;
-      if (${verificationStage === "after_click"}) {
+      if (${verificationStage?.startsWith("after_click") || false}) {
         el('verification').hidden = false;
-        return;
+        if (${verificationStage === "after_click"}) return;
+        await new Promise(resolve => setTimeout(resolve, 2200));
+        el('verification').hidden = true;
       }
       if (${directCover} && skipClicks !== 1) throw new Error('Cover confirmation must be clicked once');
       const response = await fetch('/web/api/media/aweme/create_v2/?read_aid=2906', {
@@ -306,7 +315,7 @@ app.whenReady().then(async () => {
         "apps/desktop/electron/artifact-media/dist/runtime.cjs",
       ),
     );
-    const { registerPublishing } = require(
+    const { registerPublishing, runChannelsChrome } = require(
       path.join(project, "apps/desktop/electron/publishing/dist/runtime.cjs"),
     );
     protocol.handle(
@@ -713,6 +722,36 @@ app.whenReady().then(async () => {
         sample: false,
       }),
     });
+    // Intercept the standalone browser as well as the Electron comment session.
+    const submitLog = path.join(root, "standalone-requests.log");
+    const formFile = path.join(root, "standalone-upload.html");
+    fs.writeFileSync(formFile, creatorForm(hash(video), hash(cover)));
+    const payloadFile = path.join(root, "standalone-submission.json");
+    dependencies.channelsChrome = (job, signal, events) =>
+      runChannelsChrome(job, signal, events, (_executable, _args, options) =>
+        require("node:child_process").spawn(
+          path.join(
+            project,
+            "output/channels-build/chrome-venv/Scripts/python.exe",
+          ),
+          [
+            "-X",
+            "utf8",
+            path.join(project, "scripts/test-douyin-standalone.py"),
+            "--worker",
+          ],
+          {
+            ...options,
+            env: {
+              ...process.env,
+              DOUYIN_FIXTURE_LOG: submitLog,
+              DOUYIN_FIXTURE_ACTION: job.action,
+              DOUYIN_FIXTURE_FORM: formFile,
+              DOUYIN_FIXTURE_PAYLOAD: payloadFile,
+            },
+          },
+        ),
+      );
     dependencies.resolver = library.registry;
     const service = registerPublishing(window, dependencies);
     await window.loadURL("keagent://app/integration.html");
@@ -758,6 +797,15 @@ app.whenReady().then(async () => {
     const added = await call("account.add");
     assert.equal(added.ok, true, JSON.stringify(added));
     const accountId = added.data.id;
+    // The standalone window reports its saved account asynchronously.
+    for (
+      let i = 0;
+      i < 100 &&
+      (await call("state")).data.douyinLoginAccountIds?.includes(accountId);
+      i++
+    )
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    await call("account.open", { accountId, purpose: "social" });
     const saved = await call("account.save", { accountId });
     assert.equal(saved.ok, true, JSON.stringify(saved));
     assert.equal(saved.data.loginStatus, "logged_in");
@@ -774,7 +822,7 @@ app.whenReady().then(async () => {
     const added2 = await call("account.add");
     assert.equal(added2.ok, false);
     assert.equal(added2.error.code, "PLATFORM_ACCOUNT_LIMIT");
-    await call("account.open", { accountId });
+    await call("account.open", { accountId, purpose: "social" });
     const held = await call("observation.start", {
       accountId,
       url: "https://www.douyin.com/video/10001",
@@ -924,7 +972,10 @@ app.whenReady().then(async () => {
             r.id === result.id && r.verifiedWorkId === result.verifiedWorkId,
         ),
       );
-      assert.equal((await call("account.open", { accountId })).ok, true);
+      assert.equal(
+        (await call("account.open", { accountId, purpose: "social" })).ok,
+        true,
+      );
       const workLoads = () =>
         requests.filter((entry) => entry === "/video/10013").length;
       const before = workLoads();
@@ -955,7 +1006,10 @@ app.whenReady().then(async () => {
       );
       let version = target.version;
       for (const action of ["offline", "pause", "archive"]) {
-        assert.equal((await call("account.open", { accountId })).ok, true);
+        assert.equal(
+          (await call("account.open", { accountId, purpose: "social" })).ok,
+          true,
+        );
         const queued = await call("collection.start", {
           ...input,
           expectedVersion: version,
@@ -1089,12 +1143,48 @@ app.whenReady().then(async () => {
     };
     const started = await call("publish.start", input);
     assert.equal(started.ok, true, JSON.stringify(started));
-    await service.publisher.idle();
     if (verificationStage) {
+      const deadline = Date.now() + 60000;
+      let notice;
+      while (!notice && Date.now() < deadline) {
+        notice = (await call("state")).data.douyinVerificationWaits?.find(
+          (w) => w.requestKey === input.requestKey,
+        );
+        if (!notice) await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.equal(
+        notice?.accountId,
+        accountId,
+        "workbench shows the active verification prompt",
+      );
+      if (verificationStage.endsWith("_resolved")) {
+        assert.ok(
+          notice.expiresAt - Date.now() > 295000 &&
+            notice.expiresAt - Date.now() <= 300000,
+        );
+      }
+    }
+    await service.publisher.idle();
+    assert.equal((await call("state")).data.douyinVerificationWaits?.length, 0);
+    if (fs.existsSync(submitLog)) {
+      const paths = fs.readFileSync(submitLog, "utf8").trim().split(/\r?\n/);
+      requests.push(...paths);
+      submits += paths.filter(
+        (p) => p === "/web/api/media/aweme/create_v2/",
+      ).length;
+    }
+    if (verificationStage && !verificationStage.endsWith("_resolved")) {
       const record = service.publisher.active;
       const clicked = verificationStage === "after_click";
       assert.equal(record.state, clicked ? "unknown" : "failed");
-      assert.equal(record.errorCode, "VERIFICATION_REQUIRED");
+      const workerErrorLog = path.join(root, "standalone-requests.error.log");
+      assert.equal(
+        record.errorCode,
+        "VERIFICATION_REQUIRED",
+        fs.existsSync(workerErrorLog)
+          ? fs.readFileSync(workerErrorLog, "utf8")
+          : record.errorCode,
+      );
       assert.equal(records.get(input.requestKey).errorCode, record.errorCode);
       assert.ok(
         record.logs.some(
@@ -1102,18 +1192,10 @@ app.whenReady().then(async () => {
         ),
       );
       assert.equal(
-        record.logs.some((log) => log.step === "submit_page_request"),
+        record.logs.some((log) => log.step === "click_publish_button"),
         clicked,
       );
-      const opened = await call("account.open", { accountId });
-      assert.equal(opened.ok, true, JSON.stringify(opened));
-      assert.equal(opened.data.activeAccountId, accountId);
-      assert.equal(
-        await nativeView.webContents.executeJavaScript(
-          'document.querySelector("#verification")?.checkVisibility()',
-        ),
-        true,
-      );
+      assert.equal((await call("state")).data.activeAccountId, undefined);
       const replay = await call("publish.start", input);
       assert.equal(replay.data?.id, record.id, JSON.stringify(replay));
       if (clicked && !testBase) {
@@ -1151,19 +1233,14 @@ app.whenReady().then(async () => {
     }
     if (failVideo || failCover || scheduleTest?.endsWith("mismatch")) {
       const record = service.publisher.active;
-      assert.equal(
-        record.state,
-        scheduleTest === "request_mismatch" ? "unknown" : "failed",
-      );
+      assert.equal(record.state, "failed");
       assert.equal(
         record.errorCode,
         failVideo
           ? "VIDEO_UPLOAD_FAILED"
           : failCover
             ? "COVER_UPLOAD_FAILED"
-            : scheduleTest === "readback_mismatch"
-              ? "SCHEDULE_TIME_MISMATCH"
-              : "PUBLISH_OUTCOME_UNKNOWN",
+            : "SCHEDULE_TIME_MISMATCH",
       );
       if (scheduleTest !== "request_mismatch")
         assert.ok(
@@ -1174,7 +1251,7 @@ app.whenReady().then(async () => {
                 ? "upload_cover"
                 : failCover
                   ? "wait_publish_ready"
-                  : "submit_page_request"),
+                  : "click_publish_button"),
           ),
         );
       assert.equal(submits, 0);
@@ -1198,8 +1275,35 @@ app.whenReady().then(async () => {
       false,
     );
     assert.equal(submits, 1);
+    assert.deepEqual(
+      service.publisher.active.logs
+        .filter(
+          (entry) =>
+            entry.status === "completed" &&
+            [
+              "verify_publish_form",
+              "wait_desktop_ack",
+              "click_publish_button",
+              "verify_publish_receipt",
+            ].includes(entry.step),
+        )
+        .map((entry) => entry.step),
+      [
+        "verify_publish_form",
+        "wait_desktop_ack",
+        "click_publish_button",
+        "verify_publish_receipt",
+      ],
+    );
     await call("publish.start", input);
     assert.equal(submits, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(payloadFile, "utf8")), {
+      video: hash(video),
+      cover: hash(cover),
+      title: "集成测试视频",
+      caption: "仅测试适配器\n\n后续一段 #测试",
+      ...(scheduledAt ? { item: { common: { timing: scheduledAt } } } : {}),
+    });
     assert.ok(requests.includes("/creator-micro/content/upload"));
     assert.equal(service.publisher.active.externalId, "7612345678901234567");
     const publicState = await call("state");

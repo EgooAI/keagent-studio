@@ -5,6 +5,21 @@
     "LICENSE": "8fd1171ac198090942b3e7f15887ec682cf010227e7afe74ee97f57351fd9f36",
     "uploader/base_video.py": "d82274f29b67b4503a371a3b64b0a9fe68468db82b1c8e53d052d280b84cf307",
     "uploader/tencent_uploader/main.py": "7869fed61138ea3d39b7efdb63b64059373ffbeaec811b59a3a9f3ad25a88b9a",
-    "utils/base_social_media.py": "374ac8633f1e1cf795693c4b2291346d39701f0f3518470851bfd74e0bdd01ae"
+    "utils/base_social_media.py": "374ac8633f1e1cf795693c4b2291346d39701f0f3518470851bfd74e0bdd01ae",
+    "uploader/douyin_form.py": "16d4e6ee97426e0dd9e154e0c7f3a340f95b12024312cd5997141c7454442ee9",
+    "upstream/douyin_uploader/main.py": "68e7cb78bc6ec2be9630e249d4726d3cd293c0f845d41a7bda86901f521e70f5"
+  },
+  "douyinSource": {
+    "repository": "dreammis/social-auto-upload",
+    "revision": "ea113097bd14956975129f0008ecccd221d02218",
+    "file": "uploader/douyin_uploader/main.py",
+    "methods": [
+      "DouYinBaseUploader.set_schedule_time_douyin",
+      "DouYinBaseUploader.fill_title_and_description",
+      "DouYinVideo.set_thumbnail"
+    ],
+    "adaptations": "Official Playwright clicks and platform-specific Select All; require cover confirmation; no Escape fallback. Human verification pauses form action timeouts and keyboard input targets the intended field.",
+    "sourceGitBlob": "f6ac2be74c3cb618b5817caf7f3bee51cccd2a58",
+    "original": "upstream/douyin_uploader/main.py"
   }
 }

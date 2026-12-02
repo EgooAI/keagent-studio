@@ -429,6 +429,7 @@ async function desktopFixture(
                   activeAccountId,
                   activeRecord,
                   channelsLoginAccountIds,
+                  douyinVerificationWaits: Reflect.get(window, "__smsWaits"),
                   channelsVerificationAccountId: Reflect.get(
                     window,
                     "__verificationAccountId",
@@ -532,7 +533,8 @@ async function desktopFixture(
                 return okay(activeRecord);
               }
               if (method === "account.open") {
-                activeAccountId = String(input.accountId);
+                if (input.purpose === "social")
+                  activeAccountId = String(input.accountId);
                 return okay(null);
               }
               if (method === "browser.hide") activeAccountId = undefined;
@@ -723,6 +725,41 @@ test("微信视频号默认发布，验证定时整点并显示无公开链接�
   ]);
 });
 
+test("已有抖音账号分别打开发布登录和评论登录", async ({ page }) => {
+  await desktopFixture(page);
+  await page.goto("/#/settings/platforms");
+  const row = page
+    .locator(".douyin-account-row")
+    .filter({ hasText: account.name });
+  await expect(row.getByText("发布：待确认")).toBeVisible();
+  await expect(row.getByText("评论：已登录")).toBeVisible();
+  await row.getByRole("button", { name: "发布登录" }).click();
+  await expect(
+    page.getByRole("region", { name: "抖音账号浏览器" }),
+  ).toHaveCount(0);
+  await row.getByRole("button", { name: "评论登录" }).click();
+  await expect(
+    page.getByRole("region", { name: "抖音账号浏览器" }),
+  ).toBeVisible();
+  const actions = await page.evaluate(() =>
+    Reflect.get(window, "__browserActions"),
+  );
+  expect(
+    actions.filter(
+      (entry: { method: string }) => entry.method === "account.open",
+    ),
+  ).toEqual([
+    {
+      method: "account.open",
+      input: { accountId: account.id, platform: "douyin" },
+    },
+    {
+      method: "account.open",
+      input: { accountId: account.id, platform: "douyin", purpose: "social" },
+    },
+  ]);
+});
+
 test("微信扫码使用独立 Chrome，完成后在平台账号显示已登录", async ({
   page,
 }) => {
@@ -762,10 +799,36 @@ test("微信扫码使用独立 Chrome，完成后在平台账号显示已登录"
   ).toEqual(["account.add", "browser.action", "account.open", "account.check"]);
 });
 
+test("抖音短信验证提示在工作台实时显示并在验证结束后清除", async ({ page }) => {
+  await desktopFixture(page);
+  await page.goto("/#/publish");
+  await expect(page.getByRole("heading", { name: "作品与发布" })).toBeVisible();
+  await page.evaluate(() => {
+    Reflect.set(window, "__smsWaits", [
+      { accountId: "d".repeat(32), expiresAt: Date.now() + 300000 },
+    ]);
+    Reflect.get(window, "__notifyPublishing")();
+  });
+  const notice = page
+    .getByRole("alert")
+    .filter({ hasText: "抖音发布正在等待人工验证" });
+  await expect(notice).toContainText(
+    /请在.*前，到已打开的抖音浏览器输入短信验证码/,
+  );
+  await page.locator('nav a[href="#/dashboard"]').click();
+  await expect(page).toHaveURL(/#\/dashboard$/);
+  await expect(notice).toBeVisible();
+  await page.evaluate(() => {
+    Reflect.set(window, "__smsWaits", []);
+    Reflect.get(window, "__notifyPublishing")();
+  });
+  await expect(notice).toHaveCount(0);
+});
+
 test("视频号强制实名时仅提示，用户打开后才读取当次二维码", async ({ page }) => {
   await desktopFixture(page);
   await page.goto("/#/publish");
-  await expect(page.getByRole("heading", { name: "发布中心" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "作品与发布" })).toBeVisible();
   await page.evaluate(() => {
     Reflect.set(window, "__verificationAccountId", "c".repeat(32));
     Reflect.get(window, "__notifyPublishing")();
@@ -1443,7 +1506,9 @@ test("历史发布记录合并步骤事件并定位旧版发布设置失败", as
 });
 
 for (const state of ["failed", "unknown"] as const) {
-  test(`发布遇到验证码时可打开原账号浏览器（${state}）`, async ({ page }) => {
+  test(`发布遇到验证码时可打开原账号的独立浏览器（${state}）`, async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await desktopFixture(page, true, false, false, {
       state,
@@ -1468,11 +1533,13 @@ for (const state of ["failed", "unknown"] as const) {
     ).toBeVisible();
     await page.getByRole("button", { name: "打开抖音账号浏览器" }).click();
     const browser = page.getByRole("region", { name: "抖音账号浏览器" });
-    await expect(
-      browser.getByRole("tab", { name: account.name }),
-    ).toBeVisible();
-    await browser.getByRole("button", { name: "返回工作台" }).click();
-    await expect(browser).toBeHidden();
+    await expect(browser).toHaveCount(0);
+    expect(
+      await page.evaluate(() => Reflect.get(window, "__browserActions")),
+    ).toContainEqual({
+      method: "account.open",
+      input: { accountId: account.id, purpose: "verification" },
+    });
     expect(
       await page.evaluate(() => Reflect.get(window, "__publishCount")),
     ).toBe(0);

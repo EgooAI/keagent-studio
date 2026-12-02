@@ -319,6 +319,25 @@ func TestConcurrentPlatformAccountBind(t *testing.T) {
 	}
 }
 
+func TestIndependentDouyinSessionsPreserveExistingAccount(t *testing.T) {
+	s, a, input := douyinFixture(t)
+	update := func(purpose, status string) object {
+		return mustDouyin(t, s, a, "accounts/update", object{
+			"id": input.AccountID, "name": "原账号", "loginStatus": status, "sessionPurpose": purpose,
+		}).(object)
+	}
+	// A legacy account was already logged in to the Electron comment session.
+	got := update("publish", "expired")
+	if got["socialLoginStatus"] != "logged_in" || got["loginStatus"] != "expired" {
+		t.Fatal(got)
+	}
+	update("publish", "logged_in")
+	got = update("social", "expired")
+	if got["socialLoginStatus"] != "expired" || got["loginStatus"] != "logged_in" || got["id"] != input.AccountID {
+		t.Fatal(got)
+	}
+}
+
 func TestDouyinIdempotencyOwnershipAndUnknownRecovery(t *testing.T) {
 	s, a, input := douyinFixture(t)
 	record := createdDouyin(t, s, a, input)
@@ -640,5 +659,16 @@ func TestAdminPublishingReport(t *testing.T) {
 	}
 	if legacy := get("detail?id=" + base.ID); legacy["platform"] != "douyin" {
 		t.Fatal(legacy)
+	}
+}
+func TestDouyinConfirmedPreSubmitFailure(t *testing.T) {
+	prior := douyinRecord{State: "submitting"}
+	prior.Platform = "douyin"
+	for _, code := range []string{"DESKTOP_ACK_TIMEOUT", "PUBLISH_TEXT_MISMATCH", "SCHEDULE_TIME_MISMATCH", "PUBLISH_CLICK_TIMEOUT"} {
+		next := prior
+		next.State, next.ErrorCode = "failed", code
+		if got := douyinTransition(prior, next); got != (code != "PUBLISH_CLICK_TIMEOUT") {
+			t.Fatalf("unexpected failed transition for %s: %t", code, got)
+		}
 	}
 }

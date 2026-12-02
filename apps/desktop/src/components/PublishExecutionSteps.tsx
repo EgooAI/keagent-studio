@@ -15,6 +15,9 @@ const primaryLabels: Record<string, string> = {
   set_scheduled_time: "写入并核对预约时间",
   wait_publish_ready: "等待页面可提交",
   submit_page_request: "提交抖音发布",
+  verify_publish_form: "核对发布文案和时间",
+  wait_desktop_ack: "等待桌面端确认提交",
+  click_publish_button: "点击抖音发布按钮",
   verify_publish_receipt: "核验抖音提交结果",
 };
 const detailLabels: Record<string, string> = {

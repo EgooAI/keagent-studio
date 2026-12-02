@@ -280,7 +280,14 @@ export class DirectPublisher {
           ...(options.durationMs === undefined
             ? {}
             : { durationMs: options.durationMs }),
-          ...(status === "failed" ? { errorCode: "EXECUTION_FAILED" } : {}),
+          ...(status === "failed"
+            ? {
+                errorCode:
+                  options.error instanceof PublishingError
+                    ? options.error.code
+                    : "EXECUTION_FAILED",
+              }
+            : {}),
         }),
       run: async <T>(
         step: string,
