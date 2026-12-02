@@ -725,33 +725,48 @@ app.whenReady().then(async () => {
     // Intercept the standalone browser as well as the Electron comment session.
     const submitLog = path.join(root, "standalone-requests.log");
     const formFile = path.join(root, "standalone-upload.html");
-    fs.writeFileSync(formFile, creatorForm(hash(video), hash(cover)));
+    let portraitHash;
     const payloadFile = path.join(root, "standalone-submission.json");
-    dependencies.channelsChrome = (job, signal, events) =>
-      runChannelsChrome(job, signal, events, (_executable, _args, options) =>
-        require("node:child_process").spawn(
-          path.join(
-            project,
-            "output/channels-build/chrome-venv/Scripts/python.exe",
-          ),
-          [
-            "-X",
-            "utf8",
-            path.join(project, "scripts/test-douyin-standalone.py"),
-            "--worker",
-          ],
-          {
-            ...options,
-            env: {
-              ...process.env,
-              DOUYIN_FIXTURE_LOG: submitLog,
-              DOUYIN_FIXTURE_ACTION: job.action,
-              DOUYIN_FIXTURE_FORM: formFile,
-              DOUYIN_FIXTURE_PAYLOAD: payloadFile,
+    dependencies.channelsChrome = (job, signal, events) => {
+      if (job.action === "publish") {
+        const portrait = fs.readFileSync(job.files.cover);
+        assert.deepEqual(
+          require("electron").nativeImage.createFromBuffer(portrait).getSize(),
+          { width: 1080, height: 1440 },
+        );
+        assert.equal(hash(fs.readFileSync(controlledCover)), hash(cover));
+        portraitHash = hash(portrait);
+        fs.writeFileSync(formFile, creatorForm(hash(video), portraitHash));
+      }
+      return runChannelsChrome(
+        job,
+        signal,
+        events,
+        (_executable, _args, options) =>
+          require("node:child_process").spawn(
+            path.join(
+              project,
+              "output/channels-build/chrome-venv/Scripts/python.exe",
+            ),
+            [
+              "-X",
+              "utf8",
+              path.join(project, "scripts/test-douyin-standalone.py"),
+              "--worker",
+            ],
+            {
+              ...options,
+              env: {
+                ...process.env,
+                DOUYIN_FIXTURE_LOG: submitLog,
+                DOUYIN_FIXTURE_ACTION: job.action,
+                DOUYIN_FIXTURE_FORM: formFile,
+                DOUYIN_FIXTURE_PAYLOAD: payloadFile,
+              },
             },
-          },
-        ),
+          ),
       );
+    };
     dependencies.resolver = library.registry;
     const service = registerPublishing(window, dependencies);
     await window.loadURL("keagent://app/integration.html");
@@ -1299,7 +1314,7 @@ app.whenReady().then(async () => {
     assert.equal(submits, 1);
     assert.deepEqual(JSON.parse(fs.readFileSync(payloadFile, "utf8")), {
       video: hash(video),
-      cover: hash(cover),
+      cover: portraitHash,
       title: "集成测试视频",
       caption: "仅测试适配器\n\n后续一段 #测试",
       ...(scheduledAt ? { item: { common: { timing: scheduledAt } } } : {}),

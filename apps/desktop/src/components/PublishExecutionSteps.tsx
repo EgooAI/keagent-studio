@@ -6,6 +6,7 @@ import type {
 import { publishingFailureText } from "../lib/douyin";
 
 const primaryLabels: Record<string, string> = {
+  prepare_portrait_cover: "生成抖音 3:4 封面",
   check_login: "核对抖音登录",
   open_platform_page: "打开抖音发布页",
   upload_video: "上传视频",

@@ -68,6 +68,7 @@ export function publishingFailureText(
       "等待抖音网页完成上传超时，请查看账号浏览器中的进度。",
     COVER_UPLOAD_FAILED:
       "抖音未确认封面上传，发布已停止。请检查成片封面及执行步骤。",
+    COVER_PREPARE_FAILED: "无法生成抖音 3:4 封面，请检查成片封面或重新选择图片。",
     PUBLISH_BUTTON_BLOCKED:
       "抖音页面上的发布按钮无法点击，本次尚未提交。请检查创作者中心的弹窗或提示。",
     DESKTOP_ACK_TIMEOUT: "等待桌面端确认提交超时，本次尚未点击发布。",

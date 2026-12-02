@@ -1,4 +1,5 @@
 import { BrowserExecutionCoordinator } from "./browser-execution-coordinator";
+import { renderDouyinCover } from "./douyin-cover";
 import {
   confirmContactAccount,
   publicCommenterProfile,
@@ -809,6 +810,25 @@ export class DouyinBrowser {
         if (active && active.action !== "login")
           throw new PublishingError("ACCOUNT_BUSY", "请先关闭账号管理窗口");
         if (active) await active.done;
+        let cover = files.cover;
+        if (platform === "douyin") {
+          cover = path.join(path.dirname(files.cover), "douyin-portrait.jpg");
+          await steps.run(
+            "prepare_portrait_cover",
+            "生成抖音 3:4 封面",
+            async () => {
+              try {
+                await renderDouyinCover(files.cover, cover, signal);
+              } catch {
+                signal.throwIfAborted();
+                throw new PublishingError(
+                  "COVER_PREPARE_FAILED",
+                  "无法生成抖音 3:4 封面",
+                );
+              }
+            },
+          );
+        }
         const job = {
           platform,
           action: "publish" as const,
@@ -816,7 +836,7 @@ export class DouyinBrowser {
           profileDir: this.profiles.chromePath(profile),
           expectedAccountId: account.platformUserId,
           input,
-          files,
+          files: { ...files, cover },
         };
         let externalId: string | undefined;
         let submitted = false;
