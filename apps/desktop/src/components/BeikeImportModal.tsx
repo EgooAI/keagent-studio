@@ -120,6 +120,10 @@ export function BeikeImportModal({
       .map((p) => [listingNumber(p.propertyNumber), p]),
   );
   const number = listingNumber(propertyNumber);
+  const incomplete =
+    result &&
+    "incompleteIds" in result &&
+    result.incompleteIds?.includes(number);
   const localMatch =
     byNumber && /^\d+$/.test(number) ? existingByNumber.get(number) : undefined;
   const existing =
@@ -431,7 +435,7 @@ export function BeikeImportModal({
       )}
       {waitingForBrowser && (
         <p role="status">
-          正在确认贝壳账号并查询房源。如需登录或验证，会提示下一步。
+          正在贝壳浏览器中查询房源。如需登录或人工验证，请在打开的窗口中完成。
         </p>
       )}
       <form
@@ -652,9 +656,12 @@ export function BeikeImportModal({
             </Checkbox.Group>
           ) : (
             <p className="beike-empty" role="status">
-              {byNumber
-                ? "未查到该房源，请核对城市与房源号是否正确。"
-                : "没有符合条件的结果，请调整搜索条件。"}
+              {incomplete
+                ? "贝壳官方 CLI 已匹配到该房源，但未返回完整详情。" +
+                  (window.desktop ? "可切换到「贝壳浏览器」继续查询。" : "")
+                : byNumber
+                  ? "未查到该房源，请核对城市与房源号是否正确。"
+                  : "没有符合条件的结果，请调整搜索条件。"}
             </p>
           )}
         </>

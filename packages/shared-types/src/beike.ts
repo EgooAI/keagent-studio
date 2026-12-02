@@ -74,4 +74,5 @@ export interface BeikeDetailResult {
   city: string;
   returned: number;
   houses: BeikeHouseDetail[];
+  incompleteIds?: string[];
 }

@@ -24,9 +24,9 @@ const beikeDetailDataFixture = `<参考数据>
 </参考数据>`
 
 func TestParseBeikeDetail(t *testing.T) {
-	details, err := parseBeikeDetail(beikeDetailDataFixture)
-	if err != nil || len(details) != 1 {
-		t.Fatalf("got %d details, err=%v", len(details), err)
+	details, incomplete := parseBeikeDetail(beikeDetailDataFixture)
+	if len(incomplete) != 0 || len(details) != 1 {
+		t.Fatalf("got %d details, incomplete=%v", len(details), incomplete)
 	}
 	d := details[0]
 	if d.ID != "101138285186" || d.Title != "大西洋新城E区 2室1厅 77㎡ 540万" ||
@@ -48,8 +48,11 @@ func TestParseBeikeDetail(t *testing.T) {
 }
 
 func TestRejectEmptyBeikeDetail(t *testing.T) {
-	rows, err := parseBeikeDetail(`<房源><106119255736>{"基础信息": {}}</106119255736></房源>`)
-	if err != nil || len(rows) != 0 {
-		t.Fatalf("empty listing: %v %v", rows, err)
+	rows, incomplete := parseBeikeDetail(`<房源>
+<106119255736>{"基础信息": {}}</106119255736>
+<106130080135>{"基础信息": {"房源售卖状态":"在售","房源综合分":8.2}} {"房源评测":{"核心卖点":"公园旁"}}</106130080135>
+</房源>`)
+	if len(rows) != 0 || len(incomplete) != 1 || incomplete[0] != "106130080135" {
+		t.Fatalf("houses=%v incomplete=%v", rows, incomplete)
 	}
 }

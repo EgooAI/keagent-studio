@@ -679,6 +679,9 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
       progress = `已保存 ${job.completed} 个 VR 机位`;
     if (job?.phase === "failed")
       progress = `链接已保存，全景图导入失败（${job.error}）。`;
+    if (activeImport === "fetchVr")
+      progress =
+        "正在贝壳浏览器中获取 VR 链接。如需登录或人工验证，请在该窗口中完成。";
     if (progress) materialNote = <span role="status">{progress}</span>;
     materialActions = (
       <>

@@ -133,14 +133,14 @@ func parseBeikeCommunities(data string) map[string]*beikeCommunityInfo {
 }
 
 // parseBeikeDetail 从 detail 回包的 data 文本里解析出结构化房源详情（支持多 ID）。
-func parseBeikeDetail(data string) ([]beikeHouseDetail, error) {
+func parseBeikeDetail(data string) (details []beikeHouseDetail, incompleteIDs []string) {
 	communities := parseBeikeCommunities(data)
 	section := beikeHouseSectionRE.FindStringSubmatch(data)
 	if section == nil {
 		return []beikeHouseDetail{}, nil
 	}
 	blocks := beikeHouseBlockRE.FindAllStringSubmatch(section[1], -1)
-	details := make([]beikeHouseDetail, 0, len(blocks))
+	details = make([]beikeHouseDetail, 0, len(blocks))
 	for _, block := range blocks {
 		dec := json.NewDecoder(strings.NewReader(block[2]))
 		var basic struct {
@@ -150,7 +150,8 @@ func parseBeikeDetail(data string) ([]beikeHouseDetail, error) {
 			continue
 		}
 		var school struct {
-			School json.RawMessage `json:"学区信息"`
+			School json.RawMessage   `json:"学区信息"`
+			Review map[string]string `json:"房源评测"`
 		}
 		_ = dec.Decode(&school)
 		b := basic.Basic
@@ -192,11 +193,14 @@ func parseBeikeDetail(data string) ([]beikeHouseDetail, error) {
 			detail.CommunityInfo = community
 		}
 		if strings.TrimSpace(detail.Title) == "" && strings.TrimSpace(detail.Community) == "" && detail.AreaSqm == 0 && detail.TotalPriceWan == 0 {
+			if b != (beikeHouseBasic{}) || len(school.Review) > 0 {
+				incompleteIDs = append(incompleteIDs, detail.ID)
+			}
 			continue
 		}
 		details = append(details, detail)
 	}
-	return details, nil
+	return details, incompleteIDs
 }
 
 // beikeDetail 按房源号查询详情，支持一次批量传多个 ID（一次 CLI 子进程调用）。
@@ -225,9 +229,10 @@ func beikeDetail(ctx context.Context, city string, ids []string) (object, error)
 	if json.Unmarshal(raw, &envelope) != nil || !envelope.OK {
 		return nil, fail(502, "贝壳返回格式不受支持")
 	}
-	details, err := parseBeikeDetail(envelope.Data)
-	if err != nil {
-		return nil, fail(502, "贝壳房源回包无法解析")
+	details, incompleteIDs := parseBeikeDetail(envelope.Data)
+	result := object{"city": city, "returned": len(details), "houses": details}
+	if len(incompleteIDs) > 0 {
+		result["incompleteIds"] = incompleteIDs
 	}
-	return object{"city": city, "returned": len(details), "houses": details}, nil
+	return result, nil
 }

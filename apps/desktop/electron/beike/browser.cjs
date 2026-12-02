@@ -182,7 +182,7 @@ async function visit(page, url, referer) {
   }
 }
 
-async function runPage(page, action, input = {}, interactive = true) {
+async function runPage(page, action, input = {}) {
   const isListing = action === "detail" || action === "vr";
   const target = isListing ? listingURL(input.city, input.number) : account;
   await visit(page, home);
@@ -227,23 +227,20 @@ async function runPage(page, action, input = {}, interactive = true) {
             .isVisible())));
     if (challenge || signingIn) {
       if (signingIn) loginClicked = false;
-      if (challenge && isListing && !interactive)
-        throw new Error(
-          "贝壳要求对该房源进行人工验证，请在贝壳完成验证后重试。",
-        );
       if (challenge && action === "check")
         return { loggedIn: null, verificationRequired: true };
-      if (signingIn && !challenge && action !== "login")
+      if (signingIn && !challenge && action === "check")
         return { loggedIn: false };
       recoverHome = true;
       stableSince = Date.now();
     } else if (
-      atHome &&
+      (atHome || (isListing && recoverHome && current === account)) &&
       (!reachedHome || recoverHome) &&
-      (await page
-        .getByRole("link", { name: /二手房/ })
-        .first()
-        .isVisible())
+      (current === account ||
+        (await page
+          .getByRole("link", { name: /二手房/ })
+          .first()
+          .isVisible()))
     ) {
       reachedHome = true;
       recoverHome = false;
@@ -415,23 +412,10 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
           accountRecord(page, action),
         );
       }
-      if (input.loginFirst === true) {
-        await withBrowser(false, (page) => accountRecord(page, "login"));
-      }
-      return await withBrowser(true, async (page) => {
-        const record = await accountRecord(page, "check");
-        if (!record.loggedIn)
-          return {
-            requiresLogin: true,
-            verificationRequired: !!record.verificationRequired,
-          };
+      return await withBrowser(false, async (page) => {
+        await accountRecord(page, "login");
         readingListing = true;
-        const result = await runPage(page, action, input, false);
-        if (result?.loggedIn === false) {
-          save(result);
-          return { requiresLogin: true };
-        }
-        return result;
+        return runPage(page, action, input);
       });
     } catch (error) {
       if (

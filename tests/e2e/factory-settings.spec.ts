@@ -308,7 +308,7 @@ async function fixture(
               };
             if (method === "beikeCli.search") return state.beikeResult;
             if (method === "beikeCli.detail") return state.beikeDetail;
-            if (["beikeBrowser.detail", "beikeBrowser.vr"].includes(method)) {
+            if (method === "beikeBrowser.detail") {
               if (args[0]?.loginFirst) state.beikeLoggedIn = true;
               if (!state.beikeLoggedIn) return { requiresLogin: true };
             }
@@ -1891,7 +1891,11 @@ test("制作素材用可见贝壳浏览器取链，失败保留旧链接，重�
     });
   });
   await fetchVr.click();
-  await page.getByRole("button", { name: "去登录", exact: true }).click();
+  await expect(
+    page.getByText(
+      "正在贝壳浏览器中获取 VR 链接。如需登录或人工验证，请在该窗口中完成。",
+    ),
+  ).toBeVisible();
   const waiting = page.getByRole("button", { name: "正在获取 VR 链接…" });
   await expect(waiting).toBeDisabled();
   await waiting.evaluate((button) => (button as HTMLButtonElement).click());
@@ -1976,7 +1980,6 @@ test("制作素材用可见贝壳浏览器取链，失败保留旧链接，重�
     vrUrl: "https://realsee.cn/new",
   });
   expect(methods).toEqual([
-    "beikeBrowser.vr",
     "beikeBrowser.vr",
     "beikeBrowser.vr",
     "beikeBrowser.vr",
@@ -2205,6 +2208,20 @@ test("贝壳按房源号查询并确认导入精确匹配的房源", async ({ pa
   ).toBeVisible();
   await expect(add).toHaveCount(0);
 
+  await page.evaluate(() => {
+    (window as any).factorySettingsTest.beikeDetail.incompleteIds = [
+      "106130080135",
+    ];
+  });
+  await field.fill("106130080135");
+  await submit.click();
+  await expect(
+    dialog.getByText(
+      "贝壳官方 CLI 已匹配到该房源，但未返回完整详情。可切换到「贝壳浏览器」继续查询。",
+    ),
+  ).toBeVisible();
+  await expect(add).toHaveCount(0);
+
   await field.fill(" １０１１３８２８５１８６ ");
   await field.press("Enter");
   await expect(dialog.getByRole("status")).toHaveText(`房源号 ${id} · 在售`);
@@ -2213,6 +2230,7 @@ test("贝壳按房源号查询并确认导入精确匹配的房源", async ({ pa
   ).toBeChecked();
   expect(await calls("beikeCli.detail")).toEqual([
     { city: "北京", ids: ["101138285187"] },
+    { city: "北京", ids: ["106130080135"] },
     { city: "北京", ids: [id] },
   ]);
   expect(await calls("createProperty")).toEqual([]);

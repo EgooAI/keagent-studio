@@ -6,7 +6,7 @@ import test from "node:test";
 import browser from "../apps/desktop/electron/beike/browser.cjs";
 import { launch, listingURL, probe } from "./probe-beike-listing.mjs";
 
-test("按房源操作实时静默检查登录，按用户保留上次结果", async () => {
+test("查房和获取 VR 链接均显示浏览器并等待验证，按用户保留上次结果", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "beike-accounts-"));
   let signedIn = true;
   let listingPage = "normal";
@@ -15,25 +15,29 @@ test("按房源操作实时静默检查登录，按用户保留上次结果", as
     browser.beikeBrowser("", dir, async (_, profile, headless) => {
       modes.push(headless);
       const context = await launch(profile, true);
-      await context.route("https://m.ke.com/**", (route) =>
-        route.fulfill({
+      await context.route("https://m.ke.com/**", (route) => {
+        if (
+          route.request().url().endsWith("/123.html") &&
+          listingPage === "interactive"
+        ) {
+          listingPage = "normal";
+          return route.fulfill({
+            contentType: "text/html; charset=utf-8",
+            body: '<p>人机验证</p><script>setTimeout(() => location.replace("/"), 1200)</script>',
+          });
+        }
+        return route.fulfill({
           contentType: "text/html; charset=utf-8",
           body:
             new URL(route.request().url()).pathname === "/"
               ? '<a href="/bj/ershoufang/">北京二手房</a>'
-              : route.request().url().endsWith("/123.html") &&
-                  listingPage === "expired"
-                ? '<input placeholder="请输入手机号">'
-                : route.request().url().endsWith("/123.html") &&
-                    listingPage === "verification"
-                  ? "<p>人机验证</p>"
-                  : route.request().url().endsWith("/123.html")
-                    ? '<script>window.__PRELOADED_STATE__ = {"ershoufangDetail":{"houseInfo":{"houseCode":"123","houseTitle":"测试房源","houseTotalPrice":"480万","houseArea":"59㎡","vrInfo":{"vrUrl":"https://realsee.cn/abc"}}}}</script>'
-                    : signedIn
-                      ? '<div class="user_comp"><span class="user_info">欢迎您，13812345678</span></div><a class="logout">退出</a>'
-                      : '<a href="/login">登录</a>',
-        }),
-      );
+              : route.request().url().endsWith("/123.html")
+                ? '<script>window.__PRELOADED_STATE__ = {"ershoufangDetail":{"houseInfo":{"houseCode":"123","houseTitle":"测试房源","houseTotalPrice":"480万","houseArea":"59㎡","vrInfo":{"vrUrl":"https://realsee.cn/abc"}}}}</script>'
+                : signedIn
+                  ? '<div class="user_comp"><span class="user_info">欢迎您，13812345678</span></div><a class="logout">退出</a>'
+                  : '<a href="/login">登录</a>',
+        });
+      });
       return context;
     });
   try {
@@ -55,32 +59,20 @@ test("按房源操作实时静默检查登录，按用户保留上次结果", as
     assert.equal((await initial.run("record", {}, "B")).loggedIn, null);
     signedIn = false;
     const input = { city: "北京", number: "123" };
-    for (const action of ["detail", "vr"])
-      assert.equal((await initial.run(action, input, "A")).requiresLogin, true);
-    assert.deepEqual(modes, [true, true, true]);
+    assert.equal((await initial.run("check", {}, "A")).loggedIn, false);
+    assert.deepEqual(modes, [true, true]);
     const loggedOut = await initial.run("record", {}, "A");
     assert.equal(loggedOut.loggedIn, false);
     assert.equal(loggedOut.accountName, undefined);
     assert.deepEqual(await restarted.run("record", {}, "A"), loggedOut);
     signedIn = true;
-    assert.match(
-      await initial.run("vr", { ...input, loginFirst: true }, "A"),
-      /^https:\/\/realsee.cn\/abc/,
-    );
-    assert.match(
-      await initial.run("vr", input, "A"),
-      /^https:\/\/realsee.cn\/abc/,
-    );
+    listingPage = "interactive";
+    assert.equal(await initial.run("vr", input, "A"), "https://realsee.cn/abc");
+    listingPage = "interactive";
     const detail = await initial.run("detail", input, "A");
     assert.equal(detail.houses[0].id, "123");
-    assert.deepEqual(modes, [true, true, true, false, true, true, true]);
-    listingPage = "expired";
-    assert.equal((await initial.run("detail", input, "A")).requiresLogin, true);
-    assert.equal((await initial.run("record", {}, "A")).loggedIn, false);
-    listingPage = "verification";
-    await assert.rejects(initial.run("vr", input, "A"), /人工验证/);
+    assert.deepEqual(modes, [true, true, false, false]);
     assert.equal((await initial.run("record", {}, "A")).loggedIn, true);
-    assert.deepEqual(modes.slice(-2), [true, true]);
     await assert.rejects(restarted.run("detail", input, "A"), /浏览器启动失败/);
   } finally {
     await rm(dir, { recursive: true, force: true });
