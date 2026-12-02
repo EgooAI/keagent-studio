@@ -286,17 +286,15 @@ function StudioWizard({ owner }: { owner: string }) {
   }, [dirty]);
 
   // 同步外部跳转（例如从工作台或「作品与发布」点击某条待核对任务进入 ?taskId=...）
+  const linkedFromPublish =
+    params.get("from") === "publish" || params.get("view") === "tasks";
   useEffect(() => {
-    const urlTaskId = params.get("taskId");
-    if (urlTaskId && urlTaskId !== detailId) {
-      setEdits(undefined);
-      setDetailId(urlTaskId);
-      setWizardStep(4);
-      setFromPublish(
-        params.get("from") === "publish" || params.get("view") === "tasks",
-      );
-    }
-  }, [params, detailId]);
+    if (!initialTaskId) return;
+    setEdits(undefined);
+    setDetailId(initialTaskId);
+    setWizardStep(4);
+    setFromPublish(linkedFromPublish);
+  }, [initialTaskId, linkedFromPublish]);
 
   const catalog = useQuery({
     queryKey: ["factory-catalog"],
@@ -749,6 +747,7 @@ function StudioWizard({ owner }: { owner: string }) {
         batchId,
         page: 1,
         focusId: detailId,
+        afterId: detailId,
       }),
     enabled: desktop,
     retry: false,
@@ -856,35 +855,17 @@ function StudioWizard({ owner }: { owner: string }) {
     }
   }
 
-  function openTaskInCanvas(
-    id: string,
-    targetStep: 4 | 5 = 4,
-    cameFromPublish = false,
-  ) {
-    if (inFlight.current) return;
-    const go = () => {
-      setEdits(undefined);
-      setDetailId(id);
-      setWizardStep(targetStep);
-      setFromPublish(cameFromPublish);
-      setParams((current) => {
-        current.delete("view");
-        current.set("taskId", id);
-        if (cameFromPublish) current.set("from", "publish");
-        return current;
-      });
-    };
-    if (!dirty) {
-      go();
-      return;
-    }
-    modal.confirm({
-      title: "任务修改尚未保存",
-      content: "可返回保存修改，或放弃修改后切换任务。",
-      okText: "放弃修改",
-      cancelText: "返回编辑",
-      onOk: go,
-    });
+  function navigateToReview(id: string, replace = false) {
+    const next = new URLSearchParams(params);
+    next.delete("view");
+    next.set("taskId", id);
+    if (fromPublish) next.set("from", "publish");
+    setParams(next, { replace });
+  }
+
+  function openTaskInCanvas(id: string) {
+    if (inFlight.current || id === detailId) return;
+    navigateToReview(id);
   }
 
   function startNewWizard() {
@@ -1204,9 +1185,9 @@ function StudioWizard({ owner }: { owner: string }) {
       afterId: row.id,
     });
     setEdits(undefined);
-    if (result.nextReviewId) {
-      setDetailId(result.nextReviewId);
-      setWizardStep(4);
+    const nextId = result.nextReviewId;
+    if (nextId) {
+      navigateToReview(nextId, true);
     } else {
       setDetailId(row.id);
       setWizardStep(5);
@@ -1745,9 +1726,7 @@ function StudioWizard({ owner }: { owner: string }) {
                     batchRows={batchRowsForCanvas}
                     hasNextReview={hasNextReview}
                     onRegenerateScript={() => void run(regenerateScript)}
-                    onSelectTask={(nextId) =>
-                      openTaskInCanvas(nextId, 4, fromPublish)
-                    }
+                    onSelectTask={openTaskInCanvas}
                     billingPath={
                       isLive
                         ? `/settings/credits?${new URLSearchParams({ taskId: row.id })}`
