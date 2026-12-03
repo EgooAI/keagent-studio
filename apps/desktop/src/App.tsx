@@ -37,6 +37,8 @@ import DouyinBrowserWorkspace from "./components/DouyinBrowserWorkspace";
 import ChannelsVerification from "./components/ChannelsVerification";
 import { DesktopDouyinVerificationNotice } from "./components/DouyinVerificationNotice";
 import { DesktopUpdateNotice } from "./components/DesktopUpdateNotice";
+import AnnouncementInbox from "./components/AnnouncementInbox";
+import "./announcement.css";
 import { useDesktopUpdateState } from "./components/DesktopUpdates";
 import { useProductionSummary } from "./components/ProductionQueuePanel";
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
@@ -243,6 +245,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-account-group">
+            {isLive && <AnnouncementInbox />}
             <NavLink
               to={updateBadge ? "/settings/about" : "/settings"}
               aria-label={updateBadge ? `设置，${updateBadge}` : "设置"}

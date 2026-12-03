@@ -200,6 +200,7 @@ test("每次先进入首页，等待人工验证，复用登录后仍先进入�
       const result = await reading;
       assert.deepEqual(visited, ["https://m.ke.com/", target]);
       assert.equal(result.areaSqm, 59.48);
+      assert.equal(result.browserVr, firstVisit ? "absent" : "available");
       assert.equal(result.totalPriceWan, 480);
       assert.equal(
         result.vrUrl,
@@ -252,7 +253,16 @@ test("慢加载不占用 VR 等待时间，页面加载完成后最多等五秒"
         await new Promise((resolve) => setTimeout(resolve, 6000));
         return route.fulfill({ status: 204 });
       }
-      const state = { ershoufangDetail: { houseInfo: { houseCode: number } } };
+      const state = {
+        ershoufangDetail: {
+          houseInfo: {
+            houseCode: number,
+            houseTitle: "测试房源",
+            houseArea: "88㎡",
+            houseTotalPrice: "200万",
+          },
+        },
+      };
       const detail =
         "<script>window.__PRELOADED_STATE__ = " +
         JSON.stringify(state) +
@@ -271,11 +281,15 @@ test("慢加载不占用 VR 等待时间，页面加载完成后最多等五秒"
       });
     });
     const page = context.pages()[0];
+    const read = await browser.runPage(page, "detail", input);
+    assert.equal(read.houses[0].vrUrl, "https://open.realsee.com/ke/mine");
     assert.equal(
       await browser.runPage(page, "vr", input),
       "https://open.realsee.com/ke/mine",
     );
     showTour = false;
+    const withoutLink = await browser.runPage(page, "detail", input);
+    assert.equal(withoutLink.houses[0].browserVr, "unresolved");
     await assert.rejects(
       browser.runPage(page, "vr", input),
       /详情页加载完成后等待 5 秒/,

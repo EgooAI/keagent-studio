@@ -10,12 +10,13 @@ Windows x64 和 Apple 芯片 Mac 使用独立的 HTTPS 静态目录。每次应�
 
 | 操作 | 在 Windows 仓库根目录运行 |
 | --- | --- |
-| 开发阶段跑回归 | `pnpm regression:local` |
+| 日常功能开发 | 在本机验收本次功能及直接影响的流程，选择相关用例 |
+| 明确要求全量回归 | `pnpm regression:local` |
 | 发版时回归、构建并检查新包 | `pnpm package:desktop:installer` |
 | 复核已有产物，如 0.1.9 | `pnpm regression:local --verify-package release/0.1.9` |
 
 1. 使用仓库锁定的 pnpm、Node、Go、本机 Chrome 和 PostgreSQL。脚本优先使用工作区的 Go 及已准备的 FFmpeg/FFprobe。Go 测试默认通过本机开发连接创建独立临时数据库，结束后清理。也可以设置 `ADMIN_TEST_DATABASE_URL` 指向本机单独的测试库。数据库测试需要连接本机 PostgreSQL。
-2. 每次跑类型检查、Vitest、Go 业务与数据库测试、贝壳浏览器与全景等 Node 测试，以及桌面和后台 Playwright 测试。涉及抖音发布或获客时追加该专项的 Playwright 套件。补充测试应覆盖用户实际点到的每个入口，并包含成功、失败或取消后的状态。测试使用独立端口 5183、5184 和 5185；抖音专项使用 5177 和 5178。
+2. 全量回归和发版回归会跑类型检查、Vitest、Go 业务与数据库测试、贝壳浏览器与全景等 Node 测试，以及桌面和后台 Playwright 测试。涉及抖音发布或获客时追加该专项的 Playwright 套件。补充测试应覆盖用户实际点到的每个入口，并包含成功、失败或取消后的状态。测试使用独立端口 5183、5184 和 5185；抖音专项使用 5177 和 5178。
 3. 本机发版沿用下方的 HTTPS 服务源、更新源及 `VITE_API_MODE=live` 配置。打包前任一步失败都会停止构建。打包后核对 Windows 安装包大小、SHA-512、差分块映射、版本和发布说明，再以隔离的用户目录启动同批次的 `win-unpacked` 应用，检查 Electron 和内置浏览器。复核已有产物时，目录中应有安装包、blockmap、latest.yml 和配套的 win-unpacked。
 4. 每次运行结束后打开终端给出的 `结果.md`。每一步列出通过、失败、未运行或含跳过项，并附原始日志。失败后修复并重新运行；跳过项仍需核对。第三方登录、人工验证、真实下载、真实发布等按本次改动验收。上一版安装后的原位升级、旧房源及设置保留，在本机隔离测试用户或虚拟机中验收并记录。
 5. 需要验证无系统 Chrome 的 Windows 安装环境时，在本机的干净 Windows 虚拟机运行 `./scripts/channels-windows-clean-smoke.ps1 -Installer <安装包路径>`。Mac 的整包与差分升级测试在本机 Mac 上运行 `node scripts/verify-mac-upgrade.mjs <旧版目录> <新版目录>`，两个目录分别放入相应的 arm64 更新包和清单。

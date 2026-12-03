@@ -208,7 +208,10 @@ export async function authRequest<T>(
   method: string,
   args: unknown[] = [],
 ): Promise<T> {
-  const creditRoutes: Record<string, string> = {
+  const userRoutes: Record<string, string> = {
+    "announcements.list": "/v1/announcements",
+    "announcements.read": "/v1/announcements/read",
+    "announcements.popup": "/v1/announcements/popup",
     "credits.summary": "/v1/credits",
     "credits.pricing": "/v1/credits/pricing",
     "credits.usage": "/v1/credits/usage",
@@ -244,7 +247,7 @@ export async function authRequest<T>(
       };
       throw new ServiceRequestError(error.message, error.status, error.code);
     }
-    if (Object.hasOwn(creditRoutes, method)) {
+    if (Object.hasOwn(userRoutes, method)) {
       // Credits IPC uses the same envelope as the exchange routes to keep the
       // business error code alive across the IPC boundary.
       const envelope = reply as {
@@ -255,7 +258,7 @@ export async function authRequest<T>(
       if (!envelope.ok) {
         notifyInsufficientCredits(envelope.error?.code);
         throw new ServiceRequestError(
-          envelope.error?.message || "积分服务请求失败",
+          envelope.error?.message || "账户服务请求失败",
           envelope.error?.status || 0,
           envelope.error?.code,
         );
@@ -280,13 +283,17 @@ export async function authRequest<T>(
     }
     return reply as T;
   }
-  if (Object.hasOwn(creditRoutes, method))
+  if (Object.hasOwn(userRoutes, method))
     return serviceRequest<T>(
-      creditRoutes[method] +
+      userRoutes[method] +
         (method === "credits.usage" || method === "credits.activity"
           ? `?${new URLSearchParams(args[0] as Record<string, string>)}`
           : ""),
-      method === "credits.redeem" ? (args[0] ?? {}) : undefined,
+      method === "credits.redeem" ||
+        method === "announcements.read" ||
+        method === "announcements.popup"
+        ? (args[0] ?? {})
+        : undefined,
     );
   if (Object.hasOwn(exchangeRoutes, method))
     return serviceRequest<T>(exchangeRoutes[method], args[0] ?? {});

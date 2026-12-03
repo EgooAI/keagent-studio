@@ -973,8 +973,16 @@ class PanoramaWorkflow {
       this.persist(owner);
       return result;
     }
-    if (method === "property-vr-status")
-      return this.vrImports.get(owner + ":" + input.propertyId)?.status ?? null;
+    if (method === "property-vr-status") {
+      const status = this.vrImports.get(owner + ":" + input.propertyId)?.status;
+      const count = input.includeExisting
+        ? state.imports[input.propertyId]?.scenes?.length
+        : 0;
+      return (
+        status ??
+        (count ? { phase: "succeeded", completed: count, total: count } : null)
+      );
+    }
     if (method === "property-vr-import")
       return this.importVr(owner, property, input, assertCurrent);
     if (sources.methods.has(method)) {
@@ -2296,8 +2304,18 @@ class PanoramaWorkflow {
       "请选择有效房源",
     );
     const key = owner + ":" + property.id;
-    const source = spatialSource.sourceURL(property.details?.vrUrl).href;
+    const saved = this.store(owner).imports[property.id];
     const current = this.vrImports.get(key);
+    if (input.onlyIfMissing && input.background) {
+      if (current?.pending) return current.status;
+      const count = saved?.scenes?.length || property.panoramas?.length;
+      if (count) {
+        const status = { phase: "succeeded", completed: count, total: count };
+        this.vrImports.set(key, { status });
+        return status;
+      }
+    }
+    const source = spatialSource.sourceURL(property.details?.vrUrl).href;
     if (current?.pending) {
       domain.ensure(
         current.source === source,
@@ -2305,7 +2323,6 @@ class PanoramaWorkflow {
       );
       return input.background ? current.status : current.pending;
     }
-    const saved = this.store(owner).imports[property.id];
     const imported =
       saved?.spatial?.source === source
         ? saved.scenes.filter(

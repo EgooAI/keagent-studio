@@ -27,6 +27,9 @@ import AdminUserSelect from "./AdminUserSelect";
 import { resourceTypeLabels } from "./ResourcesPanel";
 
 export const auditActionLabels: Record<string, string> = {
+  "announcement.save": "保存公告草稿",
+  "announcement.publish": "发布公告",
+  "announcement.withdraw": "撤回公告",
   "music.upload": "上传公共音乐",
   "music.edit": "编辑公共音乐",
   "music.publish": "上架公共音乐",

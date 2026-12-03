@@ -1,0 +1,32 @@
+.sidebar .announcement-trigger {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.announcement-trigger .ant-badge {
+  display: inline-flex;
+  color: inherit;
+}
+.announcement-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  padding: 14px 4px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--ant-color-border-secondary, #8884);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.announcement-row:hover strong {
+  text-decoration: underline;
+}
+.announcement-row small {
+  display: block;
+  margin-top: 6px;
+  opacity: 0.7;
+}

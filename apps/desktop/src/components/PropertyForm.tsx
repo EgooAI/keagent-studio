@@ -126,6 +126,7 @@ export function PropertyForm({
               .filter(([, value]) => value !== ""),
           ),
           sourceFacts: property?.details?.sourceFacts,
+          browserVr: property?.details?.browserVr,
           sourceUnitPrice: property?.details?.sourceUnitPrice,
           floorPlanUrl: property?.details?.floorPlanUrl,
         },

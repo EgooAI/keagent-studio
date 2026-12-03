@@ -359,6 +359,47 @@ describe("Realsee spatial import", () => {
     expect(await start()).toMatchObject({ phase: "succeeded", completed: 2 });
     expect(download).toHaveBeenCalledTimes(calls);
   });
+  it("keeps existing local panoramas when supplementing a browser listing", async () => {
+    const { workflow, property, owner, previous } = fixture();
+    const input = {
+      propertyId: property.id,
+      background: true,
+      onlyIfMissing: true,
+    };
+    const status = await workflow.handle(
+      "owner-a",
+      "property-vr-import",
+      input,
+      property,
+    );
+    expect(status).toEqual({ phase: "succeeded", completed: 1, total: 1 });
+    expect(workflow.store(owner).imports.p).toBe(previous);
+    expect(spatial.download).not.toHaveBeenCalled();
+  });
+  it("reuses a restored gallery before downloading a browser listing's VR tour", async () => {
+    const { workflow, owner, property, previous } = fixture();
+    delete workflow.store(owner).imports.p;
+    workflow.cloudProperties = () => [property.id];
+    workflow.ensureCloudProperty = vi.fn(async () => {
+      workflow.store(owner).imports.p = previous;
+    });
+    const input = {
+      propertyId: property.id,
+      onlyIfMissing: true,
+      background: true,
+    };
+    await workflow.handle("owner-a", "property-vr-import", input, property);
+    await vi.waitFor(async () =>
+      expect(
+        await workflow.handle("owner-a", "property-vr-status", input),
+      ).toEqual({ phase: "succeeded", completed: 1, total: 1 }),
+    );
+    expect(workflow.ensureCloudProperty).toHaveBeenCalledWith(
+      owner,
+      property.id,
+    );
+    expect(spatial.download).not.toHaveBeenCalled();
+  });
   it("retains the prior gallery when the final checkpoint cannot be saved", async () => {
     const { workflow, owner, property, previous } = fixture();
     const persist = workflow.persist.bind(workflow);

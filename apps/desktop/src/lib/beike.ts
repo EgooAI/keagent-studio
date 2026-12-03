@@ -15,6 +15,7 @@ export function supplementBeikeProperty(
     ...current.details,
     listingUrl: input.details?.listingUrl || current.details?.listingUrl,
     vrUrl: current.details?.vrUrl || input.details?.vrUrl,
+    browserVr: input.details?.browserVr ?? current.details?.browserVr,
   };
   return {
     city: input.city,

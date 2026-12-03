@@ -265,16 +265,20 @@ async function runPage(page, action, input = {}) {
               // A later candidate may be a supported public tour.
             }
           }
-          if (!house.vrUrl && (action === "vr" || hasVr === true)) {
-            if (loadedFor === null) {
-              if (Date.now() - stableSince >= 30000)
-                throw new Error("房源详情页加载超时，请检查网络后重试。");
+          const confirmedAbsent = hasVr === false && !vrCandidates.length;
+          if (!house.vrUrl && (action === "vr" || !confirmedAbsent)) {
+            const sinceNavigation = Date.now() - stableSince;
+            if (loadedFor === null && sinceNavigation < 30000) {
               await delay(500);
               continue;
             }
-            const confirmedAbsent = hasVr === false && !vrCandidates.length;
+            if (loadedFor === null && action === "vr")
+              throw new Error("房源详情页加载超时，请检查网络后重试。");
             // Time spent on a login or verification prompt is outside the VR wait.
-            const elapsed = Math.min(loadedFor, Date.now() - stableSince);
+            const elapsed = Math.min(
+              loadedFor ?? sinceNavigation,
+              sinceNavigation,
+            );
             const remaining = (confirmedAbsent ? 3000 : 5000) - elapsed;
             if (remaining > 0) {
               await delay(Math.min(500, remaining));
@@ -289,6 +293,11 @@ async function runPage(page, action, input = {}) {
             }
           }
           if (action === "vr") return house.vrUrl;
+          house.browserVr = house.vrUrl
+            ? "available"
+            : confirmedAbsent
+              ? "absent"
+              : "unresolved";
           const city =
             Object.keys(cities).find((name) => cities[name] === cityShort) ??
             Object.keys(cities).find((name) => cities[name] === slug);

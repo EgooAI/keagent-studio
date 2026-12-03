@@ -6,6 +6,12 @@ import (
 )
 
 func TestNormalizePropertyDetails(t *testing.T) {
+	for _, status := range []string{"available", "absent", "unresolved"} {
+		got, err := normalizePropertyDetails(object{"browserVr": status})
+		if err != nil || got["browserVr"] != status {
+			t.Fatalf("browser VR status: %v, %v", got, err)
+		}
+	}
 	got, err := normalizePropertyDetails(object{"floor": " 中层 ", "orientation": " ", "elevator": "无", "vrUrl": "https://example.com/vr", "other": "ignored", "sourceFacts": "交易信息\n房屋年限：满五年", "sourceUnitPrice": "8,387元/平", "floorPlanUrl": "https://ke-image.ljcdn.com/plan.jpg"})
 	want := object{"floor": "中层", "elevator": "无", "vrUrl": "https://example.com/vr", "sourceFacts": "交易信息\n房屋年限：满五年", "sourceUnitPrice": "8,387元/平", "floorPlanUrl": "https://ke-image.ljcdn.com/plan.jpg"}
 	if err != nil || !reflect.DeepEqual(got, want) {

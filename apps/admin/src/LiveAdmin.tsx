@@ -33,6 +33,7 @@ import {
   Cpu,
   Eye,
   LayoutDashboard,
+  Megaphone,
   Music2,
   LogOut,
   Receipt,
@@ -59,6 +60,7 @@ import AdminAudit from "./AdminAudit";
 import AdminCredits from "./AdminCredits";
 import AdminSettings from "./AdminSettings";
 import AdminMusic from "./AdminMusic";
+import AdminAnnouncements from "./AdminAnnouncements";
 import ResourcesPanel from "./ResourcesPanel";
 import { auth, unwrap, useAdminAction, userLabel } from "./admin-api";
 
@@ -98,6 +100,13 @@ const pages = [
     group: "招商与渠道",
     icon: <Wallet size={17} />,
     description: "查看分润明细、按月生成结佣单与维护招商分润政策。",
+  },
+  {
+    key: "announcements",
+    label: "公告管理",
+    group: "运营与生产",
+    icon: <Megaphone size={17} />,
+    description: "编辑公告，选择接收范围并查看阅读人数。",
   },
   {
     key: "music",
@@ -571,6 +580,10 @@ export default function LiveAdmin() {
               }
             />
             <Route path="/admin/music" element={<AdminMusic />} />
+            <Route
+              path="/admin/announcements"
+              element={<AdminAnnouncements />}
+            />
             <Route path="/admin/resources" element={<ResourcesPanel />} />
             <Route path="/admin/tasks" element={<AdminTasks />} />
             <Route path="/admin/publishing" element={<AdminPublishing />} />

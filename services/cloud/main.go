@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS keagent_device (id text PRIMARY KEY, owner_id text NO
 CREATE TABLE IF NOT EXISTS keagent_setting (id text PRIMARY KEY, payload jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS keagent_audit (id text PRIMARY KEY, actor_id text NOT NULL, action text NOT NULL, target_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE keagent_audit ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
-` + channelCommercialSchema + governanceSchema + observabilitySchema + publicMusicSchema
+` + channelCommercialSchema + governanceSchema + observabilitySchema + publicMusicSchema + announcementSchema
 
 func (s *server) verify(r *http.Request, body []byte) (actor, error) {
 	var a actor
@@ -247,6 +247,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(w, nil, fail(403, "设备已解绑，请重新登录或联系管理员"))
 			return
 		}
+	}
+	if r.URL.Path == "/v1/announcements" || strings.HasPrefix(r.URL.Path, "/v1/announcements/") {
+		v, e := s.userAnnouncements(r, a, body)
+		respond(w, v, e)
+		return
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/v1/music/tracks" {
 		rows, e := s.publicMusicList(r.Context(), false)
@@ -771,6 +776,10 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 		return s.adminDouyin(r, a, body)
 	}
 	switch {
+	case r.URL.Path == "/v1/admin/announcements":
+		return s.adminAnnouncements(r, a, body)
+	case r.URL.Path == "/v1/admin/announcements/stats" && r.Method == http.MethodGet:
+		return s.announcementStats(ctx, r.URL.Query())
 	case r.URL.Path == "/v1/admin/music" && r.Method == http.MethodGet:
 		return s.publicMusicList(ctx, true)
 	case r.URL.Path == "/v1/admin/music/upload" && r.Method == http.MethodPost:

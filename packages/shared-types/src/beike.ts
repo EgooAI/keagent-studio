@@ -54,6 +54,7 @@ export interface BeikeHouseDetail extends BeikeHouse {
   elevator?: "有" | "无";
   listingUrl?: string;
   vrUrl?: string;
+  browserVr?: "available" | "absent" | "unresolved";
   totalFloors?: string;
   buildingAge?: string;
   builtYear?: string;

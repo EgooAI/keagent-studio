@@ -44,6 +44,7 @@ export interface PropertyDetails {
   listingStatus?: "在售" | "已成交" | "已下架";
   listingUrl?: string;
   vrUrl?: string;
+  browserVr?: "available" | "absent" | "unresolved";
 }
 export interface Property {
   sample?: boolean;

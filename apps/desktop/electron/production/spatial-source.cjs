@@ -353,6 +353,21 @@ async function importProperty(
     "房源不存在或不支持导入空间，请重新选择",
   );
   const source = sourceURL(property.details?.vrUrl).href;
+  if (
+    input.onlyIfMissing &&
+    workflow.cloudProperties?.().includes(property.id)
+  ) {
+    assertCurrent();
+    await workflow.ensureCloudProperty(owner, property.id);
+    assertCurrent();
+    const restored = workflow.store(owner).imports[property.id];
+    if (restored?.scenes?.length)
+      return {
+        count: restored.scenes.length,
+        scenes: restored.scenes,
+        workId: restored.spatial?.workId,
+      };
+  }
   const controller = new AbortController();
   workflow.previews.add(controller);
   const signal = AbortSignal.any([
@@ -528,6 +543,12 @@ async function importProperty(
     const previousProperties = state.properties;
     signal.throwIfAborted();
     assertCurrent();
+    if (input.onlyIfMissing && previous?.scenes?.length)
+      return {
+        count: previous.scenes.length,
+        scenes: previous.scenes,
+        workId: previous.spatial?.workId,
+      };
     state.imports[property.id] = {
       ...previous,
       property: structuredClone(property),

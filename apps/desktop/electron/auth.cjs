@@ -700,7 +700,10 @@ function registerAuth(
         };
       }
     }
-    const creditRoutes = {
+    const userRoutes = {
+      "announcements.list": "/v1/announcements",
+      "announcements.read": "/v1/announcements/read",
+      "announcements.popup": "/v1/announcements/popup",
       "credits.summary": "/v1/credits",
       "credits.pricing": "/v1/credits/pricing",
       "credits.usage": "/v1/credits/usage",
@@ -708,17 +711,21 @@ function registerAuth(
       "credits.packs": "/v1/credits/packs",
       "credits.redeem": "/v1/credits/redeem",
     };
-    if (Object.hasOwn(creditRoutes, method)) {
+    if (Object.hasOwn(userRoutes, method)) {
       try {
         return {
           ok: true,
           data: (
             await request(
-              creditRoutes[method] +
+              userRoutes[method] +
                 (method === "credits.usage" || method === "credits.activity"
                   ? `?${new URLSearchParams(args[0])}`
                   : ""),
-              method === "credits.redeem" ? args[0] || {} : undefined,
+              method === "credits.redeem" ||
+                method === "announcements.read" ||
+                method === "announcements.popup"
+                ? args[0] || {}
+                : undefined,
             )
           ).data,
         };

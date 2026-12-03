@@ -2,6 +2,8 @@ import { Link } from "react-router-dom";
 import provinces from "../../electron/beike/provinces.json";
 import slugs from "../../electron/beike/cities.json";
 import { useBeikeListing } from "../lib/useBeikeListing";
+import { request as productionRequest } from "./panoramaClient";
+import type { VrImportStatus } from "../lib/propertyVr";
 import { useEffect, useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -103,7 +105,9 @@ export function BeikeImportModal({
   const [location, setLocation] = useState("");
   const [layout, setLayout] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
-  const [result, setResult] = useState<BeikeSearchResult | BeikeDetailResult>();
+  const [result, setResult] = useState<
+    (BeikeSearchResult | BeikeDetailResult) & { fromBrowser?: boolean }
+  >();
   const [selected, setSelected] = useState<string[]>([]);
   const [supplementId, setSupplementId] = useState<string>();
   const [pending, setPending] = useState<"search" | "import" | null>(null);
@@ -214,7 +218,12 @@ export function BeikeImportModal({
         );
         rememberCity = Boolean(match);
         const houses = match ? [match] : [];
-        setResult({ ...next, houses, returned: houses.length });
+        setResult({
+          ...next,
+          houses,
+          returned: houses.length,
+          fromBrowser: browserQuery || supplement,
+        });
         setSelected(
           match && (supplement || !existingByNumber.has(match.id))
             ? [match.id]
@@ -263,6 +272,14 @@ export function BeikeImportModal({
         }
         try {
           const input = beikeHouseToPropertyInput(house, result.city);
+          if (result.fromBrowser && input.details) {
+            input.details.browserVr = input.details.vrUrl
+              ? "available"
+              : "browserVr" in house && house.browserVr === "absent"
+                ? "absent"
+                : "unresolved";
+          }
+          let saved: Property;
           if (supplementId) {
             const workspace = await demoApi.getWorkspace();
             const current = workspace.properties.find(
@@ -271,12 +288,27 @@ export function BeikeImportModal({
                 listingNumber(p.propertyNumber) === house.id,
             );
             if (!current) throw new Error("原房源已变更，请重新查询");
-            await demoApi.updateProperty(
+            saved = await demoApi.updateProperty(
               current.id,
               supplementBeikeProperty(current, input),
             );
           } else {
-            await demoApi.createProperty(input);
+            saved = await demoApi.createProperty(input);
+          }
+          if (result.fromBrowser && saved.details?.vrUrl) {
+            try {
+              const job = await productionRequest<VrImportStatus>(
+                "property-vr-import",
+                { propertyId: saved.id, background: true, onlyIfMissing: true },
+              );
+              const queryKey = ["property-vr-status", saved.id];
+              await queryClient.cancelQueries({ queryKey });
+              queryClient.setQueryData(queryKey, job);
+            } catch (error) {
+              message.warning(
+                `房源已保存，全景图暂未开始下载：${error instanceof Error ? error.message : "请在房源详情中重试"}`,
+              );
+            }
           }
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
@@ -301,6 +333,7 @@ export function BeikeImportModal({
           content: "导入失败：" + reasons.join("；"),
         });
       if (imported) {
+        if (result.fromBrowser && !failedIds.length) onClose();
         message.success(
           supplementId ? "已补全房源资料" : `已导入 ${imported} 套贝壳房源`,
         );
@@ -613,10 +646,13 @@ export function BeikeImportModal({
               {browserQuery &&
                 ` · ${result.city} ${matchedHouse.district || ""}`}
               {matchedHouse.status && ` · ${matchedHouse.status}`}
-              {browserQuery &&
+              {result.fromBrowser &&
                 ("vrUrl" in matchedHouse && matchedHouse.vrUrl
                   ? " · 含 VR 看房链接"
-                  : " · 未提供可导入的 VR 链接")}
+                  : "browserVr" in matchedHouse &&
+                      matchedHouse.browserVr === "absent"
+                    ? " · 暂无 VR"
+                    : " · 暂未读到 VR 链接，可在房源详情重新获取")}
             </p>
           )}
           {hasHouses ? (

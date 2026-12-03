@@ -372,7 +372,11 @@ async function fixture(
               const saved = workspace.properties.find(
                 (p) => p.id === input.propertyId,
               );
-              if (!saved?.details?.vrUrl?.startsWith("https://realsee.cn/"))
+              if (
+                !/^https:\/\/(realsee\.cn|open\.realsee\.com)\//.test(
+                  saved?.details?.vrUrl ?? "",
+                )
+              )
                 throw new Error("不支持的 VR 链接");
               if (input.background) {
                 const id = input.propertyId;
@@ -2134,10 +2138,19 @@ test("贝壳同一房源经两种方式导入后共用详情展示", async ({ pa
     await dialog.getByRole("button", { name: "查询房源", exact: true }).click();
     await dialog.getByRole("button", { name: "导入这套房源" }).click();
     await expect(page.getByText("已导入 1 套贝壳房源")).toBeVisible();
-    await dialog
-      .getByRole("button", { name: "关闭", exact: true })
-      .last()
-      .click();
+    const starts = await page.evaluate(
+      () =>
+        (window as any).factorySettingsTest.calls.filter(
+          (c: any) => c.method === "panorama.property-vr-import",
+        ).length,
+    );
+    expect(starts).toBe(source === "贝壳浏览器" ? 1 : 0);
+    if (source === "贝壳 CLI")
+      await dialog
+        .getByRole("button", { name: "关闭", exact: true })
+        .last()
+        .click();
+    else await expect(dialog).not.toBeVisible();
     await page
       .locator('a[href="#/properties/beike-' + house.id + '"]')
       .first()
@@ -2238,6 +2251,15 @@ test("贝壳浏览器从平台账号检查登录，CLI 未配置时也能按房�
     input: { city: "北京", number: id },
   });
   expect(calls).toContainEqual({
+    method: "panorama.property-vr-import",
+    input: {
+      propertyId: "new-property",
+      background: true,
+      onlyIfMissing: true,
+    },
+  });
+  await expect(page.getByText("已导入 1 张全景图")).toBeVisible();
+  expect(calls).toContainEqual({
     method: "createProperty",
     input: expect.objectContaining({
       propertyNumber: id,
@@ -2258,6 +2280,7 @@ test("贝壳浏览器从平台账号检查登录，CLI 未配置时也能按房�
     saved.sellingPoints = ["自定义卖点"];
     delete saved.details.transactionAttributes;
   });
+  await page.getByRole("button", { name: "导入房源" }).click();
   await expect(dialog.getByText("已在房源中心", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "从贝壳查询补全资料" }).click();
   await dialog.getByRole("button", { name: "补全已有房源" }).click();
@@ -2270,10 +2293,7 @@ test("贝壳浏览器从平台账号检查登录，CLI 未配置时也能按房�
   expect(saved.description).toBe("手动填写的说明");
   expect(saved.sellingPoints).toEqual(["自定义卖点", "满五年", "精装修"]);
   expect(saved.details.transactionAttributes).toBe("抵押信息：无抵押");
-  await dialog
-    .getByRole("button", { name: "关闭", exact: true })
-    .last()
-    .click();
+  await expect(dialog).not.toBeVisible();
   await page.locator('a[href="#/properties/new-property"]').first().click();
   await expect(page.locator(".property-unit-price")).toHaveText(
     "单价约 80,699 元／平方米",
@@ -2284,6 +2304,72 @@ test("贝壳浏览器从平台账号检查登录，CLI 未配置时也能按房�
   await expect(page.getByText("VR 看房链接", { exact: true })).toBeVisible();
   await expect(page.getByText("查看贝壳页面资料")).toHaveCount(0);
 });
+
+for (const scenario of ["absent", "unresolved", "failed"] as const) {
+  test(`贝壳浏览器导入后保留房源并显示 VR 状态 · ${scenario}`, async ({
+    page,
+  }) => {
+    await fixture(page);
+    await page.goto("/#/properties?import=1");
+    await page.evaluate((scenario) => {
+      const state = (window as any).factorySettingsTest;
+      state.beikeLoggedIn = true;
+      state.beikeBrowserDetail = {
+        city: "北京",
+        returned: 1,
+        houses: [
+          {
+            id: "102030405",
+            title: "全景流程测试",
+            community: "全景流程测试",
+            district: "朝阳",
+            totalPriceWan: 300,
+            areaSqm: 77,
+            layout: "两居",
+            browserVr: scenario === "failed" ? "available" : scenario,
+            vrUrl:
+              scenario === "failed" ? "https://realsee.cn/test" : undefined,
+          },
+        ],
+      };
+      state.failNextVrImport = scenario === "failed";
+    }, scenario);
+    const dialog = page.getByRole("dialog", { name: "从贝壳找房" });
+    await dialog
+      .getByRole("button", { name: "使用浏览器按房源号查询" })
+      .click();
+    await dialog.getByLabel("贝壳房源号", { exact: true }).fill("102030405");
+    await dialog.getByRole("button", { name: "查询房源", exact: true }).click();
+    await dialog.getByRole("button", { name: "导入这套房源" }).click();
+    const card = page
+      .locator(".property-card")
+      .filter({ hasText: "全景流程测试" });
+    await expect(card).toContainText(
+      scenario === "absent"
+        ? "暂无 VR"
+        : scenario === "unresolved"
+          ? "暂未读到 VR 链接"
+          : "全景图导入失败",
+    );
+    const methods = () =>
+      page.evaluate(() =>
+        (window as any).factorySettingsTest.calls.map((c: any) => c.method),
+      );
+    const calls = await methods();
+    expect(
+      calls.filter((m: string) => m === "panorama.property-vr-import"),
+    ).toHaveLength(scenario === "failed" ? 1 : 0);
+    if (scenario === "failed") {
+      await card
+        .getByRole("link", { name: "全景流程测试", exact: true })
+        .click();
+      await page.getByRole("tab", { name: "制作素材" }).click();
+      await page.getByRole("button", { name: "重试导入全景图" }).click();
+      await expect(page.getByText("已保存 1 个 VR 机位")).toBeVisible();
+      expect(await methods()).not.toContain("beikeBrowser.vr");
+    }
+  });
+}
 
 test("新视频沿用已保存的模板与配音偏好", async ({ page }) => {
   await fixture(page);

@@ -1,4 +1,5 @@
 import { useBeikeListing } from "../lib/useBeikeListing";
+import { vrStatusQuery, type VrImportStatus } from "../lib/propertyVr";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -292,9 +293,13 @@ export default function PropertiesPage() {
                   className="card-material-state"
                   data-status={property.importStatus}
                 >
-                  {property.importStatus === "ready"
-                    ? "素材已就绪"
-                    : "待补充素材"}
+                  {property.details?.browserVr ? (
+                    <BrowserVrStatus property={property} />
+                  ) : property.importStatus === "ready" ? (
+                    "素材已就绪"
+                  ) : (
+                    "待补充素材"
+                  )}
                 </span>
                 <DeletePropertyButton property={property} compact iconOnly />
                 <Link
@@ -323,6 +328,11 @@ export default function PropertiesPage() {
                     <span>
                       {p.community}
                       <small>{p.propertyNumber}</small>
+                      {p.details?.browserVr && (
+                        <small>
+                          <BrowserVrStatus property={p} />
+                        </small>
+                      )}
                     </span>
                   </Link>
                 ),
@@ -506,12 +516,22 @@ function ImportModal({
 
 type MaterialImportKind = "panorama" | "reference";
 
-type VrImportStatus = {
-  phase: "downloading" | "converting" | "saving" | "succeeded" | "failed";
-  completed: number;
-  total: number;
-  error?: string;
-};
+function BrowserVrStatus({ property }: { property: Property }) {
+  const { data } = useQuery({
+    ...vrStatusQuery(property.id, true),
+    enabled: !!window.desktop,
+  });
+  if (data?.phase === "failed") return "全景图导入失败";
+  const count =
+    data?.phase === "succeeded" ? data.completed : property.panoramas?.length;
+  if (count) return `已导入 ${count} 张全景图`;
+  if (data && data.phase !== "succeeded")
+    return data.phase === "downloading" ? "全景图下载中" : "正在处理全景图";
+  if (property.details?.vrUrl) return "已保存 VR 链接";
+  return property.details?.browserVr === "absent"
+    ? "暂无 VR"
+    : "暂未读到 VR 链接";
+}
 
 export function PropertyDetailPage() {
   const { propertyId } = useParams();
@@ -551,22 +571,8 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
   const property = data?.properties.find((p) => p.id === propertyId);
   const vrJobKey = ["property-vr-status", propertyId];
   const vrJob = useQuery({
-    queryKey: vrJobKey,
+    ...vrStatusQuery(propertyId, !!property?.details?.browserVr),
     enabled: !!window.desktop && !!property && !property.sample,
-    queryFn: () =>
-      productionRequest<VrImportStatus | null>("property-vr-status", {
-        propertyId,
-      }),
-    refetchInterval: (query) => {
-      const phase = query.state.data?.phase;
-      return phase === "downloading" ||
-        phase === "converting" ||
-        phase === "saving"
-        ? 700
-        : false;
-    },
-    refetchOnMount: "always",
-    retry: false,
   });
   const job = vrJob.data;
   const vrBusy =
@@ -664,9 +670,22 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
   if (property.sample) {
     if (hasPanoramas) materialNote = "内置素材已就绪，可直接创建视频任务。";
   } else if (window.desktop) {
+    const browserVr = property.details?.browserVr;
+    const useSavedLink = !!(
+      browserVr &&
+      property.details?.vrUrl &&
+      !hasPanoramas &&
+      job?.phase !== "failed"
+    );
     materialNote = hasPanoramas
       ? "已添加 VR 全景图，可用于制作视频。"
-      : "自动下载会打开贝壳房源页查找 VR 链接。已有如视链接时，可直接粘贴下载。";
+      : useSavedLink
+        ? "已保存贝壳 VR 链接，可直接下载全景图。"
+        : browserVr === "absent"
+          ? "贝壳详情页显示该房源暂无 VR。"
+          : browserVr === "unresolved"
+            ? "暂未读到可用的 VR 链接，可重新获取。"
+            : "自动下载会打开贝壳房源页查找 VR 链接。已有如视链接时，可直接粘贴下载。";
     let progress: string | undefined;
     if (job?.phase === "downloading")
       progress = job.total
@@ -697,6 +716,10 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
             vrBusy
           }
           onClick={async () => {
+            if (useSavedLink) {
+              await startSavedVr();
+              return;
+            }
             setVrLookupError(undefined);
             setActiveImport("fetchVr");
             try {
@@ -733,9 +756,14 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
               ? "正在导入全景图…"
               : hasPanoramas
                 ? "从贝壳获取 VR 链接"
-                : "自动从贝壳下载全景图"}
+                : useSavedLink
+                  ? "从已存链接导入全景图"
+                  : browserVr
+                    ? "重新从贝壳获取 VR 链接"
+                    : "自动从贝壳下载全景图"}
         </Button>
         {property.details?.vrUrl &&
+          !useSavedLink &&
           (!hasPanoramas || job?.phase === "failed") &&
           !vrBusy && (
             <Button

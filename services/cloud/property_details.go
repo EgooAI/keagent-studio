@@ -14,6 +14,14 @@ func normalizePropertyDetails(raw any) (object, error) {
 		return nil, fail(422, "房源补充资料无效")
 	}
 	details := object{}
+	if value, exists := input["browserVr"]; exists {
+		switch value := str(value); value {
+		case "available", "absent", "unresolved":
+			details["browserVr"] = value
+		default:
+			return nil, fail(422, "贝壳浏览器 VR 状态无效")
+		}
+	}
 	for _, key := range append(propertyDetailFacts, "sourceFacts", "sourceUnitPrice") {
 		value, exists := input[key]
 		if !exists {
