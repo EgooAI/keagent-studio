@@ -22,7 +22,7 @@ import {
 import { serviceRequest } from "@keagent/api-client";
 import { dateTime, useAdminAction } from "./admin-api";
 
-const operations: Record<string, string> = {
+export const operations: Record<string, string> = {
   script: "视频文案改写",
   script_narration: "房源资料整篇口播",
   script_vision: "看图生成文案",
@@ -66,7 +66,7 @@ type Rate = {
   model: string;
   updatedAt?: string | null;
 } & Partial<Record<RateField, number | null>>;
-type CostGroup = {
+export type CostGroup = {
   operation: string;
   provider: string;
   model: string;
@@ -124,11 +124,11 @@ const yuanFormat = new Intl.NumberFormat("zh-CN", {
   maximumFractionDigits: 6,
 });
 
-function formatCost(micros: number | null | undefined) {
+export function formatCost(micros: number | null | undefined) {
   return micros == null ? "待核算" : yuanFormat.format(micros / 1_000_000);
 }
 
-function billingRange(): Filters {
+export function billingRange(): Filters {
   const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
   const to = now.toISOString().slice(0, 10);
   now.setUTCDate(now.getUTCDate() - 29);
@@ -148,7 +148,7 @@ function usedUnits(row: CostEvent) {
     .join(" · ");
 }
 
-function DateRangeFields() {
+export function DateRangeFields() {
   return (
     <>
       <Form.Item name="from" label="开始日期" rules={[{ required: true }]}>

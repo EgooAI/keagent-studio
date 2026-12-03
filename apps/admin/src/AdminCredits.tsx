@@ -33,6 +33,7 @@ import CreditPilotPanel, {
   creditPackLabels,
   useCreditPilot,
 } from "./CreditPilotPanel";
+import UsageCostOverview from "./UsageCostOverview";
 import ProviderCostPanel from "./ProviderCostPanel";
 import LeadTrialPanel from "./LeadTrialPanel";
 import { planNames, TopupButton, useDirectory } from "./ChannelForms";
@@ -1608,22 +1609,27 @@ function CreditCodes() {
 }
 
 function UsageAndCostPanel({ initialSub }: { initialSub?: string }) {
-  const [sub, setSub] = useState<"usage" | "provider-cost">(
-    initialSub === "provider-cost" ? "provider-cost" : "usage",
+  const [sub, setSub] = useState<"overview" | "usage" | "provider-cost">(
+    initialSub === "provider-cost" || initialSub === "usage"
+      ? initialSub
+      : "overview",
   );
   return (
     <div className="admin-stack">
       <div>
         <Segmented
           value={sub}
-          onChange={(v) => setSub(v as "usage" | "provider-cost")}
+          onChange={setSub}
           options={[
+            { value: "overview", label: "积分与成本总览" },
             { value: "usage", label: "服务积分消耗" },
             { value: "provider-cost", label: "AI 供应商成本" },
           ]}
         />
       </div>
-      {sub === "usage" ? (
+      {sub === "overview" ? (
+        <UsageCostOverview opLabels={opLabels} />
+      ) : sub === "usage" ? (
         <AdminCreditUsage opLabels={opLabels} />
       ) : (
         <ProviderCostPanel />

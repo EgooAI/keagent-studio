@@ -49,6 +49,9 @@ const recognizedProviderCost = `CASE WHEN status='succeeded' OR usage_source='pr
 func (s *server) adminProviderUsage(r *http.Request, a actor, kind string, body []byte) (any, error) {
 	switch {
 	case kind == "credits/provider-usage" && r.Method == http.MethodGet:
+		if r.URL.Query().Get("view") == "overview" {
+			return s.usageCostOverview(r.Context(), r.URL.Query())
+		}
 		if r.URL.Query().Get("view") == "finished" {
 			return s.finishedVideoCostReport(r.Context(), r.URL.Query())
 		}
@@ -221,7 +224,8 @@ func (s *server) providerUsageReport(ctx context.Context, query url.Values) (any
 	where := ` FROM keagent_provider_usage WHERE created_at >= $1 AND created_at < $2`
 	args := []any{start, end}
 	for _, field := range []struct{ column, param string }{
-		{"operation", "operation"}, {"task_id", "taskId"}, {"batch_id", "batchId"},
+		{"operation", "operation"}, {"task_id", "taskId"}, {"batch_id", "batchId"}, {"owner_id", "ownerId"},
+		{costBusinessSQL, "business"},
 	} {
 		value := strings.TrimSpace(query.Get(field.param))
 		if value != "" {
