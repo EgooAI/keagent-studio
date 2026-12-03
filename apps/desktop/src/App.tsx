@@ -1,4 +1,6 @@
-import { lazy, Suspense, useEffect } from "react";
+import { OwnerContext } from "./lib/owner";
+import { useDouyinDesktop } from "./lib/douyin";
+import { lazy, Suspense, useEffect, useContext, useRef } from "react";
 import {
   Link,
   NavLink,
@@ -153,8 +155,52 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
     data?.tasks.filter((t) =>
       ["queued", "running", "awaiting_review"].includes(t.status),
     ).length ?? 0;
+  const publication = useDouyinDesktop();
+  const owner = useContext(OwnerContext);
+  const previousQueue = useRef<
+    { owner: string; states: Map<string, string>; since: number } | undefined
+  >(undefined);
+  useEffect(() => {
+    const rows = publication.data?.queue?.rows;
+    if (!rows) return;
+    const previous = previousQueue.current;
+    if (previous?.owner === owner) {
+      const failed = rows.filter(
+        (row) =>
+          row.kind !== "message" &&
+          row.state === "failed" &&
+          previous.states.get(row.id) !== "failed" &&
+          (previous.states.has(row.id) ||
+            Date.parse(row.createdAt ?? "") >= previous.since),
+      );
+      if (failed.length)
+        void message.warning({
+          key: "video-queue-failure",
+          content:
+            failed.length === 1
+              ? `《${failed[0].title}》发布失败，可在执行历史中查看原因。`
+              : `${failed.length} 条视频发布失败，可在执行历史中查看原因。`,
+        });
+    }
+    previousQueue.current = {
+      owner,
+      states: new Map(rows.map((row) => [row.id, row.state])),
+      since: Date.now(),
+    };
+  }, [publication.data, owner, message]);
+  const attention =
+    publication.data?.queue?.rows.filter(
+      (row) =>
+        !row.reviewDeferred &&
+        (row.state === "unknown" ||
+          row.state === "interrupted" ||
+          (row.state === "queued" &&
+            ["LOGIN_REQUIRED", "VERIFICATION_REQUIRED"].includes(
+              row.errorCode ?? "",
+            ))),
+    ).length ?? 0;
   const worksBadgeCount = production.desktop
-    ? production.activeCount
+    ? production.activeCount + attention
     : demoActiveTasks;
   const profileName =
     data?.profile.name.trim() || (isLive ? "用户" : "演示经纪人");

@@ -119,36 +119,43 @@ it("excludes retired platform messages when reopening a saved queue", () => {
   expect(ports.execute).not.toHaveBeenCalled();
 });
 
-it("runs each confirmed item once and pauses for unknown results", async () => {
+it("continues the other four videos after the second result is unknown, without replay", async () => {
   const { input, ports, record } = setup();
+  for (const id of ["3", "4", "5"])
+    input.entries.push({ ...input.entries[0], artifactId: id.repeat(32) });
   ports.execute.mockImplementation(async (entry, _, check, started) => {
     await check();
     started(record(entry.artifactId, "running"));
     return record(
       entry.artifactId,
-      entry.artifactId === input.entries[0].artifactId ? "unknown" : "accepted",
+      entry.artifactId === input.entries[1].artifactId ? "unknown" : "accepted",
     );
   });
   const queue = new PublishQueue(ports);
   queue.add(identity, input);
   queue.add(identity, input);
-  await vi.waitFor(() => expect(queue.view(identity).paused).toBe(true));
-  expect(queue.view(identity).rows.map((row) => row.state)).toEqual([
-    "unknown",
-    "queued",
-  ]);
-  expect(ports.execute).toHaveBeenCalledTimes(1);
-  await expect(
-    queue.control(identity, "resume", undefined),
-  ).rejects.toMatchObject({ code: "OUTCOME_UNRESOLVED" });
-  ports.record.mockImplementation(async (id) => record(id, "accepted"));
-  await queue.control(identity, "resume", undefined);
-  await vi.waitFor(() =>
-    expect(
-      queue.view(identity).rows.every((row) => row.state === "accepted"),
-    ).toBe(true),
+  await vi.waitFor(() => expect(queue.busy).toBe(false));
+  expect(ports.execute.mock.calls.map(([entry]) => entry.artifactId)).toEqual(
+    input.entries.map((e) => e.artifactId),
   );
-  expect(ports.execute).toHaveBeenCalledTimes(2);
+  const unknown = queue.view(identity).rows.find((r) => r.state === "unknown")!;
+  expect(queue.view(identity).paused).toBe(false);
+  await queue.control(identity, "defer-review", unknown.id);
+  expect(queue.row(identity, unknown.id)).toMatchObject({
+    state: "unknown",
+    reviewDeferred: true,
+  });
+  expect(() =>
+    queue.add(identity, {
+      ...input,
+      requestKey: randomUUID(),
+      entries: [input.entries[1]],
+    }),
+  ).toThrow("待核对");
+  ports.record.mockImplementation(async (id) => record(id, "accepted"));
+  await queue.refreshVideoResults(identity);
+  expect(queue.row(identity, unknown.id)?.state).toBe("accepted");
+  expect(ports.execute).toHaveBeenCalledTimes(5);
 });
 
 it.each(["accepted", "failed"] as const)(
@@ -237,7 +244,7 @@ it("keeps a recovered Channels submission pending manual verification", async ()
     restarted.control(identity, "clear-interrupted", "crashed"),
   ).rejects.toMatchObject({ code: "QUEUE_CONFLICT" });
   expect(restarted.view(identity)).toMatchObject({
-    paused: true,
+    paused: false,
     rows: [{ state: "unknown" }],
   });
   expect(ports.execute).not.toHaveBeenCalled();
@@ -251,7 +258,7 @@ it("recovers a persisted queue without replaying its interrupted item", async ()
   original.stop();
   const restarted = new PublishQueue(ports);
   expect(restarted.view(identity)).toMatchObject({
-    paused: true,
+    paused: false,
     rows: [{ state: "interrupted" }, { state: "queued" }],
   });
   expect(restarted.view({ ...identity, userId: "owner-b" }).rows).toEqual([]);
@@ -610,7 +617,10 @@ it("allows the account queue to release a stale private-message pause", async ()
 it.each(["message", "video"] as const)(
   "checks interrupted private messages before resuming a waiting %s",
   async (nextKind) => {
-    const { input, ports } = setup();
+    const { input, ports, record } = setup();
+    ports.execute.mockImplementation(async (entry) =>
+      record(entry.artifactId, "accepted"),
+    );
     const firstId = randomUUID();
     const directory = ports.directory(identity);
     fs.mkdirSync(directory);
@@ -646,6 +656,14 @@ it.each(["message", "video"] as const)(
           }).id
         : queue.add(identity, input).rows.find((row) => row.state === "queued")
             ?.id;
+    if (nextKind === "video") {
+      await vi.waitFor(() =>
+        expect(ports.execute).toHaveBeenCalledTimes(input.entries.length),
+      );
+      expect(queue.row(identity, firstId)?.state).toBe("interrupted");
+      expect(sendMessage).not.toHaveBeenCalled();
+      return;
+    }
     await expect(
       queue.control(identity, "resume", undefined),
     ).rejects.toMatchObject({ code: "OUTCOME_UNRESOLVED" });
@@ -660,12 +678,6 @@ it.each(["message", "video"] as const)(
     });
     expect(sendMessage).not.toHaveBeenCalled();
     expect(ports.execute).not.toHaveBeenCalled();
-    if (nextKind === "video") {
-      await expect(
-        queue.control(identity, "resume-message", undefined),
-      ).rejects.toMatchObject({ code: "QUEUE_CONFLICT" });
-      return;
-    }
     await queue.control(identity, "resume-message", undefined);
     await vi.waitFor(() =>
       expect(queue.row(identity, nextId!)?.state).toBe("accepted"),
@@ -778,4 +790,140 @@ it("defers repeat sends per account, allowing a video and another account's priv
       now,
     ),
   ).toBe(now + 16 * hour);
+});
+
+it("isolates an account awaiting login and continues automatically once it is ready", async () => {
+  const { input, ports, record } = setup();
+  ports.execute
+    .mockRejectedValueOnce(new PublishingError("LOGIN_REQUIRED", "请登录"))
+    .mockImplementation(async (entry) => record(entry.artifactId, "accepted"));
+  const queue = new PublishQueue(ports);
+  queue.add(identity, input);
+  await vi.waitFor(() => expect(queue.busy).toBe(false));
+  expect(
+    queue
+      .view(identity)
+      .rows.every(
+        (r) => r.state === "queued" && r.errorCode === "LOGIN_REQUIRED",
+      ),
+  ).toBe(true);
+  queue.add(identity, {
+    ...input,
+    requestKey: randomUUID(),
+    platform: "channels",
+    accountId: "e".repeat(32),
+    entries: [input.entries[0]],
+  });
+  await vi.waitFor(() => expect(queue.busy).toBe(false));
+  expect(ports.execute.mock.calls.map(([row]) => row.accountId)).toEqual([
+    input.accountId,
+    "e".repeat(32),
+  ]);
+  queue.accountReady(identity, input.accountId);
+  await vi.waitFor(() => expect(queue.busy).toBe(false));
+  expect(queue.view(identity).rows.every((r) => r.state === "accepted")).toBe(
+    true,
+  );
+});
+
+it("backs off only before a record exists and moves exhausted retries to history", async () => {
+  vi.useFakeTimers();
+  try {
+    const { input, ports, record } = setup();
+    ports.execute.mockImplementation(async (entry) => {
+      if (entry.artifactId === input.entries[0].artifactId)
+        throw new TypeError("fetch failed");
+      return record(entry.artifactId, "accepted");
+    });
+    const queue = new PublishQueue(ports);
+    queue.add(identity, input);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queue.view(identity).rows.map((r) => r.state)).toEqual([
+      "queued",
+      "accepted",
+    ]);
+    for (const delay of [5000, 10000, 20000])
+      await vi.advanceTimersByTimeAsync(delay);
+    expect(queue.history(identity, "failed", 1)).toMatchObject({
+      total: 1,
+      rows: [{ artifactId: input.entries[0].artifactId }],
+    });
+    expect(queue.view(identity).localFailedArtifacts).toEqual([
+      { id: input.entries[0].artifactId, platform: "douyin" },
+    ]);
+    await queue.control(
+      identity,
+      "return-to-todo",
+      queue.history(identity, "failed", 1).rows[0].id,
+    );
+    expect(queue.view(identity).returnedArtifacts).toEqual([
+      { id: input.entries[0].artifactId, platform: "douyin" },
+    ]);
+    expect(queue.view(identity).localFailedArtifacts).toEqual([]);
+    expect(ports.execute).toHaveBeenCalledTimes(5);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(["automatic", "repair"])(
+  "fences a stalled upload, preserves its record and starts the next job (%s)",
+  async (mode) => {
+    vi.useFakeTimers();
+    try {
+      const { input, ports, record } = setup();
+      let staleCheck!: () => Promise<void>;
+      ports.execute
+        .mockImplementationOnce(async (entry, _, check, started) => {
+          staleCheck = check;
+          started(record(entry.artifactId, "submitting"));
+          return new Promise(() => {});
+        })
+        .mockImplementation(async (entry) =>
+          record(entry.artifactId, "accepted"),
+        );
+      const queue = new PublishQueue(ports);
+      queue.add(identity, input);
+      await vi.advanceTimersByTimeAsync(100000);
+      queue.progress(queue.view(identity).rows[0].id);
+      await vi.advanceTimersByTimeAsync(100000);
+      expect(queue.view(identity).stalled).toBe(false);
+      await vi.advanceTimersByTimeAsync(mode === "repair" ? 21000 : 210000);
+      if (mode === "repair") await queue.control(identity, "repair", undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(staleCheck()).rejects.toMatchObject({
+        code: "EXECUTION_STALLED",
+      });
+      expect(queue.view(identity).rows.map((r) => r.state)).toEqual([
+        "interrupted",
+        "accepted",
+      ]);
+      await queue.refreshVideoResults(identity);
+      expect(queue.view(identity).rows[0].state).toBe("unknown");
+      expect(ports.execute).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("resumes untouched queued entries after startup but preserves an identifiable manual pause", async () => {
+  const { input, ports, record } = setup();
+  ports.execute.mockImplementation(async (entry) =>
+    record(entry.artifactId, "accepted"),
+  );
+  const pausedQueue = new PublishQueue(ports);
+  await pausedQueue.control(identity, "pause", undefined);
+  pausedQueue.add(identity, input);
+  const restarted = new PublishQueue(ports);
+  restarted.advance(identity);
+  expect(ports.execute).not.toHaveBeenCalled();
+  const file = path.join(ports.directory(identity), "publish-queue.json");
+  const state = JSON.parse(fs.readFileSync(file, "utf8"));
+  state.pauseReason = "session";
+  fs.writeFileSync(file, JSON.stringify(state));
+  const resumed = new PublishQueue(ports);
+  resumed.advance(identity);
+  await vi.waitFor(() => expect(resumed.busy).toBe(false));
+  expect(ports.execute).toHaveBeenCalledTimes(2);
 });

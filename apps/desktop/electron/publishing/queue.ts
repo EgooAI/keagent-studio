@@ -23,7 +23,12 @@ import {
 } from "../social/message";
 
 type VideoEntry = DouyinQueueRow &
-  DouyinQueueEntry & { kind?: "video"; direct?: DouyinPublishInput };
+  DouyinQueueEntry & {
+    kind?: "video";
+    direct?: DouyinPublishInput;
+    retryAt?: number;
+    retries?: number;
+  };
 type MessageEntry = DouyinQueueRow & {
   kind: "message";
   message?: MessageInput;
@@ -57,7 +62,10 @@ export function nextMessageTime(submits: number[], now: number) {
 }
 
 function eligibleAt(data: Checkpoint, entry: Entry) {
-  if (entry.kind !== "message" || entry.state !== "queued") return 0;
+  if (entry.state !== "queued") return 0;
+  const accountTime = data.accountWaits?.[entry.accountId]?.checkAt ?? 0;
+  if (entry.kind !== "message")
+    return Math.max(accountTime, entry.retryAt ?? 0);
   const submits = data.entries.flatMap((row) =>
     row.kind === "message" &&
     row.accountId === entry.accountId &&
@@ -65,7 +73,15 @@ function eligibleAt(data: Checkpoint, entry: Entry) {
       ? [row.submittedAt]
       : [],
   );
-  return nextMessageTime(submits, Date.now());
+  return Math.max(accountTime, nextMessageTime(submits, Date.now()));
+}
+
+function latestVideos(entries: Entry[]) {
+  const latest = new Map<string, Entry>();
+  for (const row of entries)
+    if (row.kind !== "message" && row.artifactId)
+      latest.set((row.platform ?? "douyin") + ":" + row.artifactId, row);
+  return latest;
 }
 
 function publicRow(entry: Entry, data: Checkpoint): DouyinQueueRow {
@@ -88,7 +104,12 @@ function publicRow(entry: Entry, data: Checkpoint): DouyinQueueRow {
     state: entry.state,
     recordId: entry.recordId,
     progress: entry.progress,
-    errorCode: entry.errorCode,
+    reviewDeferred: entry.reviewDeferred,
+    returnedToTodo: entry.returnedToTodo,
+    errorCode:
+      (entry.state === "queued" &&
+        data.accountWaits?.[entry.accountId]?.code) ||
+      entry.errorCode,
     errorMessage: entry.errorMessage,
     messageSteps: entry.messageSteps,
     resultSource: entry.resultSource,
@@ -114,6 +135,8 @@ function finishMessageStep(
 interface Checkpoint {
   paused: boolean;
   pausedForMessage?: string;
+  pauseReason?: "manual" | "storage" | "session";
+  accountWaits?: Record<string, { code: string; checkAt: number }>;
   batches: Record<string, string>;
   entries: Entry[];
   retiredEntries?: Entry[];
@@ -148,6 +171,7 @@ function resumeMessagePause(data: Checkpoint) {
 
 function clearQueuePause(data: Checkpoint) {
   delete data.pausedForMessage;
+  delete data.pauseReason;
   data.paused = false;
 }
 
@@ -172,8 +196,19 @@ export class PublishQueue {
   private context?: PublishingIdentity;
   private worker?: Promise<void>;
   private epoch = 0;
+  private attempt?: {
+    id: string;
+    controller: AbortController;
+    lastProgress: number;
+  };
+  progress(id: string) {
+    if (this.attempt?.id === id) this.attempt.lastProgress = Date.now();
+  }
+
   private wake?: ReturnType<typeof setTimeout>;
   private checkingReceipt = false;
+  private videoCheckAt = new WeakMap<Entry, number>();
+  private checkingVideos = new Set<Entry>();
   private receiptRetryAt = new WeakMap<MessageEntry, number>();
 
   constructor(
@@ -185,6 +220,7 @@ export class PublishQueue {
         identity: PublishingIdentity,
         assertCurrent: () => Promise<void>,
         started: (record: DouyinPublishRecord) => void,
+        signal: AbortSignal,
       ) => Promise<DouyinPublishRecord>;
       sendMessage?: (
         message: MessageInput,
@@ -256,8 +292,55 @@ export class PublishQueue {
           "无法读取本机发布队列，原记录已保留",
         );
     }
-    if (data.entries.some(live)) {
-      data.paused = true;
+    const interruptedMessages = data.entries.some(
+      (entry) =>
+        entry.kind === "message" &&
+        (uncertain(entry) || ["running", "submitting"].includes(entry.state)),
+    );
+    const videoRecovery = data.entries.some(
+      (entry) =>
+        entry.kind !== "message" &&
+        (uncertain(entry) || ["running", "submitting"].includes(entry.state)),
+    );
+    const oldAccountIssue =
+      !data.pauseReason &&
+      data.paused &&
+      !data.pausedForMessage &&
+      data.entries.some((row) => row.state === "queued")
+        ? data.entries
+            .filter(
+              (row) =>
+                row.kind !== "message" &&
+                row.state === "failed" &&
+                ["VERIFICATION_REQUIRED", "LOGIN_REQUIRED"].includes(
+                  row.errorCode ?? "",
+                ),
+            )
+            .at(-1)
+        : undefined;
+    if (
+      data.entries.some(live) ||
+      videoRecovery ||
+      data.pauseReason === "session"
+    ) {
+      if (interruptedMessages) {
+        data.paused = true;
+        if (data.pauseReason === "session") delete data.pauseReason;
+      } else if (
+        data.pauseReason === "session" ||
+        ((oldAccountIssue || videoRecovery) &&
+          !data.pauseReason &&
+          !data.pausedForMessage &&
+          !data.entries.some(
+            (entry) => entry.kind === "message" && uncertain(entry),
+          ))
+      )
+        clearQueuePause(data);
+      if (oldAccountIssue)
+        (data.accountWaits ??= {})[oldAccountIssue.accountId] = {
+          code: oldAccountIssue.errorCode!,
+          checkAt: Date.now() + 5000,
+        };
       for (const entry of data.entries) {
         if (entry.state !== "running" && entry.state !== "submitting") continue;
         entry.state =
@@ -295,7 +378,8 @@ export class PublishQueue {
         }
         Object.assign(entry, previous.entries[index]);
       });
-      delete data.pausedForMessage;
+      for (const key of Object.keys(data))
+        if (!(key in previous)) Reflect.deleteProperty(data, key);
       Object.assign(data, previous, { entries });
       throw error;
     }
@@ -305,6 +389,9 @@ export class PublishQueue {
   view(identity: PublishingIdentity): DouyinQueue {
     const data = this.data(identity);
     const { paused, entries } = data;
+    const lastFailed = [...latestVideos(entries).values()].filter(
+      (row) => row.state === "failed",
+    );
     const recent = entries
       .filter((entry) => !live(entry) && !uncertain(entry))
       .slice(-100);
@@ -313,10 +400,62 @@ export class PublishQueue {
     );
     return {
       paused,
+      pauseReason: data.pauseReason,
+      stalled:
+        !!this.attempt &&
+        this.context &&
+        samePublisher(this.context, identity) &&
+        Date.now() - this.attempt.lastProgress >= 120000,
+      historyCount: entries.filter((entry) => !live(entry)).length,
+      // Include local failures before a cloud record existed, including attempts outside the history window.
+      localFailedArtifacts: lastFailed
+        .filter((row) => !row.recordId && !row.returnedToTodo)
+        .map((row) => ({
+          id: row.artifactId!,
+          platform: row.platform ?? "douyin",
+        })),
+      returnedArtifacts: lastFailed
+        .filter((row) => row.returnedToTodo)
+        .map((row) => ({
+          id: row.artifactId!,
+          platform: row.platform ?? "douyin",
+        })),
       messageResumeAvailable: !this.worker && canResumeFromAccountQueue(data),
       rows: [...outstanding, ...recent.reverse()].map((entry) =>
         publicRow(entry, data),
       ),
+    };
+  }
+
+  history(identity: PublishingIdentity, view: unknown, page: unknown) {
+    if (
+      (view !== "history" && view !== "failed") ||
+      typeof page !== "number" ||
+      !Number.isSafeInteger(page) ||
+      page < 1
+    )
+      throw new PublishingError("INVALID_INPUT", "历史页码无效");
+    const data = this.data(identity);
+    const entries =
+      view === "failed"
+        ? data.entries.filter((entry) => entry.state === "failed")
+        : data.entries.filter((entry) => !live(entry));
+    const end = Math.max(0, entries.length - (page - 1) * 30);
+    const latest = latestVideos(data.entries);
+    return {
+      total: entries.length,
+      rows: entries
+        .slice(Math.max(0, end - 30), end)
+        .reverse()
+        .map((entry) => ({
+          ...publicRow(entry, data),
+          canReturnToTodo:
+            entry.state === "failed" &&
+            !entry.returnedToTodo &&
+            latest.get(
+              (entry.platform ?? "douyin") + ":" + entry.artifactId,
+            ) === entry,
+        })),
     };
   }
 
@@ -554,8 +693,8 @@ export class PublishQueue {
       entry = created;
       this.kick(identity);
     }
-    if (entry.state === "queued") return { id: entry.id, state: "queued" };
     while (!entry.recordId) {
+      if (entry.state === "queued") return { id: entry.id, state: "queued" };
       await this.assertCurrent(identity);
       if (!live(entry))
         throw new PublishingError(
@@ -710,27 +849,62 @@ export class PublishQueue {
     });
   }
 
-  async refreshVideoResults(identity: PublishingIdentity, resuming = false) {
-    for (const entry of this.data(identity).entries.filter(uncertain)) {
-      if (entry.kind === "message" || !entry.recordId) continue;
-      let record: DouyinPublishRecord;
-      try {
-        record = await this.ports.record(entry.recordId);
-      } catch (error) {
-        if (resuming) throw error;
-        continue;
-      }
-      await this.assertCurrent(identity);
-      if (
-        resuming &&
-        (record.state === "running" || record.state === "submitting")
+  private async refreshVideoRow(
+    identity: PublishingIdentity,
+    entry: Entry,
+    checkActive = false,
+  ) {
+    if (entry.kind === "message" || !entry.recordId || !uncertain(entry))
+      return;
+    let record: DouyinPublishRecord;
+    try {
+      record = await this.ports.record(entry.recordId);
+    } catch (error) {
+      if (checkActive) throw error;
+      return;
+    }
+    await this.assertCurrent(identity);
+    if (
+      checkActive &&
+      (record.state === "running" || record.state === "submitting")
+    )
+      throw new PublishingError(
+        "DEVICE_BUSY",
+        "上一次提交仍在确认中，请稍后查看结果",
+      );
+    if (record.id === entry.recordId && uncertain(entry))
+      this.applyVideoResult(identity, record);
+  }
+
+  async refreshVideoResults(identity: PublishingIdentity) {
+    for (const entry of this.data(identity).entries.filter(uncertain))
+      await this.refreshVideoRow(identity, entry);
+  }
+
+  checkReceipts(identity: PublishingIdentity) {
+    const now = Date.now();
+    const candidates = this.data(identity)
+      .entries.filter(
+        (entry) =>
+          entry.kind !== "message" &&
+          entry.recordId &&
+          uncertain(entry) &&
+          !this.checkingVideos.has(entry) &&
+          (this.videoCheckAt.get(entry) ?? 0) <= now,
       )
-        throw new PublishingError(
-          "DEVICE_BUSY",
-          "请等待上次发布记录完成恢复，再恢复队列",
-        );
-      if (record.id === entry.recordId && uncertain(entry))
-        this.applyVideoResult(identity, record);
+      .sort(
+        (a, b) =>
+          (this.videoCheckAt.get(a) ?? 0) - (this.videoCheckAt.get(b) ?? 0),
+      );
+    for (const entry of candidates.slice(
+      0,
+      Math.max(0, 3 - this.checkingVideos.size),
+    )) {
+      this.videoCheckAt.set(entry, now + 60000);
+      this.checkingVideos.add(entry);
+      void this.refreshVideoRow(identity, entry)
+        .catch(() => {})
+        .finally(() => this.checkingVideos.delete(entry));
     }
   }
 
@@ -752,9 +926,51 @@ export class PublishQueue {
         entry.state = "canceled";
         if (entry.kind === "message") delete entry.message;
       });
+    } else if (action === "repair" && this.attempt) {
+      if (
+        !this.context ||
+        !samePublisher(identity, this.context) ||
+        Date.now() - this.attempt.lastProgress < 120000
+      )
+        throw new PublishingError("DEVICE_BUSY", "当前任务仍有进展");
+      this.attempt.controller.abort(
+        new PublishingError(
+          "EXECUTION_STALLED",
+          "执行长时间没有进展，请查看本次发布记录",
+        ),
+      );
+    } else if (action === "repair") {
+      this.advance(identity);
+    } else if (action === "return-to-todo") {
+      const entry = data.entries.find((row) => row.id === id);
+      if (
+        !entry?.artifactId ||
+        entry.state !== "failed" ||
+        latestVideos(data.entries).get(
+          (entry.platform ?? "douyin") + ":" + entry.artifactId,
+        ) !== entry
+      )
+        throw new PublishingError(
+          "QUEUE_CONFLICT",
+          "成片状态已更新，请刷新历史",
+        );
+      this.save(identity, data, () => {
+        entry.returnedToTodo = true;
+      });
+    } else if (action === "defer-review") {
+      const entry = data.entries.find(
+        (row) => row.id === id && row.kind !== "message" && uncertain(row),
+      );
+      if (!entry)
+        throw new PublishingError("QUEUE_CONFLICT", "此任务已完成核对");
+      this.save(identity, data, () => {
+        entry.reviewDeferred = true;
+      });
+      this.kick(identity);
     } else if (action === "pause") {
       this.save(identity, data, () => {
         delete data.pausedForMessage;
+        data.pauseReason = "manual";
         data.paused = true;
       });
     } else if (action === "resume-message") {
@@ -769,25 +985,25 @@ export class PublishQueue {
     } else if (action === "resume") {
       if (this.worker)
         throw new PublishingError("DEVICE_BUSY", "请等待当前发布结束再恢复");
-      await this.refreshVideoResults(identity, true);
-      if (
-        data.entries.some(
-          (entry) => entry.kind === "message" && uncertain(entry),
-        )
-      )
+      const message = data.entries.find(
+        (entry) => entry.kind === "message" && uncertain(entry),
+      );
+      if (message && data.pauseReason !== "manual")
         throw new PublishingError(
           "OUTCOME_UNRESOLVED",
           "请先在 AI 获客的账号队列核对私信结果",
         );
-      if (data.entries.some((entry) => entry.state === "unknown"))
-        throw new PublishingError(
-          "OUTCOME_UNRESOLVED",
-          "请先在成片详情核对未知的发布结果",
-        );
-      this.save(identity, data, () => clearQueuePause(data));
+      this.save(identity, data, () => {
+        clearQueuePause(data);
+        if (message) {
+          data.paused = true;
+          data.pausedForMessage = message.id;
+        }
+      });
       this.kick(identity);
     } else if (action === "clear-interrupted") {
-      await this.refreshVideoResults(identity, true);
+      const candidate = data.entries.find((row) => row.id === id);
+      if (candidate) await this.refreshVideoRow(identity, candidate, true);
       const entry = data.entries.find(
         (row) => row.id === id && row.state === "interrupted",
       );
@@ -810,16 +1026,56 @@ export class PublishQueue {
       );
   }
 
+  advance(identity: PublishingIdentity) {
+    if (this.worker) return;
+    const data = this.data(identity);
+    if (data.pauseReason === "session" || data.pauseReason === "storage")
+      this.save(identity, data, () => {
+        // A failed checkpoint may have rolled a completed worker back to running.
+        for (const row of data.entries) {
+          if (row.state === "running" || row.state === "submitting")
+            row.state =
+              row.kind === "message" && row.state === "submitting"
+                ? "unknown"
+                : "interrupted";
+        }
+        clearQueuePause(data);
+        if (
+          data.entries.some((row) => row.kind === "message" && uncertain(row))
+        )
+          data.paused = true;
+      });
+    this.kick(identity);
+  }
+
+  accountReady(identity: PublishingIdentity, accountId: string) {
+    const data = this.data(identity);
+    if (!data.accountWaits?.[accountId]) return;
+    this.save(identity, data, () => {
+      delete data.accountWaits![accountId];
+    });
+    this.kick(identity);
+  }
+
   private kick(identity: PublishingIdentity) {
     this.context = identity;
     if (this.worker) return;
     const data = this.data(identity);
     clearTimeout(this.wake);
-    if (data.paused) return;
+    const privateMessageHold =
+      data.paused &&
+      !data.pauseReason &&
+      (data.pausedForMessage ||
+        data.entries.some((row) => row.kind === "message" && uncertain(row)));
+    if (data.paused && !privateMessageHold) return;
     let earliest = Infinity;
     const now = Date.now();
     const entry = data.entries.find((row) => {
-      if (row.state !== "queued") return false;
+      if (
+        row.state !== "queued" ||
+        (privateMessageHold && row.kind === "message")
+      )
+        return false;
       const time = eligibleAt(data, row);
       if (time <= now) return true;
       earliest = Math.min(earliest, time);
@@ -840,8 +1096,10 @@ export class PublishQueue {
       return;
     }
     const epoch = this.epoch;
+    const controller = new AbortController();
     const assertCurrent = async () => {
       await this.assertCurrent(identity);
+      controller.signal.throwIfAborted();
       if (epoch !== this.epoch)
         throw new PublishingError("SESSION_CHANGED", "发布队列已停止", 403);
     };
@@ -898,33 +1156,71 @@ export class PublishQueue {
         });
         return;
       }
-      const record = await this.ports.execute(
-        entry,
-        identity,
-        assertCurrent,
-        (record) => {
-          this.save(identity, data, () => {
-            entry.recordId = record.id;
-          });
-        },
+      const attempt = { id: entry.id, controller, lastProgress: Date.now() };
+      this.attempt = attempt;
+      const timer = setInterval(() => {
+        if (Date.now() - attempt.lastProgress >= 300000)
+          controller.abort(
+            new PublishingError(
+              "EXECUTION_STALLED",
+              "发布长时间没有进展，已结束本次执行",
+            ),
+          );
+      }, 15000);
+      timer.unref?.();
+      const aborted = new Promise<never>((_, reject) =>
+        controller.signal.addEventListener(
+          "abort",
+          () => reject(controller.signal.reason),
+          { once: true },
+        ),
       );
+      let record: DouyinPublishRecord;
+      try {
+        record = await Promise.race([
+          aborted,
+          this.ports.execute(
+            entry,
+            identity,
+            assertCurrent,
+            (record) => {
+              controller.signal.throwIfAborted();
+              this.save(identity, data, () => {
+                entry.recordId = record.id;
+              });
+            },
+            controller.signal,
+          ),
+        ]);
+      } finally {
+        clearInterval(timer);
+        this.attempt = undefined;
+      }
       this.save(identity, data, () => {
+        delete entry.errorMessage;
         Object.assign(entry, {
           recordId: record.id,
           state: record.state,
           errorCode: record.errorCode,
           progress: record.progress,
         });
+        if (record.state === "running" || record.state === "submitting")
+          entry.state = "interrupted";
         if (
-          record.state === "unknown" ||
-          (record.errorCode === "VERIFICATION_REQUIRED" &&
-            data.entries.some((row) => row.state === "queued"))
+          ["VERIFICATION_REQUIRED", "LOGIN_REQUIRED"].includes(
+            record.errorCode ?? "",
+          )
         )
-          data.paused = true;
+          (data.accountWaits ??= {})[entry.accountId] = {
+            code: record.errorCode!,
+            checkAt: Date.now() + 60000,
+          };
+        else if (data.accountWaits) delete data.accountWaits[entry.accountId];
       });
     };
     this.worker = execute()
       .catch((error: unknown) => {
+        if (epoch !== this.epoch && !live(entry)) return;
         const code = (error as { code?: string })?.code || "EXECUTION_FAILED";
         this.save(identity, data, () => {
           entry.state =
@@ -954,34 +1250,59 @@ export class PublishQueue {
             });
           }
           entry.errorCode = code;
-          if (
-            entry.kind !== "message" &&
-            code === "VERIFICATION_REQUIRED" &&
-            data.entries.some((row) => row.state === "queued")
-          )
-            data.paused = true;
+          if (entry.kind !== "message")
+            entry.errorMessage =
+              error instanceof Error ? error.message : undefined;
+          if (entry.kind !== "message" && !entry.recordId) {
+            const accountBlocked = [
+              "LOGIN_REQUIRED",
+              "VERIFICATION_REQUIRED",
+              "ACCOUNT_BUSY",
+            ].includes(code);
+            const status = Number((error as { status?: number })?.status);
+            const transient =
+              error instanceof TypeError ||
+              (error instanceof Error && error.name === "TimeoutError") ||
+              [408, 429, 502, 503, 504].includes(status) ||
+              ["NETWORK_ERROR", "DEVICE_BUSY"].includes(code);
+            if (accountBlocked) {
+              entry.state = "queued";
+              (data.accountWaits ??= {})[entry.accountId] = {
+                code,
+                checkAt: Date.now() + 60000,
+              };
+            } else if (transient && (entry.retries ?? 0) < 3) {
+              entry.state = "queued";
+              entry.retries = (entry.retries ?? 0) + 1;
+              entry.retryAt = Date.now() + 5000 * 2 ** (entry.retries - 1);
+            }
+          }
           if (
             entry.kind === "message" &&
             entry.state === "unknown" &&
             !data.paused
           )
             data.pausedForMessage = entry.id;
-          if (
-            entry.state === "unknown" ||
-            entry.recordId ||
-            [
-              "OUTCOME_UNRESOLVED",
-              "SESSION_CHANGED",
-              "LOGIN_REQUIRED",
-              "ACCOUNT_UNAVAILABLE",
-              "QUEUE_WRITE",
-            ].includes(code)
-          )
+          if (code === "QUEUE_WRITE" || code === "SESSION_CHANGED") {
+            if (!data.paused || data.pauseReason !== "manual")
+              data.pauseReason = code === "QUEUE_WRITE" ? "storage" : "session";
             data.paused = true;
+          } else if (entry.kind === "message" && uncertain(entry)) {
+            data.paused = true;
+          } else if (
+            entry.kind === "message" &&
+            ["LOGIN_REQUIRED", "VERIFICATION_REQUIRED"].includes(code)
+          ) {
+            (data.accountWaits ??= {})[entry.accountId] = {
+              code,
+              checkAt: Date.now() + 60000,
+            };
+          }
         });
       })
       .catch((error) => {
         data.paused = true;
+        data.pauseReason = "storage";
         console.error("publish queue checkpoint failed", error);
       })
       .finally(() => {
@@ -991,6 +1312,7 @@ export class PublishQueue {
             this.kick(this.context);
           } catch (error) {
             data.paused = true;
+            data.pauseReason = "storage";
             console.error("publish queue could not advance", error);
           }
         }
@@ -1001,6 +1323,9 @@ export class PublishQueue {
   stop() {
     clearTimeout(this.wake);
     this.epoch++;
+    this.attempt?.controller.abort(
+      new PublishingError("SESSION_CHANGED", "桌面会话已结束"),
+    );
     const identity = this.context;
     this.context = undefined;
     if (!identity) return;
@@ -1008,7 +1333,18 @@ export class PublishQueue {
     if (data.entries.some(live)) {
       try {
         this.save(identity, data, () => {
-          data.paused = true;
+          for (const entry of data.entries) {
+            if (entry.state === "running" || entry.state === "submitting") {
+              entry.state =
+                entry.kind === "message" && entry.state === "submitting"
+                  ? "unknown"
+                  : "interrupted";
+            }
+          }
+          if (!data.paused) {
+            data.paused = true;
+            data.pauseReason = "session";
+          }
         });
       } catch (error) {
         data.paused = true;

@@ -126,7 +126,10 @@ export function registerPublishing(
         }),
         record,
       ),
-    changed: emit,
+    changed: (record) => {
+      if (record) queue.progress(record.requestKey);
+      emit();
+    },
     cleanup: (key, identity) => files.cleanup(key, identity),
   });
   const queue = new PublishQueue({
@@ -226,10 +229,10 @@ export function registerPublishing(
           ),
       );
     },
-    execute: async (entry, _identity, assertCurrent, started) => {
+    execute: async (entry, _identity, assertCurrent, started, signal) => {
       await publisher.idle();
       await assertCurrent();
-      const account = await browser.check(entry.accountId, "publish");
+      const account = await browser.check(entry.accountId, "queue", signal);
       await assertCurrent();
       if (account.loginStatus === "verification_required")
         throw new PublishingError(
@@ -258,7 +261,7 @@ export function registerPublishing(
         };
       }
       await assertCurrent();
-      const record = await publisher.start(input, assertCurrent);
+      const record = await publisher.start(input, assertCurrent, signal);
       try {
         started(record);
       } catch {
@@ -293,8 +296,16 @@ export function registerPublishing(
           error instanceof PublishingError ? error.code : "CHECK_UNAVAILABLE",
         );
       });
+      queue.checkReceipts(identity);
       const scope = files.directoryFor(identity);
-      for (const saved of files.pending(scope)) {
+      const journals = files.pending(scope);
+      queue.advance(identity);
+      for (const saved of journals) {
+        if (
+          publisher.active?.id === saved.id &&
+          ["running", "submitting"].includes(publisher.active.state)
+        )
+          continue;
         if (
           saved.ownerId !== identity.userId ||
           saved.deviceId !== identity.deviceId
@@ -383,6 +394,7 @@ export function registerPublishing(
     "publish.start",
     "publish.batch",
     "publish.queue",
+    "publish.history",
   ]);
   ipcMain.handle(
     "douyin:request",
@@ -493,8 +505,7 @@ export function registerPublishing(
         } else if (method === "observation.screenshot")
           data = observations.screenshot(requestIdentity, String(value.id));
         else if (method === "state") {
-          await recover();
-          await queue.refreshVideoResults(requestIdentity);
+          void recover().catch(() => {});
           data = await state();
         } else if (method === "account.add") {
           const platform = value.platform ?? "douyin";
@@ -546,12 +557,14 @@ export function registerPublishing(
               "当前账号没有待处理的实名验证",
             );
           data = await browser.verification(accountId, record.requestKey);
-        } else if (method === "account.check" || method === "account.save")
+        } else if (method === "account.check" || method === "account.save") {
           data = await browser.check(
             accountId,
             method === "account.save" ? "save" : "manual",
           );
-        else if (method === "account.unbind") {
+          if ((data as DouyinAccount).loginStatus === "logged_in")
+            queue.accountReady(requestIdentity, accountId);
+        } else if (method === "account.unbind") {
           await browser.unbind(accountId);
           data = null;
         } else if (method === "browser.action") {
@@ -618,6 +631,8 @@ export function registerPublishing(
             requestIdentity,
             value as unknown as DouyinBatchInput,
           );
+        } else if (method === "publish.history") {
+          data = queue.history(requestIdentity, value.view, value.page);
         } else if (method === "publish.queue") {
           data = await queue.control(requestIdentity, value.action, value.id);
         } else if (method === "publish.start") {

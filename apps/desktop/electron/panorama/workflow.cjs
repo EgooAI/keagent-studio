@@ -2148,6 +2148,8 @@ class PanoramaWorkflow {
             coverReason: draft.coverReason,
             config: c,
             phase: "review",
+            error: undefined,
+            networkRetry: undefined,
           });
         else this.persist(owner);
       } catch (error) {

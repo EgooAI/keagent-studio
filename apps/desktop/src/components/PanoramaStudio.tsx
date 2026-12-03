@@ -1665,25 +1665,7 @@ function StudioWizard({ owner }: { owner: string }) {
               type="error"
               showIcon
               title={list.data.storageError}
-              description="请检查本机存储后前往「作品与发布 → 生产进度」恢复生产引擎。"
-            />
-          )}
-          {!!list.data?.interrupted && (
-            <Alert
-              showIcon
-              type="warning"
-              title={
-                list.data.interrupted + " 条任务在上次退出或登录中断时暂停"
-              }
-              description="前往「作品与发布 → 生产进度」即可一键恢复继续渲染。"
-              action={
-                <Button
-                  size="small"
-                  onClick={() => navigate("/publish?tab=production")}
-                >
-                  去恢复
-                </Button>
-              }
+              description="请检查本机存储空间，恢复可写后会继续生产。"
             />
           )}
           {(catalog.error || list.error) && (

@@ -133,6 +133,7 @@ export class DirectPublisher {
   start(
     input: DouyinPublishInput,
     checkSession?: () => Promise<void>,
+    signal?: AbortSignal,
   ): Promise<DouyinPublishRecord> {
     if (this.active && ["running", "submitting"].includes(this.active.state)) {
       if (this.active.requestKey === input.requestKey)
@@ -142,8 +143,8 @@ export class DirectPublisher {
       );
     }
     if (this.pending)
-      return this.pending.then(() => this.start(input, checkSession));
-    this.pending = this.prepare(input, checkSession).finally(() => {
+      return this.pending.then(() => this.start(input, checkSession, signal));
+    this.pending = this.prepare(input, checkSession, signal).finally(() => {
       this.pending = undefined;
     });
     return this.pending;
@@ -151,6 +152,7 @@ export class DirectPublisher {
   private async prepare(
     input: DouyinPublishInput,
     checkSession?: () => Promise<void>,
+    signal?: AbortSignal,
   ): Promise<DouyinPublishRecord> {
     await checkSession?.();
     const invalid = validateDouyinInput(input);
@@ -223,13 +225,27 @@ export class DirectPublisher {
     }
     this.active = created.record;
     this.controller = new AbortController();
-    this.save();
+    try {
+      this.save();
+    } catch (error) {
+      // No browser execution has started. Release the remote lease if possible.
+      this.active.state = "failed";
+      this.active.errorCode = "QUEUE_WRITE";
+      await this.ports.cloud("records/report", this.active).catch(() => {});
+      await this.ports.cleanup(input.requestKey, identity).catch(() => {});
+      throw new PublishingError(
+        "QUEUE_WRITE",
+        "无法保存发布记录，请检查本机存储空间",
+      );
+    }
     const job = this.execute(
       input,
       files,
       identity,
       handoff,
-      this.controller.signal,
+      signal
+        ? AbortSignal.any([signal, this.controller.signal])
+        : this.controller.signal,
       checkSession,
     );
     this.jobs.add(job);
@@ -347,6 +363,7 @@ export class DirectPublisher {
           await checkSession?.();
           signal.throwIfAborted();
           await validateHandoff(this.ports.exchange, handoff, identity);
+          signal.throwIfAborted();
           // Durable local marker precedes the cloud acknowledgment. Neither side may replay this boundary.
           record.state = "submitting";
           this.save();
@@ -354,8 +371,11 @@ export class DirectPublisher {
           signal.throwIfAborted();
         },
         (progress) => {
-          record.progress = Math.min(95, Math.max(record.progress, progress));
-          this.save();
+          const next = Math.min(95, Math.max(record.progress, progress));
+          if (next > record.progress) {
+            record.progress = next;
+            this.save();
+          }
         },
       );
       record.externalId = result.externalId;

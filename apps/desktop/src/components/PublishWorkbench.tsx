@@ -28,8 +28,6 @@ import {
   Clapperboard,
   Film,
   ListChecks,
-  Pause,
-  Play,
   Plus,
   RefreshCw,
   Search,
@@ -54,7 +52,6 @@ import {
   type DouyinQueueEntry,
   type DouyinQueueRow,
   type DouyinWorkspaceRow,
-  type DouyinWorkspaceStatus,
 } from "@keagent/shared-types";
 import {
   publishPlatformOptions,
@@ -104,6 +101,7 @@ type ArtifactViewKey =
   | "pending_review"
   | "ready_publish"
   | "issues"
+  | "unknown"
   | "scheduled"
   | "accepted"
   | "all";
@@ -116,57 +114,19 @@ const artifactPrimaryTabs: {
   { id: "todo", label: "待处理成片" },
   { id: "ready_publish", label: "可立即发布" },
   { id: "pending_review", label: "待验收" },
-  { id: "issues", label: "发布异常", urgent: true },
 ];
 
 const artifactArchiveTabs: { id: ArtifactViewKey; label: string }[] = [
+  { id: "issues", label: "发布失败" },
+  { id: "unknown", label: "结果待核对" },
   { id: "scheduled", label: "已排期" },
   { id: "accepted", label: "已发布" },
   { id: "all", label: "全部历史" },
 ];
 
-function artifactUrgencyRank(row: DouyinWorkspaceRow): number {
-  if (row.status === "unknown") return 0;
-  if (row.status === "failed") return 1;
-  if (row.deviceReady && row.review.state === "approved") return 2;
-  if (row.deviceReady && row.review.state === "pending") return 3;
-  if (row.review.state === "approved") return 4;
-  if (row.review.state === "pending") return 5;
-  return 6;
-}
-
-function sortArtifactsByAction(
-  items: DouyinWorkspaceRow[],
-): DouyinWorkspaceRow[] {
-  return [...items].sort((a, b) => {
-    const diff = artifactUrgencyRank(a) - artifactUrgencyRank(b);
-    if (diff !== 0) return diff;
-    return b.createdAt.localeCompare(a.createdAt);
-  });
-}
-
-function isActiveQueueRow(row: DouyinQueueRow): boolean {
-  return (
-    needsPublishVerification(row) ||
-    [
-      "unknown",
-      "interrupted",
-      "running",
-      "submitting",
-      "queued",
-      "failed",
-    ].includes(row.state)
-  );
-}
-
-function queueUrgencyRank(row: DouyinQueueRow): number {
-  if (needsPublishVerification(row)) return 0;
-  if (row.state === "unknown" || row.state === "interrupted") return 1;
-  if (row.state === "running" || row.state === "submitting") return 2;
-  if (row.state === "queued") return 3;
-  if (row.state === "failed") return 4;
-  return 5;
-}
+const needsResultReview = (row: DouyinQueueRow) =>
+  !row.reviewDeferred &&
+  (row.state === "unknown" || row.state === "interrupted");
 
 async function fetchArtifactView(
   view: ArtifactViewKey,
@@ -174,60 +134,119 @@ async function fetchArtifactView(
   search: string,
   reviewOverride: ArtifactReviewState | undefined,
   page: number,
+  hidden: Set<string>,
+  returned: Set<string>,
+  client: ReturnType<typeof useQueryClient>,
 ) {
-  if (view === "todo" || view === "issues") {
-    const statuses: DouyinWorkspaceStatus[] =
+  if (
+    view === "todo" ||
+    view === "ready_publish" ||
+    view === "pending_review"
+  ) {
+    const reviews =
       view === "todo"
-        ? ["unknown", "failed", "unpublished"]
-        : ["unknown", "failed"];
-    const results = await Promise.all(
-      statuses.map((st) =>
-        douyinApi.workspace({
-          platform,
-          search,
-          review: reviewOverride,
-          status: st,
-          limit: 50,
-          offset: 0,
-        }),
-      ),
-    );
-    const seen = new Set<string>();
-    const merged: DouyinWorkspaceRow[] = [];
-    for (const res of results) {
-      for (const item of res.items) {
-        if (
-          view === "todo" &&
-          !reviewOverride &&
-          item.review.state === "rejected"
-        )
-          continue;
-        if (!seen.has(item.id)) {
-          seen.add(item.id);
-          merged.push(item);
+        ? reviewOverride
+          ? [reviewOverride]
+          : (["approved", "pending"] as const)
+        : [
+            view === "ready_publish"
+              ? ("approved" as const)
+              : ("pending" as const),
+          ];
+    const groups = await Promise.all(
+      reviews.map(async (review) => {
+        const request = (offset: number) =>
+          client.fetchQuery({
+            queryKey: [
+              "douyin",
+              "unpublished-page",
+              platform,
+              search,
+              review,
+              offset,
+            ],
+            queryFn: () =>
+              douyinApi.workspace({
+                platform,
+                search,
+                review,
+                status: "unpublished",
+                limit: 100,
+                offset,
+              }),
+            staleTime: 9000,
+          });
+        const first = await request(0);
+        const items = [...first.items];
+        // Local attempts can fail before a cloud publish record exists.
+        // Only scan beyond the requested page when those rows must be excluded from the total.
+        const needed = hidden.size
+          ? first.total
+          : Math.min(first.total, page * 50);
+        for (let offset = 100; offset < needed; offset += 100) {
+          const more = await request(offset);
+          items.push(...more.items);
+          if (more.items.length < 100) break;
         }
+        const visible = items.filter((row) => !hidden.has(row.id));
+        return {
+          ...first,
+          items: visible,
+          total: first.total - (items.length - visible.length),
+        };
+      }),
+    );
+    if (returned.size) {
+      const allowedReviews = new Set<ArtifactReviewState>(reviews);
+      const getFailed = (offset: number) =>
+        client.fetchQuery({
+          queryKey: ["douyin", "failed-page", platform, search, offset],
+          queryFn: () =>
+            douyinApi.workspace({
+              platform,
+              search,
+              status: "failed",
+              limit: 100,
+              offset,
+            }),
+          staleTime: 9000,
+        });
+      let offset = 0;
+      for (;;) {
+        const result = await getFailed(offset);
+        const restored = result.items.filter(
+          (r) =>
+            returned.has(r.id) &&
+            allowedReviews.has(r.review.state) &&
+            !hidden.has(r.id),
+        );
+        groups[0].items.push(...restored);
+        groups[0].total += restored.length;
+        offset += 100;
+        if (offset >= result.total || result.items.length < 100) break;
       }
     }
-    const sorted = sortArtifactsByAction(merged);
+    const sorted = groups
+      .flatMap((g) => g.items)
+      .sort(
+        (a, b) =>
+          b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
+      );
     return {
-      ...results[results.length - 1],
-      items: sorted,
-      total: sorted.length,
+      ...groups[0],
+      items: sorted.slice((page - 1) * 50, page * 50),
+      total: groups.reduce((sum, g) => sum + g.total, 0),
     };
   }
-  if (view === "pending_review" || view === "ready_publish") {
-    const res = await douyinApi.workspace({
+  if (view === "issues") {
+    return douyinApi.workspace({
       platform,
       search,
-      status: "unpublished",
-      review: view === "pending_review" ? "pending" : "approved",
+      review: reviewOverride,
+      status: "failed",
       limit: 50,
       offset: (page - 1) * 50,
     });
-    return {
-      ...res,
-      items: sortArtifactsByAction(res.items),
-    };
   }
   return douyinApi.workspace({
     platform,
@@ -248,7 +267,13 @@ const queueFailureText = (row: DouyinQueueRow) =>
 const queueStatus = (row: DouyinQueueRow) =>
   row.state === "queued"
     ? row.eligibleAt
-      ? "等候私信间隔"
+      ? row.kind === "message"
+        ? "等候私信间隔"
+        : ["LOGIN_REQUIRED", "VERIFICATION_REQUIRED", "ACCOUNT_BUSY"].includes(
+              row.errorCode ?? "",
+            )
+          ? "等待账号就绪"
+          : "等待重试"
       : "排队中"
     : row.state === "interrupted"
       ? "已中断"
@@ -311,7 +336,10 @@ export function PublishWorkbench({
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [artifactView, setArtifactView] = useState<ArtifactViewKey>("todo");
-  const [queueView, setQueueView] = useState<"active" | "history">("active");
+  const [queueView, setQueueView] = useState<
+    "active" | "history" | "failed" | "review"
+  >("active");
+  const [historyPage, setHistoryPage] = useState(1);
   const [onlyLocalReady, setOnlyLocalReady] = useState(false);
   const [review, setReview] = useState<ArtifactReviewState>();
   const [page, setPage] = useState(1);
@@ -324,18 +352,68 @@ export function PublishWorkbench({
   );
   const focus = useRef<HTMLElement>(null);
   const detailTrigger = useRef<HTMLElement>(null);
+  const queue = desktop.data?.queue || emptyQueue;
+  const hidden = new Set([
+    ...(queue.localFailedArtifacts ?? [])
+      .filter((r) => r.platform === platform)
+      .map((r) => r.id),
+    ...queue.rows
+      .filter(
+        (r) =>
+          r.artifactId &&
+          (r.platform ?? "douyin") === platform &&
+          (pending(r) ||
+            r.state === "unknown" ||
+            r.state === "interrupted" ||
+            (queue.localFailedArtifacts === undefined &&
+              r.state === "failed" &&
+              !r.returnedToTodo &&
+              !r.recordId)),
+      )
+      .map((r) => r.artifactId!),
+  ]);
+  const returned = new Set(
+    (queue.returnedArtifacts ?? [])
+      .filter((r) => r.platform === platform)
+      .map((r) => r.id),
+  );
+  const hiddenKey = [[...hidden].sort(), [...returned].sort()];
+  const history = useQuery({
+    queryKey: ["douyin", "queue-history", queueView, historyPage],
+    enabled:
+      mode === "queue" &&
+      !!desktop.data?.queue &&
+      (queueView === "history" || queueView === "failed"),
+    queryFn: () =>
+      douyinDesktop<{ rows: DouyinQueueRow[]; total: number }>(
+        "publish.history",
+        { view: queueView, page: historyPage },
+      ),
+    retry: false,
+    refetchInterval: 10000,
+  });
   const query = useQuery({
     queryKey: [
       "douyin",
       "workbench",
       platform,
       artifactView,
+      hiddenKey,
       search,
       review,
       page,
     ],
     queryFn: () =>
-      fetchArtifactView(artifactView, platform, search, review, page),
+      fetchArtifactView(
+        artifactView,
+        platform,
+        search,
+        review,
+        page,
+        hidden,
+        returned,
+        client,
+      ),
     retry: false,
     refetchInterval: 10_000,
   });
@@ -351,28 +429,50 @@ export function PublishWorkbench({
     refetchInterval: 15_000,
   });
   const pendingReviewSummary = useQuery({
-    queryKey: ["douyin", "workbench-count", platform, "pending"],
+    queryKey: ["douyin", "workbench-count", platform, "pending", hiddenKey],
     queryFn: () =>
-      douyinApi.workspace({
-        platform,
-        status: "unpublished",
-        review: "pending",
-        limit: 1,
-        offset: 0,
-      }),
+      hidden.size || returned.size
+        ? fetchArtifactView(
+            "todo",
+            platform,
+            "",
+            "pending",
+            1,
+            hidden,
+            returned,
+            client,
+          )
+        : douyinApi.workspace({
+            platform,
+            status: "unpublished",
+            review: "pending",
+            limit: 1,
+            offset: 0,
+          }),
     retry: false,
     refetchInterval: 15_000,
   });
   const readyPublishSummary = useQuery({
-    queryKey: ["douyin", "workbench-count", platform, "approved"],
+    queryKey: ["douyin", "workbench-count", platform, "approved", hiddenKey],
     queryFn: () =>
-      douyinApi.workspace({
-        platform,
-        status: "unpublished",
-        review: "approved",
-        limit: 1,
-        offset: 0,
-      }),
+      hidden.size || returned.size
+        ? fetchArtifactView(
+            "todo",
+            platform,
+            "",
+            "approved",
+            1,
+            hidden,
+            returned,
+            client,
+          )
+        : douyinApi.workspace({
+            platform,
+            status: "unpublished",
+            review: "approved",
+            limit: 1,
+            offset: 0,
+          }),
     retry: false,
     refetchInterval: 15_000,
   });
@@ -442,7 +542,6 @@ export function PublishWorkbench({
       setSelectedId("");
     }
   }, [tabParam, batchParam]);
-  const queue = desktop.data?.queue || emptyQueue;
   const active = desktop.data?.activeRecord;
   const localAccounts = (accounts.data?.items || []).filter(
     (account) =>
@@ -571,7 +670,9 @@ export function PublishWorkbench({
   }
   async function queueAction(
     action:
-      | "pause"
+      | "repair"
+      | "return-to-todo"
+      | "defer-review"
       | "resume"
       | "cancel"
       | "clear-interrupted"
@@ -583,6 +684,10 @@ export function PublishWorkbench({
     setBusy(true);
     try {
       const updated = await douyinApi.queue(action, id);
+      if (queueView === "review" && !updated.rows.some(needsResultReview))
+        setQueueView("active");
+      if (action === "return-to-todo") void message.success("已放回待处理成片");
+      void client.invalidateQueries({ queryKey: ["douyin", "queue-history"] });
       client.setQueryData(["douyin", "desktop"], {
         ...desktop.data,
         queue: updated,
@@ -595,35 +700,52 @@ export function PublishWorkbench({
   }
   const inlineDetail = mode !== "production" && wide && !!selectedId;
   const layout = `publish-bench-split${inlineDetail ? " with-detail" : ""}`;
-  const queueAttentionCount = queue.rows.filter(
-    (row) =>
-      needsPublishVerification(row) ||
-      row.state === "unknown" ||
-      row.state === "interrupted",
-  ).length;
-  const queueNeedsAttention = queueAttentionCount > 0;
-  const activeQueueRows = queue.rows
-    .filter(isActiveQueueRow)
-    .sort((a, b) => queueUrgencyRank(a) - queueUrgencyRank(b));
+  const reviewRows = queue.rows.filter(needsResultReview);
+  const messageHold =
+    queue.paused &&
+    !queue.pauseReason &&
+    reviewRows.some((row) => row.kind === "message");
+  const queueAttentionCount = reviewRows.length;
+  const blockedAccounts = [
+    ...new Set(
+      queue.rows
+        .filter(
+          (row) =>
+            row.kind !== "message" &&
+            row.state === "queued" &&
+            [
+              "LOGIN_REQUIRED",
+              "ACCOUNT_BUSY",
+              "VERIFICATION_REQUIRED",
+            ].includes(row.errorCode ?? ""),
+        )
+        .map((row) => row.accountId),
+    ),
+  ];
+  const queueNeedsAttention =
+    queueAttentionCount > 0 || blockedAccounts.length > 0;
+  const activeQueueRows = queue.rows.filter(pending);
   const displayedQueueRows =
-    queueView === "active" ? activeQueueRows : queue.rows;
-
+    queueView === "active"
+      ? activeQueueRows
+      : queueView === "review"
+        ? reviewRows
+        : (history.data?.rows ??
+          (queueView === "failed"
+            ? queue.rows.filter((r) => r.state === "failed")
+            : queue.rows));
   const counts = baseCounts;
-  const artifactIssueCount = (counts.unknown || 0) + (counts.failed || 0);
+  const artifactIssueCount = counts.failed || 0;
   const pendingReviewArtifactCount = pendingReviewSummary.data?.total ?? 0;
   const readyPublishArtifactCount = readyPublishSummary.data?.total ?? 0;
   const artifactTodoCount =
-    pendingReviewSummary.isSuccess && readyPublishSummary.isSuccess
-      ? pendingReviewArtifactCount +
-        readyPublishArtifactCount +
-        artifactIssueCount
-      : (counts.unpublished || 0) + artifactIssueCount;
-
+    pendingReviewArtifactCount + readyPublishArtifactCount;
   const artifactTabCount = (id: ArtifactViewKey): number => {
     if (id === "todo") return artifactTodoCount;
     if (id === "pending_review") return pendingReviewArtifactCount;
     if (id === "ready_publish") return readyPublishArtifactCount;
     if (id === "issues") return artifactIssueCount;
+    if (id === "unknown") return counts.unknown || 0;
     if (id === "scheduled") return counts.scheduled || 0;
     if (id === "accepted") return counts.accepted || 0;
     return statusTotal;
@@ -663,19 +785,21 @@ export function PublishWorkbench({
   if (queueAttentionCount > 0) {
     urgentActions.push({
       key: "queue-attention",
-      label: `${queueAttentionCount} 条发布需人工验证/核对`,
-      tone: "danger",
+      label: `${queueAttentionCount} 条发布结果待核对 · 查看`,
+      tone: "warning",
+      onClick: () => {
+        switchMode("queue");
+        setQueueView("review");
+      },
+    });
+  }
+  if (blockedAccounts.length)
+    urgentActions.push({
+      key: "account-block",
+      label: `${blockedAccounts.length} 个发布账号待登录或验证`,
+      tone: "warning",
       onClick: () => switchMode("queue"),
     });
-  }
-  if (artifactIssueCount > 0) {
-    urgentActions.push({
-      key: "artifact-issues",
-      label: `${artifactIssueCount} 条成片发布异常`,
-      tone: "danger",
-      onClick: () => switchMode("artifacts", { artifactSubView: "issues" }),
-    });
-  }
   if (readyPublishArtifactCount > 0) {
     urgentActions.push({
       key: "artifact-ready",
@@ -783,7 +907,7 @@ export function PublishWorkbench({
 
         <button
           type="button"
-          className={`pipeline-stage-card${mode === "artifacts" ? " is-active" : ""}${artifactIssueCount > 0 ? " has-attention" : ""}`}
+          className={`pipeline-stage-card${mode === "artifacts" ? " is-active" : ""}`}
           aria-pressed={mode === "artifacts"}
           onClick={() => switchMode("artifacts")}
         >
@@ -792,15 +916,9 @@ export function PublishWorkbench({
               <Film size={15} aria-hidden="true" />
               02 · 成片与分发
             </span>
-            {artifactIssueCount > 0 ? (
-              <span className="pipeline-live-pill is-warn">
-                异常 {artifactIssueCount}
-              </span>
-            ) : (
-              <span className="pipeline-live-pill is-neutral">
-                {publishPlatformLabels[platform]}
-              </span>
-            )}
+            <span className="pipeline-live-pill is-neutral">
+              {publishPlatformLabels[platform]}
+            </span>
           </div>
           <div className="pipeline-stage-body">
             <strong>
@@ -832,15 +950,15 @@ export function PublishWorkbench({
             </span>
             {queueNeedsAttention ? (
               <span className="pipeline-live-pill is-warn">
-                需处理 {queueAttentionCount}
+                需处理 {queueAttentionCount + blockedAccounts.length}
               </span>
+            ) : queue.paused && !messageHold && pendingCount > 0 ? (
+              <span className="pipeline-live-pill is-warn">等待处理</span>
             ) : pendingCount > 0 ? (
               <span className="pipeline-live-pill is-running">
                 <span className="pipeline-pulse-dot" aria-hidden="true" />
                 执行中 {pendingCount}
               </span>
-            ) : queue.paused ? (
-              <span className="pipeline-live-pill is-warn">队列已暂停</span>
             ) : (
               <span className="pipeline-live-pill is-neutral">队列空闲</span>
             )}
@@ -853,10 +971,12 @@ export function PublishWorkbench({
             </strong>
             <small>
               {queueNeedsAttention
-                ? `${queueAttentionCount} 条待人工验证或核对`
+                ? blockedAccounts.length
+                  ? `${blockedAccounts.length} 个账号等待处理`
+                  : `${queueAttentionCount} 条结果待核对`
                 : pendingCount > 0
                   ? "本机正在按序自动投稿到平台"
-                  : `共 ${queue.rows.length} 条历史执行记录`}
+                  : `共 ${queue.historyCount ?? queue.rows.length} 条历史执行记录`}
             </small>
           </div>
         </button>
@@ -920,53 +1040,76 @@ export function PublishWorkbench({
                     aria-pressed={queueView === "active"}
                     onClick={() => setQueueView("active")}
                   >
-                    当前队列与异常
+                    当前队列
                     <span>{activeQueueRows.length}</span>
                   </button>
                   <button
                     type="button"
                     aria-pressed={queueView === "history"}
-                    onClick={() => setQueueView("history")}
+                    onClick={() => {
+                      setHistoryPage(1);
+                      setQueueView("history");
+                    }}
                   >
                     全部执行历史
-                    <span>{queue.rows.length}</span>
+                    <span>{queue.historyCount ?? queue.rows.length}</span>
                   </button>
+                  <button
+                    type="button"
+                    aria-pressed={queueView === "failed"}
+                    onClick={() => {
+                      setHistoryPage(1);
+                      setQueueView("failed");
+                    }}
+                  >
+                    发布失败
+                  </button>
+                  {reviewRows.length > 0 && (
+                    <button
+                      type="button"
+                      aria-pressed={queueView === "review"}
+                      onClick={() => setQueueView("review")}
+                    >
+                      待核对 {reviewRows.length}
+                    </button>
+                  )}
                 </div>
               </div>
-            )}
-          </Space>
-          <Space wrap>
-            {desktop.data?.queue && (
-              <Button
-                loading={busy}
-                icon={queue.paused ? <Play size={15} /> : <Pause size={15} />}
-                disabled={!queue.paused && !pendingCount}
-                onClick={() =>
-                  void queueAction(queue.paused ? "resume" : "pause")
-                }
-              >
-                {queue.paused ? "恢复发布队列" : "暂停发布队列"}
-              </Button>
             )}
           </Space>
         </section>
       )}
       {mode !== "production" &&
-        queue.rows.some((row) => row.state === "unknown") && (
+        ((queue.paused &&
+          !messageHold &&
+          (pendingCount > 0 || queue.pauseReason === "storage")) ||
+          queue.stalled) && (
           <Alert
-            showIcon
             type="warning"
-            title="有发布任务的结果待核对，发布队列已暂停"
-            description="视频请在成片详情核对，私信请在平台会话核对后确认，再恢复队列。"
-          />
-        )}
-      {mode !== "production" &&
-        queue.rows.some((row) => row.state === "interrupted") && (
-          <Alert
             showIcon
-            type="info"
-            title="上次退出时有发布任务中断"
-            description="请打开成片记录核对中断任务。恢复队列只会执行还在排队的条目。"
+            title={
+              queue.stalled
+                ? "当前发布长时间没有进展"
+                : queue.pauseReason === "storage"
+                  ? "本机队列记录无法保存，请检查存储空间"
+                  : "本机队列有待处理的暂停"
+            }
+            action={
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void queueAction(
+                    queue.stalled || queue.pauseReason === "storage"
+                      ? "repair"
+                      : "resume",
+                  )
+                }
+              >
+                {queue.stalled || queue.pauseReason === "storage"
+                  ? "修复发布队列"
+                  : "继续处理"}
+              </Button>
+            }
           />
         )}
       {query.error && mode === "artifacts" && (
@@ -1146,25 +1289,14 @@ export function PublishWorkbench({
                     x: compact ? undefined : inlineDetail ? 630 : 700,
                     y: "max(260px, calc(100vh - 360px))",
                   }}
-                  pagination={
-                    artifactView === "todo" ||
-                    artifactView === "issues" ||
-                    onlyLocalReady
-                      ? {
-                          pageSize: 50,
-                          hideOnSinglePage: true,
-                          showTotal: (total) => "共 " + total + " 条",
-                          showSizeChanger: false,
-                        }
-                      : {
-                          current: page,
-                          pageSize: 50,
-                          total: query.data?.total || 0,
-                          showTotal: (total) => "共 " + total + " 条",
-                          showSizeChanger: false,
-                          onChange: setPage,
-                        }
-                  }
+                  pagination={{
+                    current: page,
+                    pageSize: 50,
+                    total: query.data?.total || 0,
+                    showTotal: (total) => "共 " + total + " 条",
+                    showSizeChanger: false,
+                    onChange: setPage,
+                  }}
                   rowClassName={(row) =>
                     [
                       row.id === selectedId ? "publish-row-active" : "",
@@ -1351,6 +1483,13 @@ export function PublishWorkbench({
                     y: "max(260px, calc(100vh - 300px))",
                   }}
                   pagination={{
+                    ...(queueView === "history" || queueView === "failed"
+                      ? {
+                          current: historyPage,
+                          total: history.data?.total,
+                          onChange: setHistoryPage,
+                        }
+                      : {}),
                     pageSize: 30,
                     hideOnSinglePage: true,
                     showSizeChanger: false,
@@ -1364,7 +1503,7 @@ export function PublishWorkbench({
                         <div className="inbox-zero-state">
                           <CheckCircle2 size={32} aria-hidden="true" />
                           <strong>当前发布执行队列空闲</strong>
-                          <p>没有正在上传、排队中或需要人工验证的发布任务。</p>
+                          <p>当前没有排队或执行中的发布任务。</p>
                           <Space wrap>
                             <Button
                               type="primary"
@@ -1380,8 +1519,14 @@ export function PublishWorkbench({
                               去挑成片发布
                             </Button>
                             {queue.rows.length > 0 && (
-                              <Button onClick={() => setQueueView("history")}>
-                                查看历史记录 ({queue.rows.length})
+                              <Button
+                                onClick={() => {
+                                  setHistoryPage(1);
+                                  setQueueView("history");
+                                }}
+                              >
+                                查看历史记录 (
+                                {queue.historyCount ?? queue.rows.length})
                               </Button>
                             )}
                           </Space>
@@ -1460,7 +1605,8 @@ export function PublishWorkbench({
                       width: compact ? 82 : 120,
                       render: (_, row) => (
                         <Space size={4} wrap={needsPublishVerification(row)}>
-                          {needsPublishVerification(row) &&
+                          {row.state !== "queued" &&
+                            needsPublishVerification(row) &&
                             row.platform !== "channels" && (
                               <Button
                                 size="small"
@@ -1491,9 +1637,60 @@ export function PublishWorkbench({
                                 )
                               }
                             >
-                              详情
+                              {row.state === "failed"
+                                ? "重新发布"
+                                : row.state === "unknown" ||
+                                    row.state === "interrupted"
+                                  ? "核对结果"
+                                  : "详情"}
                             </Button>
                           )}
+                          {row.canReturnToTodo && (
+                            <Button
+                              size="small"
+                              type="link"
+                              disabled={busy}
+                              onClick={() =>
+                                void queueAction("return-to-todo", row.id)
+                              }
+                            >
+                              放回待处理
+                            </Button>
+                          )}
+                          {row.kind !== "message" && needsResultReview(row) && (
+                            <Button
+                              size="small"
+                              type="link"
+                              disabled={busy}
+                              onClick={() =>
+                                void queueAction("defer-review", row.id)
+                              }
+                            >
+                              暂时跳过
+                            </Button>
+                          )}
+                          {row.state === "queued" &&
+                            [
+                              "LOGIN_REQUIRED",
+                              "ACCOUNT_BUSY",
+                              "VERIFICATION_REQUIRED",
+                            ].includes(row.errorCode ?? "") && (
+                              <Button
+                                size="small"
+                                type="link"
+                                onClick={() =>
+                                  void douyinDesktop("account.open", {
+                                    accountId: row.accountId,
+                                  }).catch((e) =>
+                                    message.error(publishingMessage(e)),
+                                  )
+                                }
+                              >
+                                {row.errorCode === "VERIFICATION_REQUIRED"
+                                  ? "去验证"
+                                  : "查看账号"}
+                              </Button>
+                            )}
                           {row.kind === "message" &&
                             ["interrupted", "unknown"].includes(row.state) && (
                               <Space size={0}>
@@ -1539,7 +1736,8 @@ export function PublishWorkbench({
                             </Button>
                           )}
                           {row.kind !== "message" &&
-                            row.state === "interrupted" && (
+                            row.state === "interrupted" &&
+                            !row.recordId && (
                               <Button
                                 size="small"
                                 type="link"

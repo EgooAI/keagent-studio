@@ -147,6 +147,7 @@ async function desktopFixture(
       }
       const okay = (data: unknown) => ({ ok: true, data });
       Object.assign(window, {
+        __publishQueue: queue,
         __publishCount: 0,
         __browserActions: browserActions,
         __notifyPublishing: () => listeners.forEach((notify) => notify()),
@@ -269,30 +270,39 @@ async function desktopFixture(
                     !input.search ||
                     artifact.content.title.includes(String(input.search)),
                 );
+                const rows = matched.map((artifact) => ({
+                  id: artifact.id,
+                  title: artifact.content.title,
+                  propertyTitle: artifact.content.property?.title,
+                  sourceRevision: artifact.source.revision,
+                  review: artifact.review,
+                  createdAt: artifact.createdAt,
+                  ...(showManual && artifact.id === fixture.artifact.id
+                    ? {
+                        status: "accepted",
+                        recordState: "accepted",
+                        resultSource: "manual",
+                        recordId: records[0].id,
+                      }
+                    : { status: "unpublished" }),
+                  deviceReady: resolverAvailable,
+                }));
+                const filtered = rows.filter(
+                  (r) =>
+                    (!input.status || r.status === input.status) &&
+                    (!input.review || r.review.state === input.review),
+                );
                 return okay({
-                  items: matched.map((artifact) => ({
-                    id: artifact.id,
-                    title: artifact.content.title,
-                    propertyTitle: artifact.content.property?.title,
-                    sourceRevision: artifact.source.revision,
-                    review: artifact.review,
-                    createdAt: artifact.createdAt,
-                    ...(showManual && artifact.id === fixture.artifact.id
-                      ? {
-                          status: "accepted",
-                          recordState: "accepted",
-                          resultSource: "manual",
-                          recordId: records[0].id,
-                        }
-                      : { status: "unpublished" }),
-                    deviceReady: resolverAvailable,
-                  })),
+                  items: filtered.slice(
+                    Number(input.offset ?? 0),
+                    Number(input.offset ?? 0) + Number(input.limit ?? 50),
+                  ),
                   counts:
                     showManual &&
                     matched.some((row) => row.id === fixture.artifact.id)
                       ? { accepted: 1, unpublished: matched.length - 1 }
                       : { unpublished: matched.length },
-                  total: matched.length,
+                  total: filtered.length,
                 });
               }
               if (op === "records/list") {
@@ -460,7 +470,31 @@ async function desktopFixture(
                 );
                 return okay(queue);
               }
+              if (method === "publish.history") {
+                const rows = queue.rows.filter(
+                  (row) => input.view !== "failed" || row.state === "failed",
+                );
+                return okay({ rows, total: rows.length });
+              }
               if (method === "publish.queue") {
+                if (input.action === "return-to-todo") {
+                  const row = queue.rows.find((r) => r.id === input.id)!;
+                  Object.assign(row, {
+                    returnedToTodo: true,
+                    canReturnToTodo: false,
+                  });
+                  Object.assign(queue, {
+                    localFailedArtifacts: [],
+                    returnedArtifacts: [
+                      { id: row.artifactId, platform: row.platform },
+                    ],
+                  });
+                }
+                if (input.action === "defer-review")
+                  Object.assign(
+                    queue.rows.find((r) => r.id === input.id)!,
+                    { reviewDeferred: true },
+                  );
                 if (input.action === "pause" || input.action === "resume")
                   queue.paused = input.action === "pause";
                 if (input.action === "cancel")
@@ -1179,9 +1213,9 @@ test("刷新后成片列表和本机队列都显示人工确认已发布", async
   await expect(
     page.getByText("有任务的结果待核对，队列已暂停", { exact: true }),
   ).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "恢复发布队列" }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "恢复发布队列" })).toHaveCount(
+    0,
+  );
 });
 for (const published of [false, true]) {
   const button = published ? "确认已发布" : "确认未发布";
@@ -1433,10 +1467,12 @@ test("发布工作台可在详情旁筛选成片，并在明确确认后批量�
       { artifactId: "f".repeat(32), title: "第二套发布标题" },
     ],
   });
-  await page.getByRole("button", { name: "暂停发布队列" }).click();
-  await expect(
-    page.getByRole("button", { name: "恢复发布队列" }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "暂停发布队列" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole("button", { name: "恢复发布队列" })).toHaveCount(
+    0,
+  );
   await queue
     .getByRole("button", { name: "取消", exact: true })
     .first()
@@ -1655,4 +1691,78 @@ test("同一成片双发分别入队，失败仅重试对应平台并保留话�
   await expect(
     config.getByRole("button", { name: "房源实拍", exact: true }),
   ).toHaveCount(0);
+});
+
+test("发布失败只进历史，本机提交前失败也从待处理移出", async ({ page }) => {
+  await desktopFixture(page);
+  await page.goto("/#/publish");
+  await page.evaluate((id) => {
+    const state = window as any;
+    state.__publishQueue.rows.push({
+      id: "offline-failed",
+      kind: "video",
+      platform: "channels",
+      state: "failed",
+      artifactId: id,
+      title: "失败的旧任务",
+      canReturnToTodo: true,
+      errorCode: "ASSET_UNAVAILABLE",
+    });
+    state.__notifyPublishing();
+  }, fixture.artifact.id);
+  const works = page.getByRole("region", { name: "成片与分发列表" });
+  await expect(
+    works.getByRole("button", { name: "第二套房源带看", exact: true }),
+  ).toBeVisible();
+  await expect(
+    works.getByRole("button", {
+      name: fixture.artifact.content.title,
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: /03 · 发布执行队列/ }).click();
+  await expect(page.getByText("当前发布执行队列空闲")).toBeVisible();
+  await page.getByRole("button", { name: "发布失败", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "失败的旧任务" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "重新发布" })).toBeVisible();
+  await page.getByRole("button", { name: "放回待处理" }).click();
+  await page.getByRole("button", { name: /02 · 成片与分发/ }).click();
+  await expect(
+    works.getByRole("button", {
+      name: fixture.artifact.content.title,
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__publishCount)).toBe(0);
+});
+
+test("回执未知可暂时跳过，历史仍可核对", async ({ page }) => {
+  await desktopFixture(page);
+  await page.goto("/#/publish");
+  await page.evaluate((id) => {
+    const state = window as any;
+    state.__publishQueue.rows.push({
+      id: "unverified",
+      kind: "video",
+      platform: "channels",
+      state: "unknown",
+      artifactId: id,
+      title: "待查回执",
+      accountId: "c".repeat(32),
+    });
+    state.__notifyPublishing();
+  }, fixture.artifact.id);
+  await page.getByRole("button", { name: /1 条发布结果待核对/ }).click();
+  await page.getByRole("button", { name: "暂时跳过" }).click();
+  await expect(page.getByText("当前发布执行队列空闲")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /1 条发布结果待核对/ }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: /全部执行历史/ }).click();
+  await expect(page.getByRole("button", { name: "待查回执" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "核对结果", exact: true }),
+  ).toBeVisible();
 });

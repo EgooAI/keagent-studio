@@ -37,7 +37,8 @@ import {
 import type { ProfileKey } from "./runtime/browser/contracts";
 import type { ExecutionStepReporter } from "./runtime/task-executor/execution-log";
 
-type AccountCheckReason = "background" | "manual" | "save" | "publish";
+type AccountCheckReason =
+  "background" | "manual" | "save" | "publish" | "queue";
 
 export class DouyinBrowser {
   private profiles: ProfileManager;
@@ -543,21 +544,27 @@ export class DouyinBrowser {
   check(
     accountId: string,
     reason: AccountCheckReason = "background",
+    signal?: AbortSignal,
   ): Promise<DouyinAccount> {
     const manual = reason === "manual" || reason === "save";
-    return this.run(accountId, manual, () =>
-      this.checkAccount(accountId, reason),
+    return this.run(
+      accountId,
+      manual,
+      () => this.checkAccount(accountId, reason, signal),
+      signal,
     );
   }
   private async checkAccount(
     accountId: string,
     reason: AccountCheckReason,
+    signal?: AbortSignal,
   ): Promise<DouyinAccount> {
     const account = await this.owned(accountId);
     const identity = await this.identity();
     if (
       account.platform === "channels" ||
       reason === "manual" ||
+      reason === "queue" ||
       reason === "publish"
     ) {
       const existing = this.chromeWindows.get(accountId);
@@ -577,7 +584,9 @@ export class DouyinBrowser {
           profileDir: this.profiles.chromePath(profile),
           expectedAccountId: account.platformUserId,
         },
-        this.lifetime.signal,
+        signal
+          ? AbortSignal.any([signal, this.lifetime.signal])
+          : this.lifetime.signal,
       );
       if (!result)
         throw new PublishingError("LOGIN_REQUIRED", "未获取视频号登录状态");

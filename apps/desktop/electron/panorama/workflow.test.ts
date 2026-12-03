@@ -2335,11 +2335,42 @@ describe("production queue", () => {
     migrated.persist(owner);
     const reopened = new PanoramaWorkflow(workflow.root, "", {});
     expect(await reopened.handle("user-a", "factory-list")).toMatchObject({
-      paused: true,
-      interrupted: 1,
+      paused: false,
+      interrupted: 0,
       counts: { all: 4, queued: 1, review: 2, done: 1 },
     });
     expect(reopened.active.size).toBe(0);
+  });
+
+  it("retries a disconnected preparation after backoff without requiring resume", async () => {
+    const { workflow, owner, pairs, call, releaseScripts } = batchFixture();
+    const provider = workflow.remote.getMockImplementation();
+    let attempts = 0;
+    workflow.remote.mockImplementation((method: string, input: any) => {
+      if (method === "script-vision" && ++attempts === 1)
+        throw Object.assign(new Error("fetch failed"), {
+          cause: { code: "ECONNREFUSED" },
+        });
+      return provider(method, input);
+    });
+    vi.useFakeTimers();
+    try {
+      releaseScripts();
+      await call("create", {
+        pairs: [pairs[0]],
+        requestId: "offline-preparation",
+      });
+      const item = workflow.store(owner).production.items[0];
+      await vi.waitFor(() => expect(item.networkRetry?.count).toBe(1));
+      expect(item.phase).toBe("pending");
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.waitFor(() => expect(item.phase).toBe("review"));
+      expect(item.error).toBeUndefined();
+      expect(attempts).toBe(2);
+    } finally {
+      workflow.stop();
+      vi.useRealTimers();
+    }
   });
 
   it("gates execution on approval, preserves FIFO, resumes after stop and retries only the failed archive", async () => {
@@ -2402,8 +2433,8 @@ describe("production queue", () => {
       expect((await call("list")).counts.review).toBe(2),
     );
     workflow.stop();
-    expect(await call("list")).toMatchObject({ paused: true, interrupted: 2 });
-    await call("resume");
+    expect(await call("list")).toMatchObject({ paused: false, interrupted: 0 });
+    workflow.queue.wake({ userId: "user-a", owner, assertCurrent: () => {} });
     await vi.waitFor(() => expect(active).toHaveLength(2));
     expect(active[1].job.id).toBe(active[0].job.id);
     active[1].finish();

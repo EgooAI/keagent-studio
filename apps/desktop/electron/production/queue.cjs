@@ -152,8 +152,14 @@ class ProductionQueue {
         interrupted++;
       }
       if (interrupted) {
-        data.interrupted = interrupted;
-        data.paused = true;
+        // Older versions set interrupted on shutdown; a plain saved pause may be manual.
+        data.paused = !!(
+          data.storageError ||
+          data.manualPause ||
+          (data.paused && !data.interrupted)
+        );
+        if (data.paused && !data.storageError) data.manualPause = true;
+        data.interrupted = 0;
         this.workflow.persist(owner);
       }
     }
@@ -681,6 +687,7 @@ class ProductionQueue {
     if (method === "pause" || method === "resume") {
       this.update(owner, data, {
         paused: method === "pause",
+        manualPause: method === "pause",
         ...(method === "resume"
           ? { interrupted: 0, storageError: undefined }
           : {}),
@@ -1615,6 +1622,29 @@ class ProductionQueue {
     } else throw new Error("未知的任务操作");
   }
 
+  wake(scope) {
+    scope.assertCurrent();
+    const data = this.data(scope.owner);
+    if (
+      data.storageError &&
+      !data.manualPause &&
+      Date.now() >= (this.storageRetryAt ?? 0)
+    ) {
+      this.storageRetryAt = Date.now() + 30000;
+      try {
+        this.update(scope.owner, data, {
+          paused: false,
+          storageError: undefined,
+          interrupted: 0,
+        });
+      } catch {
+        return;
+      }
+    }
+    if (!data.paused && data.items.some((item) => unfinished.has(item.phase)))
+      this.kick(scope);
+  }
+
   kick(scope) {
     this.scope = scope;
     this.pump();
@@ -1631,6 +1661,20 @@ class ProductionQueue {
     } catch {
       return;
     }
+    const now = Date.now();
+    clearTimeout(this.retryTimer);
+    const nextRetry = data.items.reduce((time, item) => {
+      const at = item.networkRetry?.at;
+      return at > now &&
+        (item.phase === "archiving" ||
+          (!data.paused && item.phase === "pending"))
+        ? Math.min(time, at)
+        : time;
+    }, Infinity);
+    if (Number.isFinite(nextRetry)) {
+      this.retryTimer = setTimeout(() => this.pump(), nextRetry - now);
+      this.retryTimer.unref?.();
+    }
     if (!data.paused) {
       while (this.preparing.size < 2 && !data.storageError) {
         const activeProperties = new Set(
@@ -1639,6 +1683,7 @@ class ProductionQueue {
         const next = data.items.reduce(
           (first, item) =>
             item.phase === "pending" &&
+            !(item.networkRetry?.at > now) &&
             !this.preparing.has(item.id) &&
             !activeProperties.has(item.property.id) &&
             (!first || item.createdAt < first.createdAt)
@@ -1666,7 +1711,9 @@ class ProductionQueue {
       !this.archiving &&
       this.workflow.archiveOutput
     ) {
-      const next = data.items.find((item) => item.phase === "archiving");
+      const next = data.items.find(
+        (item) => item.phase === "archiving" && !(item.networkRetry?.at > now),
+      );
       if (next) this.run(scope, next, "archive");
     }
   }
@@ -1773,7 +1820,12 @@ class ProductionQueue {
           assertCurrent,
         );
         assertCurrent();
-        patch({ phase: "archived", artifactId: artifact.id });
+        patch({
+          phase: "archived",
+          artifactId: artifact.id,
+          networkRetry: undefined,
+          error: undefined,
+        });
       }
     };
     void execute()
@@ -1796,8 +1848,38 @@ class ProductionQueue {
               : "failed";
         try {
           assertCurrent();
+          // A connection refusal precedes submission. Archiving also has a durable source-revision receipt.
+          const offline = [
+            "ECONNREFUSED",
+            "ENETUNREACH",
+            "EHOSTUNREACH",
+            "ENOTFOUND",
+            "EAI_AGAIN",
+          ].includes(error?.cause?.code || error?.code);
+          const retryable =
+            (step === "prepare" && offline) ||
+            (step === "archive" &&
+              (offline ||
+                error?.name === "TimeoutError" ||
+                [429, 502, 503, 504].includes(error?.status) ||
+                failureKind(error) === "network"));
+          const attempts =
+            item.networkRetry?.step === step ? item.networkRetry.count : 0;
+          if (retryable && attempts < 3) {
+            patch({
+              phase: step === "archive" ? "archiving" : "pending",
+              error: "网络暂时不可用，等待重试",
+              networkRetry: {
+                step,
+                count: attempts + 1,
+                at: Date.now() + 5000 * 2 ** attempts,
+              },
+            });
+            return;
+          }
           patch({
             phase,
+            networkRetry: undefined,
             error: reason(error),
             failureStage: step === "prepare" ? "preparing" : undefined,
             failureKind:
@@ -1832,6 +1914,7 @@ class ProductionQueue {
   }
 
   stop() {
+    clearTimeout(this.retryTimer);
     if (!this.scope) return;
     this.generation++;
     const { owner } = this.scope;
@@ -1854,8 +1937,8 @@ class ProductionQueue {
       }
     }
     if (interrupted.length) {
-      data.paused = true;
-      data.interrupted = interrupted.length;
+      data.paused = !!(data.manualPause || data.storageError || data.paused);
+      data.interrupted = 0;
       try {
         this.workflow.persist(owner);
       } catch (error) {

@@ -133,6 +133,9 @@ export interface DouyinBatchInput {
   entries: DouyinQueueEntry[];
 }
 export interface DouyinQueueRow {
+  reviewDeferred?: boolean;
+  returnedToTodo?: boolean;
+  canReturnToTodo?: boolean;
   platform?: SocialPlatform;
   createdAt?: string;
   checkedAt?: string;
@@ -154,6 +157,11 @@ export interface DouyinQueueRow {
   progress?: number;
 }
 export interface DouyinQueue {
+  stalled?: boolean;
+  historyCount?: number;
+  pauseReason?: "manual" | "storage" | "session";
+  returnedArtifacts?: { id: string; platform: SocialPlatform }[];
+  localFailedArtifacts?: { id: string; platform: SocialPlatform }[];
   paused: boolean;
   messageResumeAvailable?: boolean;
   rows: DouyinQueueRow[];

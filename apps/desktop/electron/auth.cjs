@@ -395,6 +395,23 @@ function registerAuth(
       verifiedUserId = data.userId;
       renewLease();
       if (workflow.stores) {
+        const userId = data.userId;
+        try {
+          workflow.queue.wake({
+            userId,
+            owner: workflow.owner(userId),
+            assertCurrent: () => {
+              if (
+                generation !== identityGeneration ||
+                verifiedUserId !== userId ||
+                !token
+              )
+                throw new Error("请重新登录");
+            },
+          });
+        } catch (error) {
+          console.error("无法恢复本机生产队列", error);
+        }
         library.wake(data.userId);
         diagnostics.wake(workflow.owner(data.userId));
       }

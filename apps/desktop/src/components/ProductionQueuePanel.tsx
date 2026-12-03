@@ -15,14 +15,7 @@ import {
   Table,
   Tooltip,
 } from "antd";
-import {
-  ArrowUpRight,
-  CheckCircle2,
-  Pause,
-  Play,
-  Plus,
-  Search,
-} from "lucide-react";
+import { ArrowUpRight, CheckCircle2, Play, Plus, Search } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { isLive } from "@keagent/api-client";
 import { formatDate } from "./common";
@@ -463,26 +456,18 @@ export function ProductionQueuePanel({
 
   return (
     <div className="production-queue-embedded">
-      {list.data?.storageError && (
-        <Alert
-          type="error"
-          showIcon
-          title={list.data.storageError}
-          description="请检查本机存储空间后恢复生产队列。"
-          style={{ marginBottom: 12 }}
-        />
-      )}
-      {!!list.data?.interrupted && (
+      {list.data?.paused && (
         <Alert
           showIcon
           type="warning"
-          title={`${list.data.interrupted} 条任务在上次退出或登录中断时暂停`}
-          description="点击右侧「恢复生产引擎」后将继续处理排队任务。"
-          style={{ marginBottom: 12 }}
+          title={list.data.storageError || "生产任务之前已暂停"}
+          description={
+            list.data.storageError
+              ? "请检查本机存储空间，恢复可写后会继续生产。"
+              : "可以继续处理已排队的任务。"
+          }
           action={
             <Button
-              size="small"
-              type="primary"
               disabled={busy}
               onClick={() =>
                 void run(async () => {
@@ -491,7 +476,7 @@ export function ProductionQueuePanel({
                 })
               }
             >
-              立即恢复
+              {list.data.storageError ? "重新检查" : "继续生产"}
             </Button>
           }
         />
@@ -612,18 +597,6 @@ export function ProductionQueuePanel({
               </Button>
             </>
           )}
-          <Button
-            disabled={!list.data || busy}
-            icon={list.data?.paused ? <Play size={14} /> : <Pause size={14} />}
-            onClick={() =>
-              void run(async () => {
-                await factoryRequest(list.data?.paused ? "resume" : "pause");
-                await refresh();
-              })
-            }
-          >
-            {list.data?.paused ? "恢复生产引擎" : "暂停生产引擎"}
-          </Button>
         </Space>
       </div>
 

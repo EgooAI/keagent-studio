@@ -121,6 +121,9 @@ export const douyinApi = {
       | "resume"
       | "resume-message"
       | "cancel"
+      | "repair"
+      | "return-to-todo"
+      | "defer-review"
       | "clear-interrupted"
       | "confirm-sent"
       | "confirm-failed",
