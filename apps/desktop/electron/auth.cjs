@@ -183,6 +183,26 @@ function registerAuth(
     }, 90000);
     lease.unref();
   }
+  let previewSession;
+  async function previewIdentity() {
+    const generation = identityGeneration;
+    const expired = () =>
+      Object.assign(new Error("登录状态已变更，请重新登录"), { status: 401 });
+    if (!token) throw expired();
+    if (!verifiedUserId) {
+      if (previewSession?.generation !== generation) {
+        const pending = request("/v1/session").finally(() => {
+          if (previewSession?.generation === generation)
+            previewSession = undefined;
+        });
+        previewSession = { generation, pending };
+      }
+      await previewSession.pending;
+    }
+    if (generation !== identityGeneration || !token || !verifiedUserId)
+      throw expired();
+    return { userId: verifiedUserId, deviceId, generation };
+  }
   workflow.ensureCloudProperty = (owner, id) =>
     verifiedUserId && owner === workflow.owner(verifiedUserId)
       ? library.ensureProperty(verifiedUserId, id)
@@ -463,6 +483,44 @@ function registerAuth(
         (method === "voice.create" ? 14 * 1024 * 1024 : 1048576)
     )
       throw new Error("非法桌面请求");
+    if (method === "diagnostics.preview") {
+      const { kind, reason, ref } = args[0] || {};
+      const stages = {
+        shot: "assets",
+        image: "assets",
+        video: "render",
+        audio: "assets",
+        voice: "voice",
+      };
+      const reasons = {
+        missing: ["asset_source", "ENOENT", 404],
+        access: ["http_error", "EACCES", 403],
+        session: ["http_error", undefined, 401],
+        decode: ["media_format", "codec_error", 422],
+        network: ["network", undefined, 503],
+        unavailable: ["unknown", undefined, 0],
+      };
+      if (
+        verifiedUserId &&
+        Object.hasOwn(stages, kind) &&
+        Object.hasOwn(reasons, reason) &&
+        typeof ref === "string" &&
+        ref.length <= 2048
+      ) {
+        const owner = workflow.owner(verifiedUserId);
+        const [code, detail, status] = reasons[reason];
+        diagnostics.log(owner, {
+          at: new Date().toISOString(),
+          kind: "desktop",
+          stage: stages[kind],
+          code,
+          detail,
+          status,
+          requestId: previewRef(owner, ref),
+        });
+      }
+      return;
+    }
     if (method === "diagnostics.upload" || method === "diagnostics.pending") {
       const end = Date.now();
       const user = verifiedUserId || (await request("/v1/session")).data.userId;
@@ -790,14 +848,18 @@ function registerAuth(
       const cachedCatalog =
         method === "panorama.factory-catalog" && args[0]?.cachedOnly === true;
       if (cachedCatalog && (!token || !verifiedUserId)) return null;
-      const identity =
-        cachedCatalog ||
-        ([
-          "panorama.property-vr-status",
-          "panorama.factory-review-shot",
-        ].includes(method) &&
-          token &&
-          verifiedUserId)
+      const identity = [
+        "panorama.factory-shot-preview",
+        "panorama.factory-materials",
+      ].includes(method)
+        ? await previewIdentity()
+        : cachedCatalog ||
+            ([
+              "panorama.property-vr-status",
+              "panorama.factory-review-shot",
+            ].includes(method) &&
+              token &&
+              verifiedUserId)
           ? { userId: verifiedUserId }
           : (await request("/v1/session")).data;
       let property;
@@ -918,6 +980,19 @@ function registerAuth(
           stage,
           code: failure ? failureKind(failure, stage) : "ok",
           detail: errorDetail(failure),
+          ...(failure &&
+          [
+            "panorama.factory-shot-preview",
+            "voice.preview",
+            "voice.preview-public",
+          ].includes(method)
+            ? {
+                requestId: previewRef(
+                  workflow.owner(user),
+                  args?.[0]?.shotId || args?.[0]?.id,
+                ),
+              }
+            : {}),
           durationMs: Math.min(86400000, Math.max(0, Date.now() - started)),
         });
     }
@@ -989,6 +1064,7 @@ function registerAuth(
       identityListeners.add(listener);
       return () => identityListeners.delete(listener);
     },
+    previewIdentity,
     async publishingIdentity() {
       const generation = identityGeneration;
       const session = (await request("/v1/session")).data;
@@ -1007,10 +1083,14 @@ function registerAuth(
       return (await request(route, input)).data;
     },
     async media(requestURL) {
-      if (!token) throw new Error("请重新登录");
-      const generation = identityGeneration;
-      const identity = (await request("/v1/session")).data;
-      if (generation !== identityGeneration) throw new Error("请重新登录");
+      const identity = await previewIdentity();
+      const assertCurrent = () => {
+        if (
+          identity.generation !== identityGeneration ||
+          identity.userId !== verifiedUserId
+        )
+          throw Object.assign(new Error("登录状态已变更"), { status: 401 });
+      };
       const url = new URL(requestURL);
       const [, owner, kind, id, filename] = url.pathname.split("/");
       if (owner === workflow.owner(identity.userId)) {
@@ -1019,7 +1099,7 @@ function registerAuth(
             owner,
             id.slice(0, -4),
           );
-          if (generation !== identityGeneration) throw Error("登录状态已变更");
+          assertCurrent();
           return playable;
         }
         if (kind === "music" && !filename)
@@ -1027,9 +1107,19 @@ function registerAuth(
         if (kind === "jobs" && ["final.mp4", "cover.jpg"].includes(filename))
           await workflow.ensureCloudFile(owner, "film", id);
       }
-      if (generation !== identityGeneration) throw Error("登录状态已变更");
-      return workflow.mediaFile(identity.userId, url);
+      assertCurrent();
+      const file = await workflow.previewFile(identity.userId, url);
+      assertCurrent();
+      return file;
     },
   };
+}
+function previewRef(owner, value) {
+  if (typeof value !== "string") return undefined;
+  return crypto
+    .createHash("sha256")
+    .update(owner + "/" + value.split("?")[0])
+    .digest("hex")
+    .slice(0, 32);
 }
 module.exports = { registerAuth };

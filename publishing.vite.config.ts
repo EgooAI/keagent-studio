@@ -13,6 +13,12 @@ export default defineConfig({
     target: "node22",
     outDir: "apps/desktop/electron/publishing/dist",
     emptyOutDir: true,
+    commonjsOptions: {
+      include: [
+        /node_modules/,
+        /panorama[/\\](?:preview-images|media-command)\.cjs$/,
+      ],
+    },
     lib: {
       entry: "apps/desktop/electron/publishing/index.ts",
       formats: ["cjs"],

@@ -1,5 +1,11 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -12,9 +18,17 @@ import type {
 import { PublishingFiles } from "./files";
 vi.mock("electron", () => ({
   dialog: { showOpenDialog: vi.fn() },
-  nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
 }));
 const roots: string[] = [];
+beforeAll(() => {
+  const bundled = path.resolve(
+    "output/desktop-media-tools",
+    process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg",
+  );
+  if (!process.env.FFMPEG_PATH && existsSync(bundled))
+    vi.stubEnv("FFMPEG_PATH", bundled);
+});
+afterAll(() => vi.unstubAllEnvs());
 afterEach(() =>
   roots
     .splice(0)
@@ -61,6 +75,13 @@ function setup() {
 }
 it("copies and verifies fixed bytes without exposing local paths in previews", async () => {
   const h = setup();
+  const originalCover = readFileSync(
+    new URL("../../public/media/interior-1.jpg", import.meta.url),
+  );
+  const cover = h.handoff.assets.find((asset) => asset.kind === "cover")!;
+  writeFileSync(h.locations.get(cover.id)!, originalCover);
+  cover.byteSize = originalCover.length;
+  cover.sha256 = createHash("sha256").update(originalCover).digest("hex");
   const snapshot = await h.files.snapshot(
     "controlled-request-0001",
     h.handoff.assets,
@@ -69,6 +90,10 @@ it("copies and verifies fixed bytes without exposing local paths in previews", a
   expect(readFileSync(snapshot.video).toString()).toBe("controlled-test-video");
   const preview = await h.files.preview(h.handoff.assets, h.resolver);
   expect(preview.video).toMatch(/^keagent:\/\/douyin\/preview\/[a-f0-9]{32}$/);
+  expect(preview.cover).toBe("keagent://douyin/preview/" + cover.id);
+  expect(readFileSync(await h.files.media(new URL(preview.cover)))).toEqual(
+    originalCover,
+  );
   expect(JSON.stringify(preview)).not.toContain(h.root);
 });
 it("rejects changed real bytes even when the resolver repeats old metadata", async () => {
@@ -78,6 +103,45 @@ it("rejects changed real bytes even when the resolver repeats old metadata", asy
     h.files.snapshot("controlled-request-0001", h.handoff.assets, h.resolver),
   ).rejects.toMatchObject({ code: "ASSET_CHANGED" });
 });
+it.each(["missing", "undecodable"])(
+  "previews the verified MP4 and extracts its first frame with a %s cover",
+  async (problem) => {
+    const h = setup();
+    const video = h.handoff.assets.find((asset) => asset.kind === "video")!;
+    const cover = h.handoff.assets.find((asset) => asset.kind === "cover")!;
+    const bytes = readFileSync(
+      new URL("../../public/media/demo-property.mp4", import.meta.url),
+    );
+    writeFileSync(h.locations.get(video.id)!, bytes);
+    video.byteSize = bytes.length;
+    video.sha256 = createHash("sha256").update(bytes).digest("hex");
+    if (problem === "missing") rmSync(h.locations.get(cover.id)!);
+    const preview = await h.files.preview(h.handoff.assets, h.resolver);
+    expect(readFileSync(await h.files.media(new URL(preview.video)))).toEqual(
+      bytes,
+    );
+    expect(preview.cover).toContain("/poster/");
+    const poster = await h.files.media(new URL(preview.cover));
+    expect(readFileSync(poster).subarray(0, 3)).toEqual(
+      Buffer.from([255, 216, 255]),
+    );
+    writeFileSync(poster, Buffer.alloc(64));
+    expect(
+      readFileSync(await h.files.media(new URL(preview.cover))).length,
+    ).toBeGreaterThan(64);
+    if (problem === "missing") {
+      await expect(
+        h.files.snapshot(
+          "controlled-request-preview",
+          h.handoff.assets,
+          h.resolver,
+        ),
+      ).rejects.toThrow();
+    }
+    h.identity.userId = "another-owner";
+    await expect(h.files.media(new URL(preview.cover))).rejects.toThrow();
+  },
+);
 it("does not guess file paths when a token mapping is missing", async () => {
   const h = setup();
   h.resolver.resolve = async () => {
@@ -92,9 +156,8 @@ it("does not guess file paths when a token mapping is missing", async () => {
 });
 it("keeps a selected PNG cover as a consumer-only opaque reference", async () => {
   const h = setup();
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aC9sAAAAASUVORK5CYII=",
-    "base64",
+  const png = readFileSync(
+    new URL("../../public/keagent-icon.png", import.meta.url),
   );
   const file = path.join(h.root, "replacement.png");
   writeFileSync(file, png);

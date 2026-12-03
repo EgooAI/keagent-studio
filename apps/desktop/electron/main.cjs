@@ -12,6 +12,7 @@ const {
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { previewMediaResponse } = require("./media-protocol.cjs");
 const productName = "AI来客";
 const devPort = Number(
   (!app.isPackaged && app.commandLine.getSwitchValue("keagent-dev-port")) ||
@@ -193,6 +194,7 @@ function returnWindowSetup(window) {
     {
       updateClosing: () => updates?.state().phase === "closing",
       identity: () => identity.publishingIdentity(),
+      previewIdentity: () => identity.previewIdentity(),
       request: (route, input) => identity.businessRequest(route, input),
       exchange,
       resolver: artifactMedia.registry,
@@ -433,47 +435,12 @@ app.whenReady().then(() => {
   });
   protocol.handle("keagent", async (request) => {
     const url = new URL(request.url);
-    if (url.hostname === "douyin") {
-      try {
-        const response = await net.fetch(
-          pathToFileURL(await publishing.media(url)).toString(),
-        );
-        const headers = new Headers(response.headers);
-        headers.set("Cache-Control", "no-store");
-        return new Response(response.body, {
-          status: response.status,
-          headers,
-        });
-      } catch {
-        return new Response("Media unavailable", { status: 403 });
-      }
-    }
-    if (url.hostname === "media") {
-      try {
-        const response = await net.fetch(
-          pathToFileURL(await identity.media(request.url)).toString(),
-          {
-            headers: request.headers.has("Range")
-              ? { Range: request.headers.get("Range") }
-              : {},
-          },
-        );
-        const headers = new Headers(response.headers);
-        const origin = request.headers.get("Origin");
-        if (
-          origin === "keagent://app" ||
-          (!app.isPackaged && origin === devOrigin)
-        )
-          headers.set("Access-Control-Allow-Origin", origin);
-        headers.set("Cache-Control", "no-store");
-        return new Response(response.body, {
-          status: response.status,
-          headers,
-        });
-      } catch {
-        return new Response("Media unavailable", { status: 403 });
-      }
-    }
+    if (url.hostname === "media" || url.hostname === "douyin")
+      return previewMediaResponse(request, url, {
+        identity,
+        publishing,
+        devOrigin: app.isPackaged ? undefined : devOrigin,
+      });
     const root = path.resolve(__dirname, "../dist");
     let pathname;
     try {
@@ -494,7 +461,7 @@ app.whenReady().then(() => {
       const headers = new Headers(response.headers);
       headers.set(
         "Content-Security-Policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: keagent://media keagent://douyin https://*.ljcdn.com; media-src 'self' blob: keagent://media keagent://douyin; connect-src 'self'; object-src 'none'; base-uri 'self'",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: keagent://media keagent://douyin https://*.ljcdn.com; media-src 'self' blob: keagent://media keagent://douyin; connect-src 'self' keagent://media keagent://douyin; object-src 'none'; base-uri 'self'",
       );
       return new Response(response.body, { status: response.status, headers });
     } catch {

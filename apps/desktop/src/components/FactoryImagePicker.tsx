@@ -1,3 +1,4 @@
+import { ShotThumb } from "./ShotThumb";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -32,31 +33,6 @@ const viewQuery = (propertyId: string, stationId: string) => ({
   staleTime: Infinity,
   retry: false as const,
 });
-function thumbnailQuery(propertyId: string, shotId: string) {
-  return {
-    queryKey: ["factory-shot-preview", propertyId, shotId],
-    queryFn: () =>
-      factoryRequest<{ url: string }>("shot-preview", { propertyId, shotId }),
-    staleTime: Infinity,
-    retry: false as const,
-  };
-}
-function Thumbnail({
-  propertyId,
-  id,
-  url,
-}: {
-  propertyId: string;
-  id: string;
-  url?: string;
-}) {
-  const q = useQuery({ ...thumbnailQuery(propertyId, id), enabled: !url });
-  return url || q.data?.url ? (
-    <img alt="" src={url || q.data?.url} />
-  ) : (
-    <span>{q.error ? "预览失败" : "正在取景…"}</span>
-  );
-}
 function readShot(id: string) {
   try {
     return parseShotId(id);
@@ -316,7 +292,12 @@ export function FactoryImagePicker({
                     }
                   >
                     <div className="factory-view-photo">
-                      <img src={v.url} alt={v.label} />
+                      <ShotThumb
+                        propertyId={property.id}
+                        id={v.id}
+                        url={v.url}
+                        alt={v.label}
+                      />
                       <i
                         style={{
                           aspectRatio:
@@ -405,7 +386,7 @@ export function FactoryImagePicker({
             )?.views || st?.views;
           return (
             <li key={id}>
-              <Thumbnail
+              <ShotThumb
                 propertyId={property.id}
                 id={id}
                 url={views?.find((v) => v.id === id)?.url}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "antd";
 import { request } from "../panoramaClient";
+import { usePreviewPlayback } from "../MediaPreview";
 import { playExclusiveAudio, releaseAudio } from "../MusicLibrary";
 type PreviewInput =
   | {
@@ -23,15 +24,20 @@ export function TransitionPreview({
   const [loading, setLoading] = useState(false),
     [error, setError] = useState("");
   const audio = useRef<HTMLAudioElement>(null);
+  const preview = usePreviewPlayback("audio", result?.url);
   useEffect(() => {
     const el = audio.current;
     return () => releaseAudio(el);
-  }, [result]);
+  }, [result, preview.attempt]);
   async function listen() {
     setError("");
     setLoading(true);
     try {
       if (result && audio.current) {
+        if (audio.current.error || preview.message) {
+          preview.retry();
+          return;
+        }
         audio.current.currentTime = 0;
         await audio.current.play();
       } else setResult(await request("preview-opening-transition", input));
@@ -49,25 +55,33 @@ export function TransitionPreview({
         onClick={() => void listen()}
       >
         {"draftId" in input
-          ? result
-            ? "再听一次"
-            : "试听衔接"
+          ? preview.message
+            ? "重试试听"
+            : result
+              ? "再听一次"
+              : "试听衔接"
           : "试听开场衔接"}
       </Button>
       {result && (
         <>
           <audio
+            key={preview.attempt}
             ref={audio}
             aria-label="开场与配音衔接试听"
             controls
             autoPlay
-            src={result.url}
+            src={preview.url}
+            onError={(event) =>
+              void preview.failed(event.currentTarget.error?.code)
+            }
             onPlay={(e) => playExclusiveAudio(e.currentTarget)}
           />
           <small>本次合成倍率 {result.rate.toFixed(2)}×</small>
         </>
       )}
-      {error && <small role="alert">{error}</small>}
+      {(preview.message || error) && (
+        <small role="alert">{preview.message || error}</small>
+      )}
     </div>
   );
 }

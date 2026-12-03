@@ -81,7 +81,8 @@ function desktopStage(method) {
     )
   )
     return "assets";
-  if (/^voice\.(?:prepare|create)/.test(method)) return "voice";
+  if (method === "panorama.factory-shot-preview") return "assets";
+  if (/^voice\.(?:prepare|create|preview)/.test(method)) return "voice";
   if (/^panorama\.(?:start|retry|preview|export)/.test(method)) return "render";
 }
 function requestStage(route) {

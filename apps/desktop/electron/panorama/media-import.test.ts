@@ -2,7 +2,15 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { mkdtemp, readFile, rm, copyFile, mkdir } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  rm,
+  copyFile,
+  mkdir,
+  readdir,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -29,6 +37,120 @@ afterAll(async () => {
   vi.unstubAllEnvs();
   if (root) await rm(root, { recursive: true, force: true });
 });
+it("repairs a corrupt cube strip and frame for the first of six selected shots on local preview", async () => {
+  const w = new PanoramaWorkflow(root, "", {});
+  const user = "local-preview";
+  const owner = w.owner(user);
+  const bytes = await readFile(
+    new URL("../../public/media/interior-1.jpg", import.meta.url),
+  );
+  const asset = createHash("sha256").update(bytes).digest("hex") + ".jpg";
+  const dir = w.directory(owner);
+  const cache = path.join(dir, "cache");
+  await mkdir(path.join(dir, "assets"), { recursive: true });
+  await writeFile(path.join(dir, "assets", asset), bytes);
+  const property = { id: "selected-home", panoramas: [] };
+  const stations = ["first", "second"].map((id) => ({
+    id,
+    room: id,
+    kind: "panorama",
+    asset,
+    cubeFaces: Object.fromEntries(
+      ["front", "back", "left", "right", "up", "down"].map((face) => [
+        face,
+        asset,
+      ]),
+    ),
+  }));
+  w.store(owner).imports[property.id] = { property, scenes: stations };
+  w.factoryProperties = vi.fn(() => {
+    throw Error("local only");
+  });
+  const selected = [
+    "first:custom:0.0:0.0",
+    "first:right",
+    "first:back",
+    "first:left",
+    "second:right",
+    "second:left",
+  ];
+  const preview = () =>
+    w.handle(user, "factory-shot-preview", {
+      propertyId: property.id,
+      shotId: selected[0],
+    });
+  const expected = await preview();
+  const frame = w.mediaFile(user, new URL(expected.url));
+  const original = await readFile(frame);
+  const strip = (await readdir(cache)).find((f) => f.startsWith("cubestrip-"))!;
+  await writeFile(path.join(cache, strip), Buffer.alloc(200, 85));
+  await writeFile(frame, Buffer.alloc(300, 85));
+  expect(await Promise.all([preview(), preview()])).toEqual([
+    expected,
+    expected,
+  ]);
+  expect(await readFile(frame)).toEqual(original);
+  expect(await readFile(path.join(dir, "assets", asset))).toEqual(bytes);
+  stations[0].cubeFaces.up = "b".repeat(64) + ".png";
+  const remainingFace = await preview();
+  const fallback = await w.previewFile(user, new URL(remainingFace.url));
+  expect((await media.probe(fallback, dir)).streams[0]).toMatchObject({
+    width: 480,
+    height: 300,
+  });
+  expect(remainingFace.url).not.toBe(expected.url);
+  await expect(
+    w.handle(user, "factory-shot-preview", {
+      propertyId: property.id,
+      shotId: "first:custom:27.0:0.0",
+    }),
+  ).rejects.toThrow();
+  expect(w.factoryProperties).not.toHaveBeenCalled();
+}, 30000);
+
+it("fully decodes uploads, rejects broken PNGs before storing them and rebuilds historical thumbnails", async () => {
+  const w = new PanoramaWorkflow(root, "", {});
+  const user = "image-preview",
+    owner = w.owner(user);
+  const file = path.join(root, "image-preview.png");
+  await media.run(
+    process.env.FFMPEG_PATH || "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=black@0:size=512x512,format=rgba",
+      "-frames:v",
+      "1",
+      file,
+    ],
+    root,
+  );
+  const bytes = await readFile(file);
+  const image = await w.importBytes(owner, bytes, "全透明参考图", "reference");
+  const broken = Buffer.from(bytes);
+  broken.fill(0, broken.indexOf("IDAT") + 4, broken.indexOf("IDAT") + 6);
+  const dir = path.join(w.directory(owner), "assets");
+  for (const data of [
+    broken,
+    bytes.subarray(0, Math.floor(bytes.length / 3)),
+  ]) {
+    await expect(
+      w.importBytes(owner, data, "损坏图片", "reference"),
+    ).rejects.toThrow();
+    expect(await readdir(dir)).toEqual([image.asset]);
+  }
+  const url = new URL(image.url.replace("/assets/", "/thumbnail/"));
+  const thumb = await w.previewFile(user, url);
+  const healthy = await readFile(thumb);
+  await writeFile(thumb, Buffer.alloc(80));
+  expect(await readFile(await w.previewFile(user, url))).toEqual(healthy);
+  await expect(w.previewFile("other", url)).rejects.toThrow("无权访问");
+  await writeFile(path.join(dir, image.asset), broken);
+  await expect(w.previewFile(user, url)).rejects.toMatchObject({ status: 422 });
+}, 30000);
 it("exports the reviewed left and right pans in opposite directions around the framing center", async () => {
   const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg",
     signal = AbortSignal.timeout(60000);

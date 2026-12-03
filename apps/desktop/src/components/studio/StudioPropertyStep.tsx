@@ -1,3 +1,4 @@
+import { thumbnailURL } from "../MediaPreview";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -186,7 +187,7 @@ export function StudioPropertyStep({
                 >
                   <div className="wizard-property-cover">
                     {cover ? (
-                      <img src={cover} alt={row.title} loading="lazy" />
+                      <img src={thumbnailURL(cover)} alt={row.title} loading="lazy" />
                     ) : (
                       <div className="wizard-property-placeholder">
                         <Building2 size={28} />

@@ -1644,6 +1644,12 @@
   display: grid;
   gap: 16px;
 }
+.film-cover-caption {
+  display: block;
+  padding: 6px 10px;
+  color: #e1e5ef;
+  text-align: center;
+}
 .screening-success-head {
   display: flex;
   align-items: center;
@@ -2096,4 +2102,26 @@
   .personal-summary .sidebar-profile .sidebar-credit-balance {
     display: block;
   }
+}
+.media-preview-feedback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  text-align: center;
+}
+.screening-player-box .media-preview-feedback,
+.douyin-video-preview .media-preview-feedback,
+.wizard-film-thumb .media-preview-feedback {
+  color: #e1e5ef;
+}
+.media-preview-feedback button {
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px 8px;
 }

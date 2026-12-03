@@ -1,18 +1,13 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { PreviewImage } from "./MediaPreview";
 import type { PanoramaScene } from "@keagent/shared-types";
 import "./property-materials.css";
 
 function MaterialThumbnail({ src, label }: { src?: string; label: string }) {
-  const [failedSource, setFailedSource] = useState<string>();
   return (
     <li className="property-material-thumbnail">
-      {src && src !== failedSource ? (
-        <img
-          src={src}
-          alt={label}
-          loading="lazy"
-          onError={() => setFailedSource(src)}
-        />
+      {src ? (
+        <PreviewImage key={src} src={src} alt={label} loading="lazy" />
       ) : (
         <span role="img" aria-label={`${label}，预览不可用`}>
           预览不可用

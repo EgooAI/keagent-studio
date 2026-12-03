@@ -1,3 +1,4 @@
+import { thumbnailURL } from "./MediaPreview";
 import { useEffect, useMemo, useState } from "react";
 import {
   App,
@@ -193,7 +194,7 @@ export function PropertyPicker({
                   aria-label={`选择${property.title}`}
                   aria-pressed={selected.includes(property.id)}
                 >
-                  <img src={property.image} alt={property.title} />
+                  <img src={thumbnailURL(property.image)} alt={property.title} />
                   <span className="property-choice-badge">
                     {published.has(property.id) ? "已发布过" : "未发布过"}
                   </span>

@@ -1,3 +1,4 @@
+import { usePreviewPlayback } from "./MediaPreview";
 import { MediaDrop, importMedia } from "./MediaDrop";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -62,10 +63,10 @@ export function MusicPreview({
   volume?: number;
 }) {
   const audio = useRef<HTMLAudioElement>(null);
-  const [failed, setFailed] = useState(false);
+  const preview = usePreviewPlayback("audio", track.url, track.id);
   useEffect(() => {
     if (audio.current) audio.current.volume = volume / 100;
-  }, [volume]);
+  }, [volume, preview.attempt]);
   useEffect(() => {
     const element = audio.current;
     return () => {
@@ -74,13 +75,15 @@ export function MusicPreview({
         playing = null;
       }
     };
-  }, []);
+  }, [preview.attempt, track.url]);
   return (
     <>
       <audio
+        key={preview.attempt}
         ref={audio}
         style={{ width: 260, maxWidth: "100%" }}
-        src={track.url}
+        src={preview.url}
+        autoPlay={preview.attempt > 0}
         controls
         preload="none"
         aria-label={`试听 ${track.name}`}
@@ -90,14 +93,16 @@ export function MusicPreview({
         onEnded={(event) => {
           if (playing === event.currentTarget) playing = null;
         }}
-        onError={() => setFailed(true)}
-        onCanPlay={() => setFailed(false)}
+        onError={(event) =>
+          void preview.failed(event.currentTarget.error?.code)
+        }
       />
-      {failed && (
+      {preview.message && (
         <small role="status">
-          {track.cloud
-            ? "无法播放此曲目，请检查网络后重试。"
-            : "无法播放此曲目。请检查本机音乐文件。"}
+          {preview.message}{" "}
+          <button type="button" onClick={preview.retry}>
+            重试试听
+          </button>
         </small>
       )}
     </>

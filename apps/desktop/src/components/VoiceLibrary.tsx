@@ -1,4 +1,5 @@
 import { VoiceSampleInput } from "./VoiceSampleInput";
+import { reportPreview, usePreviewPlayback } from "./MediaPreview";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -57,6 +58,8 @@ export function VoiceLibraryPanel() {
   const authorized = clonePrice !== undefined && acceptedPrice === clonePrice;
   const [busy, setBusy] = useState(false);
   const [audioURL, setAudioURL] = useState("");
+  const [sampleId, setSampleId] = useState("");
+  const preview = usePreviewPlayback("voice", audioURL, sampleId);
   const requestKey = useRef(crypto.randomUUID());
   const pendingVoices = useRef<PersonalVoice[]>([]);
   pendingVoices.current =
@@ -95,6 +98,22 @@ export function VoiceLibraryPanel() {
       void message.error(error instanceof Error ? error.message : "操作失败");
     } finally {
       setBusy(false);
+    }
+  }
+  async function listen(
+    method: "voice.preview-public" | "voice.preview",
+    id: string,
+  ) {
+    const sample = await authRequest<{ audio: string; mime: string }>(method, [
+      { id },
+    ]);
+    try {
+      const url = audioBlobURL(sample.audio, sample.mime);
+      setSampleId(id);
+      setAudioURL(url);
+    } catch {
+      reportPreview("voice", "decode", id);
+      throw new Error("收到的音色样音无法解码，请检查样音文件。");
     }
   }
   function resetUpload() {
@@ -168,13 +187,8 @@ export function VoiceLibraryPanel() {
           <Button
             disabled={!publicVoice || busy || !library.data?.cloudEnabled}
             onClick={() =>
-              void act(async () => {
-                const sample = await authRequest<{
-                  audio: string;
-                  mime: string;
-                }>("voice.preview-public", [{ id: publicVoice }]);
-                setAudioURL(audioBlobURL(sample.audio, sample.mime));
-              })
+              publicVoice &&
+              void act(() => listen("voice.preview-public", publicVoice))
             }
           >
             试听公共音色
@@ -253,13 +267,7 @@ export function VoiceLibraryPanel() {
                 <Button
                   disabled={voice.status !== "ready" || busy}
                   onClick={() =>
-                    void act(async () => {
-                      const sample = await authRequest<{
-                        audio: string;
-                        mime: string;
-                      }>("voice.preview", [{ id: voice.id }]);
-                      setAudioURL(audioBlobURL(sample.audio, sample.mime));
-                    })
+                    void act(() => listen("voice.preview", voice.id))
                   }
                 >
                   试听本人音色
@@ -288,7 +296,23 @@ export function VoiceLibraryPanel() {
       {audioURL && (
         <div style={{ marginTop: 20 }}>
           <p>音色试听</p>
-          <audio key={audioURL} src={audioURL} controls autoPlay />
+          <audio
+            key={audioURL + preview.attempt}
+            src={audioURL}
+            controls
+            autoPlay
+            onError={(event) =>
+              void preview.failed(event.currentTarget.error?.code)
+            }
+          />
+          {preview.message && (
+            <small role="alert">
+              {preview.message}{" "}
+              <button type="button" onClick={preview.retry}>
+                重试试听
+              </button>
+            </small>
+          )}
         </div>
       )}
       <Modal

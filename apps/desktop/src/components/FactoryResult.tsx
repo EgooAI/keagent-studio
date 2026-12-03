@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PreviewImage, PreviewVideo, thumbnailURL } from "./MediaPreview";
 import {
   Alert,
   Button,
@@ -1090,7 +1091,7 @@ export function FactoryTaskDetail({
                     >
                       {(scene.originalUrl || scene.url) && (
                         <img
-                          src={scene.originalUrl || scene.url}
+                          src={thumbnailURL(scene.originalUrl || scene.url)}
                           alt={scene.room}
                         />
                       )}
@@ -1410,14 +1411,12 @@ export function FactoryTaskDetail({
             )}
             <div className="screening-player-box">
               {screenTab === "cover" && job.coverUrl ? (
-                <img src={job.coverUrl} alt="已渲染封面图" />
+                <PreviewImage key={job.coverUrl} src={job.coverUrl} alt="成片封面预览" showPosterOrigin />
               ) : (
-                <video
+                <PreviewVideo key={job.id}
                   className="factory-final-video"
                   src={job.videoUrl}
                   poster={job.coverUrl}
-                  controls
-                  preload="metadata"
                 />
               )}
             </div>

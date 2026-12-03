@@ -32,6 +32,7 @@ function fixture() {
   vi.spyOn(media, "probe").mockResolvedValue({
     streams: [{ codec_name: "mjpeg", width: 2048, height: 1024 }],
   });
+  vi.spyOn(media, "run").mockResolvedValue("");
   vi.spyOn(providers, "downloadImage").mockResolvedValue(bytes);
   const property = {
     id: "beike-test",

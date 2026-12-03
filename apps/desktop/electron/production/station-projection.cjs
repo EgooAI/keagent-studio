@@ -1,8 +1,7 @@
-const fs = require("node:fs/promises");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const previewImages = require("../panorama/preview-images.cjs");
 const { hash, ensure } = require("../panorama/domain.cjs");
-const { lenses } = require("./shot-framing.mjs");
+const { lenses, headings } = require("./shot-framing.mjs");
 const faces = ["right", "left", "up", "down", "front", "back"];
 const assetName = /^[a-f0-9]{64}\.(jpg|png)$/;
 function projection(input, width, height, hFov, yaw, pitch, name = "v360") {
@@ -12,24 +11,11 @@ function projection(input, width, height, hFov, yaw, pitch, name = "v360") {
   return `${name}=input=${input}:output=flat:w=${width}:h=${height}:h_fov=${hFov}:v_fov=${vFov}:yaw=${yaw}:pitch=${pitch}:reset_rot=1`;
 }
 async function cachedImage(dir, name, args, signal) {
-  const { exists, run } = require("../panorama/media.cjs");
-  const folder = path.join(dir, "cache");
-  const file = path.join(folder, name + ".jpg");
-  if (await exists(file)) return file;
-  await fs.mkdir(folder, { recursive: true });
-  const tmp = path.join(folder, randomUUID() + ".jpg");
-  try {
-    await run(
-      process.env.FFMPEG_PATH || "ffmpeg",
-      ["-v", "error", ...args, "-frames:v", "1", "-q:v", "2", tmp],
-      folder,
-      signal,
-    );
-    await fs.rename(tmp, file);
-  } finally {
-    await fs.rm(tmp, { force: true });
-  }
-  return file;
+  return previewImages.cachedImage(
+    path.join(dir, "cache", name + ".jpg"),
+    args,
+    signal,
+  );
 }
 async function ensureCubeStrip(dir, cubeFaces, size, signal) {
   const inputs = faces.map((f) => cubeFaces[f]);
@@ -99,6 +85,32 @@ async function renderShotFrame(dir, scene, ratio, signal) {
     signal,
   );
 }
+async function previewShot(dir, station, shot, prepare) {
+  try {
+    await prepare();
+    return await renderShotFrame(
+      dir,
+      { ...station, yaw: shot.yaw, pitch: shot.pitch },
+      "thumb",
+    );
+  } catch (error) {
+    // A level cardinal shot can be reconstructed from its own cube face alone.
+    const face = Object.keys(headings).find(
+      (name) => headings[name] === shot.yaw,
+    );
+    const image = station.views?.[face] || station.cubeFaces?.[face];
+    if (shot.pitch !== 0 || !face || !assetName.test(image)) throw error;
+    const file = path.join(dir, "assets", image);
+    await previewImages.verifyImage(file);
+    const { width, height } = lenses.thumb;
+    return cachedImage(dir, "frame-" + hash(["face", image, width, height]), [
+      "-i",
+      file,
+      "-vf",
+      `scale=${width}:${width},crop=${width}:${height}`,
+    ]);
+  }
+}
 module.exports = {
   faces,
   assetName,
@@ -106,4 +118,5 @@ module.exports = {
   source,
   projection,
   renderShotFrame,
+  previewShot,
 };

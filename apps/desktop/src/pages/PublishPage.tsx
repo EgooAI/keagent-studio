@@ -1,4 +1,5 @@
 import { HashtagInput } from "../components/HashtagInput";
+import { PreviewVideo } from "../components/MediaPreview";
 import { rememberHashtags } from "../lib/hashtagHistory";
 import { OwnerContext } from "../lib/owner";
 import { useContext } from "react";
@@ -25,7 +26,7 @@ import {
   type MenuProps,
 } from "antd";
 import { ArrowLeft, ChevronDown, Film, RotateCcw, Send } from "lucide-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   artifactExchange,
   isLive,
@@ -191,16 +192,18 @@ function ArtifactPublishDetail({
     queryFn: () => douyinApi.records(artifactId, recordOffset, recordsPlatform),
     refetchInterval: 5000,
   });
-  const assets = useQuery({
-    queryKey: ["douyin", "assets", artifactId, artifact.data?.assets],
-    enabled: !!artifact.data,
-    queryFn: () =>
-      Promise.all(
-        Object.values(artifact.data!.assets)
-          .filter(Boolean)
-          .map((id) => artifactExchange.getAsset(id)),
-      ),
+  const assetIds = Object.values(artifact.data?.assets || {}).filter(Boolean);
+  const assetQueries = useQueries({
+    queries: assetIds.map((id) => ({
+      queryKey: ["douyin", "asset", artifactId, id],
+      queryFn: () => artifactExchange.getAsset(id),
+    })),
   });
+  const assetRows = assetQueries.flatMap((query) =>
+    query.data ? [query.data] : [],
+  );
+  const videoMetadata =
+    assetQueries[assetIds.indexOf(artifact.data?.assets.video || "")];
   const owner = useContext(OwnerContext);
   const [form] = Form.useForm<EditValues>();
   const values = Form.useWatch([], form) as EditValues | undefined;
@@ -356,33 +359,64 @@ function ArtifactPublishDetail({
   );
   const local =
     !!deviceId &&
-    assets.data?.every(
+    assetRows.length > 0 &&
+    assetRows.length === assetIds.length &&
+    assetRows.every(
       (asset) =>
         asset.location.deviceId === deviceId &&
         asset.availability.state === "available",
     );
-  const canPreview = !!desktop.data?.resolverAvailable && !!local;
+  const video = videoMetadata?.data;
+  const canPreview =
+    !!desktop.data?.resolverAvailable &&
+    !!deviceId &&
+    video?.location.deviceId === deviceId &&
+    video.availability.state === "available";
   const previewKey = ["douyin-preview", artifactId, deviceId];
   const preview = useQuery({
     queryKey: previewKey,
     queryFn: () =>
       douyinDesktop<{ video: string; cover: string }>("preview", {
         artifactId,
+        videoOnly: true,
       }),
     enabled: detailTab === "preview" && canPreview,
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
   });
+  const coverKey = ["douyin-original-cover", artifactId, deviceId];
+  const coverMetadata = assetRows.find((asset) => asset.kind === "cover");
+  const cover = useQuery({
+    queryKey: coverKey,
+    queryFn: () =>
+      douyinDesktop<{ cover: string }>("preview", {
+        artifactId,
+        coverOnly: true,
+        originalOnly: true,
+      }),
+    enabled:
+      detailTab === "preview" &&
+      canPreview &&
+      coverMetadata?.location.deviceId === deviceId &&
+      coverMetadata?.availability.state === "available",
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+  const originalCover =
+    coverMetadata?.availability.state === "available" && cover.data?.cover;
+  const assetsReadyForPublish = !!local && !!originalCover;
   const playbackFailed = unplayableAt === preview.dataUpdatedAt;
   const previewError = preview.isError
     ? publishingMessage(preview.error)
-    : playbackFailed
-      ? "视频暂时无法播放"
-      : undefined;
+    : undefined;
   const previewSource =
-    canPreview && !playbackFailed && !preview.isError
-      ? preview.data
+    canPreview && !preview.isError
+      ? preview.data && {
+          ...preview.data,
+          cover: originalCover || preview.data.cover,
+        }
       : undefined;
   const approved = current?.review.state === "approved";
   const reviewRevision = current?.review.revision;
@@ -394,7 +428,12 @@ function ArtifactPublishDetail({
         artifactId,
         expectedReviewRevision: reviewRevision!,
       }),
-    enabled: detailTab === "preview" && !!previewSource && approved,
+    enabled:
+      detailTab === "preview" &&
+      !!previewSource &&
+      assetsReadyForPublish &&
+      !playbackFailed &&
+      approved,
     staleTime: Infinity,
     retry: false,
   });
@@ -553,7 +592,12 @@ function ArtifactPublishDetail({
     );
     return surface ? surface(status, false) : status;
   }
-  const canConfigure = !!handoff && !!previewSource && approved;
+  const canConfigure =
+    !!handoff &&
+    !!previewSource &&
+    assetsReadyForPublish &&
+    !playbackFailed &&
+    approved;
   // A configuration that was opened for a different review must be closed and reopened.
   const canSubmit =
     canConfigure && !alreadyInQueue && configurationRevision === reviewRevision;
@@ -563,10 +607,10 @@ function ArtifactPublishDetail({
     !desktopPublishingAvailable() ||
     desktop.data?.resolverAvailable === false ||
     desktop.isError ||
-    assets.isError
+    videoMetadata?.isError
   )
     previewStatus = "暂时无法预览成片";
-  else if (assets.data && deviceId && !local)
+  else if (video && deviceId && !canPreview)
     previewStatus = "可通过「更多」取回已同步的成片";
   const restoreLabels = {
     video: "恢复视频文件",
@@ -574,14 +618,20 @@ function ArtifactPublishDetail({
     subtitle: "恢复字幕文件",
   };
   const recoveryItems = window.desktop?.artifactMedia
-    ? (assets.data ?? []).map((asset) => ({
+    ? assetRows.map((asset) => ({
         key: asset.id,
         label: restoreLabels[asset.kind],
         disabled: busy || artifactInUse || asset.location.deviceId !== deviceId,
         onClick: () =>
           void act(async () => {
             await artifactMedia.restore(asset.id);
-            await client.resetQueries({ queryKey: previewKey, exact: true });
+            await Promise.all([
+              client.invalidateQueries({
+                queryKey: ["douyin", "asset", artifactId],
+              }),
+              client.resetQueries({ queryKey: previewKey, exact: true }),
+              client.resetQueries({ queryKey: coverKey, exact: true }),
+            ]);
             message.success("文件已验证并恢复登记");
           }),
       }))
@@ -599,7 +649,11 @@ function ArtifactPublishDetail({
                   { kind: "film", id: current.source.taskId },
                 ]);
                 await client.invalidateQueries({ queryKey: ["douyin"] });
-                await assets.refetch();
+                await client.resetQueries({ queryKey: coverKey, exact: true });
+                await client.resetQueries({
+                  queryKey: previewKey,
+                  exact: true,
+                });
                 message.success("已取回成片，可以使用本机平台账号发布");
               }),
           },
@@ -657,8 +711,8 @@ function ArtifactPublishDetail({
           onClose={() => setError(undefined)}
         />
       )}
-      {assets.error && (
-        <Alert type="error" title={publishingMessage(assets.error)} />
+      {videoMetadata?.error && (
+        <Alert type="error" title={publishingMessage(videoMetadata.error)} />
       )}
       <Segmented
         className="publish-detail-tabs"
@@ -676,13 +730,17 @@ function ArtifactPublishDetail({
         >
           <div className="douyin-video-preview">
             {previewSource ? (
-              <video
+              <PreviewVideo
                 key={preview.dataUpdatedAt}
-                aria-label="成片预览"
                 src={previewSource.video}
-                poster={previewSource.cover}
-                onError={() => setUnplayableAt(preview.dataUpdatedAt)}
-                controls
+                poster={
+                  originalCover ||
+                  (cover.isFetching ? undefined : previewSource.cover)
+                }
+                onPlaybackChange={(success) =>
+                  setUnplayableAt(success ? undefined : preview.dataUpdatedAt)
+                }
+                onRetry={() => void preview.refetch()}
               />
             ) : (
               <div className="publish-preview-placeholder">
@@ -690,11 +748,15 @@ function ArtifactPublishDetail({
                   <Film size={34} aria-hidden="true" />
                   <span>{previewStatus}</span>
                 </div>
-                {canPreview && previewError && (
+                {((canPreview && previewError) || videoMetadata?.isError) && (
                   <Button
                     size="small"
                     loading={preview.isFetching}
-                    onClick={() => void preview.refetch()}
+                    onClick={() =>
+                      void (videoMetadata?.isError
+                        ? videoMetadata.refetch()
+                        : preview.refetch())
+                    }
                   >
                     重新加载预览
                   </Button>
@@ -702,6 +764,14 @@ function ArtifactPublishDetail({
               </div>
             )}
           </div>
+          {previewSource &&
+            !originalCover &&
+            !cover.isFetching &&
+            !assetQueries.some((q) => q.isFetching) && (
+              <p role="status">
+                原封面暂时不可用，当前使用视频首帧预览。可在「更多」中恢复发布素材。
+              </p>
+            )}
           <div className="publish-preview-actions">
             <Tag color={approved ? "green" : "gold"}>
               {reviewLabels[current.review.state]}
@@ -736,7 +806,13 @@ function ArtifactPublishDetail({
                 <Button
                   key="approve"
                   type="primary"
-                  disabled={!previewSource || busy || artifactInUse}
+                  disabled={
+                    !previewSource ||
+                    !assetsReadyForPublish ||
+                    playbackFailed ||
+                    busy ||
+                    artifactInUse
+                  }
                   onClick={() => review("approved")}
                 >
                   验收通过

@@ -11,6 +11,7 @@ const {
   openingRate,
 } = require("../production/opening-rate.mjs");
 const media = require("./media.cjs");
+const previewImages = require("./preview-images.cjs");
 const {
   openingCaptionText,
   openingCaptionPages,
@@ -829,23 +830,29 @@ class PanoramaWorkflow {
     const asset = `${domain.hash(data)}.${jpeg ? "jpg" : "png"}`;
     const target = path.join(this.directory(owner), "assets");
     await fsp.mkdir(target, { recursive: true });
-    await fsp.writeFile(path.join(target, asset), data, { mode: 0o600 });
-    const info = await media.probe(
-      path.join(target, asset),
-      this.directory(owner),
-    );
-    const stream = info.streams[0];
-    const minSide = kind === "reference" ? 128 : 512;
-    domain.ensure(
-      ["mjpeg", "png"].includes(stream.codec_name) &&
-        stream.width >= minSide &&
-        stream.height >= minSide &&
-        stream.width <= 16384 &&
-        stream.height <= 16384 &&
-        (kind !== "panorama" ||
-          (stream.width === stream.height * 2 && stream.width >= 2048)),
-      "全景图需为2:1且宽度至少2048像素；普通照片短边至少512像素，参考图至少128像素",
-    );
+    const temp = path.join(target, crypto.randomUUID() + path.extname(asset));
+    let stream;
+    try {
+      await fsp.writeFile(temp, data, { mode: 0o600, flag: "wx" });
+      const info = await media.probe(temp, target);
+      stream = info.streams[0];
+      const minSide = kind === "reference" ? 128 : 512;
+      domain.ensure(
+        stream &&
+          ["mjpeg", "png"].includes(stream.codec_name) &&
+          stream.width >= minSide &&
+          stream.height >= minSide &&
+          stream.width <= 16384 &&
+          stream.height <= 16384 &&
+          (kind !== "panorama" ||
+            (stream.width === stream.height * 2 && stream.width >= 2048)),
+        "全景图需为2:1且宽度至少2048像素；普通照片短边至少512像素，参考图至少128像素",
+      );
+      await previewImages.verifyImage(temp, undefined, media.run);
+      await fsp.rename(temp, path.join(target, asset));
+    } finally {
+      await fsp.rm(temp, { force: true });
+    }
     const state = this.store(owner);
     const entry = (state.assetMetadata[asset] ??= { kinds: [] });
     Object.assign(entry, {
@@ -2546,6 +2553,38 @@ class PanoramaWorkflow {
       },
       sample: false,
     };
+  }
+  async previewFile(userId, url) {
+    const owner = this.owner(userId);
+    const thumb = url.pathname.startsWith("/" + owner + "/thumbnail/");
+    const source = new URL(url);
+    if (thumb)
+      source.pathname = source.pathname.replace("/thumbnail/", "/assets/");
+    const file = this.mediaFile(userId, source);
+    if (!/\.(?:jpg|png)$/i.test(file)) return file;
+    try {
+      await previewImages.verifyImage(file);
+    } catch (error) {
+      if (
+        path.basename(file) !== "cover.jpg" ||
+        !["ENOENT", "IMAGE_DECODE_FAILED"].includes(error.code)
+      )
+        throw error;
+      return previewImages.videoPoster(
+        path.join(path.dirname(file), "final.mp4"),
+        path.join(this.directory(owner), "cache"),
+      );
+    }
+    if (!thumb) return file;
+    return previewImages.cachedImage(
+      path.join(this.directory(owner), "cache", "thumb-" + path.basename(file)),
+      [
+        "-i",
+        file,
+        "-vf",
+        "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease",
+      ],
+    );
   }
   mediaFile(userId, url) {
     const owner = this.owner(userId);

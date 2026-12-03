@@ -1,11 +1,10 @@
-import { useState } from "react";
+import { PreviewImage } from "./MediaPreview";
 import { Descriptions, Typography } from "antd";
 import { Building2, MapPin } from "lucide-react";
 import type { Property } from "@keagent/shared-types";
 import { formatDate, formatPrice } from "./common";
 
 export function PropertyInfoTab({ property }: { property: Property }) {
-  const [failedCover, setFailedCover] = useState<string>();
   const details = property.details;
   const extraFacts = [
     ["挂牌状态", details?.listingStatus],
@@ -26,11 +25,11 @@ export function PropertyInfoTab({ property }: { property: Property }) {
       aria-labelledby="property-info-title"
     >
       <div className="property-detail-cover">
-        {property.image && property.image !== failedCover ? (
-          <img
+        {property.image ? (
+          <PreviewImage
+            key={property.image}
             src={property.image}
             alt={`${property.community} 房源封面`}
-            onError={() => setFailedCover(property.image)}
           />
         ) : (
           <span className="property-cover-placeholder">

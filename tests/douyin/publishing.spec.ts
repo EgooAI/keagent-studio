@@ -447,8 +447,9 @@ async function desktopFixture(
                   queue,
                 });
               if (method === "preview") {
-                (window as unknown as { __previewChecks: number })
-                  .__previewChecks++;
+                if (!input.coverOnly)
+                  (window as unknown as { __previewChecks: number })
+                    .__previewChecks++;
                 return okay({
                   video: "/media/demo-property.mp4",
                   cover: "/media/interior-1.jpg",
@@ -1063,6 +1064,45 @@ test("a pending output previews automatically, receives the approved revision an
       () => (window as unknown as { __publishCount: number }).__publishCount,
     ),
   ).toBe(0);
+});
+
+test("missing cover metadata keeps the film playable while publishing waits for the original", async ({
+  page,
+}) => {
+  await desktopFixture(page, true, false, true);
+  await page.goto("/#/settings");
+  await page.evaluate(() => {
+    const source = (window as unknown as { __source: ArtifactHandoff })
+      .__source;
+    const bridge = window.desktop!;
+    const request = bridge.request.bind(bridge);
+    bridge.request = async (method, args = []) => {
+      if (
+        method === "asset.get" &&
+        (args[0] as { id: string }).id === source.artifact.assets.cover
+      )
+        return {
+          ok: false,
+          error: { code: "NOT_FOUND", status: 404, message: "封面缺失" },
+        };
+      return request(method, args);
+    };
+    window.location.hash = "/publish/" + source.artifact.id;
+  });
+  const video = page.locator('video[aria-label="成片预览"]');
+  await expect
+    .poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState))
+    .toBeGreaterThan(0);
+  await video.evaluate(async (el: HTMLVideoElement) => {
+    el.muted = true;
+    await el.play();
+  });
+  await expect
+    .poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime))
+    .toBeGreaterThan(0);
+  await expect(
+    page.getByRole("button", { name: "验收通过", exact: true }),
+  ).toBeDisabled();
 });
 
 test("file recovery reports mismatched bytes without changing the source review", async ({

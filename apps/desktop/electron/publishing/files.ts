@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { promises as fsp } from "node:fs";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
-import { nativeImage, dialog, type BrowserWindow } from "electron";
+import { dialog, type BrowserWindow } from "electron";
 import type {
   DouyinPublishRecord,
   LocalMediaAssetResolver,
@@ -13,6 +13,7 @@ import {
   type PublishingIdentity,
   type PublishFiles,
 } from "./core";
+import { verifyImage, videoPoster } from "../panorama/preview-images.cjs";
 export async function hashFile(file: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
@@ -65,16 +66,28 @@ export class PublishingFiles {
       .subarray(0, 8)
       .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
     const jpg = data[0] === 255 && data[1] === 216 && data[2] === 255;
-    if ((!png && !jpg) || nativeImage.createFromBuffer(data).isEmpty())
+    if (!png && !jpg)
       throw new PublishingError("INVALID_COVER", "无法读取封面图片", 422);
     const ref = randomBytes(16).toString("hex");
     const target = path.join(root, "covers", `${ref}.${png ? "png" : "jpg"}`);
     await fsp.mkdir(path.dirname(target), { recursive: true });
     await fsp.writeFile(target, data, { mode: 0o600 });
-    atomicJSON(path.join(root, "covers", `${ref}.json`), {
-      ext: png ? "png" : "jpg",
-      sha256: createHash("sha256").update(data).digest("hex"),
-    });
+    try {
+      await verifyImage(target);
+      atomicJSON(path.join(root, "covers", `${ref}.json`), {
+        ext: png ? "png" : "jpg",
+        sha256: createHash("sha256").update(data).digest("hex"),
+      });
+    } catch (error) {
+      await fsp.rm(target, { force: true });
+      if ((error as { status?: number }).status === 422)
+        throw new PublishingError(
+          "INVALID_COVER",
+          "封面图片无法完整解码，请重新选择原图",
+          422,
+        );
+      throw error;
+    }
     return { ref, url: `keagent://douyin/cover/${ref}` };
   }
   private async coverPath(
@@ -179,36 +192,62 @@ export class PublishingFiles {
   async preview(
     assets: MediaAsset[],
     resolver: LocalMediaAssetResolver,
+    identity?: PublishingIdentity,
   ): Promise<{ video: string; cover: string }> {
-    const root = await this.directory();
-    const output = { video: "", cover: "" };
-    for (const kind of ["video", "cover"] as const) {
-      const asset = assets.find((value) => value.kind === kind);
-      if (!asset) continue;
+    const root = identity
+      ? this.directoryFor(identity)
+      : await this.directory();
+    const folder = path.join(root, "preview");
+    const prepare = async (asset: MediaAsset) => {
+      if (!/^[a-f0-9]{32}$/.test(asset.id))
+        throw new PublishingError("INVALID_INPUT", "成片文件引用无效", 422);
       const ext =
-        kind === "video"
+        asset.kind === "video"
           ? "mp4"
           : asset.mimeType === "image/png"
             ? "png"
             : "jpg";
-      const target = path.join(root, "preview", `${asset.id}.${ext}`);
-      await this.copyAsset(asset, resolver, target);
-      atomicJSON(path.join(root, "preview", `${asset.id}.json`), {
-        ext,
-        sha256: asset.sha256,
-      });
-      output[kind] = `keagent://douyin/preview/${asset.id}`;
-    }
-    return output;
+      const target = path.join(folder, `${asset.id}.${ext}`);
+      const temp = path.join(
+        folder,
+        randomBytes(16).toString("hex") + "." + ext,
+      );
+      try {
+        await this.copyAsset(asset, resolver, temp);
+        if (asset.kind === "cover") await verifyImage(temp);
+        await fsp.rename(temp, target);
+        atomicJSON(path.join(folder, `${asset.id}.json`), {
+          ext,
+          sha256: asset.sha256,
+        });
+        return `keagent://douyin/preview/${asset.id}`;
+      } finally {
+        await fsp.rm(temp, { force: true });
+      }
+    };
+    const video = assets.find((asset) => asset.kind === "video");
+    const cover = assets.find((asset) => asset.kind === "cover");
+    const [videoUrl, coverUrl] = await Promise.all([
+      video ? prepare(video) : "",
+      cover ? prepare(cover).catch(() => "") : "",
+    ]);
+    return {
+      video: videoUrl,
+      cover: coverUrl || (video ? `keagent://douyin/poster/${video.id}` : ""),
+    };
   }
-  async media(url: URL): Promise<string> {
+  async media(url: URL, identity?: PublishingIdentity): Promise<string> {
     const parts = url.pathname.split("/").filter(Boolean);
     if (parts.length !== 2 || !/^[a-f0-9]{32}$/.test(parts[1]))
       throw new Error("Invalid media reference");
-    const root = await this.directory();
+    const root = identity
+      ? this.directoryFor(identity)
+      : await this.directory();
     if (parts[0] === "cover")
       return (await this.coverPath(root, parts[1])).file;
-    if (parts[0] !== "preview") throw new Error("Invalid media kind");
+    const poster = parts[0] === "poster";
+    if (parts[0] !== "preview" && !poster)
+      throw new Error("Invalid media kind");
     const meta = JSON.parse(
       await fsp.readFile(
         path.join(root, "preview", `${parts[1]}.json`),
@@ -217,7 +256,10 @@ export class PublishingFiles {
     ) as { ext: string; sha256: string };
     if (!["mp4", "jpg", "png"].includes(meta.ext))
       throw new Error("Invalid media type");
-    return path.join(root, "preview", `${parts[1]}.${meta.ext}`);
+    const file = path.join(root, "preview", `${parts[1]}.${meta.ext}`);
+    if (!poster) return file;
+    if (meta.ext !== "mp4") throw new Error("Invalid video reference");
+    return videoPoster(file, path.join(root, "preview"));
   }
   async cleanup(
     requestKey: string,

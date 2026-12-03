@@ -421,6 +421,15 @@ async function fixture(
               state.spatialImports.add(input.propertyId);
               return { count: 1 };
             }
+            if (method === "panorama.opening-clip-get")
+              return (
+                state.openingVideos.find(
+                  (clip: { id: string }) => clip.id === input.id,
+                ) ??
+                JSON.parse(
+                  sessionStorage.getItem("opening-asset-" + input.id) || "null",
+                )
+              );
             if (method === "panorama.opening-clip-import") {
               const index = state.openingVideos.length + 1;
               const clip = {
@@ -431,6 +440,7 @@ async function fixture(
                 duration: 3,
                 url: "/media/test-opening.mp4",
               };
+              sessionStorage.setItem("opening-asset-" + clip.id, JSON.stringify(clip));
               if (input?.saveToLibrary) {
                 state.openingVideos.push(clip);
                 sessionStorage.setItem(
@@ -1239,6 +1249,41 @@ async function choose(page: Page, label: string, option: string) {
     .getByText(option, { exact: true })
     .click();
 }
+
+test("音色样音无法播放时说明解码原因，重试复用已收到的音频", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/#/settings/voices");
+  await page.evaluate(() => {
+    const bridge = window.desktop!;
+    const original = bridge.request.bind(bridge);
+    Reflect.set(window, "sampleCalls", []);
+    bridge.request = async (method, args = []) => {
+      if (method.startsWith("voice.") && method !== "voice.list") {
+        Reflect.get(window, "sampleCalls").push(method);
+        return {
+          audio: btoa("invalid sample"),
+          mime: "audio/mp3; charset=binary",
+        };
+      }
+      return original(method, args);
+    };
+  });
+  await page.getByLabel("公共音色", { exact: true }).click();
+  await page.getByText("公共讲解音色", { exact: true }).last().click();
+  await page.getByRole("button", { name: "试听公共音色" }).click();
+  const retry = page.getByRole("button", { name: "重试试听" });
+  await expect(retry).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "音频无法解码" }),
+  ).toBeVisible();
+  await retry.click();
+  await expect(retry).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "sampleCalls"))).toEqual(
+    ["voice.preview-public"],
+  );
+});
 
 async function selectSixViews(page: Page) {
   const shots = page.locator(".wizard-view-image-btn");
@@ -3167,6 +3212,48 @@ test("手动选图从空列表开始并按用户调序提交", async ({ page }) 
       (s) => "user-property-scene-" + s,
     ),
   );
+});
+
+test("封面首镜预览失败可单独重试并保留六镜的顺序", async ({ page }) => {
+  await fixture(page, false, false, true);
+  await page.goto("/#/studio?propertyId=user-property");
+  await page.getByLabel("机位列表").waitFor();
+  await page.evaluate(() => {
+    const bridge = window.desktop!;
+    const request = bridge.request.bind(bridge);
+    bridge.request = async (method, args = []) => {
+      if (method === "panorama.factory-shot-preview") {
+        if (!Reflect.get(window, "firstShotRepaired"))
+          throw Error("素材暂时不可读");
+        return { url: "/media/interior-1.jpg" };
+      }
+      return request(method, args);
+    };
+  });
+  await selectSixViews(page);
+  const slots = page.locator(".wizard-film-slot.is-filled");
+  const labels = await slots.locator(".wizard-film-order").allTextContents();
+  await page.route("**/missing-first-shot.jpg", route => route.fulfill({ contentType: "image/jpeg", body: "broken thumbnail" }));
+  await slots.first().locator("img").evaluate((img: HTMLImageElement) => { img.src = "/missing-first-shot.jpg"; });
+  await expect(
+    slots.first().getByRole("button", { name: "重试此镜" }),
+  ).toBeVisible();
+  await expect(slots.locator("img")).toHaveCount(5);
+  await page.evaluate(() => Reflect.set(window, "firstShotRepaired", true));
+  await slots.first().getByRole("button", { name: "重试此镜" }).click();
+  await expect
+    .poll(() =>
+      slots
+        .first()
+        .locator("img")
+        .evaluate((el: HTMLImageElement) => el.naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await expect(slots).toHaveCount(6);
+  expect(await slots.locator(".wizard-film-order").allTextContents()).toEqual(
+    labels,
+  );
+  await expect(nextConfig(page)).toBeEnabled();
 });
 
 test("工厂选满六镜后切换导航能恢复草稿并清空重来", async ({ page }) => {

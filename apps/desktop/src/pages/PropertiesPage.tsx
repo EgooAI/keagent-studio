@@ -1,3 +1,4 @@
+import { thumbnailURL } from "../components/MediaPreview";
 import { useBeikeListing } from "../lib/useBeikeListing";
 import { vrStatusQuery, type VrImportStatus } from "../lib/propertyVr";
 import { useEffect, useState, type ReactNode } from "react";
@@ -238,7 +239,7 @@ export default function PropertiesPage() {
                 {property.image && (
                   <img
                     key={property.image}
-                    src={property.image}
+                    src={thumbnailURL(property.image)}
                     alt=""
                     loading="lazy"
                     onError={(event) => {

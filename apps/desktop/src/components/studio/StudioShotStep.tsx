@@ -1,3 +1,4 @@
+import { ShotThumb } from "../ShotThumb";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Empty, Segmented, Select, Space, Spin, message } from "antd";
@@ -30,35 +31,6 @@ const viewQuery = (propertyId: string, stationId: string) => ({
   staleTime: Infinity,
   retry: false as const,
 });
-
-function thumbnailQuery(propertyId: string, shotId: string) {
-  return {
-    queryKey: ["factory-shot-preview", propertyId, shotId],
-    queryFn: () =>
-      factoryRequest<{ url: string }>("shot-preview", { propertyId, shotId }),
-    staleTime: Infinity,
-    retry: false as const,
-  };
-}
-
-function ShotThumb({
-  propertyId,
-  id,
-  url,
-}: {
-  propertyId: string;
-  id: string;
-  url?: string;
-}) {
-  const q = useQuery({ ...thumbnailQuery(propertyId, id), enabled: !url });
-  return url || q.data?.url ? (
-    <img alt="" src={url || q.data?.url} />
-  ) : (
-    <span className="shot-thumb-placeholder">
-      {q.error ? "预览失败" : "取景中…"}
-    </span>
-  );
-}
 
 function readShot(id: string) {
   try {
@@ -399,34 +371,32 @@ export function StudioShotStep({
                     key={view.id}
                     className={`wizard-view-card${isPicked ? " is-picked" : ""}`}
                   >
-                    <button
-                      type="button"
-                      className="wizard-view-image-btn"
-                      disabled={disabled}
-                      onClick={() => toggleView(view.id)}
-                    >
-                      {view.url ? (
-                        <img
-                          src={view.url}
-                          alt={`${station?.room} ${view.label}`}
-                        />
-                      ) : (
-                        <div className="wizard-view-loading">
-                          <Spin size="small" />
-                        </div>
-                      )}
-                      <span
-                        className={`wizard-view-pill${isPicked ? " is-picked" : ""}`}
+                    <div className="wizard-view-photo">
+                      <ShotThumb
+                        propertyId={property.id}
+                        id={view.id}
+                        url={view.url}
+                        alt={`${station?.room} ${view.label}`}
+                      />
+                      <button
+                        type="button"
+                        className="wizard-view-image-btn"
+                        disabled={disabled}
+                        onClick={() => toggleView(view.id)}
                       >
-                        {isPicked ? (
-                          <>
-                            <Check size={13} /> 第 {pickOrder + 1} 镜
-                          </>
-                        ) : (
-                          "+ 选入镜头"
-                        )}
-                      </span>
-                    </button>
+                        <span
+                          className={`wizard-view-pill${isPicked ? " is-picked" : ""}`}
+                        >
+                          {isPicked ? (
+                            <>
+                              <Check size={13} /> 第 {pickOrder + 1} 镜
+                            </>
+                          ) : (
+                            "+ 选入镜头"
+                          )}
+                        </span>
+                      </button>
+                    </div>
                     <div className="wizard-view-foot">
                       <span>{view.label}</span>
                       {parsed && station && (

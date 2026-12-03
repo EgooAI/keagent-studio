@@ -64,22 +64,36 @@ export async function encodeRecording(file: File): Promise<string> {
   });
 }
 export function audioBlobURL(audio: string, mime: string) {
+  const type = mime.split(";", 1)[0].trim().toLowerCase();
+  const aliases: Record<string, string> = {
+    "audio/mp3": "audio/mpeg",
+    "audio/x-mp3": "audio/mpeg",
+    "audio/x-m4a": "audio/mp4",
+    "audio/m4a": "audio/mp4",
+    "audio/x-flac": "audio/flac",
+    "audio/wave": "audio/wav",
+    "audio/x-wav": "audio/wav",
+  };
+  const contentType = aliases[type] || type;
   if (
+    !audio.trim() ||
     audio.length > 8 * 1024 * 1024 ||
     ![
-      "audio/wave",
       "audio/wav",
-      "audio/x-wav",
       "audio/mpeg",
       "audio/ogg",
       "application/ogg",
-    ].includes(mime)
+      "audio/mp4",
+      "audio/aac",
+      "audio/webm",
+      "audio/flac",
+    ].includes(contentType)
   )
     throw new Error("试听音频格式无效");
   const bytes = Uint8Array.from(atob(audio), (character) =>
     character.charCodeAt(0),
   );
-  return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  return URL.createObjectURL(new Blob([bytes], { type: contentType }));
 }
 
 export const voiceAccept = ".wav,.mp3,.m4a,.aac,.flac,.ogg,.webm";

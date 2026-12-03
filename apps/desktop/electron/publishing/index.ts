@@ -36,6 +36,7 @@ export { runChannelsChrome };
 export interface PublishingDependencies {
   updateClosing?(): boolean;
   identity(): Promise<PublishingIdentity>;
+  previewIdentity?(): Promise<PublishingIdentity>;
   request(route: string, input?: unknown): Promise<unknown>;
   exchange: ArtifactExchange;
   resolver?: LocalMediaAssetResolver;
@@ -52,6 +53,7 @@ export function registerPublishing(
   let recovering = false;
   let inFlight = 0;
   let lifetime = new AbortController();
+  const previewIdentity = dependencies.previewIdentity ?? dependencies.identity;
   const files = new PublishingFiles(
     path.join(app.getPath("userData"), "douyin"),
     dependencies.identity,
@@ -420,7 +422,9 @@ export function registerPublishing(
           JSON.stringify(input).length > 32768
         )
           throw new PublishingError("FORBIDDEN", "非法桌面发布请求", 403);
-        const requestIdentity = await dependencies.identity();
+        const readIdentity =
+          method === "preview" ? previewIdentity : dependencies.identity;
+        const requestIdentity = await readIdentity();
         const value = input as Record<string, unknown>;
         let data: unknown;
         const accountId =
@@ -598,29 +602,47 @@ export function registerPublishing(
           const artifact = await dependencies.exchange.getArtifact(
             value.artifactId,
           );
-          const identity = await dependencies.identity();
-          const assetIds =
-            value.coverOnly === true
-              ? [artifact.assets.cover]
-              : Object.values(artifact.assets);
-          const assets: MediaAsset[] = await Promise.all(
-            assetIds
-              .filter(Boolean)
-              .map((id) => dependencies.exchange.getAsset(id)),
-          );
-          if (
-            assets.some(
-              (asset) =>
-                asset.ownerId !== identity.userId ||
-                asset.location.deviceId !== identity.deviceId ||
-                asset.availability.state !== "available",
+          const readAsset = async (
+            kind: "video" | "cover",
+          ): Promise<MediaAsset> => {
+            const id = artifact.assets[kind];
+            const asset = id && (await dependencies.exchange.getAsset(id));
+            if (
+              !asset ||
+              asset.id !== id ||
+              asset.kind !== kind ||
+              asset.ownerId !== requestIdentity.userId ||
+              asset.location.deviceId !== requestIdentity.deviceId ||
+              asset.availability.state !== "available"
             )
-          )
-            throw new PublishingError(
-              "ASSET_UNAVAILABLE",
-              "成片不在当前设备或文件不可用",
+              throw new PublishingError(
+                "ASSET_UNAVAILABLE",
+                "成片文件未在本机就绪，请从个人云库取回或返回原设备",
+              );
+            return asset;
+          };
+          const cover =
+            value.videoOnly === true
+              ? undefined
+              : await readAsset("cover").catch(() => undefined);
+          if (value.coverOnly === true && cover) {
+            const preview = await files.preview(
+              [cover],
+              resolver,
+              requestIdentity,
             );
-          data = await files.preview(assets, resolver);
+            if (preview.cover) data = preview;
+          }
+          if (!data && value.coverOnly === true && value.originalOnly === true)
+            data = { video: "", cover: "" };
+          if (!data) {
+            const video = await readAsset("video");
+            data = await files.preview(
+              cover && !value.coverOnly ? [video, cover] : [video],
+              resolver,
+              requestIdentity,
+            );
+          }
         } else if (method === "publish.batch") {
           if (!resolver)
             throw new PublishingError(
@@ -648,7 +670,7 @@ export function registerPublishing(
             handoff.artifact.id,
           );
         }
-        const responseIdentity = await dependencies.identity();
+        const responseIdentity = await readIdentity();
         if (
           responseIdentity.generation !== requestIdentity.generation ||
           responseIdentity.userId !== requestIdentity.userId ||
@@ -746,7 +768,11 @@ export function registerPublishing(
       emit();
     },
     async media(url: URL) {
-      return files.media(url);
+      const identity = await previewIdentity();
+      const file = await files.media(url, identity);
+      if (!samePublisher(identity, await previewIdentity()))
+        throw Object.assign(new Error("登录状态已变更"), { status: 401 });
+      return file;
     },
     publisher,
   };

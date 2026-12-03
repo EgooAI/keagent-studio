@@ -454,7 +454,7 @@
     0 0 0 1px var(--accent),
     0 10px 24px var(--accent-glow);
 }
-.wizard-view-image-btn {
+.wizard-view-photo {
   position: relative;
   display: block;
   width: 100%;
@@ -464,14 +464,25 @@
   background: #080d1a;
   overflow: hidden;
 }
-.wizard-view-image-btn img {
+.wizard-view-image-btn {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.wizard-view-photo .media-preview-feedback button {
+  position: relative;
+  z-index: 1;
+}
+.wizard-view-photo img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
   transition: transform 0.25s ease;
 }
-.wizard-view-image-btn:hover img {
+.wizard-view-photo:hover img {
   transform: scale(1.03);
 }
 .wizard-view-loading {

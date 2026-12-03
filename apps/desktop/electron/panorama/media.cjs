@@ -4,7 +4,7 @@ const {
   panDuration,
   panYaw,
 } = require("../production/shot-framing.mjs");
-const { execFile } = require("node:child_process");
+const { run } = require("./media-command.cjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { ensure, hash, sentences, motion, audioKey } = require("./domain.cjs");
@@ -15,50 +15,6 @@ const {
 const openingStyle = require("../production/opening-caption-style.json");
 const ffmpeg = () => process.env.FFMPEG_PATH || "ffmpeg";
 const ffprobe = () => process.env.FFPROBE_PATH || "ffprobe";
-function run(command, args, cwd, signal, onTime, encoding = "utf8") {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      command,
-      args,
-      {
-        cwd,
-        signal,
-        encoding,
-        windowsHide: true,
-        timeout: 30 * 60 * 1000,
-        maxBuffer: 2 * 1024 * 1024,
-      },
-      (error, stdout) => {
-        if (error)
-          reject(
-            new Error(
-              signal?.aborted
-                ? "任务已取消"
-                : `${path.basename(command)} 执行失败（${error.code || "error"}）；请检查运行时和素材`,
-            ),
-          );
-        else resolve(stdout);
-      },
-    );
-    if (onTime) {
-      let pending = "";
-      child.stdout.on("data", (chunk) => {
-        pending += chunk;
-        const lines = pending.split("\n");
-        pending = lines.pop();
-        for (const line of lines)
-          if (line.startsWith("out_time_us=") && !signal?.aborted) {
-            try {
-              onTime(Number(line.slice(12)) / 1000000);
-            } catch (error) {
-              child.kill();
-              reject(error);
-            }
-          }
-      });
-    }
-  });
-}
 async function scriptImage(file, cwd, signal, scene, config = {}) {
   const jpeg = await run(
     ffmpeg(),

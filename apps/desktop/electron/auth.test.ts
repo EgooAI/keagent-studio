@@ -8,6 +8,7 @@ function desktopIdentity() {
   const handle = vi.fn();
   const fetch = vi.fn();
   const unlinkSync = vi.fn();
+  const logs = vi.fn();
   const targetStopped = vi.fn();
   const exports = {
     exports: {} as { registerAuth: (onStop: typeof targetStopped) => unknown },
@@ -44,6 +45,15 @@ function desktopIdentity() {
             writeFileSync: vi.fn(),
             unlinkSync,
           };
+        if (name === "./observability.cjs") {
+          const original = require(name);
+          return {
+            ...original,
+            DesktopObservability: class extends original.DesktopObservability {
+              log = logs;
+            },
+          };
+        }
         if (name === "./panorama/workflow.cjs")
           return {
             PanoramaWorkflow: class {
@@ -57,14 +67,65 @@ function desktopIdentity() {
       },
     },
   );
-  exports.exports.registerAuth(targetStopped);
+  const identity = exports.exports.registerAuth(targetStopped) as {
+    previewIdentity(): Promise<{ userId: string; generation: number }>;
+  };
   const handler = handle.mock.calls.find(
     ([channel]) => channel === "identity:request",
   )![1];
   const frame = { url: "http://127.0.0.1:5173" };
   const event = { senderFrame: frame, sender: { mainFrame: frame } };
-  return { handler, event, fetch, targetStopped, unlinkSync };
+  return { handler, event, fetch, targetStopped, unlinkSync, identity, logs };
 }
+
+it("stores preview failures with an opaque reference and a fixed reason for the current account", async () => {
+  const { handler, event, identity, fetch, logs } = desktopIdentity();
+  fetch
+    .mockResolvedValueOnce(Response.json({ token: "access-token" }))
+    .mockResolvedValueOnce(Response.json({ userId: "user" }));
+  await identity.previewIdentity();
+  logs.mockClear();
+  const ref = "keagent://media/private-owner/private-file.jpg?private-query";
+  await handler(event, "diagnostics.preview", [
+    { kind: "image", reason: "decode", ref },
+  ]);
+  expect(logs).toHaveBeenCalledWith(
+    "user",
+    expect.objectContaining({
+      stage: "assets",
+      kind: "desktop",
+      code: "media_format",
+      detail: "codec_error",
+      status: 422,
+      requestId: expect.stringMatching(/^[a-f0-9]{32}$/),
+    }),
+  );
+  expect(JSON.stringify(logs.mock.calls)).not.toContain("private");
+  await handler(event, "diagnostics.preview", [
+    { kind: "arbitrary", reason: "arbitrary", ref },
+  ]);
+  expect(logs).toHaveBeenCalledTimes(1);
+});
+
+it("shares a session check for concurrent previews without renewing the local lease or surviving revocation", async () => {
+  const { identity, fetch, handler, event } = desktopIdentity();
+  fetch
+    .mockResolvedValueOnce(Response.json({ token: "access-token" }))
+    .mockResolvedValueOnce(Response.json({ userId: "user" }));
+  const identities = await Promise.all(
+    Array.from({ length: 6 }, () => identity.previewIdentity()),
+  );
+  expect(identities.every((value) => value.userId === "user")).toBe(true);
+  await identity.previewIdentity();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  fetch
+    .mockResolvedValueOnce(Response.json({}, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({}, { status: 401 }));
+  await handler(event, "session");
+  await expect(identity.previewIdentity()).rejects.toMatchObject({
+    status: 401,
+  });
+});
 
 it("keeps desktop credentials on a transient session error and reports confirmed rejection across IPC", async () => {
   const { handler, event, fetch, unlinkSync } = desktopIdentity();

@@ -1,7 +1,7 @@
 const { openingRate } = require("./opening-rate.mjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { renderShotFrame } = require("./station-projection.cjs");
+const { renderShotFrame, previewShot } = require("./station-projection.cjs");
 const stationViews = require("./station-views.cjs");
 const { taskContext, failureKind } = require("../observability.cjs");
 const { randomUUID } = require("node:crypto");
@@ -402,16 +402,23 @@ class ProductionQueue {
       )
     ) {
       ensure(validID(input.propertyId), "请选择房源");
-      let property;
-      try {
-        const result = await this.workflow.factoryProperties({
-          ids: [input.propertyId],
-        });
-        property = result.rows.find((p) => p.id === input.propertyId);
-      } catch (error) {
-        const cached = state.imports[input.propertyId];
-        if (!cached?.property || !cached.scenes?.length) throw error;
-        property = cached.property;
+      const cached = state.imports[input.propertyId];
+      const stationId = typeof input.shotId === "string" && input.shotId.split(":")[0];
+      const localPreview =
+        ((method === "shot-preview" && cached?.scenes?.some(scene => scene.id === stationId)) ||
+          (method === "materials" && (cached?.vrGallery?.source || cached?.spatial?.workId))) &&
+        !state.cloudLibrary?.["property:" + input.propertyId]?.evicted;
+      let property = localPreview && cached.property;
+      if (!property) {
+        try {
+          const result = await this.workflow.factoryProperties({
+            ids: [input.propertyId],
+          });
+          property = result.rows.find((p) => p.id === input.propertyId);
+        } catch (error) {
+          if (!cached?.property || !cached.scenes?.length) throw error;
+          property = cached.property;
+        }
       }
       assertCurrent();
       ensure(property, "房源已移除，请重新选择");
@@ -469,22 +476,27 @@ class ProductionQueue {
         const dir = this.workflow.directory(owner);
         for (const [i, { station, shot }] of shots.entries()) {
           assertCurrent();
-          await stationViews.resolveCubeFaces(
-            this.workflow,
-            owner,
-            station,
-            assertCurrent,
-          );
+          const prepare = () =>
+            stationViews.resolveCubeFaces(
+              this.workflow,
+              owner,
+              station,
+              assertCurrent,
+            );
+          if (preview) {
+            const frame = await previewShot(dir, station, shot, prepare);
+            assertCurrent();
+            return {
+              url: this.workflow.url(owner, "cache/" + path.basename(frame)),
+            };
+          }
+          await prepare();
           const file = await renderShotFrame(
             dir,
             { ...station, yaw: shot.yaw, pitch: shot.pitch },
             ratio,
           );
           assertCurrent();
-          if (preview)
-            return {
-              url: this.workflow.url(owner, "cache/" + path.basename(file)),
-            };
           if (!batch) await fs.copyFile(file, output);
           else {
             const name = filename(shots[i], i + 1);

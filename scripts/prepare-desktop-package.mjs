@@ -27,6 +27,7 @@ if (
 const files = [
   "apps/desktop/dist",
   "apps/desktop/electron/main.cjs",
+  "apps/desktop/electron/media-protocol.cjs",
   "apps/desktop/electron/auth.cjs",
   "apps/desktop/electron/beike",
   "apps/desktop/electron/updates.cjs",
