@@ -30,6 +30,7 @@ async function load(
     // A completed VR import replaces this property's gallery. Cloud image URLs
     // may remain on the property, but cannot append to that explicit selection.
     (saved.spatial?.workId ||
+      saved.vrGallery?.source ||
       (!images.length && !saved.remoteFingerprint) ||
       (saved.remoteFingerprint === fingerprint &&
         (saved.remoteSceneIds || saved.scenes.length === images.length)))
@@ -151,7 +152,9 @@ async function importProperty(workflow, owner, property, input, assertCurrent) {
   const count =
     previous.filter((s) => !s.kind || s.kind === "panorama").length +
     references.length;
-  const spatialPoints = previous.filter((scene) => scene.spatial).length;
+  const spatialPoints = previous.filter(
+    (scene) => scene.spatial || Number.isInteger(scene.vrPoint),
+  ).length;
   const maxImages = spatialPoints > 20 ? spatialPoints + (20 - 6) : 20;
   domain.ensure(
     count + files.length <= maxImages,

@@ -521,6 +521,10 @@ function BrowserVrStatus({ property }: { property: Property }) {
     ...vrStatusQuery(property.id, true),
     enabled: !!window.desktop,
   });
+  if (data?.notice)
+    return data.completed
+      ? `已导入 ${data.completed} 个完整机位`
+      : "已保留单方向原图";
   if (data?.phase === "failed") return "全景图导入失败";
   const count =
     data?.phase === "succeeded" ? data.completed : property.panoramas?.length;
@@ -563,6 +567,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
     queryFn: () =>
       productionRequest<{
         scenes: PanoramaScene[];
+        vrFragments?: { index: number; face: string; url: string }[];
         references?: Pick<PanoramaScene, "id" | "url" | "room">[];
       }>("source-restore", {
         propertyId,
@@ -694,8 +699,8 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
     if (job?.phase === "converting")
       progress = `正在转换全景图 ${job.completed}/${job.total}`;
     if (job?.phase === "saving") progress = "正在保存机位方向图…";
-    if (job?.phase === "succeeded" && hasPanoramas)
-      progress = `已保存 ${job.completed} 个 VR 机位`;
+    if (job?.phase === "succeeded" && (hasPanoramas || job.notice))
+      progress = job.notice ?? `已保存 ${job.completed} 个 VR 机位`;
     if (job?.phase === "failed")
       progress = `链接已保存，全景图导入失败（${job.error}）。`;
     if (activeImport === "fetchVr")
@@ -764,7 +769,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
         </Button>
         {property.details?.vrUrl &&
           !useSavedLink &&
-          (!hasPanoramas || job?.phase === "failed") &&
+          (!hasPanoramas || job?.notice || job?.phase === "failed") &&
           !vrBusy && (
             <Button
               disabled={
@@ -775,9 +780,11 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
               }
               onClick={() => void startSavedVr()}
             >
-              {job?.phase === "failed"
-                ? "重试导入全景图"
-                : "从已存链接导入全景图"}
+              {job?.notice
+                ? "重新获取完整 VR 素材"
+                : job?.phase === "failed"
+                  ? "重试导入全景图"
+                  : "从已存链接导入全景图"}
             </Button>
           )}
         <Button
@@ -901,6 +908,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
               <PropertyMaterialsTab
                 panoramas={panoramas}
                 references={material.data?.references ?? []}
+                vrFragments={material.data?.vrFragments}
                 readFeedback={materialReadFeedback}
                 note={
                   vrLookupError?.id === property.id ? (

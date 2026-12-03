@@ -25,12 +25,14 @@ function MaterialThumbnail({ src, label }: { src?: string; label: string }) {
 export function PropertyMaterialsTab({
   panoramas,
   references,
+  vrFragments = [],
   actions,
   note,
   readFeedback,
 }: {
   panoramas: (string | undefined)[];
   references: Pick<PanoramaScene, "id" | "url" | "room">[];
+  vrFragments?: { index: number; face: string; url: string }[];
   actions: ReactNode;
   note?: ReactNode;
   readFeedback?: ReactNode;
@@ -81,6 +83,20 @@ export function PropertyMaterialsTab({
             </section>
           )}
         </div>
+      )}
+      {vrFragments.length > 0 && (
+        <section aria-label="单方向原图">
+          <h3>单方向原图（{vrFragments.length} 张）</h3>
+          <ul className="property-material-gallery">
+            {vrFragments.map(({ index, face, url }) => (
+              <MaterialThumbnail
+                key={index + "-" + face}
+                src={url}
+                label={`机位 ${index + 1} · ${({ front: "前", back: "后", left: "左", right: "右", up: "上", down: "下" } as Record<string, string>)[face] ?? face}方`}
+              />
+            ))}
+          </ul>
+        </section>
       )}
       {(note || actions) && (
         <footer className="property-material-footer">

@@ -118,6 +118,7 @@ async function fixture(
         beikeVrError: "",
         beikeVrWait: undefined as Promise<void> | undefined,
         failNextPropertyNumber: "",
+        vrFragments: [] as { index: number; face: string; url: string }[],
         failNextVrImport: false,
         vrJobs: {} as Record<
           string,
@@ -299,6 +300,7 @@ async function fixture(
               return state.vrJobs[args[0].propertyId] ?? null;
             if (method === "panorama.source-restore")
               return {
+                vrFragments: state.vrFragments,
                 scenes: state.spatialImports.has(args[0]?.propertyId)
                   ? [
                       {
@@ -2122,6 +2124,39 @@ test("内置房源没有核验日期时仍可查看素材", async ({ page }) => 
   await expect(page.getByRole("heading", { name: "房源素材" })).toBeVisible();
 });
 
+test("缺面 VR 的原图在制作素材可见，并保留重新获取入口", async ({ page }) => {
+  await fixture(page);
+  await page.addInitScript(() => {
+    document.addEventListener("readystatechange", () => {
+      if (document.readyState !== "interactive") return;
+      const st = (window as any).factorySettingsTest;
+      const property = st.workspace.properties.find(
+        (p: any) => p.id === "user-property",
+      );
+      property.details = {
+        ...property.details,
+        vrUrl: "https://realsee.cn/example",
+      };
+      st.vrFragments = [
+        { index: 2, face: "left", url: "/media/interior-1.jpg" },
+      ];
+      st.vrJobs[property.id] = {
+        phase: "succeeded",
+        completed: 0,
+        total: 0,
+        notice: "已保留 1 张单方向原图",
+      };
+    });
+  });
+  await page.goto("/#/properties/user-property?tab=materials");
+  await expect(page.getByRole("img", { name: "机位 3 · 左方" })).toBeVisible();
+  await expect(
+    page.getByText("已保留 1 张单方向原图", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "重新获取完整 VR 素材" }),
+  ).toBeEnabled();
+});
 test("从制作素材保存 VR 链接后自动导入，已有全景图时入口置灰", async ({
   page,
 }) => {
@@ -2154,7 +2189,18 @@ test("从制作素材保存 VR 链接后自动导入，已有全景图时入口�
   await page.evaluate(() => {
     (window as any).factorySettingsTest.failNextVrImport = true;
   });
-  await link.fill("https://realsee.cn/example");
+  await link.evaluate((input) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "房源 VR 看房：【https://realsee.cn/example】");
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(link).toHaveValue("https://realsee.cn/example");
   await save.click();
   await expect(dialog.getByRole("alert")).toContainText(
     "链接已保存，全景图导入失败（模拟导入超时）",

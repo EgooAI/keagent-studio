@@ -36,6 +36,9 @@ async function prepareViewer(shot, expected) {
     )
   )
     throw new Error("原始 VR 模型纹理已变更，请重新导入");
+  const indices = new Set(expected.observers.map((point) => point.index));
+  const knownNodes = (nodes) =>
+    [...new Set(nodes)].filter((index) => indices.has(index));
   for (const point of expected.observers) {
     const live = five.work.observers.find(
       (observer) => observer.panoIndex === point.index,
@@ -50,7 +53,10 @@ async function prepareViewer(shot, expected) {
           live.quaternion.toArray(),
           quaternion.map((value) => -value),
         )) ||
-      !equalNodes(live.accessibleNodes, point.accessible_nodes)
+      !equalNodes(
+        knownNodes(live.accessibleNodes),
+        knownNodes(point.accessible_nodes),
+      )
     )
       throw new Error("原始 VR 点位几何已变更，请重新导入");
     const images = expected.panoramas.find(

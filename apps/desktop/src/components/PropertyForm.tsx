@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type ClipboardEvent } from "react";
+import { pastedVrLink } from "../lib/propertyVr";
 import { Alert, App, Form, Input, InputNumber, Modal, Select } from "antd";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { demoApi } from "@keagent/api-client";
@@ -31,6 +32,21 @@ type PropertyFormValues = Omit<
 
 const requiredText = [{ required: true, whitespace: true }];
 
+function pasteVrLink(
+  event: ClipboardEvent<HTMLInputElement>,
+  setValue: (url: string) => void,
+) {
+  const input = event.currentTarget;
+  if (input.selectionStart !== 0 || input.selectionEnd !== input.value.length)
+    return;
+  const text = event.clipboardData.getData("text");
+  const link = pastedVrLink(text);
+  if (link && link !== text && link.length <= 2048) {
+    event.preventDefault();
+    setValue(link);
+  }
+}
+
 export async function savePropertyVrLink(
   property: Property,
   link: string,
@@ -52,14 +68,14 @@ export async function savePropertyVrLink(
 
 async function importPropertyVr(propertyId: string, queryClient: QueryClient) {
   try {
-    const { count } = await productionRequest<{ count: number }>(
+    const result = await productionRequest<{ count: number; notice?: string }>(
       "property-vr-import",
       { propertyId },
     );
     await queryClient.invalidateQueries({
       queryKey: ["property-production-material", propertyId],
     });
-    return count;
+    return result;
   } finally {
     await queryClient.invalidateQueries({
       queryKey: ["property-vr-status", propertyId],
@@ -139,9 +155,12 @@ export function PropertyForm({
       if (window.desktop && link && link !== previousLink) {
         setPhase("importing");
         try {
-          const count = await importPropertyVr(saved.id, queryClient);
+          const { count, notice } = await importPropertyVr(
+            saved.id,
+            queryClient,
+          );
           message.success(
-            `已为「${saved.community}」导入 ${count} 张 VR 全景图`,
+            notice ?? `已为「${saved.community}」导入 ${count} 张 VR 全景图`,
           );
         } catch (error) {
           const reason = error instanceof Error ? error.message : "请稍后重试";
@@ -294,7 +313,15 @@ export function PropertyForm({
             }
             rules={[{ validator: validateLink }]}
           >
-            <Input maxLength={2048} placeholder="https://…" />
+            <Input
+              maxLength={2048}
+              placeholder="https://…"
+              onPaste={(e) =>
+                pasteVrLink(e, (link) =>
+                  form.setFieldValue(["details", "vrUrl"], link),
+                )
+              }
+            />
           </Form.Item>
         </div>
         {!property && (
@@ -331,8 +358,11 @@ export function PropertyVrLinkForm({
       await savePropertyVrLink(property, link, queryClient);
       linkSaved = true;
       setPhase("importing");
-      const count = await importPropertyVr(property.id, queryClient);
-      message.success(`已导入 ${count} 张 VR 全景图`);
+      const { count, notice } = await importPropertyVr(
+        property.id,
+        queryClient,
+      );
+      message.success(notice ?? `已导入 ${count} 张 VR 全景图`);
       onClose();
     } catch (error) {
       const reason = error instanceof Error ? error.message : "请稍后重试";
@@ -377,7 +407,13 @@ export function PropertyVrLinkForm({
             { validator: validateLink },
           ]}
         >
-          <Input placeholder="https://…" maxLength={2048} />
+          <Input
+            placeholder="https://…"
+            maxLength={2048}
+            onPaste={(e) =>
+              pasteVrLink(e, (link) => form.setFieldValue("vrUrl", link))
+            }
+          />
         </Form.Item>
         {failure && <Alert type="error" showIcon title={failure} />}
       </Form>

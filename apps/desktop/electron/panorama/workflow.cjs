@@ -1033,12 +1033,22 @@ class PanoramaWorkflow {
     }
     if (method === "property-vr-status") {
       const status = this.vrImports.get(owner + ":" + input.propertyId)?.status;
-      const count = input.includeExisting
-        ? state.imports[input.propertyId]?.scenes?.length
-        : 0;
+      const notice = state.imports[input.propertyId]?.vrGallery?.notice;
+      const count =
+        state.imports[input.propertyId]?.vrGallery?.count ??
+        (input.includeExisting
+          ? state.imports[input.propertyId]?.scenes?.length
+          : 0);
       return (
         status ??
-        (count ? { phase: "succeeded", completed: count, total: count } : null)
+        (count || notice
+          ? {
+              phase: "succeeded",
+              completed: count,
+              total: count,
+              ...(notice ? { notice } : {}),
+            }
+          : null)
       );
     }
     if (method === "property-vr-import")
@@ -2420,7 +2430,12 @@ class PanoramaWorkflow {
       if (current?.pending) return current.status;
       const count = saved?.scenes?.length || property.panoramas?.length;
       if (count) {
-        const status = { phase: "succeeded", completed: count, total: count };
+        const status = {
+          phase: "succeeded",
+          completed: count,
+          total: count,
+          ...(saved?.vrGallery ? { notice: saved.vrGallery.notice } : {}),
+        };
         this.vrImports.set(key, { status });
         return status;
       }
@@ -2468,6 +2483,7 @@ class PanoramaWorkflow {
           phase: "succeeded",
           completed: result.count,
           total: result.count,
+          ...(result.notice ? { notice: result.notice } : {}),
         };
         return result;
       })

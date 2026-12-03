@@ -401,7 +401,7 @@ async function renderRuns(
       const url = new URL(source);
       const asset = saved.assetsByFile.get(file);
       for (const hostname of [
-        url.hostname,
+        "vr-public.realsee-cdn.cn",
         "vr-image-1.realsee-cdn.cn",
         "vr-image-2.realsee-cdn.cn",
         "vr-image-3.realsee-cdn.cn",

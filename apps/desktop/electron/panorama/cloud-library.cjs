@@ -71,7 +71,9 @@ function catalog(state) {
     if (
       saved.property?.sample ||
       id === "panorama-cc0-sample" ||
-      (!saved.scenes?.length && !saved.references?.length)
+      (!saved.scenes?.length &&
+        !saved.references?.length &&
+        !saved.vrGallery?.fragments?.length)
     )
       continue;
     const data = {
@@ -79,6 +81,7 @@ function catalog(state) {
       references: (saved.references || []).map(cleanScene),
       materialMode: saved.materialMode,
       spatial: saved.spatial,
+      ...(saved.vrGallery ? { vrGallery: saved.vrGallery } : {}),
       remoteFingerprint: saved.remoteFingerprint,
       remoteSceneIds: saved.remoteSceneIds,
     };
@@ -139,6 +142,10 @@ async function fileNames(item, dir) {
         ensure(asset.test(name), "房源图片文件名无效");
         files.push("assets/" + name);
       }
+    }
+    for (const fragment of item.data.vrGallery?.fragments || []) {
+      ensure(asset.test(fragment.asset), "单方向原图文件名无效");
+      files.push("assets/" + fragment.asset);
     }
     if (item.data.spatial) {
       const work = item.data.spatial.workId;
@@ -503,6 +510,28 @@ class CloudLibrary {
         "房源素材信息无效",
       );
       const paths = new Set(manifest.files.map((f) => f.path));
+      if (manifest.data.vrGallery) {
+        const g = manifest.data.vrGallery;
+        ensure(
+          typeof g.source === "string" &&
+            typeof g.notice === "string" &&
+            Number.isSafeInteger(g.count) &&
+            g.count >= 0 &&
+            Array.isArray(g.fragments) &&
+            g.fragments.length <= 1200,
+          "VR 全景图信息无效",
+        );
+        for (const f of g.fragments)
+          ensure(
+            Number.isSafeInteger(f.index) &&
+              ["front", "back", "left", "right", "up", "down"].includes(
+                f.face,
+              ) &&
+              asset.test(f.asset) &&
+              paths.has("assets/" + f.asset),
+            "单方向原图缺失",
+          );
+      }
       for (const s of [...manifest.data.scenes, ...manifest.data.references]) {
         for (const name of [
           s.asset,

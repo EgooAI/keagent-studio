@@ -19,6 +19,13 @@ async function handle(
     domain.ensure(saved, "没有这套房源的本机素材记录");
     return {
       ...saved,
+      vrFragments: (saved.vrGallery?.fragments || []).map(
+        ({ index, face, asset }) => ({
+          index,
+          face,
+          url: workflow.url(owner, `assets/${asset}`),
+        }),
+      ),
       references: (saved.references || []).map((scene) => ({
         ...scene,
         url: workflow.url(owner, `assets/${scene.asset}`),

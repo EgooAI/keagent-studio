@@ -5,76 +5,25 @@ const domain = require("../panorama/domain.cjs");
 const media = require("../panorama/media.cjs");
 const faces = ["right", "left", "up", "down", "front", "back"];
 const maxSpatialPoints = 200;
-const maxModelTextures = 16;
-const maxSpatialAssets = 1 + maxModelTextures + maxSpatialPoints * faces.length;
+const maxSpatialAssets = 1265; // One shared manifest budget for the model, textures and cubemap faces.
 const maxSpatialAssetBytes = 32 * 1024 * 1024;
-const maxSpatialBytes = 2000 * 1024 * 1024;
+const {
+  sourceURL,
+  download,
+  maxSpatialBytes,
+} = require("./spatial-download.cjs");
+const galleryViewer = require("./spatial-gallery-viewer.cjs");
 const stationViews = require("./station-views.cjs");
-function sourceURL(value, asset = false, base) {
-  let url;
-  try {
-    url = new URL(value, base);
-  } catch {
-    throw new Error("VR 链接无效");
-  }
-  if (!asset) url.hash = "";
-  const allowed = asset
-    ? ["vr-public.realsee-cdn.cn"]
-    : [
-        "open.realsee.com",
-        "realsee.cn",
-        "www.realsee.cn",
-        "realsee.com",
-        "www.realsee.com",
-      ];
-  domain.ensure(
-    url.protocol === "https:" &&
-      !url.username &&
-      !url.password &&
-      !url.port &&
-      !url.hash &&
-      allowed.includes(url.hostname),
-    asset
-      ? "VR 素材下载域名不受支持"
-      : "目前仅支持公开的如视 VR 原始链接，请填写完整 HTTPS 地址",
-  );
-  return url;
-}
-
-async function download(value, signal, budget, limit, asset = false, base) {
-  const url = sourceURL(value, asset, base);
-  // Use the desktop network stack so system proxies and split DNS work for VR imports.
-  const network = require("electron").net ?? globalThis;
-  const response = await network.fetch(url.href, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
-    redirect: "manual",
-    credentials: "omit",
-    headers: { "User-Agent": "KeAgent-Studio/0.1" },
-  });
-  if (response.status !== 200 || !response.body) {
-    await response.body?.cancel();
-    throw new Error(
-      `VR 下载失败（HTTP ${response.status}）；请使用无需登录或跳转的公开链接`,
-    );
-  }
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of response.body) {
-    length += chunk.byteLength;
-    budget.bytes += chunk.byteLength;
-    domain.ensure(
-      length <= limit && budget.bytes <= maxSpatialBytes,
-      "VR 素材超过导入大小限制",
-    );
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks, length);
-}
-
 function parseWork(html) {
-  let found;
+  let found, gallery;
   function visit(value, depth = 0) {
     if (!value || typeof value !== "object" || depth > 16 || found) return;
+    if (
+      !gallery &&
+      value.panorama?.list?.length &&
+      Array.isArray(value.panorama.list)
+    )
+      gallery = value;
     if (
       Array.isArray(value.observers) &&
       Array.isArray(value.panorama?.list) &&
@@ -83,7 +32,19 @@ function parseWork(html) {
       found = value;
       return;
     }
-    for (const child of Object.values(value)) visit(child, depth + 1);
+    for (const [key, child] of Object.entries(value)) {
+      if (
+        (key === "defaultWork" || key === "work") &&
+        typeof child === "string" &&
+        child.trimStart().startsWith("{")
+      ) {
+        try {
+          visit(JSON.parse(child), depth + 1);
+        } catch {}
+      } else {
+        visit(child, depth + 1);
+      }
+    }
   }
   for (const match of html.matchAll(
     /<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi,
@@ -101,10 +62,10 @@ function parseWork(html) {
     if (found) break;
   }
   domain.ensure(
-    found,
-    "该 VR 链接未提供可导入的公开空间模型，请确认链接或改用其他如视房源",
+    found || gallery,
+    "该 VR 页面没有提供公开空间模型或全景原图，请确认房源链接仍可用于看房",
   );
-  return found;
+  return found || gallery;
 }
 
 const vector = (value) =>
@@ -173,10 +134,6 @@ function normalizeWork(raw, pageURL) {
   const indices = new Set(observers.map((o) => o.index));
   domain.ensure(indices.size === observers.length, "VR 点位编号重复");
   for (const o of observers) {
-    domain.ensure(
-      o.accessible_nodes.every((index) => indices.has(index)),
-      "VR 可达点位不存在",
-    );
     o.visible_nodes = o.visible_nodes.filter((index) => indices.has(index));
   }
   const assets = [];
@@ -197,16 +154,28 @@ function normalizeWork(raw, pageURL) {
   }
   domain.ensure(
     Array.isArray(raw.model.material_textures) &&
-      raw.model.material_textures.length >= 1 &&
-      raw.model.material_textures.length <= maxModelTextures,
-    "VR 模型纹理缺失或过多",
+      raw.model.material_textures.length >= 1,
+    "VR 模型缺少纹理",
   );
+  domain.ensure(
+    1 +
+      raw.model.material_textures.length +
+      raw.panorama.list.length * faces.length <=
+      maxSpatialAssets,
+    `该 VR 有 ${raw.model.material_textures.length} 张模型纹理，模型和全景素材合计超过 ${maxSpatialAssets} 个文件`,
+  );
+  const workBase = new URL(raw.base_url || pageURL, pageURL);
+  const materialBase = new URL(
+    raw.model.material_base_url || workBase,
+    workBase,
+  );
+  const panoramaBase = new URL(raw.panorama.base_url || workBase, workBase);
   const model = {
     type: 0,
-    file_url: asset(raw.model.file_url, "model", pageURL, true),
+    file_url: asset(raw.model.file_url, "model", workBase, true),
     material_base_url: "./",
     material_textures: raw.model.material_textures.map((url, i) =>
-      asset(url, `texture_${i}`, raw.model.material_base_url || pageURL),
+      asset(url, `texture_${i}`, materialBase),
     ),
   };
   const seen = new Set();
@@ -222,15 +191,11 @@ function normalizeWork(raw, pageURL) {
         faces.map((face) => {
           domain.ensure(
             typeof p[face] === "string" && p[face],
-            "VR 全景缺少六面原图",
+            `VR 点位 ${p.index + 1} 缺少 ${face} 面原图，请检查或重新获取房源链接`,
           );
           return [
             face,
-            asset(
-              p[face],
-              `pano-${p.index}-${face}`,
-              raw.panorama.base_url || pageURL,
-            ),
+            asset(p[face], `pano-${p.index}-${face}`, panoramaBase),
           ];
         }),
       ),
@@ -340,6 +305,149 @@ function validateSpatialScene(ownerDir, scene) {
   return { workId, panoIndex, targetPanoIndex, targets };
 }
 
+function checkRecoverable(error, signal) {
+  signal.throwIfAborted();
+  if (
+    ["ENOSPC", "ENOENT", "EACCES", "EPERM", "EROFS", "EIO"].includes(error.code)
+  )
+    throw error;
+}
+
+function sceneID(parts) {
+  const uuid = domain.hash(parts);
+  return `${uuid.slice(0, 8)}-${uuid.slice(8, 12)}-5${uuid.slice(13, 16)}-8${uuid.slice(17, 20)}-${uuid.slice(20, 32)}`;
+}
+
+// A complete cubemap remains usable for selecting and rotating shots even when
+// the viewer publishes no geometry or its model and textures are unavailable.
+function galleryPlan(raw, pageURL) {
+  const list = [],
+    assets = [],
+    indices = new Set();
+  const workBase = new URL(raw.base_url || pageURL, pageURL);
+  const base = new URL(raw.panorama.base_url || workBase, workBase);
+  let firstError;
+  for (const [ordinal, p] of raw.panorama.list.entries()) {
+    if (list.length === maxSpatialPoints) break;
+    const index = pointID(p?.index) ? p.index : ordinal;
+    if (indices.has(index)) continue;
+    const station = { index };
+    for (const face of faces) {
+      try {
+        domain.ensure(
+          typeof p?.[face] === "string" && p[face],
+          `点位 ${index + 1} 缺少 ${face} 面原图`,
+        );
+        const source = sourceURL(p[face], true, base);
+        const ext = path.extname(source.pathname).toLowerCase();
+        const suffix = [".jpg", ".jpeg", ".png", ".webp", ".avif"].includes(ext)
+          ? ext
+          : ".img";
+        station[face] = `pano-${index}-${face}${suffix}`;
+        assets.push({ file: station[face], source: source.href, model: false });
+      } catch (error) {
+        firstError ??= error;
+      }
+    }
+    if (faces.some((face) => station[face])) {
+      indices.add(index);
+      list.push(station);
+    }
+  }
+  return { work: { observers: [], panorama: { list } }, assets, firstError };
+}
+
+async function saveSpatialWork(
+  workflow,
+  owner,
+  work,
+  assets,
+  stations,
+  temp,
+  base,
+  source,
+  assertCurrent,
+) {
+  work._keagent = {
+    schemaVersion: 1,
+    assets: assets.map(({ file, sha256, bytes }) => ({
+      file,
+      sha256,
+      bytes,
+    })),
+    panoramas: stations.map(({ index, asset }) => ({ index, asset })),
+  };
+  const json = JSON.stringify(work, null, 2) + "\n";
+  const workId = domain.hash(json);
+  const destination = path.join(base, workId);
+  const scenes = [];
+  for (const pano of stations) {
+    const scene = {
+      asset: pano.asset,
+      views: pano.views,
+      kind: "panorama",
+      description: "",
+      room:
+        work.observers.find((o) => o.index === pano.index)?.room ||
+        `点位 ${pano.index + 1}`,
+      url: workflow.url(owner, "assets/" + pano.asset),
+    };
+    const targets = targetsFor(work.observers, pano.index);
+    const from = work.observers.find((o) => o.index === pano.index).position;
+    const to = work.observers.find(
+      (o) => o.index === targets[0].index,
+    ).position;
+
+    scenes.push({
+      ...scene,
+      id: sceneID(["spatial-scene", workId, pano.index]),
+      yaw:
+        (Math.atan2(-(to[0] - from[0]), -(to[2] - from[2])) * 180) / Math.PI ||
+        0,
+      spatial: {
+        workId,
+        panoIndex: pano.index,
+        targetPanoIndex: targets[0].index,
+        targets,
+      },
+    });
+    assertCurrent();
+  }
+  await fs.writeFile(path.join(temp, "work.json"), json);
+  await fs.writeFile(
+    path.join(temp, "source.json"),
+    JSON.stringify(
+      {
+        schemaVersion: 1,
+        source,
+        workId,
+        workCode: work.code,
+        fetchedAt: new Date().toISOString(),
+        assets,
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  try {
+    const existing = await fs.readFile(path.join(destination, "work.json"));
+    domain.ensure(
+      domain.hash(existing) === workId,
+      "已导入的空间模型已改变，请检查本机素材",
+    );
+    for (const asset of assets)
+      domain.ensure(
+        domain.hash(await fs.readFile(path.join(destination, asset.file))) ===
+          asset.sha256,
+        "已导入的空间素材已改变",
+      );
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    await fs.rename(temp, destination);
+  }
+  return { scenes, workId };
+}
+
 async function importProperty(
   workflow,
   owner,
@@ -375,9 +483,10 @@ async function importProperty(
     AbortSignal.timeout(30 * 60 * 1000),
   ]);
   const base = path.resolve(workflow.directory(owner), "spatial");
-  await fs.mkdir(base, { recursive: true });
-  const temp = await fs.mkdtemp(path.join(base, ".import-"));
+  let temp;
   try {
+    await fs.mkdir(base, { recursive: true });
+    temp = await fs.mkdtemp(path.join(base, ".import-"));
     const budget = { bytes: 0 };
     const html = await module.exports.download(
       source,
@@ -385,10 +494,33 @@ async function importProperty(
       budget,
       8 * 1024 * 1024,
     );
-    const { work, assets } = normalizeWork(
-      parseWork(html.toString("utf8")),
-      source,
-    );
+    const pageURL = budget.pageURL || source;
+    let raw,
+      readLive = false;
+    try {
+      raw = parseWork(html.toString("utf8"));
+    } catch {
+      raw = await galleryViewer.readViewerGallery(pageURL, signal);
+      readLive = true;
+    }
+    let work, assets, fallbackReason, firstError;
+    try {
+      ({ work, assets } = normalizeWork(raw, pageURL));
+    } catch (error) {
+      fallbackReason = error.message;
+      try {
+        ({ work, assets, firstError } = galleryPlan(raw, pageURL));
+      } catch (invalidBase) {
+        assets = [];
+        firstError = invalidBase;
+      }
+      if (!assets.length && !readLive) {
+        raw = await galleryViewer.readViewerGallery(pageURL, signal);
+        ({ work, assets, firstError } = galleryPlan(raw, pageURL));
+      }
+      if (!assets.length)
+        throw firstError || new Error("该房源没有可读取的全景原图");
+    }
     let next = 0;
     let downloaded = 0;
     progress("downloading", 0, assets.length);
@@ -397,32 +529,56 @@ async function importProperty(
         const index = next++;
         if (index >= assets.length) return;
         const asset = assets[index];
-        const bytes = await module.exports.download(
-          asset.source,
-          signal,
-          budget,
-          maxSpatialAssetBytes,
-          true,
-        );
-        domain.ensure(bytes.length > 32, "VR 素材为空或损坏");
-        await fs.writeFile(path.join(temp, asset.file), bytes);
-        Object.assign(asset, {
-          sha256: domain.hash(bytes),
-          bytes: bytes.length,
-        });
-        if (!asset.model) {
-          const info = await media.probe(asset.file, temp, signal);
-          const stream = info.streams.find((s) => s.codec_type === "video");
-          domain.ensure(
-            stream &&
-              stream.width >= 256 &&
-              stream.height >= 256 &&
-              stream.width <= 8192 &&
-              stream.height <= 8192,
-            "VR 图片尺寸无效",
-          );
-          asset.width = stream.width;
-          asset.height = stream.height;
+        try {
+          if (budget.bytes >= maxSpatialBytes)
+            throw new Error("VR 素材超过导入大小限制");
+          const bytes = await module.exports
+            .download(asset.source, signal, budget, maxSpatialAssetBytes, true)
+            .catch((error) => {
+              signal.throwIfAborted();
+              throw new Error(`${asset.file}：${error.message}`, {
+                cause: error,
+              });
+            });
+          domain.ensure(bytes.length > 32, "VR 素材为空或损坏");
+          if (asset.file.endsWith(".img")) {
+            const type = bytes.toString("ascii", 0, 12);
+            domain.ensure(
+              bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255])) ||
+                bytes
+                  .subarray(0, 8)
+                  .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+                (type.startsWith("RIFF") && type.endsWith("WEBP")) ||
+                (type.slice(4, 8) === "ftyp" &&
+                  ["avif", "avis"].includes(type.slice(8))),
+              "素材未返回可识别的图片",
+            );
+          }
+          await fs.writeFile(path.join(temp, asset.file), bytes);
+          Object.assign(asset, {
+            sha256: domain.hash(bytes),
+            bytes: bytes.length,
+          });
+          if (!asset.model) {
+            const info = await media.probe(asset.file, temp, signal);
+            const stream = info.streams.find((s) => s.codec_type === "video");
+
+            domain.ensure(
+              stream &&
+                stream.width > 0 &&
+                stream.height > 0 &&
+                stream.width <= 8192 &&
+                stream.height <= 8192,
+              `VR 图片尺寸无效（${asset.file}）`,
+            );
+            asset.width = stream.width;
+            asset.height = stream.height;
+          }
+        } catch (error) {
+          checkRecoverable(error, signal);
+          asset.failure = error;
+          firstError ??= error;
+          fallbackReason ??= error.message;
         }
         assertCurrent();
         progress("downloading", ++downloaded, assets.length);
@@ -441,102 +597,129 @@ async function importProperty(
       const images = faces.map((face) =>
         assets.find((a) => a.file === pano[face]),
       );
-      domain.ensure(
-        images.every(
-          (a) => a.width === a.height && a.width === images[0].width,
-        ),
-        "VR 六面图尺寸不一致",
-      );
-      pano.size_list = [images[0].width];
-      const views = {};
-      for (const face of Object.keys(stationViews.directions)) {
-        views[face] = await stationViews.storeImage(
-          workflow.directory(owner),
-          path.join(temp, pano[face]),
-          null,
-          signal,
+      try {
+        if (images.some((a) => !a || a.failure)) continue;
+        domain.ensure(
+          images.every(
+            (a) => a.width === a.height && a.width === images[0].width,
+          ),
+          `点位 ${pano.index + 1} 的 VR 六面图尺寸不一致`,
         );
+        if (images[0].width < 256) fallbackReason ??= "全景图分辨率仅适合选景";
+        pano.size_list = [images[0].width];
+        const views = {};
+        for (const face of Object.keys(stationViews.directions)) {
+          views[face] = await stationViews.storeImage(
+            workflow.directory(owner),
+            path.join(temp, pano[face]),
+            null,
+            signal,
+          );
+        }
+        stations.push({
+          index: pano.index,
+          asset: views.front,
+          views,
+          room:
+            work.observers.find((o) => o.index === pano.index)?.room ||
+            `点位 ${pano.index + 1}`,
+        });
+      } catch (error) {
+        checkRecoverable(error, signal);
+        firstError ??= error;
+        fallbackReason ??= error.message;
       }
-      stations.push({ index: pano.index, asset: views.front, views });
       assertCurrent();
       progress("saving", stations.length, work.panorama.list.length);
     }
-    work._keagent = {
-      schemaVersion: 1,
-      assets: assets.map(({ file, sha256, bytes }) => ({
-        file,
-        sha256,
-        bytes,
-      })),
-      panoramas: stations.map(({ index, asset }) => ({ index, asset })),
-    };
-    const json = JSON.stringify(work, null, 2) + "\n";
-    const workId = domain.hash(json);
-    const destination = path.join(base, workId);
-    const scenes = [];
-    for (const pano of stations) {
-      const scene = {
-        asset: pano.asset,
-        views: pano.views,
-        kind: "panorama",
-        description: "",
-        room:
-          work.observers.find((o) => o.index === pano.index)?.room ||
-          `点位 ${pano.index + 1}`,
-        url: workflow.url(owner, "assets/" + pano.asset),
-      };
-      const targets = targetsFor(work.observers, pano.index);
-      const from = work.observers.find((o) => o.index === pano.index).position;
-      const to = work.observers.find(
-        (o) => o.index === targets[0].index,
-      ).position;
-      const uuid = domain.hash(["spatial-scene", workId, pano.index]);
-      scenes.push({
-        ...scene,
-        id: `${uuid.slice(0, 8)}-${uuid.slice(8, 12)}-5${uuid.slice(13, 16)}-8${uuid.slice(17, 20)}-${uuid.slice(20, 32)}`,
-        yaw:
-          (Math.atan2(-(to[0] - from[0]), -(to[2] - from[2])) * 180) /
-            Math.PI || 0,
-        spatial: {
-          workId,
-          panoIndex: pano.index,
-          targetPanoIndex: targets[0].index,
-          targets,
-        },
-      });
-      assertCurrent();
-    }
-    await fs.writeFile(path.join(temp, "work.json"), json);
-    await fs.writeFile(
-      path.join(temp, "source.json"),
-      JSON.stringify(
-        {
-          schemaVersion: 1,
-          source,
-          workId,
-          workCode: work.code,
-          fetchedAt: new Date().toISOString(),
-          assets,
-        },
-        null,
-        2,
-      ) + "\n",
-    );
-    try {
-      const existing = await fs.readFile(path.join(destination, "work.json"));
-      domain.ensure(
-        domain.hash(existing) === workId,
-        "已导入的空间模型已改变，请检查本机素材",
+    let scenes, workId, notice;
+    const fragments = [];
+    if (!fallbackReason && stations.length === work.panorama.list.length) {
+      ({ scenes, workId } = await saveSpatialWork(
+        workflow,
+        owner,
+        work,
+        assets,
+        stations,
+        temp,
+        base,
+        pageURL,
+        assertCurrent,
+      ));
+    } else {
+      scenes = [];
+      const byFile = new Map(assets.map((asset) => [asset.file, asset]));
+      const byIndex = new Map(
+        stations.map((station) => [station.index, station]),
       );
-      for (const asset of assets)
-        domain.ensure(
-          domain.hash(await fs.readFile(path.join(destination, asset.file))) ===
-            asset.sha256,
-          "已导入的空间素材已改变",
+      for (const pano of work.panorama.list) {
+        const station = byIndex.get(pano.index);
+        const cubeFaces = { ...station?.views };
+        for (const face of faces) {
+          const asset = byFile.get(pano[face]);
+          if (cubeFaces[face] || !asset || asset.failure) continue;
+          try {
+            cubeFaces[face] = await stationViews.storeImage(
+              workflow.directory(owner),
+              path.join(temp, asset.file),
+              null,
+              signal,
+            );
+          } catch (error) {
+            checkRecoverable(error, signal);
+            firstError ??= error;
+          }
+          assertCurrent();
+        }
+        if (station && faces.every((face) => cubeFaces[face])) {
+          scenes.push({
+            id: sceneID(["vr-gallery", source, pano.index, cubeFaces]),
+            vrPoint: pano.index,
+            kind: "panorama",
+            room: station.room,
+            description: "",
+            asset: station.asset,
+            views: station.views,
+            cubeFaces,
+            yaw: 0,
+            url: workflow.url(owner, "assets/" + station.asset),
+          });
+        } else {
+          for (const [face, asset] of Object.entries(cubeFaces))
+            fragments.push({ index: pano.index, face, asset });
+        }
+      }
+      // On a same-link retry retain a previously verified complete station if
+      // one of its images is temporarily unavailable this time.
+      const previous = workflow.store(owner).imports[property.id];
+      if (previous?.vrGallery?.source === source) {
+        const current = new Set(scenes.map((scene) => scene.vrPoint));
+        const listed = new Set(work.panorama.list.map((p) => p.index));
+        if (previous.vrGallery.count > 0)
+          scenes.push(
+            ...previous.scenes.filter(
+              (scene) =>
+                listed.has(scene.vrPoint) && !current.has(scene.vrPoint),
+            ),
+          );
+        const complete = new Set(scenes.map((scene) => scene.vrPoint));
+        const collected = new Set(fragments.map((f) => f.index + ":" + f.face));
+        for (const f of previous.vrGallery.fragments || []) {
+          if (
+            listed.has(f.index) &&
+            !complete.has(f.index) &&
+            !collected.has(f.index + ":" + f.face)
+          )
+            fragments.push(f);
+        }
+        for (let i = fragments.length - 1; i >= 0; i--)
+          if (complete.has(fragments[i].index)) fragments.splice(i, 1);
+      }
+      if (!scenes.length && !fragments.length)
+        throw (
+          firstError || new Error(fallbackReason || "没有取得完整的全景点位")
         );
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      await fs.rename(temp, destination);
+      notice = `已保存 ${scenes.length}/${raw.panorama.list.length} 个完整机位${fragments.length ? `，另保留 ${fragments.length} 张单方向原图` : ""}。${scenes.length ? "完整机位可选景和旋转。" : ""}本次未导入空间运镜。`;
     }
     const state = workflow.store(owner);
     const previous = state.imports[property.id];
@@ -552,9 +735,16 @@ async function importProperty(
     state.imports[property.id] = {
       ...previous,
       property: structuredClone(property),
-      scenes,
+      scenes: scenes.length ? scenes : previous?.scenes || [],
       materialMode: "panorama",
-      spatial: { workId, source },
+      spatial: workId
+        ? { workId, source }
+        : scenes.length
+          ? undefined
+          : previous?.spatial,
+      vrGallery: notice
+        ? { source, notice, count: scenes.length, fragments }
+        : undefined,
       remoteFingerprint: undefined,
       remoteSceneIds: undefined,
     };
@@ -570,15 +760,30 @@ async function importProperty(
       state.properties = previousProperties;
       throw error;
     }
-    return { count: scenes.length, scenes, workId };
+    return {
+      count: scenes.length,
+      scenes,
+      workId,
+      ...(notice ? { notice } : {}),
+    };
+  } catch (error) {
+    if (error.code === "ENOSPC")
+      throw new Error("本地磁盘空间不足，请释放空间后重试", { cause: error });
+    if (error.code === "EACCES" || error.code === "EPERM")
+      throw new Error("无法写入本地 VR 素材目录，请检查目录权限后重试", {
+        cause: error,
+      });
+    throw error;
   } finally {
     controller.abort();
     workflow.previews.delete(controller);
-    domain.ensure(
-      path.resolve(temp).startsWith(base + path.sep),
-      "导入临时路径无效",
-    );
-    await fs.rm(temp, { recursive: true, force: true, maxRetries: 3 });
+    if (temp) {
+      domain.ensure(
+        path.resolve(temp).startsWith(base + path.sep),
+        "导入临时路径无效",
+      );
+      await fs.rm(temp, { recursive: true, force: true, maxRetries: 3 });
+    }
   }
 }
 

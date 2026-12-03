@@ -133,6 +133,30 @@ describe("Realsee spatial import", () => {
       spatial.parseWork("<script>globalThis.work = {}</script>"),
     ).toThrow("公开空间模型");
   });
+  it("preserves every model texture for a 27-station listing with 19 textures", () => {
+    const raw = rawWork(27);
+    raw.model.material_textures = Array.from(
+      { length: 19 },
+      (_, i) => `map-${i}.jpg`,
+    );
+    const { work, assets } = spatial.normalizeWork(raw, pageURL);
+    expect(work.panorama.list).toHaveLength(27);
+    expect(work.model.material_textures).toHaveLength(19);
+    expect(assets).toHaveLength(182);
+    expect(assets[19]).toMatchObject({
+      source: baseURL + "map-18.jpg",
+      file: "texture_18.jpg",
+    });
+
+    raw.model.material_textures = Array(65).fill("map.jpg");
+    expect(
+      spatial.normalizeWork(raw, pageURL).work.model.material_textures,
+    ).toHaveLength(65);
+    raw.model.material_textures = Array(spatial.maxSpatialAssets).fill(
+      "map.jpg",
+    );
+    expect(() => spatial.normalizeWork(raw, pageURL)).toThrow("个文件");
+  });
   it("rejects unsupported hosts, invalid poses and nonexistent or duplicate positions", () => {
     for (const url of [
       "http://open.realsee.com/x",
@@ -215,6 +239,164 @@ describe("Realsee spatial import", () => {
     await expect(
       spatial.download(pageURL, signal, { bytes: 0 }, 100),
     ).rejects.toThrow("HTTP 302");
+  });
+  it("follows public redirects, remembers the canonical URL and retries only temporary failures", async () => {
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { Location: "/ke/canonical" },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start(c) {
+              c.error(new Error("connection reset"));
+            },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(new Response("ok"));
+    const budget = { bytes: 0, pageURL: "" };
+    await expect(
+      spatial.download(pageURL, new AbortController().signal, budget, 100),
+    ).resolves.toEqual(Buffer.from("ok"));
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(budget.pageURL).toBe("https://open.realsee.com/ke/canonical");
+    fetcher.mockClear().mockResolvedValue(new Response(null, { status: 403 }));
+    await expect(
+      spatial.download(pageURL, new AbortController().signal, budget, 100),
+    ).rejects.toThrow("访问受限");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("resolves nested CDN bases, stringified Work and stale extra neighbour references", () => {
+    const raw = Object.assign(rawWork(), {
+      base_url: "//vr-image-2.realsee-cdn.cn/home/",
+    });
+    raw.model.file_url = "model.at3d";
+    raw.model.material_base_url = "textures/";
+    raw.model.material_textures = ["a.jpg"];
+    raw.panorama.base_url = "panos/";
+    raw.observers[0].accessible_nodes.push(99);
+    const parsed = spatial.parseWork(
+      "<script>" +
+        JSON.stringify({ defaultWork: JSON.stringify(raw) }) +
+        "</script>",
+    );
+    const { assets, work } = spatial.normalizeWork(parsed, pageURL);
+    expect(assets[1].source).toBe(
+      "https://vr-image-2.realsee-cdn.cn/home/textures/a.jpg",
+    );
+    expect(assets[2].source).toBe(
+      "https://vr-image-2.realsee-cdn.cn/home/panos/0-right.avif",
+    );
+    expect(spatial.targetsFor(work.observers, 0)).toHaveLength(1);
+  });
+  it("keeps intact cubemaps and partial directions when the model or individual faces fail, then upgrades on retry", async () => {
+    const { workflow, owner, property } = fixture(rawWork(3));
+    const download = vi.mocked(spatial.download);
+    const original = download.getMockImplementation()!;
+    download.mockImplementation(async (...args: unknown[]) => {
+      if (
+        String(args[0]).endsWith("model.at3d") ||
+        String(args[0]).endsWith("/1-down.avif")
+      )
+        throw new Error("HTTP 404");
+      return original(...args);
+    });
+    const run = () =>
+      workflow.handle(
+        "owner-a",
+        "property-vr-import",
+        { propertyId: "p" },
+        property,
+      );
+    const partial = await run();
+    expect(partial.count).toBe(2);
+    expect(partial.notice).toContain("5 张单方向原图");
+    expect(Object.keys(partial.scenes[0].cubeFaces)).toHaveLength(6);
+    const saved = await sources.handle(workflow, owner, "source-restore", {
+      propertyId: "p",
+    });
+    expect(saved.vrFragments).toHaveLength(5);
+    expect(
+      await factory.load(
+        workflow,
+        owner,
+        { ...property, panoramas: ["https://example.org/stale"] },
+        () => {},
+      ),
+    ).toHaveLength(2);
+    workflow.vrImports.clear();
+    expect(
+      (
+        await workflow.handle("owner-a", "property-vr-status", {
+          propertyId: "p",
+        })
+      ).notice,
+    ).toBe(partial.notice);
+    download.mockImplementation(original);
+    const complete = await run();
+    expect(complete.count).toBe(3);
+    expect(complete.workId).toBeTruthy();
+    expect(complete.notice).toBeUndefined();
+    expect(workflow.store(owner).imports.p.vrGallery).toBeUndefined();
+  });
+  it("saves the available direction even when no complete station or model is published", async () => {
+    const { workflow, owner, property, previous } = fixture();
+    const raw = {
+      panorama: {
+        base_url: baseURL,
+        list: [{ index: 7, left: "image?id=left" }],
+      },
+    };
+    vi.mocked(spatial.download).mockResolvedValueOnce(
+      Buffer.from("<script>" + JSON.stringify(raw) + "</script>"),
+    );
+    const result = await workflow.handle(
+      "owner-a",
+      "property-vr-import",
+      { propertyId: "p" },
+      property,
+    );
+    expect(result.count).toBe(0);
+    expect(result.notice).toContain("1 张单方向原图");
+    expect(workflow.store(owner).imports.p.scenes).toEqual(previous.scenes);
+    const saved = await sources.handle(workflow, owner, "source-restore", {
+      propertyId: "p",
+    });
+    expect(saved.vrFragments).toMatchObject([{ index: 7, face: "left" }]);
+    const { catalog } = require("../panorama/cloud-library.cjs");
+    const imported = workflow.store(owner).imports.p;
+    const rows = catalog({
+      imports: { p: { ...imported, scenes: [] } },
+      jobs: [],
+    });
+    expect(rows[0].data.vrGallery.fragments).toMatchObject([
+      { index: 7, face: "left" },
+    ]);
+  });
+  it("uses the public viewer if the HTML contains no work and imports a single station", async () => {
+    const { workflow, owner, property } = fixture();
+    const reader = vi
+      .spyOn(require("./spatial-gallery-viewer.cjs"), "readViewerGallery")
+      .mockResolvedValue({ panorama: rawWork(1).panorama });
+    vi.mocked(spatial.download).mockResolvedValueOnce(
+      Buffer.from("<html><div id='viewer'></div></html>"),
+    );
+    const r = await spatial.importProperty(
+      workflow,
+      owner,
+      property,
+      { propertyId: "p" },
+      () => {},
+    );
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(r.count).toBe(1);
+    expect(Object.values(r.scenes[0].cubeFaces)).toHaveLength(6);
   });
   it("atomically replaces the gallery, keeps stable scene IDs and preserves source metadata", async () => {
     const { workflow, owner, property } = fixture();
