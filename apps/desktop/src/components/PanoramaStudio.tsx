@@ -1,4 +1,4 @@
-import { importMedia } from "./MediaDrop";
+import { useOpeningImport } from "./OpeningImport";
 import { TransitionPreview } from "./studio/TransitionPreview";
 import { OwnerContext } from "../lib/owner";
 import { readDraft, saveDraft } from "../lib/studioDraft";
@@ -236,6 +236,7 @@ function StudioWizard({ owner }: { owner: string }) {
   });
 
   const { modal, message } = App.useApp();
+  const { importClip } = useOpeningImport();
   const client = useQueryClient();
   const desktop = !!window.desktop;
   const voices = useVoiceLibrary();
@@ -1249,10 +1250,7 @@ function StudioWizard({ owner }: { owner: string }) {
   }
 
   async function importOpening(files?: File[]) {
-    const selected = await importMedia<FactoryOpeningClip | null>(
-      "opening-clip-import",
-      files,
-    );
+    const selected = await importClip(files);
     if (!selected) return;
     setSavedOpeningId(undefined);
     setTemporaryOpening(selected);

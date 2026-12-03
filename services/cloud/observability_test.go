@@ -138,7 +138,7 @@ func TestPrivateDiagnosticReplayDownloadAndExpiry(t *testing.T) {
 			stored, _ = io.ReadAll(r.Body)
 			puts++
 		case "GET":
-			if r.URL.Query().Get("x-oss-signature") == "" {
+			if r.URL.Query().Get("x-oss-signature") == "" && r.Header.Get("Authorization") == "" {
 				w.WriteHeader(403)
 				return
 			}
@@ -162,6 +162,20 @@ func TestPrivateDiagnosticReplayDownloadAndExpiry(t *testing.T) {
 	mu.Unlock()
 	if written != 1 {
 		t.Fatalf("PUTs=%d", written)
+	}
+	for _, owner := range []string{"u1", "other"} {
+		_, e := s.db.Exec(`INSERT INTO keagent_service_call(id,request_id,owner_id,task_id,service,provider,model,outcome,duration_ms,created_at) VALUES($1,$2,$3,$4,'tts','test','test','failed',12,$5)`, id(), id(), owner, in.Entries[0].TaskID, end)
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	timeline, e := s.diagnosticTimeline(ctx, actor{UserID: "admin"}, in.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	legacy := timeline.(object)["snapshot"].(diagnosticSnapshot)
+	if legacy.Incident || len(legacy.Entries) != 1 || legacy.Entries[0].Code != "transcode" || len(monitorRows(t, timeline, "calls")) != 1 {
+		t.Fatal(timeline)
 	}
 	if _, e := s.uploadDiagnostic(ctx, actor{UserID: "other"}, raw); e == nil {
 		t.Fatal("cross-account replay")
@@ -211,6 +225,9 @@ func TestPrivateDiagnosticReplayDownloadAndExpiry(t *testing.T) {
 	if _, e = s.downloadDiagnostic(ctx, a, mustJSON(object{"id": in.ID})); e == nil {
 		t.Fatal("expired link issued")
 	}
+	if _, e = s.diagnosticTimeline(ctx, a, in.ID); e == nil {
+		t.Fatal("expired timeline available")
+	}
 	if more, e := s.purgeDiagnostic(ctx); !more || e != nil {
 		t.Fatal(more, e)
 	}
@@ -218,5 +235,27 @@ func TestPrivateDiagnosticReplayDownloadAndExpiry(t *testing.T) {
 	defer mu.Unlock()
 	if !deleted {
 		t.Fatal("expired OSS object not deleted")
+	}
+}
+
+func TestIncidentDiagnosticMediaContract(t *testing.T) {
+	end := time.Now().UTC()
+	exit := int64(43)
+	snap := diagnosticSnapshot{ID: id(), Version: "0.1.10", WindowEnd: end, Incident: true, Entries: []diagnosticEvent{{At: end, Kind: "desktop", Stage: "opening", Action: "opening_transcode", OperationID: id(), AssetID: id(), Code: "transcode", VideoCodec: "hevc", AudioCodec: "none", ExitCode: &exit}}}
+	packed, err := packDiagnostic(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roundtrip, err := readDiagnosticTimeline(bytes.NewReader(packed), snap.ID)
+	if err != nil || !roundtrip.Incident || roundtrip.Entries[0].VideoCodec != "hevc" || *roundtrip.Entries[0].ExitCode != 43 {
+		t.Fatal(roundtrip, err)
+	}
+	for _, field := range []*string{&snap.Entries[0].Action, &snap.Entries[0].OperationID, &snap.Entries[0].AssetID, &snap.Entries[0].AudioCodec, &snap.Entries[0].Detail} {
+		prev := *field
+		*field = "private/local/path"
+		if _, err = packDiagnostic(snap); err == nil {
+			t.Fatal("unsanitized evidence accepted")
+		}
+		*field = prev
 	}
 }

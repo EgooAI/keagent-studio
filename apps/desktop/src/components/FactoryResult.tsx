@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { PreviewImage, PreviewVideo, thumbnailURL } from "./MediaPreview";
+import { IncidentUpload } from "./DiagnosticUpload";
 import {
   Alert,
   Button,
@@ -523,7 +524,7 @@ export function FactoryTaskDetail({
           />
         )}
         {batchStrip}
-        {row.error && <Alert showIcon type="error" title={row.error} />}
+        {row.error && <Alert showIcon type="error" title={row.error} action={<IncidentUpload key={row.id} taskId={row.id} />} />}
 
         {!hideInternalSteps && (
           <div className="factory-wizard-steps" aria-label="制作流程阶段">
@@ -959,6 +960,15 @@ export function FactoryTaskDetail({
                 </div>
                 <OpeningPreview
                   url={row.openingVideoUrl}
+                  errorAction={
+                    <Button
+                      size="small"
+                      disabled={busy || regenerating}
+                      onClick={onBack}
+                    >
+                      返回导演配置检查开场
+                    </Button>
+                  }
                   name="开场视频"
                   captions={effectiveConfig?.openingCaptions}
                   fit={effectiveConfig?.openingFit ?? (isShortTour ? "cover" : "contain")}
@@ -1220,7 +1230,7 @@ export function FactoryTaskDetail({
       >
         {renderHeader}
         {batchStrip}
-        {row.error && <Alert showIcon type="error" title={row.error} />}
+        {row.error && <Alert showIcon type="error" title={row.error} action={<IncidentUpload key={row.id} taskId={row.id} />} />}
 
         <div className="render-theater" role="status">
           <div className="render-stage-visual">
@@ -1394,7 +1404,7 @@ export function FactoryTaskDetail({
       >
         {renderHeader}
         {batchStrip}
-        {row.error && <Alert showIcon type="error" title={row.error} />}
+        {row.error && <Alert showIcon type="error" title={row.error} action={<IncidentUpload key={row.id} taskId={row.id} />} />}
 
         <div className="screening-room">
           <div className="screening-player-wrap">
@@ -1527,7 +1537,7 @@ export function FactoryTaskDetail({
     >
       {renderHeader}
       {batchStrip}
-      {row.error && <Alert showIcon type="error" title={row.error} />}
+      {row.error && <Alert showIcon type="error" title={row.error} action={<IncidentUpload key={row.id} taskId={row.id} />} />}
       {draft && (
         <div className="precheck-card">
           <div className="precheck-card-head">

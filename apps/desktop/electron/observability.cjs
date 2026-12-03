@@ -4,7 +4,11 @@ const { randomUUID } = require("node:crypto");
 const { AsyncLocalStorage } = require("node:async_hooks");
 
 const taskContext = new AsyncLocalStorage();
+const openingContext = new AsyncLocalStorage();
+const catalog = require("../../../services/cloud/diagnostic_catalog.json");
 const windowMs = 5 * 60_000;
+const retentionMs = 30 * 24 * 3600_000;
+const maxIncidents = 12;
 const safeID = (value) =>
   typeof value === "string" &&
   /^(?:[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i.test(value)
@@ -73,6 +77,58 @@ function errorDetail(error) {
   if (/ENOENT/.test(message)) return "ENOENT";
   return undefined;
 }
+function mediaEvidence(info) {
+  if (!Array.isArray(info?.streams)) return {};
+  const codec = (stream) =>
+    !stream
+      ? "none"
+      : catalog.codecs.includes(stream.codec_name)
+        ? stream.codec_name
+        : "other";
+  return {
+    videoCodec: codec(
+      info.streams.find(
+        (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
+      ),
+    ),
+    audioCodec: codec(info.streams.find((s) => s.codec_type === "audio")),
+  };
+}
+async function openingStep(action, work, evidence) {
+  const record = openingContext.getStore()?.record;
+  if (!record) return work();
+  const started = Date.now();
+  try {
+    const value = await work();
+    record({
+      action,
+      code: "ok",
+      durationMs: Date.now() - started,
+      ...evidence?.(value),
+    });
+    return value;
+  } catch (error) {
+    const exit = error?.code;
+    record({
+      action,
+      code: action === "opening_probe" ? "media_format" : "transcode",
+      detail:
+        errorDetail(error) ||
+        (action === "opening_probe" ? "probe_failed" : "encoder_failed"),
+      ...(Number.isInteger(exit) &&
+        exit >= -2147483648 &&
+        exit <= 4294967295 && { exitCode: exit }),
+      durationMs: Date.now() - started,
+    });
+    throw error;
+  }
+}
+function openingAction(method, input) {
+  if (method === "panorama.opening-clip-import")
+    return input?.seconds === undefined ? "opening_import" : "opening_trim";
+  if (method === "panorama.opening-clip-repair") return "opening_repair";
+  if (method === "panorama.opening-review-finish") return "opening_save";
+}
 function desktopStage(method) {
   if (typeof method !== "string") return;
   if (
@@ -93,6 +149,7 @@ function requestStage(route) {
   if (/tts/.test(route)) return "tts";
   if (/voices/.test(route)) return "voice";
   if (/opening/.test(route)) return "opening";
+  if (/^\/v1\/douyin\//.test(route)) return "publish";
   if (/beike/.test(route)) return "beike";
   if (/artifact/.test(route)) return "archive";
   if (/library|properties/.test(route)) return "assets";
@@ -216,6 +273,7 @@ class DesktopObservability {
     this.timers = new Map();
     this.syncing = new Set();
     this.uploads = new Map();
+    this.incidentIndex = new Map();
   }
   directory(owner) {
     const dir = path.join(this.workflow.directory(owner), "diagnostics");
@@ -249,7 +307,101 @@ class DesktopObservability {
             .join(""),
         );
       fs.appendFileSync(file, JSON.stringify(entry) + "\n", { mode: 0o600 });
+      if (catalog.failures.includes(entry.code))
+        return this.capture(owner, entry);
     } catch {}
+  }
+  incidentDirectory(owner) {
+    const dir = path.join(this.directory(owner), "incidents");
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+  incidentSummary(snapshot) {
+    const { at, stage, code, action, taskId, operationId, assetId, requestId } =
+      snapshot.entries.at(-1);
+    return {
+      id: snapshot.id,
+      at,
+      stage,
+      code,
+      action,
+      taskId,
+      operationId,
+      assetId,
+      requestId,
+    };
+  }
+  incidents(owner) {
+    const dir = this.incidentDirectory(owner);
+    if (!this.incidentIndex.has(owner)) {
+      const rows = [];
+      for (const file of fs.readdirSync(dir)) {
+        if (!file.endsWith(".json") || !safeID(file.slice(0, -5))) continue;
+        try {
+          const snapshot = JSON.parse(
+            fs.readFileSync(path.join(dir, file), "utf8"),
+          );
+          if (snapshot.id === file.slice(0, -5))
+            rows.push(this.incidentSummary(snapshot));
+        } catch {}
+      }
+      this.incidentIndex.set(
+        owner,
+        rows.sort((a, b) => b.at.localeCompare(a.at)),
+      );
+    }
+    const rows = this.incidentIndex.get(owner);
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (
+        i < maxIncidents &&
+        Date.now() - Date.parse(rows[i].at) <= retentionMs
+      )
+        continue;
+      if (!this.uploads.has(owner + "/" + rows[i].id))
+        this.removeIncident(owner, rows[i].id);
+    }
+    return rows;
+  }
+  removeIncident(owner, id) {
+    fs.rmSync(path.join(this.incidentDirectory(owner), id + ".json"), {
+      force: true,
+    });
+    const rows = this.incidentIndex.get(owner);
+    const i = rows?.findIndex((row) => row.id === id);
+    if (i >= 0) rows.splice(i, 1);
+  }
+  capture(owner, event) {
+    const end = Date.parse(event.at);
+    const rows = this.incidents(owner);
+    const prior = rows.find((row) => {
+      if (event.operationId) return row.operationId === event.operationId;
+      if (end - Date.parse(row.at) > windowMs) return false;
+      if (event.taskId) return row.taskId === event.taskId;
+      if (event.assetId)
+        return row.assetId === event.assetId && row.action === event.action;
+      return (
+        !row.taskId &&
+        !row.operationId &&
+        !row.assetId &&
+        row.stage === event.stage &&
+        row.code === event.code
+      );
+    });
+    if (prior) return prior.id;
+    const snapshot = {
+      id: randomUUID(),
+      version: this.version(),
+      windowEnd: event.at,
+      incident: true,
+      entries: this.recent(owner, end),
+    };
+    replaceFile(
+      path.join(this.incidentDirectory(owner), snapshot.id + ".json"),
+      JSON.stringify(snapshot),
+    );
+    rows.unshift(this.incidentSummary(snapshot));
+    this.incidents(owner);
+    return snapshot.id;
   }
   wake(owner, delay = 250) {
     if (
@@ -315,16 +467,27 @@ class DesktopObservability {
     }
     return snapshot;
   }
-  async upload(owner, end) {
-    if (this.uploads.has(owner)) return this.uploads.get(owner);
-    const file = path.join(this.directory(owner), "pending.json");
-    const snapshot = this.pending(owner) || {
+  async upload(owner, end, incidentId) {
+    const key = owner + "/" + (incidentId || "recent");
+    if (this.uploads.has(key)) return this.uploads.get(key);
+    if (
+      incidentId &&
+      (!safeID(incidentId) ||
+        !this.incidents(owner).some((row) => row.id === incidentId))
+    )
+      throw Error("这份故障现场已上传或已过期");
+    const file = incidentId
+      ? path.join(this.incidentDirectory(owner), incidentId + ".json")
+      : path.join(this.directory(owner), "pending.json");
+    const snapshot = (incidentId
+      ? JSON.parse(fs.readFileSync(file, "utf8"))
+      : this.pending(owner)) || {
       id: randomUUID(),
       version: this.version(),
       windowEnd: new Date(end).toISOString(),
       entries: this.recent(owner, end),
     };
-    replaceFile(file, JSON.stringify(snapshot));
+    if (!incidentId) replaceFile(file, JSON.stringify(snapshot));
     const pending = Promise.resolve()
       .then(() => {
         if (
@@ -336,11 +499,12 @@ class DesktopObservability {
       })
       .then((receipt) => {
         if (receipt?.id !== snapshot.id) throw Error("日志回执无效");
-        fs.unlinkSync(file);
+        if (incidentId) this.removeIncident(owner, incidentId);
+        else fs.unlinkSync(file);
         return receipt;
       })
-      .finally(() => this.uploads.delete(owner));
-    this.uploads.set(owner, pending);
+      .finally(() => this.uploads.delete(key));
+    this.uploads.set(key, pending);
     return pending;
   }
 }
@@ -348,6 +512,11 @@ module.exports = {
   DesktopObservability,
   projectTasks,
   taskContext,
+  openingContext,
+  openingAction,
+  openingStep,
+  mediaEvidence,
+  catalog,
   safeID,
   requestStage,
   failureKind,

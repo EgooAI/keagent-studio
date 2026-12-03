@@ -38,6 +38,7 @@
     "files": [
       "apps/desktop/dist/**/*",
       "apps/desktop/electron/**/*",
+      "services/cloud/diagnostic_catalog.json",
       "!apps/desktop/electron/**/*.test.ts",
       "desktop-release.json",
       "package.json",

@@ -1,8 +1,100 @@
 import { Alert, Button, Space, Typography } from "antd";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import catalog from "../../../../services/cloud/diagnostic_catalog.json";
+
+type Incident = {
+  id: string;
+  at: string;
+  stage: string;
+  action?: string;
+  taskId?: string;
+  operationId?: string;
+};
+const stages: Record<string, string> = {
+  session: "账号连接",
+  service: "服务请求",
+  assets: "素材",
+  script: "文案",
+  tts: "配音",
+  voice: "声音",
+  opening: "开场",
+  render: "渲染",
+  archive: "归档",
+  credits: "积分",
+  beike: "贝壳",
+  publish: "抖音发布",
+  running: "制作",
+  preparing: "制作准备",
+};
+function useIncidents(enabled: boolean, key = "") {
+  return useQuery({
+    queryKey: ["desktop-diagnostic-incidents", key],
+    enabled: enabled && !!window.desktop,
+    queryFn: async () => {
+      const rows = await window.desktop!.request("diagnostics.incidents", []);
+      return Array.isArray(rows) ? (rows as Incident[]) : [];
+    },
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+}
+export function IncidentUpload({
+  id,
+  taskId,
+  operationId,
+}: {
+  id?: string;
+  taskId?: string;
+  operationId?: string;
+}) {
+  const list = useIncidents(
+    !id && !!(taskId || operationId),
+    operationId || taskId,
+  );
+  const selected =
+    id ||
+    list.data?.find((r) =>
+      operationId ? r.operationId === operationId : r.taskId === taskId,
+    )?.id;
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [receipt, setReceipt] = useState("");
+  if (!window.desktop || (!selected && !receipt)) return null;
+  async function upload() {
+    if (!selected) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = (await window.desktop!.request("diagnostics.upload", [
+        { incidentId: selected },
+      ])) as { id: string };
+      setReceipt(result.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "上传失败，请重试");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Space wrap>
+      {receipt ? (
+        <span>
+          反馈编号 <Typography.Text copyable>{receipt}</Typography.Text>
+        </span>
+      ) : (
+        <Button size="small" loading={busy} onClick={() => void upload()}>
+          {error ? "重试上传本次故障" : "上传本次故障"}
+        </Button>
+      )}
+      {error && <span role="alert">{error}</span>}
+    </Space>
+  );
+}
 
 export function DiagnosticUpload() {
+  const incidents = useIncidents(true);
   const [receipt, setReceipt] = useState<{
     id: string;
     entries: number;
@@ -67,6 +159,36 @@ export function DiagnosticUpload() {
           />
         )}
       </Space>
+      {!!incidents.data?.length && (
+        <section aria-label="本机保留的故障现场">
+          <h4>本机保留的故障现场</h4>
+          <p className="muted">
+            每份保留故障发生前五分钟的记录。本机最多保留 12 份、最长 30
+            天，选择上传后管理员即可查看。
+          </p>
+          <ul>
+            {incidents.data.map((row) => (
+              <li key={row.id}>
+                <Space wrap>
+                  <time dateTime={row.at}>
+                    {new Date(row.at).toLocaleString("zh-CN", {
+                      hour12: false,
+                    })}
+                  </time>
+                  <span>
+                    {catalog.actions[
+                      row.action as keyof typeof catalog.actions
+                    ] ||
+                      stages[row.stage] ||
+                      "制作任务"}
+                  </span>
+                  <IncidentUpload id={row.id} />
+                </Space>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </section>
   );
 }

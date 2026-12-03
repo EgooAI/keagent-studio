@@ -1,4 +1,5 @@
-import { MediaDrop, importMedia } from "./MediaDrop";
+import { MediaDrop } from "./MediaDrop";
+import { useOpeningImport } from "./OpeningImport";
 import { useState } from "react";
 import {
   Alert,
@@ -18,6 +19,7 @@ import { request } from "./panoramaClient";
 
 export function OpeningVideos() {
   const { message } = App.useApp();
+  const { importClip } = useOpeningImport();
   const [cropping, setCropping] = useState(false);
   const [seconds, setSeconds] = useState<number | null>(10);
   const [uploaded, setUploaded] = useState<string>();
@@ -41,11 +43,10 @@ export function OpeningVideos() {
         await request("opening-video-remove", { id });
         if (expanded === id) setExpanded(undefined);
       } else {
-        const clip = await importMedia<FactoryOpeningClip | null>(
-          "opening-clip-import",
-          files,
-          { saveToLibrary: true, seconds: cropSeconds },
-        );
+        const clip = await importClip(files, {
+          saveToLibrary: true,
+          seconds: cropSeconds,
+        });
         if (!clip) return;
         setCropping(false);
         setUploaded(clip.id);

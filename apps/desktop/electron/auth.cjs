@@ -5,6 +5,10 @@ const crypto = require("node:crypto");
 
 const {
   DesktopObservability,
+  openingContext,
+  openingAction,
+  mediaEvidence,
+  catalog,
   taskContext,
   safeID,
   requestStage,
@@ -296,7 +300,10 @@ function registerAuth(
     const credential = business ? await getAccessToken() : token;
     if (generation !== identityGeneration) throw new Error("请重新登录");
     const trace = business ? crypto.randomUUID() : undefined;
-    const taskId = safeID(taskContext.getStore()) || safeID(body?.taskId);
+    const taskId =
+      safeID(taskContext.getStore()) ||
+      safeID(body?.taskId) ||
+      (route.startsWith("/v1/douyin/records/") ? safeID(body?.id) : undefined);
     const stage = requestStage(route),
       started = Date.now();
     const account = verifiedUserId && workflow.owner(verifiedUserId);
@@ -310,6 +317,7 @@ function registerAuth(
           code,
           status,
           taskId,
+          operationId: openingContext.getStore()?.operationId,
           requestId: trace,
           durationMs: Math.min(86400000, Math.max(0, Date.now() - started)),
         });
@@ -348,7 +356,7 @@ function registerAuth(
       throw new Error("请重新登录");
     }
     if (business && response.status === 401 && retry) {
-      logResult(401, "http_error");
+      logResult(401, "retrying");
       await response.body?.cancel();
       if (generation !== identityGeneration) throw new Error("登录状态已变更");
       if (accessToken === credential) accessToken = "";
@@ -521,13 +529,77 @@ function registerAuth(
       }
       return;
     }
-    if (method === "diagnostics.upload" || method === "diagnostics.pending") {
+    if (method === "diagnostics.opening-preview") {
+      const { ref, reason, operationId } = args[0] || {};
+      const reasons = {
+        started: "running",
+        frame: "ok",
+        no_frame: "media_format",
+        decode: "media_format",
+        unsupported: "media_format",
+        network: "network",
+        unavailable: "unknown",
+      };
+      const user = verifiedUserId;
+      if (
+        !user ||
+        !safeID(operationId) ||
+        !Object.hasOwn(reasons, reason) ||
+        typeof ref !== "string" ||
+        ref.length > 2048
+      )
+        return;
+      const owner = workflow.owner(user);
+      const assetId = previewRef(owner, ref);
+      const entry = {
+        at: new Date().toISOString(),
+        kind: "desktop",
+        stage: "opening",
+        action:
+          reason === "frame" || reason === "no_frame"
+            ? "opening_first_frame"
+            : "opening_preview",
+        code: reasons[reason],
+        operationId,
+        assetId,
+        detail: {
+          no_frame: "no_video_frame",
+          decode: "codec_error",
+          unsupported: "unsupported_source",
+        }[reason],
+      };
+      const clip = /\/opening\/([a-f0-9]{64})\.mp4$/.exec(ref);
+      if (
+        catalog.failures.includes(entry.code) &&
+        clip &&
+        ref === workflow.openingVideoURL(owner, clip[1])
+      ) {
+        const file = workflow.openingVideoFile(owner, clip[1]);
+        const info = await require("./panorama/media.cjs")
+          .probe(file, path.dirname(file), AbortSignal.timeout(2500))
+          .catch(() => undefined);
+        Object.assign(entry, mediaEvidence(info));
+      }
+      if (user === verifiedUserId) return diagnostics.log(owner, entry);
+      return;
+    }
+    if (
+      [
+        "diagnostics.upload",
+        "diagnostics.pending",
+        "diagnostics.incidents",
+      ].includes(method)
+    ) {
       const end = Date.now();
       const user = verifiedUserId || (await request("/v1/session")).data.userId;
       const owner = workflow.owner(user);
+      if (method === "diagnostics.incidents")
+        return diagnostics.incidents(owner);
       if (method === "diagnostics.pending")
         return Boolean(diagnostics.pending(owner));
-      return diagnostics.upload(owner, end);
+      const id = args[0]?.incidentId;
+      if (id !== undefined && !safeID(id)) throw Error("故障现场编号无效");
+      return diagnostics.upload(owner, end, id);
     }
     if (
       method === "phone.send" ||
@@ -962,6 +1034,45 @@ function registerAuth(
     return (await request(`/v1/commands/${method}`, args)).data;
   }
   async function observedDispatch(event, method, args, files) {
+    const action = openingAction(method, args?.[0]);
+    if (action && verifiedUserId) {
+      const user = verifiedUserId,
+        owner = workflow.owner(user);
+      const operationId = safeID(args?.[0]?.operationId) || crypto.randomUUID();
+      const record = (entry) => {
+        if (user === verifiedUserId)
+          diagnostics.log(owner, {
+            at: new Date().toISOString(),
+            kind: "desktop",
+            stage: "opening",
+            operationId,
+            ...entry,
+          });
+      };
+      const started = Date.now();
+      record({ action, code: "running" });
+      try {
+        const result = await openingContext.run({ operationId, record }, () =>
+          dispatch(event, method, args, files),
+        );
+        record({
+          action,
+          code: result ? "ok" : "canceled",
+          durationMs: Date.now() - started,
+          assetId: previewRef(owner, result?.url || result?.review?.url),
+        });
+        return result;
+      } catch (error) {
+        record({
+          action,
+          code: failureKind(error, "assets"),
+          detail: errorDetail(error),
+          ...(Number.isInteger(error?.code) && error.code >= -2147483648 && error.code <= 4294967295 && {exitCode:error.code}),
+          durationMs: Date.now() - started,
+        });
+        throw error;
+      }
+    }
     const stage = desktopStage(method),
       started = Date.now(),
       user = verifiedUserId;
@@ -1035,6 +1146,30 @@ function registerAuth(
   });
   app.on("will-quit", () => workflow.stop());
   return {
+    publishDiagnostic(user, id, entry) {
+      if (user !== verifiedUserId || !safeID(id)) return;
+      const action = Object.hasOwn(catalog.actions, entry.step)
+        ? entry.step
+        : "platform_step";
+      diagnostics.log(workflow.owner(user), {
+        at: entry.timestamp,
+        kind: "desktop",
+        stage: "publish",
+        action,
+        taskId: id,
+        code: { started: "running", completed: "ok", failed: "failed" }[
+          entry.status
+        ],
+        detail:
+          entry.errorCode &&
+          (catalog.publishErrors.includes(entry.errorCode)
+            ? entry.errorCode
+            : "EXECUTION_FAILED"),
+        durationMs: Number.isFinite(entry.durationMs)
+          ? Math.max(0, Math.min(86400000, Math.round(entry.durationMs)))
+          : undefined,
+      });
+    },
     get updateBusy() {
       return (
         beike.busy ||

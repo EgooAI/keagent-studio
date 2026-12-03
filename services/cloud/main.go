@@ -816,6 +816,8 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 		return s.listDiagnostics(ctx, r.URL.Query())
 	case r.URL.Path == "/v1/admin/diagnostics/download" && r.Method == http.MethodPost:
 		return s.downloadDiagnostic(ctx, a, body)
+	case r.URL.Path == "/v1/admin/diagnostics/timeline" && r.Method == http.MethodGet:
+		return s.diagnosticTimeline(ctx, a, r.URL.Query().Get("id"))
 	}
 	kind := strings.TrimPrefix(r.URL.Path, "/v1/admin/")
 	if kind == "settlements" || strings.HasPrefix(kind, "settlements/") {

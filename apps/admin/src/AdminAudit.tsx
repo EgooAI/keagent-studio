@@ -35,6 +35,7 @@ export const auditActionLabels: Record<string, string> = {
   "music.publish": "上架公共音乐",
   "music.unpublish": "下架公共音乐",
   "diagnostics.download": "下载客户端诊断日志",
+  "diagnostics.view": "查看客户端故障时间线",
   "governance.create": "创建后台账号",
   "governance.access": "调整管理员权限",
   "governance.archive": "归档账号",

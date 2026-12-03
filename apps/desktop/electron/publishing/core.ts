@@ -35,6 +35,7 @@ export interface PublishFiles {
   cover: string;
 }
 export interface PublishPorts {
+  diagnostic?(userId: string, recordId: string, entry: DouyinPublishLog): void;
   identity(): Promise<PublishingIdentity>;
   exchange: ArtifactExchange;
   resolver(): LocalMediaAssetResolver | undefined;
@@ -283,7 +284,12 @@ export class DirectPublisher {
     checkSession?: () => Promise<void>,
   ): Promise<void> {
     const record = this.active!;
+    const diagnose = (entry: DouyinPublishLog) => {
+      if ((record.platform ?? "douyin") === "douyin")
+        this.ports.diagnostic?.(record.ownerId, record.id, entry);
+    };
     const add = (entry: DouyinPublishLog) => {
+      diagnose(entry);
       record.logs = [...record.logs.slice(-127), entry];
       this.save();
     };
@@ -399,6 +405,13 @@ export class DirectPublisher {
       }
     } finally {
       clearInterval(heartbeat);
+      if (record.state === "failed" || record.state === "unknown")
+        diagnose({
+          step: "publish",
+          status: "failed",
+          timestamp: new Date().toISOString(),
+          errorCode: record.errorCode,
+        });
       this.save();
       try {
         await this.ports.cloud("records/report", record);

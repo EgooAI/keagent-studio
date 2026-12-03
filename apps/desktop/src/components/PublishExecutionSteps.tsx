@@ -4,6 +4,7 @@ import type {
   DouyinPublishRecord,
 } from "@keagent/shared-types";
 import { publishingFailureText } from "../lib/douyin";
+import { IncidentUpload } from "./DiagnosticUpload";
 
 const primaryLabels: Record<string, string> = {
   prepare_portrait_cover: "生成抖音 3:4 封面",
@@ -116,6 +117,10 @@ export default function PublishExecutionSteps({
       open={record.state === "failed" || record.state === "unknown"}
     >
       <summary>执行步骤</summary>
+      {(record.state === "failed" || record.state === "unknown") &&
+        (record.platform ?? "douyin") === "douyin" && (
+          <IncidentUpload key={record.id} taskId={record.id} />
+        )}
       {overview.length ? (
         <Timeline
           items={overview.map((step) => {

@@ -684,6 +684,90 @@ test("公共音色使用百炼模型，历史音色只能查看", async ({ page 
   await expect(dialog).toBeHidden();
 });
 
+test("诊断时间线标出同一故障的前一步、逐条失败、会话次数和云端请求", async ({
+  page,
+}) => {
+  await fixture(page);
+  const id = "c57ef605-155b-4396-92c1-7187cef7bd15",
+    at = "2026-12-03T06:00:00Z";
+  await page.route("**/v1/admin/diagnostics**", (route) => {
+    const data = new URL(route.request().url()).pathname.endsWith("/timeline")
+      ? {
+          snapshot: {
+            id,
+            version: "0.1.10",
+            windowEnd: at,
+            incident: true,
+            entries: [
+              { at, kind: "request", stage: "session", code: "ok" },
+              { at, kind: "request", stage: "session", code: "ok" },
+              { at, kind: "desktop", stage: "assets", code: "failed" },
+              {
+                at,
+                kind: "desktop",
+                stage: "opening",
+                operationId: id,
+                action: "opening_probe",
+                videoCodec: "hevc",
+                code: "ok",
+              },
+              {
+                at,
+                kind: "desktop",
+                stage: "opening",
+                operationId: id,
+                action: "opening_transcode",
+                code: "transcode",
+                exitCode: 17,
+              },
+            ],
+          },
+          calls: [
+            {
+              id: "call",
+              requestId: id,
+              createdAt: at,
+              service: "tts",
+              provider: "test",
+              model: "speech-model",
+              outcome: "timeout",
+              durationMs: 83,
+            },
+          ],
+        }
+      : {
+          items: [
+            {
+              id,
+              version: "0.1.10",
+              createdAt: at,
+              expiresAt: at,
+              windowEnd: at,
+              entries: 5,
+            },
+          ],
+          total: 1,
+        };
+    return route.fulfill({
+      headers: {
+        "access-control-allow-origin": adminBase,
+        "access-control-allow-headers": "authorization,content-type",
+      },
+      json: data,
+    });
+  });
+  await page.goto(adminBase + "/#/admin/ai?tab=diagnostics");
+  await page.getByRole("button", { name: "查看时间线" }).click();
+  const drawer = page.getByRole("dialog", { name: "故障时间线" });
+  await expect(drawer.getByText("首次失败 · 转换开场视频")).toBeVisible();
+  await expect(
+    drawer.getByText(/上一个成功步骤 · 读取开场音视频轨/),
+  ).toBeVisible();
+  await expect(drawer.getByText("成功 × 2")).toBeVisible();
+  await expect(drawer.getByRole("cell", { name: "退出码 17" })).toBeVisible();
+  await expect(drawer.getByText(/tts · test · speech-model/)).toBeVisible();
+});
+
 async function aiConfigFixture(page: Page) {
   await fixture(page);
   const labels = {

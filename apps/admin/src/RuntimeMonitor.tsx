@@ -1,4 +1,5 @@
 import { useState } from "react";
+import DiagnosticTimeline from "./DiagnosticTimeline";
 import {
   Alert,
   App,
@@ -531,6 +532,7 @@ type Report = {
   expiresAt: string;
 };
 export function DiagnosticReports() {
+  const [selected, setSelected] = useState("");
   const { message } = App.useApp();
   const [search, setSearch] = useState(""),
     [range, setRange] = useState<string[]>([]),
@@ -577,7 +579,7 @@ export function DiagnosticReports() {
         </Button>
       </div>
       <p className="admin-secondary">
-        用户主动上传的五分钟诊断日志保留 30 天。下载操作会记入审计日志。
+        用户主动上传的诊断日志保留 30 天。查看时间线和下载日志都会记入审计日志。
       </p>
       <Space wrap className="admin-filters">
         <Input.Search
@@ -615,7 +617,15 @@ export function DiagnosticReports() {
         dataSource={load.data?.items}
         pagination={pagination(load.data?.total || 0, page, setPage)}
         columns={[
-          { title: "反馈编号", dataIndex: "id", render: idCell },
+          {
+            title: "反馈编号",
+            dataIndex: "id",
+            render: (id) => (
+              <Button type="link" onClick={() => setSelected(id)}>
+                {id}
+              </Button>
+            ),
+          },
           { title: "用户", render: (_, v) => v.name || v.userId },
           { title: "客户端", dataIndex: "version" },
           { title: "日志截止时间", dataIndex: "windowEnd", render: stamp },
@@ -625,16 +635,20 @@ export function DiagnosticReports() {
           {
             title: "操作",
             render: (_, v) => (
-              <Button
-                loading={busy === v.id}
-                onClick={() => void download(v.id)}
-              >
-                下载日志
-              </Button>
+              <Space>
+                <Button onClick={() => setSelected(v.id)}>查看时间线</Button>
+                <Button
+                  loading={busy === v.id}
+                  onClick={() => void download(v.id)}
+                >
+                  下载日志
+                </Button>
+              </Space>
             ),
           },
         ]}
       />
+      <DiagnosticTimeline id={selected} onClose={() => setSelected("")} />
     </section>
   );
 }

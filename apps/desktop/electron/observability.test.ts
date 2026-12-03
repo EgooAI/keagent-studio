@@ -64,6 +64,109 @@ it("pins the five-minute snapshot to the click, isolates accounts and retries id
     rmSync(root, { recursive: true, force: true });
   }
 });
+it("preserves the first failure across restart, a late report, other faults and separate upload retries", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "keagent-incident-"));
+  const end = Date.now() - 11 * 60_000,
+    op = randomUUID();
+  const sent: {
+    id: string;
+    windowEnd: string;
+    incident?: boolean;
+    entries: { code: string }[];
+  }[] = [];
+  let offline = true;
+  const create = () =>
+    new DesktopObservability(
+      { directory: (s: string) => path.join(root, s), owner: (s: string) => s },
+      () => "alice",
+      async (_route: string, snapshot: (typeof sent)[number]) => {
+        sent.push(snapshot);
+        if (offline) throw Error("offline");
+        return { id: snapshot.id };
+      },
+      () => "0.1.10",
+    );
+  try {
+    const client = create();
+    const log = (at: number, code: string, operationId = op) =>
+      client.log("alice", {
+        at: new Date(at).toISOString(),
+        kind: "desktop",
+        stage: "opening",
+        action: "opening_probe",
+        operationId,
+        code,
+      });
+    log(end - 300001, "ok");
+    log(end - 200, "ok");
+    const id = log(end, "media_format");
+    expect(id).toBeTruthy();
+    expect(log(end + 100, "failed")).toBe(id);
+    const other = log(end + 200, "failed", randomUUID());
+    expect(other).not.toBe(id);
+    expect(create().incidents("bob")).toEqual([]);
+    await expect(client.upload("bob", Date.now(), id)).rejects.toThrow();
+    await expect(client.upload("alice", Date.now())).rejects.toThrow("offline");
+    await expect(client.upload("alice", Date.now(), id)).rejects.toThrow(
+      "offline",
+    );
+    offline = false;
+    const restarted = create();
+    await Promise.all([
+      restarted.upload("alice", Date.now(), id),
+      restarted.upload("alice", Date.now(), id),
+    ]);
+    expect(sent[1]).toEqual(sent[2]);
+    expect(sent[2]).toMatchObject({
+      id,
+      incident: true,
+      windowEnd: new Date(end).toISOString(),
+      entries: [{ code: "ok" }, { code: "media_format" }],
+    });
+    expect(
+      restarted.incidents("alice").map((r: { id: string }) => r.id),
+    ).toEqual([other]);
+    expect(restarted.pending("alice").id).toBe(sent[0].id);
+    await restarted.upload("alice", Date.now());
+    expect(sent[3]).toEqual(sent[0]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+it("scopes media probe evidence to known codecs and retains tool exit codes without file paths", async () => {
+  const { openingContext, openingStep, mediaEvidence } = createRequire(
+    import.meta.url,
+  )("./observability.cjs");
+  const record = vi.fn();
+    await openingContext.run({ operationId:randomUUID(), record }, async () => {
+    await openingStep(
+      "opening_probe",
+      async () => ({
+        streams: [
+          { codec_type: "video", codec_name: "private-path" },
+          { codec_type: "audio", codec_name: "aac" },
+        ],
+      }),
+      mediaEvidence,
+    );
+    await expect(
+      openingStep("opening_transcode", async () => {
+        throw Object.assign(Error("private-path"), { code: 17 });
+      }),
+    ).rejects.toThrow();
+  });
+  expect(record.mock.calls[0][0]).toMatchObject({
+    action: "opening_probe",
+    videoCodec: "other",
+    audioCodec: "aac",
+  });
+  expect(record.mock.calls[1][0]).toMatchObject({
+    action: "opening_transcode",
+    code: "transcode",
+    exitCode: 17,
+  });
+  expect(JSON.stringify(record.mock.calls)).not.toContain("private-path");
+});
 it("keeps one logical task through retry, first failure, archive failure and archive retry", () => {
   const taskId = randomUUID(),
     jobId = randomUUID(),

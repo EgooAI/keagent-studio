@@ -195,6 +195,7 @@ function returnWindowSetup(window) {
       updateClosing: () => updates?.state().phase === "closing",
       identity: () => identity.publishingIdentity(),
       previewIdentity: () => identity.previewIdentity(),
+      diagnostic: (user, id, entry) => identity.publishDiagnostic(user, id, entry),
       request: (route, input) => identity.businessRequest(route, input),
       exchange,
       resolver: artifactMedia.registry,

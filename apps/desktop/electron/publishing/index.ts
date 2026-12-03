@@ -25,6 +25,7 @@ import type {
   LocalMediaAssetResolver,
   DouyinPublishInput,
   DouyinPublishRecord,
+  DouyinPublishLog,
   DouyinDesktopState,
   DouyinBatchInput,
   DouyinAccount,
@@ -34,6 +35,7 @@ import type {
 export { runChannelsChrome };
 
 export interface PublishingDependencies {
+  diagnostic?(userId: string, recordId: string, entry: DouyinPublishLog): void;
   updateClosing?(): boolean;
   identity(): Promise<PublishingIdentity>;
   previewIdentity?(): Promise<PublishingIdentity>;
@@ -112,6 +114,7 @@ export function registerPublishing(
     (identity) => files.directoryFor(identity),
   );
   const publisher = new DirectPublisher({
+    diagnostic: dependencies.diagnostic,
     identity: dependencies.identity,
     exchange: dependencies.exchange,
     resolver: () => resolver,

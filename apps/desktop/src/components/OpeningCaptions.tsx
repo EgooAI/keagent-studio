@@ -1,11 +1,13 @@
 import { ListingCoverPreview } from "@keagent/theme/listing-cover";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Alert, App, Button, Input, Popconfirm, Space } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { OpeningCaption } from "@keagent/shared-types";
 import type { FactoryOpeningClip } from "./factoryClient";
 import { request } from "./panoramaClient";
+import { IncidentUpload } from "./DiagnosticUpload";
+import { useOpeningPlayback } from "./useOpeningPlayback";
 import { Play } from "lucide-react";
 import { openingCaptionLines } from "../../electron/production/opening-caption-lines.mjs";
 import style from "../../electron/production/opening-caption-style.json";
@@ -29,6 +31,7 @@ export function OpeningPreview({
   coverOverlay,
   player,
   onActive,
+  errorAction,
 }: {
   url?: string;
   name: string;
@@ -45,10 +48,12 @@ export function OpeningPreview({
   };
   player?: RefObject<HTMLVideoElement | null>;
   onActive?: (index: number) => void;
+  errorAction?: ReactNode;
 }) {
   const local = useRef<HTMLVideoElement>(null);
   const ref = player ?? local;
   const [time, setTime] = useState(0);
+  const failure = useOpeningPlayback(ref, url);
   useEffect(() => {
     const video = ref.current;
     if (!video) return;
@@ -68,7 +73,7 @@ export function OpeningPreview({
   const visibleCue =
     cue ??
     (time === 0 && (coverRows || coverOverlay) ? captions[0] : undefined);
-  return (
+  const preview = (
     <div className={"opening-preview" + (landscape ? " is-landscape" : "")}>
       <video
         style={{ objectFit: fit }}
@@ -129,6 +134,30 @@ export function OpeningPreview({
         </span>
       )}
     </div>
+  );
+  return (
+    <>
+      {preview}
+      {failure && (
+        <Alert
+          type="warning"
+          showIcon
+          title={
+            failure.noFrame
+              ? "开场已开始播放，但还没有显示画面"
+              : "这段开场暂时无法播放"
+          }
+          action={
+            <Space wrap>
+              {errorAction}
+              {failure.id && (
+                <IncidentUpload key={failure.id} id={failure.id} />
+              )}
+            </Space>
+          }
+        />
+      )}
+    </>
   );
 }
 

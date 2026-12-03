@@ -190,6 +190,8 @@ describe("direct artifact publishing boundary", () => {
     ["click_publish_button", "PUBLISH_CLICK_TIMEOUT", "unknown"],
   ])("persists the specific failure at %s", async (step, code, state) => {
     const h = harness();
+    const diagnostic = vi.fn();
+    h.ports.diagnostic = diagnostic;
     h.ports.publish = vi.fn(async (_a, _i, _f, _s, steps, before) => {
       steps.record("started", step, step);
       await before();
@@ -204,6 +206,14 @@ describe("direct artifact publishing boundary", () => {
     await h.publisher.idle();
     const record = h.reports.at(-1);
     expect(record?.state).toBe(state);
+    expect(diagnostic).toHaveBeenCalledWith(
+      h.identity.userId,
+      record?.id,
+      expect.objectContaining({ step, status: "failed", errorCode: code }),
+    );
+    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain(
+      h.input.description,
+    );
     expect(record?.logs.at(-1)).toMatchObject({
       step,
       status: "failed",

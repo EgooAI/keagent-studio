@@ -3071,6 +3071,74 @@ test("新视频沿用已保存的模板与配音偏好", async ({ page }) => {
   await expect(page.getByLabel("开场介绍")).toBeVisible();
 });
 
+test("只有音轨的开场能从故障提示上传原现场并复制反馈编号", async ({ page }) => {
+  await fixture(page, false, true);
+  const bytes = 8000 * 4 * 2,
+    wav = Buffer.alloc(44 + bytes);
+  wav.write("RIFF");
+  wav.writeUInt32LE(36 + bytes, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(bytes, 40);
+  await page.route("**/media/test-opening.mp4", (route) =>
+    route.fulfill({ contentType: "audio/wav", body: wav }),
+  );
+  await page.goto("/#/settings/appearance");
+  await page.evaluate(() => {
+    const desktop = window.desktop!,
+      original = desktop.request.bind(desktop);
+    const id = "1f90a770-b0dd-48a4-a1d9-384b73e69ef1";
+    let attempts = 0;
+    desktop.request = async (method, args = []) => {
+      if (method === "diagnostics.opening-preview")
+        return (args[0] as { reason: string }).reason === "no_frame"
+          ? id
+          : undefined;
+      if (method === "diagnostics.incidents")
+        return [
+          {
+            id,
+            stage: "opening",
+            action: "opening_first_frame",
+            at: new Date().toISOString(),
+          },
+        ];
+      if (method === "diagnostics.upload") {
+        if ((args[0] as { incidentId: string })?.incidentId !== id)
+          throw Error("选择了错误的现场");
+        if (!attempts++) throw Error("模拟网络中断");
+        return { id, entries: 3 };
+      }
+      return original(method, args);
+    };
+  });
+  await page.getByRole("button", { name: "上传并保存视频" }).click();
+  const video = page.locator(".opening-library video");
+  await video.evaluate(async (element: HTMLVideoElement) => {
+    element.muted = true;
+    await element.play();
+  });
+  await expect(
+    page.getByText("开场已开始播放，但还没有显示画面"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "上传本次故障" }).click();
+  await expect(page.getByText("模拟网络中断")).toBeVisible();
+  await page.getByRole("tab", { name: "软件更新与关于" }).click();
+  const saved = page.getByRole("tabpanel", { name: "软件更新与关于" }).getByRole("region", { name: "本机保留的故障现场" });
+  await expect(saved).toBeVisible();
+  await saved.getByRole("button", { name: "上传本次故障", exact:true }).click();
+  await expect(
+    page.getByText("1f90a770-b0dd-48a4-a1d9-384b73e69ef1"),
+  ).toBeVisible();
+});
+
 test("关于页直接上传诊断日志，支持失败重试和旧链接", async ({
   page,
 }, testInfo) => {

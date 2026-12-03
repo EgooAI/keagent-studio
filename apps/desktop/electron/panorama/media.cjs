@@ -5,6 +5,7 @@ const {
   panYaw,
 } = require("../production/shot-framing.mjs");
 const { run } = require("./media-command.cjs");
+const { openingStep, mediaEvidence } = require("../observability.cjs");
 const {
   openingFormat,
   sourceRecipe,
@@ -60,22 +61,27 @@ async function scriptImage(file, cwd, signal, scene, config = {}) {
   return jpeg.toString("base64");
 }
 async function probe(file, cwd, signal, format) {
-  return JSON.parse(
-    await run(
-      ffprobe(),
-      [
-        "-v",
-        "error",
-        ...(format ? ["-f", format] : []),
-        "-show_streams",
-        "-show_format",
-        "-of",
-        "json",
-        file,
-      ],
-      cwd,
-      signal,
-    ),
+  return openingStep(
+    "opening_probe",
+    async () =>
+      JSON.parse(
+        await run(
+          ffprobe(),
+          [
+            "-v",
+            "error",
+            ...(format ? ["-f", format] : []),
+            "-show_streams",
+            "-show_format",
+            "-of",
+            "json",
+            file,
+          ],
+          cwd,
+          signal,
+        ),
+      ),
+    mediaEvidence,
   );
 }
 async function duration(file, cwd, signal) {
@@ -268,43 +274,45 @@ async function verifyIntroFrame(file, cwd, signal) {
   ensure(frame.length === 12, "开场视频无法解出有效画面");
 }
 async function cropIntro(file, seconds, cwd, signal, format = "mov") {
-  await run(
-    ffmpeg(),
-    [
-      "-v",
-      "error",
-      "-xerror",
-      "-f",
-      format,
-      "-i",
-      file,
-      ...(seconds == null ? [] : ["-t", String(seconds)]),
-      "-map",
-      "0:V:0",
-      "-map",
-      "0:a:0?",
-      "-map_metadata",
-      "-1",
-      "-vf",
-      "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-      "-pix_fmt",
-      "yuv420p",
-      "-c:v",
-      "libx264",
-      "-preset",
-      "fast",
-      "-crf",
-      "18",
-      "-c:a",
-      "aac",
-      "-b:a",
-      "192k",
-      "-movflags",
-      "+faststart",
-      "intro.mp4",
-    ],
-    cwd,
-    signal,
+  await openingStep("opening_transcode", () =>
+    run(
+      ffmpeg(),
+      [
+        "-v",
+        "error",
+        "-xerror",
+        "-f",
+        format,
+        "-i",
+        file,
+        ...(seconds == null ? [] : ["-t", String(seconds)]),
+        "-map",
+        "0:V:0",
+        "-map",
+        "0:a:0?",
+        "-map_metadata",
+        "-1",
+        "-vf",
+        "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "18",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+        "intro.mp4",
+      ],
+      cwd,
+      signal,
+    ),
   );
 }
 // A cloud restore or external replacement at the same path invalidates the old verdict.
