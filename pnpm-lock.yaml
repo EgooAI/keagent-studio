@@ -133,9 +133,9 @@ importers:
 
   services/control:
     dependencies:
-      '@alicloud/dypnsapi20170525':
-        specifier: ^3.0.0
-        version: 3.0.0
+      '@alicloud/dysmsapi20170525':
+        specifier: ^5.0.1
+        version: 5.0.1
       '@alicloud/openapi-client':
         specifier: ^0.4.15
         version: 0.4.15
@@ -169,8 +169,8 @@ packages:
   '@alicloud/darabonba-string@1.0.3':
     resolution: {integrity: sha512-NyWwrU8cAIesWk3uHL1Q7pTDTqLkCI/0PmJXC4/4A0MFNAZ9Ouq0iFBsRqvfyUujSSM+WhYLuTfakQXiVLkTMA==}
 
-  '@alicloud/dypnsapi20170525@3.0.0':
-    resolution: {integrity: sha512-d8CLIsjwrP7nD+e5BKdrcrMGqFXiS7lJKoNZ2KhVAS9IJGq+AKR628F6q4j3lOmP3DTzJj7CjlSMCpCxfc+SFQ==}
+  '@alicloud/dysmsapi20170525@5.0.1':
+    resolution: {integrity: sha512-oKrwFpbGXbwL/k/RpfYKlRsJ2EMGf3rE4n23jNMIxT3TNjm+KomVFMUFPtgyouIpCHhyDLuzfLH/DfzYd76B9g==}
 
   '@alicloud/endpoint-util@0.0.1':
     resolution: {integrity: sha512-+pH7/KEXup84cHzIL6UJAaPqETvln4yXlD9JzlrqioyCSaWxbug5FUobsiI6fuUOpw5WwoB3fWAtGbFnJ1K3Yg==}
@@ -3266,7 +3266,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@alicloud/dypnsapi20170525@3.0.0':
+  '@alicloud/dysmsapi20170525@5.0.1':
     dependencies:
       '@alicloud/gateway-pop': 0.0.8
       '@alicloud/openapi-core': 1.0.10

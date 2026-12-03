@@ -11,6 +11,7 @@ Group=keagent
 WorkingDirectory=/opt/keagent/current/services/control
 Environment=NODE_ENV=production
 EnvironmentFile=/etc/keagent/keagent.env
+EnvironmentFile=-/etc/keagent/sms.env
 ExecStart=/usr/bin/env node ../../node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 18180
 Restart=on-failure
 RestartSec=5s

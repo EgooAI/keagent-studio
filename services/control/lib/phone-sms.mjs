@@ -1,7 +1,5 @@
-import Dypns, {
-  SendSmsVerifyCodeRequest,
-  CheckSmsVerifyCodeRequest,
-} from "@alicloud/dypnsapi20170525";
+import { randomInt } from "node:crypto";
+import Dysms, { SendSmsRequest } from "@alicloud/dysmsapi20170525";
 import { Config } from "@alicloud/openapi-client";
 import { APIError } from "better-auth/api";
 
@@ -46,7 +44,7 @@ function configuration(purpose) {
     });
   return {
     config: {
-      endpoint: "dypnsapi.aliyuncs.com",
+      endpoint: "dysmsapi.aliyuncs.com",
       accessKeyId: env.ALIYUN_SMS_ACCESS_KEY_ID,
       accessKeySecret: env.ALIYUN_SMS_ACCESS_KEY_SECRET,
     },
@@ -54,46 +52,25 @@ function configuration(purpose) {
     template,
   };
 }
-export async function callPhoneSms(purpose, phone, outId, code) {
+export async function sendPhoneSms(purpose, phone, outId) {
   const { config, sign, template } = configuration(purpose);
-  const Client = Dypns.default || Dypns;
+  const Client = Dysms.default || Dysms;
   const client = new Client(
     new Config({ ...config, connectTimeout: 5000, readTimeout: 8000 }),
   );
-  const common = { countryCode: "86", phoneNumber: phone, outId };
+  const code = randomInt(1000000).toString().padStart(6, "0");
   try {
-    if (code === undefined) {
-      const { body } = await client.sendSmsVerifyCode(
-        new SendSmsVerifyCodeRequest({
-          ...common,
-          signName: sign,
-          templateCode: template,
-          templateParam: JSON.stringify({ code: "##code##", min: "5" }),
-          codeType: 1,
-          codeLength: 6,
-          validTime: 300,
-          duplicatePolicy: 1,
-          interval: 60,
-          returnVerifyCode: true,
-        }),
-      );
-      if (
-        body?.code !== "OK" ||
-        !body?.success ||
-        !/^\d{6}$/.test(body.model?.verifyCode || "")
-      )
-        throw unavailable();
-      return body.model.verifyCode;
-    }
-    const { body } = await client.checkSmsVerifyCode(
-      new CheckSmsVerifyCodeRequest({
-        ...common,
-        verifyCode: code,
-        caseAuthPolicy: 1,
+    const { body } = await client.sendSms(
+      new SendSmsRequest({
+        phoneNumbers: phone,
+        outId,
+        signName: sign,
+        templateCode: template,
+        templateParam: JSON.stringify({ code }),
       }),
     );
     if (body?.code !== "OK") throw unavailable();
-    return body.model?.verifyResult === "PASS" && body.model.outId === outId;
+    return code;
   } catch {
     throw unavailable();
   }

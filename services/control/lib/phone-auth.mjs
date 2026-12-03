@@ -6,7 +6,7 @@ import {
 } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { z } from "zod";
-import { callPhoneSms } from "./phone-sms.mjs";
+import { sendPhoneSms } from "./phone-sms.mjs";
 
 export const phoneSchema = `
 CREATE TABLE IF NOT EXISTS keagent_verified_phone(user_id text PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE, phone text NOT NULL UNIQUE);
@@ -62,7 +62,7 @@ async function sessionFor(ctx, scene) {
     throw new APIError("UNAUTHORIZED", { message: "请重新登录" });
   return session;
 }
-export function phoneAuth(pool, sms = callPhoneSms) {
+export function phoneAuth(pool, sms = sendPhoneSms) {
   return {
     id: "keagent-phone",
     rateLimit: [
@@ -204,13 +204,11 @@ export function phoneAuth(pool, sms = callPhoneSms) {
           const row = attempt.rows[0];
           if (!row?.verifier || (user && row.owner_id !== user.user.id))
             throw invalid();
-          // PNVS can share a number across business scenes. Bind the code to this exact issuance as well.
           if (
             !timingSafeEqual(
               Buffer.from(row.verifier, "hex"),
               codeProof(challengeId, code),
-            ) ||
-            !(await sms(scene, row.phone, challengeId, code))
+            )
           )
             throw invalid();
           const passwordHash =

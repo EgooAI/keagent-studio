@@ -3,7 +3,7 @@ export default {
     "pg",
     "@app/auth-sdk",
     "better-auth",
-    "@alicloud/dypnsapi20170525",
+    "@alicloud/dysmsapi20170525",
     "@alicloud/openapi-client",
   ],
 };
