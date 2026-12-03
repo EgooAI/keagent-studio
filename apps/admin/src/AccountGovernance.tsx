@@ -16,7 +16,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { serviceRequest } from "@keagent/api-client";
 import { CreditReports } from "./CreditReports";
-import { useAdminParams } from "./admin-api";
+import { accountNameRefresh, useAdminParams } from "./admin-api";
 
 type Account = {
   id: string;
@@ -96,6 +96,7 @@ export function AccountGovernance({
     ],
     queryFn: () =>
       serviceRequest<Account[]>("/v1/governance/directory?" + params),
+    ...accountNameRefresh,
     retry: false,
   });
   const stores = useQuery({

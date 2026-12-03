@@ -21,6 +21,7 @@ type adminQuerier interface {
 
 type adminPage struct {
 	limit, offset int
+	banned        string
 	conditions    []string
 	args          []any
 }
@@ -82,6 +83,8 @@ func parseAdminPage(kind string, q url.Values) (adminPage, error) {
 		}
 		if field == "targetId" && kind == "audit" {
 			p.where("(data->>'targetId'=$%[1]d OR data->'details'->>'ownerId'=$%[1]d)", value)
+		} else if field == "banned" {
+			p.banned = value
 		} else if field == "role" {
 			p.where("$%d = ANY(string_to_array(data->>'role', ','))", value)
 		} else {
@@ -112,8 +115,13 @@ func parseAdminPage(kind string, q url.Values) (adminPage, error) {
 	return p, nil
 }
 
+// Phone-only identities use a reserved address internally for the auth provider.
+func loginContactSQL(alias string) string {
+	return `regexp_replace(` + alias + `.email, '^([0-9]{11})@phone[.]keagent[.]invalid$', '\1')`
+}
+
 func identitySQL(alias string) string {
-	return `CASE WHEN ` + alias + `.id IS NULL THEN NULL ELSE jsonb_build_object('id',` + alias + `.id,'name',` + alias + `.name,'email',` + alias + `.email) END`
+	return `CASE WHEN ` + alias + `.id IS NULL THEN NULL ELSE jsonb_build_object('id',` + alias + `.id,'name',` + alias + `.name,'email',` + loginContactSQL(alias) + `) END`
 }
 
 const taskFrom = ` FROM keagent_workspace w CROSS JOIN LATERAL jsonb_array_elements(COALESCE(w.payload->'tasks','[]'::jsonb)) t(value) LEFT JOIN "user" u ON u.id=w.owner_id`
@@ -130,7 +138,7 @@ func taskSummarySQL() string {
 func adminSource(kind string, productionOnly bool, catalog string) (string, error) {
 	switch kind {
 	case "users":
-		return `SELECT jsonb_build_object('id',u.id,'name',u.name,'email',u.email,'role',COALESCE(u.role,'user'),'banned',COALESCE(u.banned,false),'banReason',u."banReason",'createdAt',u."createdAt") data, u."createdAt" sort_at, concat_ws(' ',u.id,u.name,u.email) search FROM "user" u WHERE to_jsonb(u)->>'keagent_archived_at' IS NULL`, nil
+		return `SELECT jsonb_build_object('id',u.id,'name',u.name,'email',` + loginContactSQL("u") + `,'role',COALESCE(u.role,'user'),'banned',COALESCE(u.banned,false),'banReason',u."banReason",'createdAt',u."createdAt") data, u."createdAt" sort_at, concat_ws(' ',u.id,u.name,u.email) search FROM "user" u WHERE to_jsonb(u)->>'keagent_archived_at' IS NULL`, nil
 	case "devices":
 		return `SELECT jsonb_build_object('id',d.id,'ownerId',d.owner_id,'owner',` + identitySQL("u") + `,'name',d.name,'platform',d.platform,'revoked',d.revoked,'lastSeenAt',d.seen_at) data, d.seen_at sort_at, concat_ws(' ',d.id,d.name,d.platform,d.owner_id,u.name,u.email) search FROM keagent_device d LEFT JOIN "user" u ON u.id=d.owner_id`, nil
 	case "resources":
@@ -173,6 +181,9 @@ func queryAdminList(ctx context.Context, db adminQuerier, kind string, q url.Val
 		filter = strings.Join(p.conditions, " AND ")
 	}
 	base := "WITH source AS (" + source + "), filtered AS (SELECT * FROM source WHERE " + filter + ") "
+	if kind == "users" {
+		return adminUserPage(ctx, db, base, p)
+	}
 	var total int
 	if err = db.QueryRowContext(ctx, base+"SELECT count(*) FROM filtered", p.args...).Scan(&total); err != nil {
 		return nil, err
@@ -202,6 +213,37 @@ func queryAdminList(ctx context.Context, db adminQuerier, kind string, q url.Val
 		items = append(items, item)
 	}
 	return object{"items": items, "total": total, "limit": p.limit, "offset": p.offset}, result.Err()
+}
+
+// Counts use the whole search/role match. Only the page is narrowed by account status.
+func adminUserPage(ctx context.Context, db adminQuerier, base string, p adminPage) (object, error) {
+	args := append(p.args, p.banned, p.limit, p.offset)
+	statement := base + fmt.Sprintf(`
+SELECT count(*) FILTER (WHERE data->>'banned'='false'),
+       count(*) FILTER (WHERE data->>'banned'='true'),
+       (SELECT coalesce(jsonb_agg(page.data ORDER BY sort_at DESC NULLS LAST, data->>'id' DESC),'[]') FROM (
+          SELECT data,sort_at FROM filtered WHERE $%[1]d::text='' OR data->>'banned'=$%[1]d
+          ORDER BY sort_at DESC NULLS LAST, data->>'id' DESC LIMIT $%[2]d OFFSET $%[3]d
+        ) page)
+FROM filtered`, len(args)-2, len(args)-1, len(args))
+	var enabled, disabled int
+	var raw []byte
+	if err := db.QueryRowContext(ctx, statement, args...).Scan(&enabled, &disabled, &raw); err != nil {
+		return nil, err
+	}
+	var items []any
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, err
+	}
+	total := enabled + disabled
+	switch p.banned {
+	case "false":
+		total = enabled
+	case "true":
+		total = disabled
+	}
+	return object{"items": items, "total": total, "limit": p.limit, "offset": p.offset,
+		"statusCounts": object{"enabled": enabled, "disabled": disabled}}, nil
 }
 
 func pickFields(input object, keys ...string) object {

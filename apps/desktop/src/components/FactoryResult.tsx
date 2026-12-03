@@ -524,7 +524,14 @@ export function FactoryTaskDetail({
           />
         )}
         {batchStrip}
-        {row.error && <Alert showIcon type="error" title={row.error} action={<IncidentUpload key={row.id} taskId={row.id} />} />}
+        {row.error && (
+          <Alert
+            showIcon
+            type="error"
+            title={row.error}
+            action={<IncidentUpload key={row.id} taskId={row.id} />}
+          />
+        )}
 
         {!hideInternalSteps && (
           <div className="factory-wizard-steps" aria-label="制作流程阶段">
@@ -971,7 +978,10 @@ export function FactoryTaskDetail({
                   }
                   name="开场视频"
                   captions={effectiveConfig?.openingCaptions}
-                  fit={effectiveConfig?.openingFit ?? (isShortTour ? "cover" : "contain")}
+                  fit={
+                    effectiveConfig?.openingFit ??
+                    (isShortTour ? "cover" : "contain")
+                  }
                   landscape={effectiveConfig?.aspectRatio === "16:9"}
                   coverRows={
                     listingCover
@@ -1230,7 +1240,14 @@ export function FactoryTaskDetail({
       >
         {renderHeader}
         {batchStrip}
-        {row.error && <Alert showIcon type="error" title={row.error} action={<IncidentUpload key={row.id} taskId={row.id} />} />}
+        {row.error && (
+          <Alert
+            showIcon
+            type="error"
+            title={row.error}
+            action={<IncidentUpload key={row.id} taskId={row.id} />}
+          />
+        )}
 
         <div className="render-theater" role="status">
           <div className="render-stage-visual">
@@ -1404,7 +1421,14 @@ export function FactoryTaskDetail({
       >
         {renderHeader}
         {batchStrip}
-        {row.error && <Alert showIcon type="error" title={row.error} action={<IncidentUpload key={row.id} taskId={row.id} />} />}
+        {row.error && (
+          <Alert
+            showIcon
+            type="error"
+            title={row.error}
+            action={<IncidentUpload key={row.id} taskId={row.id} />}
+          />
+        )}
 
         <div className="screening-room">
           <div className="screening-player-wrap">
@@ -1422,9 +1446,15 @@ export function FactoryTaskDetail({
             )}
             <div className="screening-player-box">
               {screenTab === "cover" && job.coverUrl ? (
-                <PreviewImage key={job.coverUrl} src={job.coverUrl} alt="成片封面预览" showPosterOrigin />
+                <PreviewImage
+                  key={job.coverUrl}
+                  src={job.coverUrl}
+                  alt="成片封面预览"
+                  showPosterOrigin
+                />
               ) : (
-                <PreviewVideo key={job.id}
+                <PreviewVideo
+                  key={job.id}
                   className="factory-final-video"
                   src={job.videoUrl}
                   poster={job.coverUrl}
@@ -1537,7 +1567,14 @@ export function FactoryTaskDetail({
     >
       {renderHeader}
       {batchStrip}
-      {row.error && <Alert showIcon type="error" title={row.error} action={<IncidentUpload key={row.id} taskId={row.id} />} />}
+      {row.error && (
+        <Alert
+          showIcon
+          type="error"
+          title={row.error}
+          action={<IncidentUpload key={row.id} taskId={row.id} />}
+        />
+      )}
       {draft && (
         <div className="precheck-card">
           <div className="precheck-card-head">

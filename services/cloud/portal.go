@@ -83,7 +83,7 @@ func (s *server) channelRead(ctx context.Context, path string, q url.Values) (an
 	case "stores":
 		return channelList(ctx, s.db, commercialStores+" ORDER BY s.created_at DESC")
 	case "accounts":
-		return channelList(ctx, s.db, `SELECT u.id user_id,coalesce(u.name,'') name,coalesce(u.email,'') email,
+		return channelList(ctx, s.db, `SELECT u.id user_id,coalesce(u.name,'') name,coalesce(`+loginContactSQL("u")+`,'') email,
  coalesce(u.role,'user') role,coalesce(u.banned,false) banned,
  coalesce(p.plan_type,'personal') plan_type,coalesce(p.open_grant_done,false) open_grant_done,
  coalesce(p.store_id,'') store_id,coalesce(s.name,'') store_name,
@@ -227,7 +227,7 @@ func (s *server) portal(r *http.Request, a actor) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return channelList(ctx, s.db, `SELECT p.user_id,u.name,u.email,p.expires_at,(p.user_id=s.owner_user_id) is_owner,coalesce(b.purchased,0) purchased,coalesce(b.granted,0) granted,
+		return channelList(ctx, s.db, `SELECT p.user_id,u.name,`+loginContactSQL("u")+` email,p.expires_at,(p.user_id=s.owner_user_id) is_owner,coalesce(b.purchased,0) purchased,coalesce(b.granted,0) granted,
   (SELECT count(*) FROM keagent_video_artifact WHERE owner_id=p.user_id) produced,
   (SELECT count(*) FROM keagent_video_artifact WHERE owner_id=p.user_id AND (payload->>'createdAt')::timestamptz>=date_trunc('month',now(),'Asia/Shanghai')) produced_this_month,
   (SELECT count(*) FROM keagent_douyin_publish WHERE owner_id=p.user_id AND state='accepted') published,

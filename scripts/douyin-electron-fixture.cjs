@@ -1173,9 +1173,16 @@ app.whenReady().then(async () => {
         "workbench shows the active verification prompt",
       );
       if (verificationStage.endsWith("_resolved")) {
-        assert.ok(
-          notice.expiresAt - Date.now() > 295000 &&
-            notice.expiresAt - Date.now() <= 300000,
+        const startedAt = Number(
+          fs.readFileSync(
+            path.join(root, "standalone-requests.verification-clock"),
+            "ascii",
+          ),
+        );
+        assert.equal(
+          notice.expiresAt - startedAt,
+          300000,
+          "five minutes from worker challenge detection",
         );
       }
     }
@@ -1220,6 +1227,7 @@ app.whenReady().then(async () => {
             .state,
           "unknown",
         );
+        assert.equal(previous.data.queue.paused, false);
         records.set(input.requestKey, {
           ...record,
           state: "accepted",
@@ -1227,15 +1235,22 @@ app.whenReady().then(async () => {
           errorCode: "",
           progress: 100,
         });
-        const refreshed = await call("state");
-        assert.equal(refreshed.ok, true, JSON.stringify(refreshed));
-        const row = refreshed.data.queue.rows.find(
-          (row) => row.recordId === record.id,
-        );
-        assert.equal(row.state, "accepted");
+        // A remote manual decision is picked up by the minute-spaced receipt checks.
+        const deadline = Date.now() + 75000;
+        let refreshed, row;
+        do {
+          refreshed = await call("state");
+          assert.equal(refreshed.ok, true, JSON.stringify(refreshed));
+          row = refreshed.data.queue.rows.find(
+            (item) => item.recordId === record.id,
+          );
+          if (row?.state === "accepted") break;
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        } while (Date.now() < deadline);
+        assert.equal(row?.state, "accepted");
         assert.equal(row.resultSource, "manual");
         assert.equal(refreshed.data.activeRecord.state, "accepted");
-        assert.equal(refreshed.data.queue.paused, true);
+        assert.equal(refreshed.data.queue.paused, false);
       }
       assert.equal(submits, 0);
       service.stop();
@@ -1352,6 +1367,14 @@ app.whenReady().then(async () => {
       JSON.stringify(interrupted),
     );
     await call("state");
+    // The state IPC starts journal recovery without waiting for the HTTP report.
+    const recoveryDeadline = Date.now() + 35000;
+    while (
+      records.get(interrupted.requestKey).state === "submitting" &&
+      Date.now() < recoveryDeadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     assert.equal(records.get(interrupted.requestKey).state, "unknown");
     assert.equal(submits, 1);
     assert.ok(!JSON.stringify(publicState).includes("explicit-test-cookie"));

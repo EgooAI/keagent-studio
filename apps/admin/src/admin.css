@@ -1781,6 +1781,12 @@ a.admin-kpi-card:hover .admin-kpi-arrow {
 }
 
 @media (max-width: 700px) {
+  .admin-credits-tabs .ant-segmented {
+    max-width: 100%;
+  }
+  .admin-credits-tabs .ant-segmented-item-label {
+    white-space: normal;
+  }
   .admin-content {
     padding: 16px 14px 32px;
   }

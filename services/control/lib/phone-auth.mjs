@@ -34,7 +34,7 @@ function codeProof(id, code) {
     .digest();
 }
 const purpose = z.enum(["login", "bind", "password"]);
-const number = z
+export const loginPhone = z
   .string()
   .trim()
   .regex(/^(?:\+86)?1[3-9]\d{9}$/, "请输入中国内地手机号")
@@ -90,7 +90,7 @@ export function phoneAuth(pool, sms = callPhoneSms) {
           method: "POST",
           body: z.object({
             purpose,
-            phone: number.optional(),
+            phone: loginPhone.optional(),
             password: z.string().max(128).optional(),
           }),
         },

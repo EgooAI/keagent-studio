@@ -4,7 +4,23 @@ const adminBase = process.env.KEAGENT_ADMIN_TEST_URL || "http://127.0.0.1:5174";
 
 async function fixture(page: Page) {
   const requests: URL[] = [];
-  const state = { failUsage: false, empty: false, historicalExpansion: 0 };
+  const state = {
+    failUsage: false,
+    empty: false,
+    historicalExpansion: 0,
+    recipients: 3,
+    failAudience: false,
+    loseGrantResponse: false,
+  };
+  type Compensation = {
+    requestKey: string;
+    amount: number;
+    note: string;
+    validityDays: number;
+    expectedRecipients: number;
+  };
+  const grantRequests: Compensation[] = [];
+  const grants = new Map<string, Compensation>();
   let pilot = {
     instructions: "",
     typicalVideoCredits: 0,
@@ -45,6 +61,36 @@ async function fixture(page: Page) {
       });
     if (url.pathname === "/v1/session")
       return json({ userId: "admin", name: "测试管理员", role: "admin" });
+    if (url.pathname === "/v1/admin/credits/compensation") {
+      if (route.request().method() === "GET")
+        return state.failAudience
+          ? json({ error: { message: "人数服务暂时不可用" } }, 503)
+          : json({ recipientCount: state.recipients, operatorId: "admin" });
+      const input: Compensation = route.request().postDataJSON();
+      grantRequests.push(input);
+      if (!grants.has(input.requestKey)) {
+        if (input.expectedRecipients !== state.recipients)
+          return json(
+            {
+              error: {
+                code: "COMPENSATION_AUDIENCE_CHANGED",
+                message: "正常账号人数已变更，请核对最新人数和总积分后重新确认",
+              },
+            },
+            409,
+          );
+        grants.set(input.requestKey, input);
+      }
+      if (state.loseGrantResponse) {
+        state.loseGrantResponse = false;
+        return route.abort("failed");
+      }
+      const original = grants.get(input.requestKey)!;
+      return json({
+        recipientCount: original.expectedRecipients,
+        totalAmount: original.expectedRecipients * original.amount,
+      });
+    }
     if (url.pathname === "/v1/admin/credits/packs") {
       if (route.request().method() === "POST")
         pilot = route.request().postDataJSON();
@@ -102,6 +148,13 @@ async function fixture(page: Page) {
           ownerId: "u1",
           lots: [],
           ledger: [
+            ...[...grants.values()].map((g) => ({
+              id: g.requestKey,
+              kind: "grant",
+              amount: g.amount,
+              metadata: { note: g.note },
+              createdAt: "2026-12-04T00:00:00Z",
+            })),
             {
               kind: "capture",
               amount: 0,
@@ -126,7 +179,10 @@ async function fixture(page: Page) {
             name: "测试用户",
             purchasedAvailable: 85,
             purchasedHeld: 0,
-            grantedAvailable: 0,
+            grantedAvailable: [...grants.values()].reduce(
+              (sum, g) => sum + g.amount,
+              0,
+            ),
             grantedHeld: 0,
           },
         ],
@@ -135,10 +191,90 @@ async function fixture(page: Page) {
     }
     return json({});
   });
-  return { requests, state };
+  return { requests, state, grantRequests, grants };
 }
 
 test.use({ timezoneId: "America/Los_Angeles" });
+
+test("全员补偿填写原因并核对总额，到账后可查看原因", async ({ page }) => {
+  const { grantRequests } = await fixture(page);
+  await page.goto(adminBase + "/#/admin/credits");
+  await page.getByRole("button", { name: "全员补偿积分" }).click();
+  const dialog = page.getByRole("dialog", { name: "全员补偿积分" });
+  await expect(dialog.getByText("发放对象共 3 个账号")).toBeVisible();
+  await dialog.getByLabel("每人赠送积分").fill("125");
+  await dialog.getByLabel("有效期（天）").fill("30");
+  await expect(
+    dialog.getByText("每人 125 积分，共计 375 积分。"),
+  ).toBeVisible();
+  const confirm = dialog.getByRole("button", { name: "确认向全员发放" });
+  await confirm.click();
+  await expect(dialog.getByText("请填写发放原因")).toBeVisible();
+  expect(grantRequests).toHaveLength(0);
+  await dialog.getByLabel("发放原因").fill("  版本更新补偿  ");
+  await confirm.click();
+  await expect(page.getByText("已向 3 个账号发放，共 375 积分")).toBeVisible();
+  expect(grantRequests).toHaveLength(1);
+  expect(grantRequests[0]).toMatchObject({
+    amount: 125,
+    validityDays: 30,
+    note: "版本更新补偿",
+    expectedRecipients: 3,
+  });
+  await expect(page.getByRole("row", { name: /测试用户/ })).toContainText(
+    "125",
+  );
+  await page.getByRole("button", { name: /^明\s*细$/ }).click();
+  await expect(
+    page.getByRole("dialog", { name: /积分明细/ }).getByText("版本更新补偿"),
+  ).toBeVisible();
+});
+
+test("全员补偿在人数变更后重新核对，丢失回执后重试同一批", async ({ page }) => {
+  const { state, grantRequests, grants } = await fixture(page);
+  await page.goto(adminBase + "/#/admin/credits");
+  const open = page.getByRole("button", { name: "全员补偿积分" });
+  const dialog = page.getByRole("dialog", { name: "全员补偿积分" });
+  const confirm = dialog.getByRole("button", { name: "确认向全员发放" });
+  await open.click();
+  await expect(dialog.getByText("发放对象共 3 个账号")).toBeVisible();
+  await dialog.getByLabel("每人赠送积分").fill("20");
+  await dialog.getByLabel("发放原因").fill("周年活动");
+  state.recipients = 4;
+  await confirm.click();
+  await expect(dialog.getByText("每人 20 积分，共计 80 积分。")).toBeVisible();
+  expect(grants.size).toBe(0);
+  state.loseGrantResponse = true;
+  await confirm.click();
+  await expect.poll(() => grants.size).toBe(1);
+  await page.reload();
+  await open.click();
+  await dialog.getByLabel("每人赠送积分").fill("20");
+  await dialog.getByLabel("发放原因").fill("周年活动");
+  await confirm.click();
+  await expect(page.getByText("已向 4 个账号发放，共 80 积分")).toBeVisible();
+  expect(grantRequests).toHaveLength(3);
+  expect(new Set(grantRequests.map((g) => g.requestKey)).size).toBe(1);
+});
+
+test("全员补偿在人数未知和没有收件人时禁止发放", async ({ page }) => {
+  const { state, grantRequests } = await fixture(page);
+  state.failAudience = true;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(adminBase + "/#/admin/credits");
+  await page.getByRole("button", { name: "全员补偿积分" }).click();
+  const dialog = page.getByRole("dialog", { name: "全员补偿积分" });
+  const confirm = dialog.getByRole("button", { name: "确认向全员发放" });
+  await expect(dialog.getByText("发放人数加载失败")).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  state.failAudience = false;
+  state.recipients = 0;
+  await dialog.getByRole("button", { name: /重\s*试/ }).click();
+  await expect(dialog.getByText("当前没有可发放的正常账号")).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await expect(confirm).toBeInViewport();
+  expect(grantRequests).toHaveLength(0);
+});
 
 test("后台启用试点积分包并按配置面额生成兑换码", async ({ page }) => {
   await fixture(page);
@@ -170,6 +306,7 @@ test("价目界面移除旧开场计价，历史服务消耗仍可查看", async
   await fixture(page);
   await page.goto(adminBase + "/#/admin/credits");
   await page.getByRole("tab", { name: "消耗与成本" }).click();
+  await page.getByText("服务积分消耗", { exact: true }).click();
   await expect(
     page
       .getByRole("row")
@@ -192,6 +329,7 @@ test("服务消耗按北京时间默认最近30天，支持范围、空结果和
   await page.clock.setFixedTime(new Date("2026-11-12T16:30:00Z"));
   await page.goto(adminBase + "/#/admin/credits");
   await page.getByRole("tab", { name: "消耗与成本" }).click();
+  await page.getByText("服务积分消耗", { exact: true }).click();
   await expect(page.getByRole("tab", { name: "消耗与成本" })).toHaveAttribute(
     "aria-selected",
     "true",

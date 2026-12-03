@@ -148,6 +148,19 @@ func readCreditPricing(ctx context.Context, q rowQuerier) (map[string]int64, str
 	return t.Prices, fmt.Sprintf("v%d", t.Version), err
 }
 
+// Both single and bulk grants attach one ledger entry and one audit entry to
+// every inserted lot. $1 is the operator and $2 is the user-visible note.
+const grantLotEntriesSQL = `
+ RETURNING id,owner_id,initial_amount,source,source_ref
+), ledger AS (
+ INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,ref_id,operator_id,metadata)
+ SELECT replace(gen_random_uuid()::text,'-',''),owner_id,'grant',id,initial_amount,source_ref,$1,
+        jsonb_build_object('note',$2::text,'source',source) FROM lots
+)
+INSERT INTO keagent_audit(id,actor_id,action,target_id,metadata)
+SELECT replace(gen_random_uuid()::text,'-',''),$1,'credit.lot.grant',id,
+       jsonb_build_object('ownerId',owner_id,'source',source,'sourceRef',source_ref,'amount',initial_amount) FROM lots`
+
 // grantCredits 在事务内发放一个积分批次并写流水。赠送积分必须带未来过期时间。
 func grantCredits(ctx context.Context, tx *sql.Tx, ownerID, kind string, amount int64, source, sourceRef string, expires *time.Time, operatorID, note string) (string, error) {
 	if amount <= 0 {
@@ -166,13 +179,10 @@ func grantCredits(ctx context.Context, tx *sql.Tx, ownerID, kind string, amount 
 		return "", fail(422, "积分来源无效")
 	}
 	lotID := id()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO keagent_credit_lot(id,owner_id,kind,initial_amount,remaining,expires_at,source,source_ref) VALUES($1,$2,$3,$4,$4,$5,$6,$7)`, lotID, ownerID, kind, amount, expires, source, sourceRef); err != nil {
-		return "", err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,ref_id,operator_id,metadata) VALUES($1,$2,'grant',$3,$4,$5,$6,$7)`, id(), ownerID, lotID, amount, sourceRef, operatorID, mustJSON(object{"note": note, "source": source})); err != nil {
-		return "", err
-	}
-	if err := writeCreditAudit(ctx, tx, operatorID, "credit.lot.grant", lotID, object{"ownerId": ownerID, "source": source, "sourceRef": sourceRef, "amount": amount}); err != nil {
+	_, err := tx.ExecContext(ctx, `WITH lots AS (
+ INSERT INTO keagent_credit_lot(id,owner_id,kind,initial_amount,remaining,expires_at,source,source_ref)
+ VALUES($3,$4,$5,$6,$6,$7,$8,$9)`+grantLotEntriesSQL, operatorID, note, lotID, ownerID, kind, amount, expires, source, sourceRef)
+	if err != nil {
 		return "", err
 	}
 	return lotID, nil

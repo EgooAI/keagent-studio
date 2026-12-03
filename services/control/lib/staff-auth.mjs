@@ -5,6 +5,7 @@ import {
   getSessionFromCtx,
 } from "better-auth/api";
 import { z } from "zod";
+import { loginPhone } from "./phone-auth.mjs";
 
 export const staffIdentitySchema = `
 ALTER TABLE "user" ADD COLUMN IF NOT EXISTS keagent_archived_at timestamptz;
@@ -41,15 +42,32 @@ export function staffAuth(pool) {
         "/staff/prepare",
         {
           method: "POST",
-          body: z.object({
-            email: z
-              .string()
-              .trim()
-              .email()
-              .max(254)
-              .transform((v) => v.toLowerCase()),
-            password: z.string().min(8).max(128),
-          }),
+          body: z.union([
+            z.object({
+              email: z
+                .string()
+                .trim()
+                .email()
+                .max(254)
+                .transform((v) => v.toLowerCase()),
+              password: z.string().min(8).max(128),
+            }),
+            z.object({
+              identifier: z.union([
+                loginPhone,
+                z
+                  .string()
+                  .trim()
+                  .email()
+                  .max(254)
+                  .toLowerCase()
+                  .refine(
+                    (email) => !email.endsWith("@phone.keagent.invalid"),
+                    "请输入有效邮箱",
+                  ),
+              ]),
+            }),
+          ]),
         },
         async (ctx) => {
           const session = await getSessionFromCtx(ctx, {
@@ -58,7 +76,10 @@ export function staffAuth(pool) {
           if (!session || session.user.banned)
             throw new APIError("UNAUTHORIZED", { message: "请重新登录" });
           const actor = session.user.id;
+          const customer = "identifier" in ctx.body;
           if (!(session.user.role || "").split(",").includes("admin")) {
+            if (customer)
+              throw new APIError("FORBIDDEN", { message: "需要平台管理员权限" });
             const assigned = await pool.query(
               "SELECT 1 FROM keagent_store_manager m JOIN keagent_store s ON s.id=m.store_id WHERE m.user_id=$1 AND s.status='active' AND (s.expires_at IS NULL OR s.expires_at>now())",
               [actor],
@@ -66,14 +87,21 @@ export function staffAuth(pool) {
             if (!assigned.rowCount)
               throw new APIError("FORBIDDEN", { message: "需要管理员权限" });
           }
-          const hash = await ctx.context.password.hash(ctx.body.password);
+          const hash = await ctx.context.password.hash(
+            customer ? "0123456789" : ctx.body.password,
+          );
           const ticket = randomUUID();
           await pool.query(
             "DELETE FROM keagent_staff_ticket WHERE expires_at<=now()",
           );
           await pool.query(
             "INSERT INTO keagent_staff_ticket(id,actor_id,email,password_hash) VALUES($1,$2,$3,$4)",
-            [ticket, actor, ctx.body.email, hash],
+            [
+              ticket,
+              actor,
+              customer ? "customer:" + ctx.body.identifier : ctx.body.email,
+              hash,
+            ],
           );
           return ctx.json({ ticket });
         },

@@ -111,7 +111,12 @@
   align-items: start;
   gap: 20px;
 }
-.opening-caption-layout .opening-preview {
+.opening-caption-media {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.opening-caption-media .opening-preview {
   justify-self: start;
 }
 .opening-transcript {

@@ -8,6 +8,7 @@ import type {
 
 export interface AdminList<T> {
   items: T[];
+  statusCounts?: { enabled: number; disabled: number };
   total: number;
   limit: number;
   offset: number;

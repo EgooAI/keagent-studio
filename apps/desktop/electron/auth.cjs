@@ -215,6 +215,10 @@ function registerAuth(
     verifiedUserId && owner === workflow.owner(verifiedUserId)
       ? library.ensureLocal(verifiedUserId, kind, id)
       : undefined;
+  workflow.restoreOpeningCopy = (owner, id) =>
+    verifiedUserId && owner === workflow.owner(verifiedUserId)
+      ? library.restoreOpening(verifiedUserId, id)
+      : false;
   workflow.cloudProperties = () =>
     library.remoteItems
       .filter((i) => i.kind === "property" && !i.deleted)
@@ -1067,7 +1071,9 @@ function registerAuth(
           action,
           code: failureKind(error, "assets"),
           detail: errorDetail(error),
-          ...(Number.isInteger(error?.code) && error.code >= -2147483648 && error.code <= 4294967295 && {exitCode:error.code}),
+          ...(Number.isInteger(error?.code) &&
+            error.code >= -2147483648 &&
+            error.code <= 4294967295 && { exitCode: error.code }),
           durationMs: Date.now() - started,
         });
         throw error;

@@ -136,10 +136,10 @@ export default function LoginGate() {
         <Segmented
           block
           aria-label="登录方式"
-          value={mobile ? "手机验证码" : "邮箱密码"}
-          options={["邮箱密码", "手机验证码"]}
+          value={mobile ? "短信验证码登录" : "密码登录"}
+          options={["密码登录", "短信验证码登录"]}
           onChange={(v) => {
-            setMobile(v === "手机验证码");
+            setMobile(v === "短信验证码登录");
             setError("");
           }}
           style={{ marginBottom: 16 }}
@@ -174,11 +174,17 @@ export default function LoginGate() {
           >
             <Form.Item
               name="email"
-              label="邮箱"
-              rules={[{ required: true, type: "email" }]}
+              label="手机号或邮箱"
+              rules={[
+                {
+                  required: true,
+                  whitespace: true,
+                  message: "请输入手机号或邮箱",
+                },
+              ]}
             >
               <Input
-                type="email"
+                placeholder="请输入手机号或邮箱"
                 autoComplete="username"
                 spellCheck={false}
                 autoCapitalize="none"

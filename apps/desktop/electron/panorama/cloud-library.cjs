@@ -336,14 +336,31 @@ class CloudLibrary {
         item.kind === "opening" ? c.state.openingVideos : c.state.musicTracks
       )?.some((e) => e.id === item.id);
       const old = before.get(key);
-      if (old && record && !record.deleted && record.revision !== item.revision && record.stamp === stampOf(old)) {
+      if (
+        old &&
+        record &&
+        !record.deleted &&
+        record.revision !== item.revision &&
+        record.stamp === stampOf(old)
+      ) {
         // Audio and opening files are content-addressed. Their cloud metadata can change independently.
-        const latest = item.kind === "opening" ? await c.api("get", {kind:item.kind,id:item.id}) : undefined;
-        const current = catalog(c.state).find(entry => keyOf(entry) === key);
+        const latest =
+          item.kind === "opening"
+            ? await c.api("get", { kind: item.kind, id: item.id })
+            : undefined;
+        const current = catalog(c.state).find((entry) => keyOf(entry) === key);
         if (current && record.stamp === stampOf(current)) {
-          attach(this.workflow, c.owner, item, latest?.manifest.data ?? item.preview, c.state);
+          attach(
+            this.workflow,
+            c.owner,
+            item,
+            latest?.manifest.data ?? item.preview,
+            c.state,
+          );
           record.revision = latest?.revision ?? item.revision;
-          record.stamp = stampOf(catalog(c.state).find(entry => keyOf(entry) === key));
+          record.stamp = stampOf(
+            catalog(c.state).find((entry) => keyOf(entry) === key),
+          );
           c.save();
         }
       }
@@ -475,7 +492,7 @@ class CloudLibrary {
     }
     return remote;
   }
-  async download(c, item) {
+  async download(c, item, filesOnly = false) {
     const reply = await c.api("get", item),
       { manifest, urls, revision } = reply;
     const key = keyOf(item);
@@ -588,6 +605,7 @@ class CloudLibrary {
       }
     }
     c.assert();
+    if (filesOnly) return true;
     attach(this.workflow, c.owner, item, manifest.data, c.state);
     const entry = catalog(c.state).find((i) => keyOf(i) === key);
     c.index[key] = {
@@ -618,6 +636,11 @@ class CloudLibrary {
     const owner = this.workflow.owner(user),
       record = this.workflow.store(owner).cloudLibrary?.[kind + ":" + id];
     if (record?.evicted) await this.action(user, "download", { kind, id });
+  }
+  restoreOpening(user, id) {
+    return this.serial(user, (c) =>
+      this.download(c, { kind: "opening", id }, true),
+    );
   }
   async ensureProperty(user, id) {
     return this.serial(user, async (c) => {

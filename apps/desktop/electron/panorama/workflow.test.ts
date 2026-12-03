@@ -1829,7 +1829,12 @@ describe("production queue", () => {
         { codec_type: "video", codec_name: "h264", pix_fmt: "yuv420p" },
       ],
     });
-    vi.spyOn(media, "verifyIntroFrame").mockResolvedValue(undefined);
+    vi.spyOn(media, "prepareOpening").mockImplementation(
+      async (file: unknown) => ({
+        file,
+        duration: 3,
+      }),
+    );
     vi.spyOn(media, "playableIntro").mockImplementation(
       async (file: unknown) => file,
     );

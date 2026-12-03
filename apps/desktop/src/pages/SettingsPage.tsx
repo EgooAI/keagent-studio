@@ -554,7 +554,11 @@ export default function SettingsPage({
           : "面向房产经纪人的内容生产工作台。当前提供前端演示操作与模拟任务流程。"}
       </p>
       <DesktopUpdates />
-      {isLive && window.desktop && (section === "about" || section === "diagnostics") && <DiagnosticUpload />}
+      {isLive &&
+        window.desktop &&
+        (section === "about" || section === "diagnostics") && (
+          <DiagnosticUpload />
+        )}
     </>
   );
   const items = [

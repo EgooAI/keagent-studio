@@ -19,6 +19,12 @@ const {
   openingCaptionLines,
 } = require("../production/opening-caption-lines.mjs");
 const openingStyle = require("../production/opening-caption-style.json");
+const {
+  inspectOpening,
+  damageMessage,
+  maxSeconds,
+  tolerance,
+} = require("./opening-integrity.cjs");
 const ffmpeg = () => process.env.FFMPEG_PATH || "ffmpeg";
 const ffprobe = () => process.env.FFPROBE_PATH || "ffprobe";
 async function scriptImage(file, cwd, signal, scene, config = {}) {
@@ -273,14 +279,27 @@ async function verifyIntroFrame(file, cwd, signal) {
   );
   ensure(frame.length === 12, "开场视频无法解出有效画面");
 }
-async function cropIntro(file, seconds, cwd, signal, format = "mov") {
+async function cropIntro(
+  file,
+  seconds,
+  cwd,
+  signal,
+  format = "mov",
+  options = {},
+) {
+  // With fractional frame rates, keeping the final frame can push a requested
+  // 30 s cut to 30.03 s (or round a 2 s cut down). Align these boundaries.
+  const alignFrames =
+    options.holdFrame ||
+    seconds >= maxSeconds - tolerance ||
+    (seconds != null && seconds <= 2 + tolerance);
   await openingStep("opening_transcode", () =>
     run(
       ffmpeg(),
       [
         "-v",
         "error",
-        "-xerror",
+        ...(options.recover ? ["-fflags", "+discardcorrupt"] : ["-xerror"]),
         "-f",
         format,
         "-i",
@@ -293,7 +312,10 @@ async function cropIntro(file, seconds, cwd, signal, format = "mov") {
         "-map_metadata",
         "-1",
         "-vf",
-        "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+        (options.videoEnd ? `trim=duration=${options.videoEnd},` : "") +
+          "pad=ceil(iw/2)*2:ceil(ih/2)*2" +
+          (alignFrames ? ",fps=30" : "") +
+          (options.holdFrame ? ",tpad=stop_mode=clone:stop=-1" : ""),
         "-pix_fmt",
         "yuv420p",
         "-c:v",
@@ -308,13 +330,112 @@ async function cropIntro(file, seconds, cwd, signal, format = "mov") {
         "192k",
         "-movflags",
         "+faststart",
-        "intro.mp4",
+        options.output || "intro.mp4",
       ],
       cwd,
       signal,
     ),
   );
 }
+async function readOpening(file, signal, format = "mov", seconds) {
+  const info = await probe(file, path.dirname(file), signal, format).catch(
+    () => {
+      signal.throwIfAborted();
+      throw Error("开场视频无法读取，请重新选择完整原片");
+    },
+  );
+  const scan = await inspectOpening(file, info, signal, format, seconds);
+  return { info, ...scan };
+}
+
+function checkedOpeningDuration(check, expected) {
+  if (check.issue?.kind === "damaged")
+    throw Error(damageMessage(check.issue.usable));
+  const duration = check.container;
+  ensure(
+    !check.issue &&
+      compatibleIntro(check.info) &&
+      duration >= 2 &&
+      duration <= maxSeconds &&
+      Math.abs(check.video - duration) <= tolerance &&
+      (expected === undefined || Math.abs(duration - expected) <= tolerance),
+    "开场视频的可播放时长校验失败，请选择完整原片",
+  );
+  return duration;
+}
+
+async function prepareOpening(file, scratch, signal, seconds) {
+  const ext = path.extname(file).toLowerCase();
+  const format = ext === ".mkv" ? "matroska" : "mov";
+  const check = await readOpening(file, signal, format, seconds);
+  const { issue } = check;
+  if (issue?.kind === "damaged" && issue.usable < 2)
+    throw Error(damageMessage(issue.usable));
+  if (seconds !== undefined && issue?.kind !== "damaged")
+    ensure(
+      Math.max(check.video, check.audio) + 0.05 >= seconds,
+      "截取时长超过原视频长度",
+    );
+  ensure(
+    check.video <= maxSeconds + 0.001,
+    "开场最长 30 秒，较长的视频请使用「从视频截取开头」",
+  );
+  let trimmed;
+  if (issue?.kind === "tail" && issue.video >= 2) {
+    await cropIntro(file, issue.video, scratch, signal, format, {
+      output: "trimmed.mp4",
+      recover: seconds !== undefined,
+    });
+    const video = path.join(scratch, "trimmed.mp4");
+    trimmed = {
+      file: video,
+      duration: checkedOpeningDuration(
+        await readOpening(video, signal),
+        issue.video,
+      ),
+    };
+    if (!issue.canKeep)
+      return { ...trimmed, trimmed, issue, videoEnd: issue.video };
+  }
+  if (issue?.kind === "tail" && !issue.canKeep)
+    throw Error(
+      "画面不足 2 秒，原声超过 30 秒，请使用「从视频截取开头」选择所需时长",
+    );
+  const target =
+    issue?.kind === "damaged"
+      ? issue.usable
+      : issue?.kind === "tail"
+        ? Math.min(maxSeconds, issue.audio)
+        : (seconds ?? Math.min(maxSeconds, Math.max(check.video, check.audio)));
+  ensure(target >= 2, "开场需为 2–30 秒，请选择更长的片段");
+  if (
+    !issue &&
+    seconds === undefined &&
+    ext === ".mp4" &&
+    compatibleIntro(check.info) &&
+    check.container >= 2 &&
+    check.container <= maxSeconds &&
+    Math.abs(check.video - check.container) <= tolerance
+  )
+    return { file, duration: checkedOpeningDuration(check) };
+  await cropIntro(file, target, scratch, signal, format, {
+    holdFrame: issue?.kind === "tail",
+    recover: issue?.kind === "damaged" || seconds !== undefined,
+  });
+  const prepared = path.join(scratch, "intro.mp4");
+  const duration = checkedOpeningDuration(
+    await readOpening(prepared, signal),
+    target,
+  );
+  return {
+    file: prepared,
+    duration,
+    issue,
+    trimmed,
+    videoEnd: Math.min(check.video, target),
+  };
+}
+
 // A cloud restore or external replacement at the same path invalidates the old verdict.
 const inspectedIntros = new Map();
 async function storedOpening(file) {
@@ -327,7 +448,19 @@ async function storedOpening(file) {
     const format = await openingFormat(file);
     const info = await probe(file, path.dirname(file), signal, format);
     const master = await sourceRecipe(file, info);
-    return { info, format, master };
+    if (master)
+      return {
+        info,
+        format,
+        master,
+        container: master.duration,
+        video: master.videoEnd,
+      };
+    return {
+      info,
+      format,
+      ...(await inspectOpening(file, info, signal, format)),
+    };
   })();
   inspectedIntros.set(file, { stamp, check });
   try {
@@ -339,9 +472,22 @@ async function storedOpening(file) {
   }
 }
 
-// Content-addressed cloud files keep their original bytes. Derivatives are local.
+// Keep historical content hashes and the duration used by existing productions.
 const pendingIntros = new Map();
 async function playableIntro(file) {
+  const check = await storedOpening(file);
+  if (check.issue?.kind === "damaged")
+    throw Error(damageMessage(check.issue.usable));
+  if (
+    !check.master &&
+    !check.issue &&
+    compatibleIntro(check.info) &&
+    check.container <= maxSeconds &&
+    Math.abs(check.container - check.video) <= tolerance
+  ) {
+    checkedOpeningDuration(check);
+    return file;
+  }
   if (pendingIntros.has(file)) return pendingIntros.get(file);
   const operation = (async () => {
     const folder = path.join(
@@ -350,19 +496,28 @@ async function playableIntro(file) {
       "opening-video-v2",
     );
     const target = path.join(folder, path.basename(file));
-    if (await exists(target)) return target;
-    const signal = AbortSignal.timeout(120000);
-    const { info, format, master } = await storedOpening(file);
-    if (!master && compatibleIntro(info)) {
-      await verifyIntroFrame(file, path.dirname(file), signal);
-      return file;
+    const duration =
+      check.master?.duration ?? Math.min(check.video, maxSeconds);
+    ensure(duration >= 2, "开场画面不足 2 秒，请重新选择视频");
+    if (await exists(target)) {
+      try {
+        checkedOpeningDuration(await storedOpening(target), duration);
+        return target;
+      } catch {
+        /* Rebuild a damaged local derivative from its source. */
+      }
     }
+    const signal = AbortSignal.timeout(120000);
     await fs.mkdir(folder, { recursive: true });
     const scratch = await fs.mkdtemp(path.join(folder, "convert-"));
     try {
-      await cropIntro(file, master?.duration, scratch, signal, format);
+      await cropIntro(file, duration, scratch, signal, check.format, {
+        videoEnd: check.master?.videoEnd,
+        holdFrame: check.master && check.master.videoEnd < duration - 0.001,
+        recover: check.master?.edited,
+      });
       const converted = path.join(scratch, "intro.mp4");
-      await verifyIntroFrame(converted, scratch, signal);
+      checkedOpeningDuration(await readOpening(converted, signal), duration);
       await fs.rename(converted, target);
       return target;
     } finally {
@@ -378,7 +533,7 @@ async function playableIntro(file) {
 }
 async function openingAudio(file, id, cwd, signal) {
   const info = await probe(file, cwd, signal, "mov");
-  const duration = openingDuration(info);
+  const duration = Number(info.format?.duration) || openingDuration(info);
   ensure(duration >= 2 && duration <= 30, "本机开场视频的画面或时长无效");
   const audio = `opening-${id}.wav`;
   const target = path.join(cwd, audio);
@@ -1097,6 +1252,8 @@ async function render(
     const openingVideo =
       localOpening && path.join(ownerDir, "opening", `${localOpening}.mp4`);
     const original = openingVideo && (await storedOpening(openingVideo));
+    if (original?.issue?.kind === "damaged")
+      throw Error(damageMessage(original.issue.usable));
     const openingFit =
       (uploadedOpening && c.aspectRatio === "9:16" && c.openingFit) ||
       (shortTour ? "cover" : "contain");
@@ -1139,7 +1296,9 @@ async function render(
       c.subtitles,
       label,
       localOpening || null,
-      ...(openingVideo ? ["original-opening-crf17-v1", openingFit, fps, shortTour] : []),
+      ...(openingVideo
+        ? ["original-opening-crf17-v1", openingFit, fps, shortTour]
+        : []),
 
       presentation.card(job, segment.kind),
       camera,
@@ -1586,7 +1745,10 @@ module.exports = {
   trimBreaths,
   joinTransition,
   openingDuration,
+  prepareOpening,
   storedOpening,
+  readOpening,
+  checkedOpeningDuration,
   cropIntro,
   compatibleIntro,
   playableIntro,

@@ -319,6 +319,17 @@ async def run_fixture_worker():
         dy.READY_TIMEOUT_MS = 3000
         if not os.environ["DOUYIN_TEST_VERIFICATION"].endswith("_resolved"):
             dy.VERIFICATION_TIMEOUT_SECONDS = 3
+        else:
+            import douyin_verification
+            from time import time
+
+            # Capture the same real clock sample used to calculate the worker's deadline.
+            def verification_time():
+                now = time()
+                log.with_suffix(".verification-clock").write_text(str(round(now * 1000)), encoding="ascii")
+                return now
+
+            douyin_verification.time = verification_time
     sys.argv = [sys.argv[0]]
     try:
         await worker.main()

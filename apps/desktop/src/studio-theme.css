@@ -972,8 +972,17 @@
 .review-narration-pace {
   margin-top: 16px;
 }
-.review-credit-total { display: inline-flex; align-items: baseline; gap: 6px; }
-.review-credit-total strong { font-size: 26px; font-weight: 750; line-height: 1.2; color: var(--accent); }
+.review-credit-total {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.review-credit-total strong {
+  font-size: 26px;
+  font-weight: 750;
+  line-height: 1.2;
+  color: var(--accent);
+}
 .review-narration-pace label {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -1318,18 +1327,69 @@
   background: #0b1120;
   border: 1px solid var(--line);
 }
-.shot-filmstrip-item { padding: 0; cursor:pointer; }
-.shot-filmstrip-item:focus-visible {outline: 2px solid var(--accent);}
-.shot-filmstrip-item:hover:not(:disabled) {border-color:var(--accent);}
-.shot-filmstrip-item svg {position:absolute;top:4px;right:4px;padding:3px;border-radius:50%;color:white;background:rgba(6,9,19,.7);}
-.shot-filmstrip-item span { max-width: calc(100% - 6px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.shot-review-controls { margin-top:12px; }
-.shot-route { margin:12px 0; text-align:center; background:var(--surface-subtle); border-radius:8px; padding:8px; }
-.shot-route svg { display:block; margin:auto; width:100%; max-height:40vh; font-size:11px; }
-.shot-route-stills {display:flex;justify-content:center;gap:12px;margin:0 0 10px;}
-.shot-route-stills figure {margin:0;}
-.shot-route-stills img {height:60px;max-width:120px;object-fit:cover;border-radius:5px;}
-.shot-route-video { display:block; width:100%; max-height:48vh; background:#101418; }
+.shot-filmstrip-item {
+  padding: 0;
+  cursor: pointer;
+}
+.shot-filmstrip-item:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.shot-filmstrip-item:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.shot-filmstrip-item svg {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 3px;
+  border-radius: 50%;
+  color: white;
+  background: rgba(6, 9, 19, 0.7);
+}
+.shot-filmstrip-item span {
+  max-width: calc(100% - 6px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shot-review-controls {
+  margin-top: 12px;
+}
+.shot-route {
+  margin: 12px 0;
+  text-align: center;
+  background: var(--surface-subtle);
+  border-radius: 8px;
+  padding: 8px;
+}
+.shot-route svg {
+  display: block;
+  margin: auto;
+  width: 100%;
+  max-height: 40vh;
+  font-size: 11px;
+}
+.shot-route-stills {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin: 0 0 10px;
+}
+.shot-route-stills figure {
+  margin: 0;
+}
+.shot-route-stills img {
+  height: 60px;
+  max-width: 120px;
+  object-fit: cover;
+  border-radius: 5px;
+}
+.shot-route-video {
+  display: block;
+  width: 100%;
+  max-height: 48vh;
+  background: #101418;
+}
 .shot-filmstrip-item img {
   width: 100%;
   height: 100%;

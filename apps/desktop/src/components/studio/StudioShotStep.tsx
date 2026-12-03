@@ -1,7 +1,16 @@
 import { ShotThumb } from "../ShotThumb";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Empty, Segmented, Select, Space, Spin, message } from "antd";
+import {
+  Alert,
+  Button,
+  Empty,
+  Segmented,
+  Select,
+  Space,
+  Spin,
+  message,
+} from "antd";
 import {
   ArrowLeft,
   ArrowRight,
@@ -44,7 +53,12 @@ export interface StudioShotStepProps {
   properties: {
     id: string;
     title: string;
-    previews: { key: string; name: string; video: "9:16" | "16:9"; speed: number }[];
+    previews: {
+      key: string;
+      name: string;
+      video: "9:16" | "16:9";
+      speed: number;
+    }[];
   }[];
   value: Record<string, string[]>;
   disabled?: boolean;
@@ -421,13 +435,18 @@ export function StudioShotStep({
 
           {/* 底部 6 镜胶片排布轨 */}
           <div className="wizard-filmstrip-panel">
-            {previews.some((p) => p.video !== preview.video || p.speed !== preview.speed) && (
+            {previews.some(
+              (p) => p.video !== preview.video || p.speed !== preview.speed,
+            ) && (
               <label>
                 试看搭配{" "}
                 <Select
                   value={preview.key}
                   onChange={setPreviewKey}
-                  options={previews.map((p) => ({ label: p.name, value: p.key }))}
+                  options={previews.map((p) => ({
+                    label: p.name,
+                    value: p.key,
+                  }))}
                 />
               </label>
             )}

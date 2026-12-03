@@ -46,12 +46,17 @@ export function useAdminParams() {
 }
 
 const filters: Record<keyof AdminListTypes, string[]> = {
-  users: ["q", "role", "banned"],
+  users: ["q", "role"],
   devices: ["q", "ownerId", "revoked"],
   resources: ["q", "state"],
   tasks: ["q", "ownerId", "status", "stage"],
   audit: ["q", "actorId", "targetId", "action", "status", "from", "to"],
   "auth-audit": ["q", "actorId", "targetId", "action", "status", "from", "to"],
+};
+
+export const accountNameRefresh = {
+  refetchInterval: 15_000,
+  refetchOnWindowFocus: true,
 };
 
 export function useAdminList<K extends keyof AdminListTypes>(
@@ -63,6 +68,11 @@ export function useAdminList<K extends keyof AdminListTypes>(
     limit: params.get("limit") || "20",
     offset: params.get("offset") || "0",
   });
+  if (kind === "users") {
+    const status = params.get("banned");
+    if (status !== "all")
+      query.set("banned", status === "true" ? "true" : "false");
+  }
   if (kind === "resources") {
     if (catalog) query.set("catalog", catalog);
     else query.set("productionOnly", "true");
@@ -73,6 +83,7 @@ export function useAdminList<K extends keyof AdminListTypes>(
   }
   return useQuery({
     queryKey: ["admin", kind, query.toString()],
+    ...(kind === "users" ? accountNameRefresh : {}),
     queryFn: () =>
       serviceRequest<AdminList<AdminListTypes[K]>>(
         `/v1/admin/${kind}/list?${query}`,

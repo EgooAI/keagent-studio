@@ -5,6 +5,11 @@ import { Alert, App, Button, Input, Popconfirm, Space } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { OpeningCaption } from "@keagent/shared-types";
 import type { FactoryOpeningClip } from "./factoryClient";
+import {
+  openingHealthQuery,
+  openingIssueText,
+  useOpeningImport,
+} from "./OpeningImport";
 import { request } from "./panoramaClient";
 import { IncidentUpload } from "./DiagnosticUpload";
 import { useOpeningPlayback } from "./useOpeningPlayback";
@@ -169,6 +174,7 @@ export function OpeningCaptions({
   disabled = false,
   onStore,
   onDirtyChange,
+  onRepaired,
 }: {
   clip: FactoryOpeningClip;
   auto?: boolean;
@@ -177,11 +183,18 @@ export function OpeningCaptions({
   disabled?: boolean;
   onStore?: () => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
+  onRepaired: (clip: FactoryOpeningClip) => Promise<void>;
 }) {
   const client = useQueryClient();
   const { message } = App.useApp();
+  const { repairClip } = useOpeningImport();
+  const health = useQuery(openingHealthQuery(clip.id));
   const options = openingCaptionQuery(clip);
-  const result = useQuery({ ...options, enabled: auto, retryOnMount: false });
+  const result = useQuery({
+    ...options,
+    enabled: auto && health.isSuccess && !health.data,
+    retryOnMount: false,
+  });
   const [draft, setDraft] = useState<OpeningCaption[]>();
   const [regrouped, setRegrouped] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -221,18 +234,64 @@ export function OpeningCaptions({
     await client.invalidateQueries({ queryKey: ["opening-videos"] });
   }
   const pending = busy || result.isFetching || disabled;
+  const issue = health.data;
+  if (health.isPending) return <p role="status">正在检查开场视频…</p>;
+  if (health.error)
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title="开场视频暂时无法读取"
+        description={health.error.message}
+        action={<Button onClick={() => void health.refetch()}>重试</Button>}
+      />
+    );
+  const warning = issue && (
+    <Alert
+      type="warning"
+      showIcon
+      title={openingIssueText(issue)}
+      description={
+        issue.kind === "damaged" && issue.usable < 2
+          ? "开场至少需要 2 秒，请重新导入完整原片。"
+          : undefined
+      }
+      action={
+        (issue.kind === "tail" || issue.usable >= 2) && (
+          <Button
+            disabled={pending || dirty}
+            onClick={() =>
+              void action(async () => {
+                const selected = await repairClip(clip.id);
+                if (selected) {
+                  await onRepaired(selected);
+                  if (selected.id === clip.id) await health.refetch();
+                }
+              })
+            }
+          >
+            {issue.kind === "tail" ? "选择开场结束位置" : "试听可播放片段"}
+          </Button>
+        )
+      }
+    />
+  );
+  if (issue?.kind === "damaged") return warning;
   return (
     <div className="opening-caption-editor">
+      {warning}
       <div className="opening-caption-layout">
-        <OpeningPreview
-          url={clip.url}
-          name={clip.name}
-          captions={rows}
-          landscape={landscape}
-          player={player}
-          fit={fit}
-          onActive={setActive}
-        />
+        <div className="opening-caption-media">
+          <OpeningPreview
+            url={clip.url}
+            name={clip.name}
+            captions={rows}
+            landscape={landscape}
+            player={player}
+            fit={fit}
+            onActive={setActive}
+          />
+        </div>
         <div className="opening-transcript">
           <div className="opening-transcript-heading">
             <strong>转录字幕</strong>

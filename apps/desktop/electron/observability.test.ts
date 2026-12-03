@@ -138,7 +138,7 @@ it("scopes media probe evidence to known codecs and retains tool exit codes with
     import.meta.url,
   )("./observability.cjs");
   const record = vi.fn();
-    await openingContext.run({ operationId:randomUUID(), record }, async () => {
+  await openingContext.run({ operationId: randomUUID(), record }, async () => {
     await openingStep(
       "opening_probe",
       async () => ({

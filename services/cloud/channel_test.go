@@ -46,6 +46,41 @@ func addStore(t *testing.T, s *server) string {
 	t.Helper()
 	return chWrite(t, s, "POST", "stores", object{"name": "浦东", "ownerUserId": "owner", "agentId": "a", "bdId": "b", "referrerUserId": "ref", "recordOrder": true})
 }
+
+func TestCustomerOpeningRollsBackWhenStoreIsFull(t *testing.T) {
+	s := commercialFixture(t)
+	ctx := t.Context()
+	_, err := s.db.ExecContext(ctx, `
+ALTER TABLE "user" ADD COLUMN "emailVerified" boolean, ADD COLUMN "createdAt" timestamptz, ADD COLUMN "updatedAt" timestamptz;
+CREATE UNIQUE INDEX users_email_unique ON "user"(email);
+CREATE TABLE account(id text PRIMARY KEY,"userId" text,"accountId" text,"providerId" text,password text,"createdAt" timestamptz,"updatedAt" timestamptz);
+CREATE TABLE keagent_verified_phone(user_id text PRIMARY KEY,phone text UNIQUE);
+CREATE TABLE keagent_staff_ticket(id uuid PRIMARY KEY, actor_id text,email text,password_hash text,expires_at timestamptz);
+INSERT INTO keagent_store(id,name,seat_limit) VALUES('one-seat','门店',1);
+INSERT INTO keagent_account_profile(user_id,plan_type,store_id) VALUES('employee','enterprise','one-seat') ON CONFLICT(user_id) DO UPDATE SET plan_type='enterprise',store_id='one-seat';`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ticket string
+	if err = s.db.QueryRowContext(ctx, `INSERT INTO keagent_staff_ticket VALUES(gen_random_uuid(),'super','customer:13900000001','test-digest',now()+interval '1 minute') RETURNING id`).Scan(&ticket); err != nil {
+		t.Fatal(err)
+	}
+	input := object{"identifier": "+8613900000001", "ticket": ticket, "planType": "enterprise", "storeId": "one-seat"}
+	_, err = adminCall(t, s, actor{UserID: "super", Role: "admin"}, "POST", "/v1/admin/accounts/open", input)
+	if f, ok := err.(fault); !ok || f.status != 409 {
+		t.Fatalf("expected a full store conflict, got %v", err)
+	}
+	if scalar(t, s, `SELECT count(*) FROM keagent_verified_phone`) != 0 || scalar(t, s, "SELECT count(*) FROM account") != 0 {
+		t.Fatal("failed opening left credentials behind")
+	}
+	if _, err = s.db.Exec("UPDATE keagent_store SET seat_limit=2 WHERE id='one-seat'"); err != nil {
+		t.Fatal(err)
+	}
+	owner := chWrite(t, s, "POST", "accounts/open", input)
+	if scalar(t, s, "SELECT count(*) FROM keagent_verified_phone WHERE user_id=$1 AND phone='13900000001'", owner) != 1 || scalar(t, s, "SELECT count(*) FROM keagent_credit_lot WHERE owner_id=$1 AND source='account_open_grant'", owner) != 1 {
+		t.Fatal("phone and credits must belong to the same member")
+	}
+}
 func TestWave1V1LegacyMigration(t *testing.T) {
 	s := commercialFixture(t)
 	grantForTest(t, s, "old", "purchased", 900, 0)

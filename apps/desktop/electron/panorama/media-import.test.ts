@@ -518,6 +518,335 @@ it("previews and decodes the same HEVC phone video imported whole, trimmed, and 
     true,
   );
 }, 40000);
+it("previews both endpoints for a four-second picture with ten seconds of narration and stores only the chosen opening", async () => {
+  const source = path.join(root, "long-voice.mp4");
+  const signal = AbortSignal.timeout(60000);
+  await media.run(
+    process.env.FFMPEG_PATH || "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=160x90:rate=25:duration=4",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=sample_rate=48000:duration=10",
+      "-c:v",
+      "libx264",
+      "-c:a",
+      "aac",
+      "-movflags",
+      "+faststart",
+      source,
+    ],
+    root,
+    signal,
+  );
+  const user = "opening-tail",
+    workflow = new PanoramaWorkflow(root, "", {
+      openIntro: async () => source,
+    });
+  const owner = workflow.owner(user);
+  const start = () =>
+    workflow.handle(user, "opening-clip-import", { saveToLibrary: true });
+  const finish = (token: string, choice: string) =>
+    workflow.handle(user, "opening-review-finish", { token, choice });
+  const { review } = await start();
+  expect(review).toMatchObject({
+    kind: "tail",
+    video: 4,
+    audio: 10,
+    canKeep: true,
+  });
+  await expect(
+    workflow.handle(user, "opening-clip-import", { seconds: 12 }),
+  ).rejects.toThrow("截取时长超过原视频长度");
+  expect(await workflow.handle(user, "opening-videos")).toEqual([]);
+  expect(() =>
+    workflow.mediaFile("different-user", new URL(review.url)),
+  ).toThrow();
+  await expect(
+    workflow.handle("different-user", "opening-review-finish", {
+      token: review.token,
+      choice: "keep",
+    }),
+  ).rejects.toThrow();
+  for (const [url, duration] of [
+    [review.url, 10],
+    [review.trimUrl, 4],
+  ] as const) {
+    const check = await media.readOpening(
+      workflow.mediaFile(user, new URL(url)),
+      signal,
+    );
+    expect(check.issue).toBeUndefined();
+    for (const end of [check.video, check.audio, check.container])
+      expect(end).toBeCloseTo(duration, 1);
+  }
+  await finish(review.token, "cancel");
+  expect(() => workflow.mediaFile(user, new URL(review.url))).toThrow();
+  expect(await workflow.handle(user, "opening-videos")).toEqual([]);
+  for (const [choice, duration] of [
+    ["trim", 4],
+    ["keep", 10],
+  ] as const) {
+    const { review } = await start();
+    const clip = await finish(review.token, choice);
+    expect(clip.duration).toBeCloseTo(duration, 1);
+    const file = await workflow.readyOpeningFile(owner, clip.id);
+    const { audio } = await media.openingAudio(file, clip.id, root, signal);
+    expect(
+      Number(
+        (await media.probe(path.join(root, audio), root, signal)).format
+          .duration,
+      ),
+    ).toBeCloseTo(duration, 1);
+    expect(
+      await workflow.handle(user, "opening-clip-health", { id: clip.id }),
+    ).toBeNull();
+  }
+  const data = await readFile(source),
+    id = createHash("sha256").update(data).digest("hex");
+  const legacy = workflow.openingVideoFile(owner, id);
+  await copyFile(source, legacy);
+  workflow
+    .store(owner)
+    .openingVideos.push({ id, name: "以前的开场", duration: 4 });
+  const derivative = await workflow.readyOpeningFile(owner, id);
+  expect(derivative).not.toBe(legacy);
+  expect((await media.readOpening(derivative, signal)).container).toBeCloseTo(
+    4,
+    1,
+  );
+  await writeFile(derivative, "damaged cached conversion");
+  expect(await workflow.readyOpeningFile(owner, id)).toBe(derivative);
+  expect((await media.readOpening(derivative, signal)).issue).toBeUndefined();
+  const previous = await workflow.handle(user, "opening-clip-repair", { id });
+  const variant = await finish(previous.review.token, "keep");
+  expect(variant.duration).toBe(10);
+  expect(await readFile(legacy)).toEqual(data);
+  expect(await workflow.handle(user, "opening-videos")).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id, duration: 4 })]),
+  );
+}, 60000);
+
+it("finds a truncated opening beyond its first keyframe, recovers a verified prefix, and restores a damaged local copy when available", async () => {
+  const source = path.join(root, "full-opening.mp4");
+  const signal = AbortSignal.timeout(60000);
+  await media.run(
+    process.env.FFMPEG_PATH || "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=320x180:rate=25:duration=10",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=sample_rate=48000:duration=10",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-g",
+      "25",
+      "-c:a",
+      "aac",
+      "-movflags",
+      "+faststart",
+      source,
+    ],
+    root,
+    signal,
+  );
+  const bytes = await readFile(source),
+    cut = path.join(root, "broken-opening.mp4");
+  await writeFile(cut, bytes.subarray(0, Math.round(bytes.length * 0.55)));
+  const user = "opening-damaged",
+    workflow = new PanoramaWorkflow(root, "", {});
+  const owner = workflow.owner(user),
+    state = workflow.store(owner);
+  const load = (file: string, seconds?: number) =>
+    workflow.handle(
+      user,
+      "opening-clip-import",
+      { saveToLibrary: true, seconds },
+      undefined,
+      undefined,
+      undefined,
+      [file],
+    );
+  const { review } = await load(cut);
+  expect(review.kind).toBe("damaged");
+  expect(review.usable).toBeGreaterThan(4);
+  expect(review.usable).toBeLessThan(6);
+  expect(await workflow.handle(user, "opening-videos")).toEqual([]);
+  const clip = await workflow.handle(user, "opening-review-finish", {
+    token: review.token,
+    choice: "recover",
+  });
+  const playable = await workflow.readyOpeningFile(owner, clip.id);
+  expect(clip.duration).toBeCloseTo(review.usable, 1);
+  expect((await media.readOpening(playable, signal)).issue).toBeUndefined();
+  expect((await load(cut, 3)).duration).toBeCloseTo(3, 1);
+  await writeFile(cut, bytes.subarray(0, Math.round(bytes.length * 0.1)));
+  await expect(load(cut)).rejects.toThrow(/至少需要 2 秒/);
+  const good = await load(source);
+  const target = await workflow.readyOpeningFile(owner, good.id);
+  state.openingAssets[good.id].captions = [
+    { start: 0, end: 2, text: "本地字幕" },
+  ];
+  const broken = bytes.subarray(0, Math.round(bytes.length * 0.55));
+  await writeFile(target, broken);
+  expect(
+    (await workflow.handle(user, "opening-clip-health", { id: good.id })).kind,
+  ).toBe("damaged");
+  await expect(workflow.readyOpeningFile(owner, good.id)).rejects.toThrow(
+    "中断",
+  );
+  state.cloudLibrary = { ["opening:" + good.id]: { revision: 1 } };
+  const { CloudLibrary } = require("./cloud-library.cjs");
+  const storage = new CloudLibrary(
+    workflow,
+    async () => ({
+      manifest: {
+        data: { clip: { id: good.id, name: "同步时的旧名字", duration: 10 } },
+        files: [
+          {
+            path: "opening/" + good.id + ".mp4",
+            hash: good.id,
+            bytes: bytes.length,
+          },
+        ],
+      },
+      urls: {
+        [good.id]:
+          "data:application/octet-stream;base64," + bytes.toString("base64"),
+      },
+      revision: 1,
+    }),
+    () => user,
+  );
+  workflow.restoreOpeningCopy = vi.fn(() =>
+    storage.restoreOpening(user, good.id),
+  );
+  await Promise.all([
+    workflow.readyOpeningFile(owner, good.id),
+    workflow.handle(user, "opening-clip-health", { id: good.id }),
+  ]);
+  expect(workflow.restoreOpeningCopy).toHaveBeenCalledTimes(1);
+  expect(await readFile(target)).toEqual(bytes);
+  expect(state.openingAssets[good.id].captions[0].text).toBe("本地字幕");
+  expect(
+    await workflow.handle(user, "opening-clip-health", { id: good.id }),
+  ).toBeNull();
+  await rm(target);
+  expect(
+    (await workflow.handle(user, "opening-clip-get", { id: good.id })).id,
+  ).toBe(good.id);
+  expect(await workflow.readyOpeningFile(owner, good.id)).toBe(target);
+  expect(await readFile(target)).toEqual(bytes);
+  const damagedId = createHash("sha256").update(broken).digest("hex");
+  await writeFile(workflow.openingVideoFile(owner, damagedId), broken);
+  state.cloudLibrary["opening:" + damagedId] = { revision: 1 };
+  state.openingAssets[damagedId] = {
+    id: damagedId,
+    name: "旧开场",
+    duration: 10,
+  };
+  const legacy = await workflow.handle(user, "opening-clip-repair", {
+    id: damagedId,
+  });
+  expect(legacy.review.kind).toBe("damaged");
+  await workflow.handle(user, "opening-review-finish", {
+    token: legacy.review.token,
+    choice: "cancel",
+  });
+  expect(workflow.restoreOpeningCopy).toHaveBeenCalledTimes(2);
+}, 60000);
+
+it("keeps a thirty-second extraction at 30 seconds for fractional-rate phone footage and offers only valid endpoints", async () => {
+  const signal = AbortSignal.timeout(60000);
+  const source = path.join(root, "ntsc-phone.mp4"),
+    tail = path.join(root, "overlong-tail.mp4");
+  await media.run(
+    process.env.FFMPEG_PATH || "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=size=96x64:rate=30000/1001:duration=32",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=duration=32",
+      "-c:v",
+      "libx264",
+      "-c:a",
+      "aac",
+      source,
+    ],
+    root,
+    signal,
+  );
+  const wf = new PanoramaWorkflow(root, "", {});
+  const load = (file: string, seconds?: number) =>
+    wf.handle(
+      "boundary",
+      "opening-clip-import",
+      { seconds },
+      undefined,
+      undefined,
+      undefined,
+      [file],
+    );
+  const full = await load(source, 30);
+  expect(full.duration).toBe(30);
+  expect((await load(source, 2)).duration).toBe(2);
+  await media.run(
+    process.env.FFMPEG_PATH || "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-t",
+      "4",
+      "-i",
+      source,
+      "-i",
+      source,
+      "-map",
+      "0:V:0",
+      "-map",
+      "1:a:0",
+      "-c",
+      "copy",
+      tail,
+    ],
+    root,
+    signal,
+  );
+  const { review } = await load(tail);
+  expect(review).toMatchObject({ kind: "tail", canKeep: false, audio: 32 });
+  await expect(
+    wf.handle("boundary", "opening-review-finish", {
+      token: review.token,
+      choice: "keep",
+    }),
+  ).rejects.toThrow();
+  const accepted = await wf.handle("boundary", "opening-review-finish", {
+    token: review.token,
+    choice: "trim",
+  });
+  expect(accepted.duration).toBeCloseTo(review.video, 1);
+}, 60000);
+
 it("preserves every compatible opening frame at the cut to the next shot and encodes only edited openings at CRF 17", async () => {
   const workflow = new PanoramaWorkflow(root, "", {});
   const user = "opening-quality",

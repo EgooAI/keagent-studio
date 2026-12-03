@@ -115,6 +115,7 @@ export interface StudioConfigStepProps {
   openingDirty: boolean;
   onOpeningDirtyChange: (dirty: boolean) => void;
   onSelectSavedOpening: (id?: string) => void;
+  onOpeningRepaired: (clip: FactoryOpeningClip) => Promise<void>;
   onImportOpening: (files?: File[]) => void;
   onStoreTemporaryOpening?: () => Promise<void>;
   landscapeAvatar: boolean;
@@ -158,6 +159,7 @@ export function StudioConfigStep({
   openingDirty,
   onOpeningDirtyChange,
   onSelectSavedOpening,
+  onOpeningRepaired,
   onImportOpening,
   onStoreTemporaryOpening,
   landscapeAvatar,
@@ -632,6 +634,7 @@ export function StudioConfigStep({
                   <OpeningCaptions
                     key={openingClip.id}
                     onDirtyChange={onOpeningDirtyChange}
+                    onRepaired={onOpeningRepaired}
                     clip={openingClip}
                     auto
                     disabled={disabled}

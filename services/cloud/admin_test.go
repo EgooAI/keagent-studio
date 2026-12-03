@@ -31,7 +31,7 @@ func TestAdminPageValidation(t *testing.T) {
 		}
 	}
 	p, err := parseAdminPage("users", url.Values{"q": {"100%_\\"}, "role": {"user"}, "banned": {"false"}})
-	if err != nil || len(p.args) != 3 || p.args[0] != `%100\%\_\\%` {
+	if err != nil || len(p.args) != 2 || p.banned != "false" || p.args[0] != `%100\%\_\\%` {
 		t.Fatalf("literal search or combined filters failed: %#v %v", p, err)
 	}
 }
@@ -266,6 +266,40 @@ func TestAdminQueriesPostgres(t *testing.T) {
 	result, err = queryAdminList(t.Context(), tx, "users", url.Values{"offset": {"100"}, "limit": {"20"}})
 	if err != nil || result["total"] != 107 || len(result["items"].([]any)) != 7 {
 		t.Fatal("pagination truncated after 100", result, err)
+	}
+}
+
+func TestAdminAccountStatusCounts(t *testing.T) {
+	s := adminCreditServer(t)
+	_, err := s.db.Exec(`ALTER TABLE "user" ADD COLUMN "createdAt" timestamptz, ADD COLUMN "banReason" text, ADD COLUMN keagent_archived_at timestamptz;
+	INSERT INTO "user"(id,name,role,banned,keagent_archived_at) VALUES
+	('a','筛选样本','admin',NULL,NULL),('b','筛选样本','admin',false,NULL),('c','筛选样本','admin',true,NULL),
+	('d','筛选样本','user',true,NULL),('e','其他名字','admin',true,NULL),('f','筛选样本','admin',true,now());`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		status, offset string
+		total, rows    int
+	}{
+		{"false", "1", 2, 1}, {"true", "0", 1, 1}, {"", "0", 3, 1}, {"true", "3", 1, 0},
+	} {
+		result, err := queryAdminList(t.Context(), s.db, "users", url.Values{
+			"q": {"筛选样本"}, "role": {"admin"}, "banned": {tc.status}, "limit": {"1"}, "offset": {tc.offset},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts := obj(result["statusCounts"])
+		items := result["items"].([]any)
+		if counts["enabled"] != 2 || counts["disabled"] != 1 || result["total"] != tc.total || len(items) != tc.rows {
+			t.Fatalf("status %q offset %s: %#v", tc.status, tc.offset, result)
+		}
+		for _, item := range items {
+			if tc.status != "" && obj(item)["banned"] != (tc.status == "true") {
+				t.Fatalf("unexpected account: %#v", item)
+			}
+		}
 	}
 }
 

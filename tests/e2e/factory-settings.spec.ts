@@ -423,6 +423,9 @@ async function fixture(
               state.spatialImports.add(input.propertyId);
               return { count: 1 };
             }
+            if (method === "panorama.opening-clip-health") return null;
+            if (method === "panorama.opening-clip-layout")
+              return { landscape: false };
             if (method === "panorama.opening-clip-layout")
               return { landscape: false };
             if (method === "panorama.opening-clip-get")
@@ -444,7 +447,10 @@ async function fixture(
                 duration: 3,
                 url: "/media/test-opening.mp4",
               };
-              sessionStorage.setItem("opening-asset-" + clip.id, JSON.stringify(clip));
+              sessionStorage.setItem(
+                "opening-asset-" + clip.id,
+                JSON.stringify(clip),
+              );
               if (input?.saveToLibrary) {
                 state.openingVideos.push(clip);
                 sessionStorage.setItem(
@@ -1584,6 +1590,162 @@ test("背景音乐库和新建视频共用本机曲目，默认不配乐", async
   await expect(page.getByText("不使用背景音乐", { exact: true })).toBeVisible();
 });
 
+test("开场音画结束位置可试听选择，损坏旧片确认后才使用可播放片段", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/#/settings/appearance");
+  const upload = page.getByRole("button", { name: "上传并保存视频" });
+  await expect(upload).toBeVisible();
+  await page.evaluate(() => {
+    const bridge = window.desktop!;
+    const original = bridge.request.bind(bridge);
+    const state = (window as any).factorySettingsTest;
+    const old = {
+      id: "b".repeat(64),
+      name: "旧开场.mp4",
+      duration: 10,
+      url: "/old.mp4",
+    };
+    state.openingVideos.push(old);
+    bridge.request = async (method: string, args: unknown[] = []) => {
+      const input = args[0] as
+        { choice?: string; id?: string; token?: string } | undefined;
+      const damaged = { kind: "damaged", usable: 5.46 };
+      if (method === "panorama.opening-clip-health")
+        return input?.id === old.id ? damaged : null;
+      if (method === "panorama.opening-clip-repair")
+        return {
+          review: {
+            ...damaged,
+            token: "repair",
+            url: "/prefix.mp4",
+            duration: 5.48,
+          },
+        };
+      if (method === "panorama.opening-clip-import")
+        return {
+          review: {
+            kind: "tail",
+            token: "ends",
+            video: 4,
+            audio: 10,
+            canKeep: true,
+            duration: 10,
+            url: "/keep.mp4",
+            trimUrl: "/trim.mp4",
+          },
+        };
+      if (method === "panorama.opening-review-finish") {
+        if (input?.choice === "cancel") return null;
+        const trim = input?.choice === "trim";
+        const clip = {
+          id: (trim ? "c" : "d").repeat(64),
+          name: trim ? "裁齐开场.mp4" : "可播放片段.mp4",
+          duration: trim ? 4 : 5.48,
+          url: trim ? "/trim.mp4" : "/prefix.mp4",
+        };
+        state.openingVideos.push(clip);
+        return clip;
+      }
+      return original(method, args);
+    };
+  });
+  await upload.click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByText(/画面在 4.0 秒结束，原声持续到 10.0 秒/),
+  ).toBeVisible();
+  const player = dialog.getByLabel("开场处理效果试听");
+  await expect(player).toHaveAttribute("src", "/keep.mp4");
+  await dialog.getByRole("radio", { name: /按画面结束/ }).check();
+  await expect(player).toHaveAttribute("src", "/trim.mp4");
+  await dialog.getByRole("button", { name: /取\s*消/ }).click();
+  await expect(page.getByRole("heading", { name: "裁齐开场.mp4" })).toHaveCount(
+    0,
+  );
+  await upload.click();
+  await dialog.getByRole("radio", { name: /按画面结束/ }).check();
+  await dialog.getByRole("button", { name: "使用这个开场" }).click();
+  await expect(
+    page.getByRole("region", { name: "裁齐开场.mp4" }),
+  ).toContainText("4.0 秒");
+  await page.getByRole("button", { name: "旧开场.mp4", exact: true }).click();
+  await page.getByRole("button", { name: "试听可播放片段" }).click();
+  await expect(dialog.getByText(/前 5.5 秒可以连续播放/)).toBeVisible();
+  await dialog.getByRole("button", { name: "使用可播放片段" }).click();
+  await expect(
+    page.getByRole("region", { name: "可播放片段.mp4" }),
+  ).toContainText("5.5 秒");
+  await expect(page.getByRole("heading", { name: "旧开场.mp4" })).toBeVisible();
+});
+
+test("导演配置发现已选开场中断，只将用户确认的可播片段送入统一核对", async ({
+  page,
+}) => {
+  await fixture(page, false, true, true);
+  await page.goto("/#/studio?propertyId=user-property");
+  await configureShots(page);
+  await page.evaluate(() => {
+    const bridge = window.desktop!,
+      original = bridge.request.bind(bridge);
+    const damaged = { kind: "damaged", usable: 5.46 };
+    bridge.request = async (method: string, args: unknown[] = []) => {
+      const input = args[0] as { id?: string; choice?: string } | undefined;
+      if (
+        method === "panorama.opening-clip-health" &&
+        input?.id === "a".repeat(64)
+      )
+        return damaged;
+      if (method === "panorama.opening-clip-repair")
+        return {
+          review: {
+            ...damaged,
+            duration: 5.48,
+            token: "repair",
+            url: "/prefix.mp4",
+          },
+        };
+      if (method === "panorama.opening-review-finish")
+        return input?.choice === "recover"
+          ? {
+              id: "e".repeat(64),
+              duration: 5.48,
+              name: "已恢复开场.mp4",
+              url: "/prefix.mp4",
+            }
+          : null;
+      return original(method, args);
+    };
+  });
+  await page
+    .locator(".wizard-bundle-info")
+    .getByText("短视频带看 · 经纪人开场", { exact: true })
+    .click();
+  await page.getByRole("button", { name: "临时上传视频" }).click();
+  await expect(
+    page.getByRole("button", { name: "试听可播放片段" }),
+  ).toBeVisible();
+  const next = page.getByRole("button", {
+    name: /生成 1 条文案并进入统一核对/,
+  });
+  await next.click();
+  const dialog = page.getByRole("dialog", { name: /保留可播放/ });
+  await dialog.getByRole("button", { name: /取\s*消/ }).click();
+  const selectedIds = () =>
+    page.evaluate(() =>
+      (window as any).factorySettingsTest.calls
+        .filter(
+          (c: { method: string }) => c.method === "panorama.factory-create",
+        )
+        .map((c: { input: { openingVideo: string } }) => c.input.openingVideo),
+    );
+  expect(await selectedIds()).toEqual([]);
+  await next.click();
+  await dialog.getByRole("button", { name: "使用可播放片段" }).click();
+  await expect.poll(selectedIds).toEqual(["e".repeat(64)]);
+});
+
 test("横屏开场在竖屏导演配置中预览完整显示与裁切铺满，选择随任务提交", async ({
   page,
 }) => {
@@ -1649,6 +1811,9 @@ test("经纪人开场每批必选，可选择本机视频库或临时上传，�
   page,
 }) => {
   await fixture(page, false, true);
+  await page.route("**/media/test-opening.mp4", (route) =>
+    route.fulfill({ status: 404, body: "" }),
+  );
   await page.goto("/#/settings/appearance");
   await expect(page.getByRole("heading", { name: "开场视频库" })).toBeVisible();
   const upload = page.getByRole("button", { name: "上传并保存视频" });
@@ -1690,6 +1855,7 @@ test("经纪人开场每批必选，可选择本机视频库或临时上传，�
   await expect(firstToggle).toBeDisabled();
   await card.getByRole("button", { name: "撤销修改" }).click();
   await expect(firstToggle).toBeEnabled();
+  await expect(card.getByText("这段开场暂时无法播放")).toBeVisible();
   const inputBounds = await transcript.boundingBox(),
     videoBounds = await card.locator("video").boundingBox();
   expect(inputBounds!.x).toBeGreaterThan(videoBounds!.x + videoBounds!.width);
@@ -3131,9 +3297,13 @@ test("只有音轨的开场能从故障提示上传原现场并复制反馈编�
   await page.getByRole("button", { name: "上传本次故障" }).click();
   await expect(page.getByText("模拟网络中断")).toBeVisible();
   await page.getByRole("tab", { name: "软件更新与关于" }).click();
-  const saved = page.getByRole("tabpanel", { name: "软件更新与关于" }).getByRole("region", { name: "本机保留的故障现场" });
+  const saved = page
+    .getByRole("tabpanel", { name: "软件更新与关于" })
+    .getByRole("region", { name: "本机保留的故障现场" });
   await expect(saved).toBeVisible();
-  await saved.getByRole("button", { name: "上传本次故障", exact:true }).click();
+  await saved
+    .getByRole("button", { name: "上传本次故障", exact: true })
+    .click();
   await expect(
     page.getByText("1f90a770-b0dd-48a4-a1d9-384b73e69ef1"),
   ).toBeVisible();
@@ -3367,8 +3537,15 @@ test("封面首镜预览失败可单独重试并保留六镜的顺序", async ({
   await selectSixViews(page);
   const slots = page.locator(".wizard-film-slot.is-filled");
   const labels = await slots.locator(".wizard-film-order").allTextContents();
-  await page.route("**/missing-first-shot.jpg", route => route.fulfill({ contentType: "image/jpeg", body: "broken thumbnail" }));
-  await slots.first().locator("img").evaluate((img: HTMLImageElement) => { img.src = "/missing-first-shot.jpg"; });
+  await page.route("**/missing-first-shot.jpg", (route) =>
+    route.fulfill({ contentType: "image/jpeg", body: "broken thumbnail" }),
+  );
+  await slots
+    .first()
+    .locator("img")
+    .evaluate((img: HTMLImageElement) => {
+      img.src = "/missing-first-shot.jpg";
+    });
   await expect(
     slots.first().getByRole("button", { name: "重试此镜" }),
   ).toBeVisible();

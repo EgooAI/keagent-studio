@@ -403,10 +403,13 @@ class ProductionQueue {
     ) {
       ensure(validID(input.propertyId), "请选择房源");
       const cached = state.imports[input.propertyId];
-      const stationId = typeof input.shotId === "string" && input.shotId.split(":")[0];
+      const stationId =
+        typeof input.shotId === "string" && input.shotId.split(":")[0];
       const localPreview =
-        ((method === "shot-preview" && cached?.scenes?.some(scene => scene.id === stationId)) ||
-          (method === "materials" && (cached?.vrGallery?.source || cached?.spatial?.workId))) &&
+        ((method === "shot-preview" &&
+          cached?.scenes?.some((scene) => scene.id === stationId)) ||
+          (method === "materials" &&
+            (cached?.vrGallery?.source || cached?.spatial?.workId))) &&
         !state.cloudLibrary?.["property:" + input.propertyId]?.evicted;
       let property = localPreview && cached.property;
       if (!property) {

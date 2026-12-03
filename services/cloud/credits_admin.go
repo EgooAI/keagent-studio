@@ -19,6 +19,9 @@ import (
 // adminCredits 管理后台积分能力：余额与流水查询、发放、差错调整、对账收尾、
 // 价目与欢迎赠送配置、兑换码批次生成与查询。所有写操作写 keagent_audit。
 func (s *server) adminCredits(r *http.Request, a actor, kind string, body []byte) (any, error) {
+	if kind == "credits/compensation" {
+		return s.adminCreditCompensation(r, a, body)
+	}
 	ctx := r.Context()
 	query := r.URL.Query()
 	switch r.Method {

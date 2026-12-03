@@ -1,10 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createInitialWorkspace } from "../../packages/api-client/src/fixtures";
 
-async function openDesktop(page: Page, initial = "online") {
+async function openDesktop(
+  page: Page,
+  initial = "online",
+  notices: unknown = [],
+) {
   await page.clock.install();
   await page.addInitScript(
-    ({ workspace, initial }) => {
+    ({ workspace, initial, notices }) => {
       const session = {
         userId: "user",
         sessionId: "session",
@@ -17,6 +21,8 @@ async function openDesktop(page: Page, initial = "online") {
         platform: "win32",
         async request(method) {
           if (method === "getWorkspace") return workspace;
+          if (method === "announcements.list")
+            return { ok: true, data: notices };
           if (method !== "session") return { ok: true, data: {} };
           const state = document.documentElement.dataset;
           state.polls = String(Number(state.polls || 0) + 1);
@@ -34,10 +40,44 @@ async function openDesktop(page: Page, initial = "online") {
         },
       };
     },
-    { workspace: createInitialWorkspace(), initial },
+    { workspace: createInitialWorkspace(), initial, notices },
   );
   await page.goto("http://127.0.0.1:5183/#/dashboard");
 }
+
+test("公告响应格式异常时保留工作台，重试后可阅读恢复的公告", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await openDesktop(page, "online", {});
+  await page.getByRole("button", { name: "公告", exact: true }).click();
+  await expect(page.getByText("公告暂时无法刷新")).toBeVisible();
+  await page.evaluate(() => {
+    const desktop = window.desktop!;
+    const original = desktop.request.bind(desktop);
+    desktop.request = async (method, args) =>
+      method === "announcements.list"
+        ? {
+            ok: true,
+            data: [
+              {
+                id: "restored-notice",
+                title: "公告服务恢复",
+                body: "这条公告来自重试后的响应。",
+                publishedAt: "2026-12-01T08:00:00Z",
+                read: false,
+                muted: false,
+              },
+            ],
+          }
+        : original(method, args);
+  });
+  await page.getByRole("button", { name: /^重\s*试$/ }).click();
+  await expect(page.getByText("这条公告来自重试后的响应。")).toBeVisible();
+  await expect(page.getByText("公告暂时无法刷新")).toBeHidden();
+  expect(errors).toEqual([]);
+});
 
 test("桌面会话在短暂断网后保留工作台，失效后停在登录页", async ({ page }) => {
   await openDesktop(page);

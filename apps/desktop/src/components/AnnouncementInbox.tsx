@@ -42,7 +42,22 @@ type Notice = {
   muted: boolean;
 };
 
-const fetchNotices = () => authRequest<Notice[]>("announcements.list");
+async function fetchNotices() {
+  const notices = await authRequest<Notice[]>("announcements.list");
+  if (
+    !Array.isArray(notices) ||
+    notices.some(
+      (notice) =>
+        !notice ||
+        typeof notice.id !== "string" ||
+        typeof notice.title !== "string" ||
+        typeof notice.body !== "string",
+    )
+  ) {
+    throw new Error("公告列表格式异常，请重试");
+  }
+  return notices;
+}
 
 type Opening = {
   id: string;

@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS keagent_device (id text PRIMARY KEY, owner_id text NO
 CREATE TABLE IF NOT EXISTS keagent_setting (id text PRIMARY KEY, payload jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS keagent_audit (id text PRIMARY KEY, actor_id text NOT NULL, action text NOT NULL, target_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE keagent_audit ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
-` + channelCommercialSchema + governanceSchema + observabilitySchema + publicMusicSchema + announcementSchema
+` + channelCommercialSchema + governanceSchema + observabilitySchema + publicMusicSchema + announcementSchema + profileNameMigration
 
 func (s *server) verify(r *http.Request, body []byte) (actor, error) {
 	var a actor
@@ -331,7 +331,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/v1/session" {
-		respond(w, object{"userId": a.UserID, "sessionId": a.SessionID, "name": a.Name, "email": a.Email, "role": a.Role}, nil)
+		respond(w, object{"userId": a.UserID, "sessionId": a.SessionID, "name": a.Name, "email": strings.TrimSuffix(a.Email, "@phone.keagent.invalid"), "role": a.Role}, nil)
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/v1/credits" {
@@ -567,6 +567,13 @@ func (s *server) command(ctx context.Context, a actor, cmd string, args []any) (
 			name = strings.TrimSpace(name)
 			if !ok || len([]rune(name)) < 1 || len([]rune(name)) > 32 {
 				return nil, fail(422, "昵称需为 1–32 个字符")
+			}
+			err = tx.QueryRowContext(ctx, `UPDATE "user" SET name=$2,"updatedAt"=now() WHERE id=$1 RETURNING name`, a.UserID, name).Scan(&name)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, fail(404, "账号不存在")
+			}
+			if err != nil {
+				return nil, err
 			}
 			patch["name"] = name
 		}

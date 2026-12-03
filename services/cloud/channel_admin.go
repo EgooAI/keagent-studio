@@ -12,6 +12,7 @@ import (
 )
 
 type channelInput struct {
+	Identifier, Ticket                                        string
 	ID, UserID, PlanType, StoreID, AgentID, BDID              string
 	OwnerUserID, ReferrerUserID, CityCode, CityName           string
 	PartnerType, ParentBDID, Name, DisplayName, Phone, Status string
@@ -162,6 +163,8 @@ func (s *server) channelAdmin(r *http.Request, a actor, path string, body []byte
 		} else {
 			err = saveStore(ctx, tx, a, in, p, editing)
 		}
+	case path == "accounts/open" && r.Method == "POST":
+		target, err = openCustomer(ctx, tx, a, in, p)
 	case path == "accounts/provision" && r.Method == "POST":
 		target = in.UserID
 		err = saveProfile(ctx, tx, a, in, p, true)
@@ -186,11 +189,58 @@ func (s *server) channelAdmin(r *http.Request, a actor, path string, body []byte
 		}
 		return nil, err
 	}
-	if err = writeCreditAudit(ctx, tx, a.UserID, "channel."+r.Method+"."+path, target, object{"input": json.RawMessage(bodyOrObject(body))}); err != nil {
+	details := object{"input": json.RawMessage(bodyOrObject(body))}
+	if path == "accounts/open" {
+		details = object{"planType": in.PlanType, "storeId": in.StoreID}
+	}
+	if err = writeCreditAudit(ctx, tx, a.UserID, "channel."+r.Method+"."+path, target, details); err != nil {
 		return nil, err
 	}
 	return object{"id": target}, tx.Commit()
 }
+
+// The auth service validates the identifier and hashes the initial password before issuing the ticket.
+func openCustomer(ctx context.Context, tx *sql.Tx, a actor, in channelInput, policy channelPolicy) (string, error) {
+	identifier := strings.ToLower(strings.TrimSpace(in.Identifier))
+	if strings.HasPrefix(identifier, "+86") && !strings.Contains(identifier, "@") {
+		identifier = strings.TrimPrefix(identifier, "+86")
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = identifier
+	}
+	if identifier == "" || len([]rune(name)) > 254 || !staffTicketID.MatchString(in.Ticket) {
+		return "", fail(422, "请提供有效的手机号或邮箱和开户凭据")
+	}
+	var hash string
+	err := tx.QueryRowContext(ctx, `DELETE FROM keagent_staff_ticket WHERE id=$1 AND actor_id=$2 AND email=$3 AND expires_at>now() RETURNING password_hash`, in.Ticket, a.UserID, "customer:"+identifier).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fail(409, "开户凭据已使用或到期，请刷新后重试")
+	}
+	if err != nil {
+		return "", err
+	}
+	email := identifier
+	isPhone := !strings.Contains(identifier, "@")
+	if isPhone {
+		email = identifier + "@phone.keagent.invalid"
+	}
+	target := id()
+	if err = insertCredentialUser(ctx, tx, target, name, email, "user", hash); err != nil {
+		return "", err
+	}
+	if isPhone {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_verified_phone(user_id,phone) VALUES($1,$2)`, target, identifier); isUniqueViolation(err) {
+			return "", fail(409, "该手机号已绑定其他账号")
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	in.UserID = target
+	return target, saveProfile(ctx, tx, a, in, policy, true)
+}
+
 func bodyOrObject(b []byte) []byte {
 	if len(b) == 0 {
 		return []byte("{}")

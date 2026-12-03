@@ -212,7 +212,12 @@ test("用户端各页面在桌面与窄窗口保留可见导航且不横向溢�
       await page.goto("/#/" + route);
       await expect(page.locator("h1")).toBeVisible();
       if (route === "settings/service-status") {
-        await expect(page.getByText("演示模式未连接制作服务。")).toBeVisible();
+        await expect(
+          page.getByRole("tab", { name: "软件更新与关于" }),
+        ).toHaveAttribute("aria-selected", "true");
+        await expect(
+          page.getByText("请在 AI来客 桌面端检查版本更新。"),
+        ).toBeVisible();
       }
       await expect(
         page.getByRole("link", { name: "房源中心", exact: true }).first(),

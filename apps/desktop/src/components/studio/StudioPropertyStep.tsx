@@ -187,7 +187,11 @@ export function StudioPropertyStep({
                 >
                   <div className="wizard-property-cover">
                     {cover ? (
-                      <img src={thumbnailURL(cover)} alt={row.title} loading="lazy" />
+                      <img
+                        src={thumbnailURL(cover)}
+                        alt={row.title}
+                        loading="lazy"
+                      />
                     ) : (
                       <div className="wizard-property-placeholder">
                         <Building2 size={28} />

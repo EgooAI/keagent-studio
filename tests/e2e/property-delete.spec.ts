@@ -81,6 +81,8 @@ test("服务拒绝删除时保留房源并支持重试", async ({ page }) => {
     };
     if (route.request().method() === "OPTIONS")
       return route.fulfill({ status: 204, headers });
+    if (path === "/v1/announcements")
+      return route.fulfill({ headers, json: [] });
     if (path === "/v1/session")
       return route.fulfill({
         headers,

@@ -265,6 +265,7 @@ async function fixture(page: Page) {
         "regions",
         "orders",
         "settlements",
+        "announcements",
         "music",
       ].some((name) => url.pathname === "/v1/admin/" + name)
     )
@@ -474,15 +475,23 @@ async function fixture(page: Page) {
     }
     const kind = url.pathname.split("/").at(-2);
     let items: object[] = [];
+    let statusCounts: { enabled: number; disabled: number } | undefined;
     const q = url.searchParams.get("q")?.toLowerCase();
     if (kind === "users") {
       if (state.slowUsers && !q)
         await new Promise((resolve) => setTimeout(resolve, 500));
-      items = users.filter(
+      const role = url.searchParams.get("role");
+      const matching = users.filter(
         (user) =>
           (!q || `${user.name} ${user.email}`.toLowerCase().includes(q)) &&
-          (!url.searchParams.has("banned") ||
-            String(user.banned) === url.searchParams.get("banned")),
+          (!role || user.role.split(",").includes(role)),
+      );
+      const disabled = matching.filter((user) => user.banned).length;
+      statusCounts = { enabled: matching.length - disabled, disabled };
+      items = matching.filter(
+        (user) =>
+          !url.searchParams.has("banned") ||
+          String(user.banned) === url.searchParams.get("banned"),
       );
     } else if (kind === "devices") items = devices;
     else if (kind === "tasks") items = [task];
@@ -517,6 +526,7 @@ async function fixture(page: Page) {
     const offset = Number(url.searchParams.get("offset") || 0);
     return json({
       items: items.slice(offset, offset + limit),
+      statusCounts,
       total: items.length,
       limit,
       offset,
@@ -1371,6 +1381,7 @@ test("管理入口职责明确，真实路由和旧入口可恢复", async ({ pa
     ["partners", "区域与代理"],
     ["orders", "合作与充值"],
     ["commissions", "分润与结佣"],
+    ["announcements", "公告管理"],
     ["music", "背景音乐"],
     ["resources", "公共模板"],
     ["tasks", "云端任务"],
@@ -1399,7 +1410,7 @@ test("管理入口职责明确，真实路由和旧入口可恢复", async ({ pa
   for (const [route, label] of menus) {
     await page.goto(adminBase + "/#/admin/" + route);
     await expect(
-      page.getByRole("heading", { name: label, exact: true }),
+      page.getByRole("heading", { name: label, exact: true, level: 1 }),
     ).toBeVisible();
     await expect(page.locator(".admin-page-heading p")).not.toBeEmpty();
   }
@@ -1481,6 +1492,29 @@ test("旧外观链接进入设置，刷新后保留主题", async ({ page }) => 
     "data-palette",
     "royal-purple",
   );
+});
+
+test("全部账号默认隐藏停用账号，显示跨页人数并能切换到停用名单", async ({
+  page,
+}) => {
+  const data = await fixture(page);
+  data.owner.banned = true;
+  await page.goto(adminBase + "/#/admin/users?tab=all");
+  const group = page.getByRole("group", { name: "按账号状态筛选" });
+  await expect(
+    group.getByRole("button", { name: "已启用 122 人" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await group.getByRole("button", { name: "已停用 1 人" }).click();
+  await expect(page.locator("tr[data-row-key]")).toHaveCount(1);
+  await expect(page.locator("tr[data-row-key]")).toContainText(
+    data.owner.email,
+  );
+  const search = page.getByPlaceholder("搜索姓名、手机号或邮箱");
+  await search.fill(data.owner.email);
+  await search.press("Enter");
+  await expect(group.getByRole("button", { name: "全部 1 人" })).toBeVisible();
+  await group.getByRole("button", { name: "已启用 0 人" }).click();
+  await expect(page.locator("tr[data-row-key]")).toHaveCount(0);
 });
 
 test("服务端分页可查第123位用户，搜索和刷新保留URL", async ({ page }) => {

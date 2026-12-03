@@ -108,6 +108,7 @@ export function OpeningVideos() {
       >
         <Button
           type="primary"
+          loading={busy && !editing && !cropping}
           disabled={!window.desktop || busy || dirty}
           onClick={() => void update()}
         >
@@ -249,6 +250,11 @@ export function OpeningVideos() {
                     <OpeningCaptions
                       clip={clip}
                       auto={uploaded === clip.id}
+                      onRepaired={async (selected) => {
+                        await videos.refetch();
+                        setUploaded(selected.id);
+                        setExpanded(selected.id);
+                      }}
                       onDirtyChange={setDirty}
                     />
                   </div>

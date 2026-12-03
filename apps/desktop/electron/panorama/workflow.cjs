@@ -71,6 +71,8 @@ class PanoramaWorkflow {
     this.capabilityPromise = null;
     this.sourceFlight = new Map();
     this.openingFlights = new Map();
+    this.openingReviews = new Map();
+    this.openingRestores = new Map();
     this.transitionFlights = new Map();
     this.calibrationFlights = new Map();
     this.vrImports = new Map();
@@ -378,15 +380,13 @@ class PanoramaWorkflow {
     saveToLibrary,
     seconds,
     selectedFile,
+    sourceClip,
   ) {
     const file = selectedFile ?? (await this.dialogs.openIntro());
     assertCurrent();
     if (!file) return null;
-    const maxMB = 50,
-      maxSeconds = 30,
-      maxBytes = maxMB * 1024 * 1024;
+    const maxBytes = 50 * 1024 * 1024;
     const ext = path.extname(file).toLowerCase();
-    const format = ext === ".mkv" ? "matroska" : "mov";
     const stat = await fsp.stat(file);
     domain.ensure(
       [".mp4", ".mov", ".mkv"].includes(ext) &&
@@ -395,9 +395,15 @@ class PanoramaWorkflow {
         stat.size <= maxBytes,
       "请选择 50 MB 以内的 MP4、MOV 或 MKV 视频",
     );
+    domain.ensure(
+      seconds === undefined ||
+        (Number.isFinite(seconds) && seconds >= 2 && seconds <= 30),
+      "截取时长需为 2–30 秒且不超过原视频长度",
+    );
     const scratch = await fsp.mkdtemp(
       path.join(require("node:os").tmpdir(), "keagent-intro-"),
     );
+    let waiting = false;
     try {
       const signal = AbortSignal.timeout(120000);
       const snapshot = path.join(scratch, "source" + ext);
@@ -406,68 +412,107 @@ class PanoramaWorkflow {
         (await fsp.stat(snapshot)).size <= maxBytes,
         "视频文件超过 50 MB",
       );
-      const info = await media
-        .probe(snapshot, scratch, signal, format)
-        .catch(() => null);
-      const sourceDuration = media.openingDuration(info);
-      domain.ensure(
-        Number.isFinite(sourceDuration),
-        "开场视频缺少可读取的画面轨",
+      const prepared = await media.prepareOpening(
+        snapshot,
+        scratch,
+        signal,
+        seconds,
       );
-      if (seconds !== undefined) {
-        domain.ensure(
-          Number.isFinite(seconds) &&
-            seconds >= 2 &&
-            seconds <= maxSeconds &&
-            seconds <= sourceDuration,
-          "截取时长需为 2–30 秒且不超过原视频长度",
-        );
-      } else
-        domain.ensure(
-          sourceDuration >= 2 && sourceDuration <= maxSeconds,
-          "开场需为 2–30 秒，较长的视频请使用「从视频截取开头」",
-        );
-      let prepared = snapshot;
-      if (
-        seconds !== undefined ||
-        ext !== ".mp4" ||
-        !media.compatibleIntro(info)
-      ) {
-        await media.cropIntro(snapshot, seconds, scratch, signal, format);
-        prepared = path.join(scratch, "intro.mp4");
-      }
-      await media.verifyIntroFrame(prepared, scratch, signal);
-      const duration =
-        prepared === snapshot
-          ? sourceDuration
-          : media.openingDuration(
-              await media.probe(prepared, scratch, signal, "mov"),
-            );
-      domain.ensure(
-        duration >= 2 && duration <= maxSeconds,
-        "开场需为 2–30 秒",
-      );
+      assertCurrent();
       const name =
-        seconds === undefined
+        sourceClip?.name ??
+        (seconds === undefined
           ? path.basename(file)
-          : path.basename(file, ext) + `-前${seconds}秒.mp4`;
-      return await this.storePreparedOpening(
-        state,
-        {
-          owner,
-          file: prepared,
-          original: snapshot,
-          videoEnd: Math.min(seconds ?? sourceDuration, sourceDuration),
-          edited: seconds !== undefined,
-          scratch,
-          name,
-          duration,
-          saveToLibrary,
+          : path.basename(file, ext) + `-前${seconds}秒.mp4`);
+      const entry = {
+        ...prepared,
+        original: snapshot,
+        edited: seconds !== undefined || !!prepared.issue,
+        name,
+        owner,
+        saveToLibrary,
+        scratch,
+        sourceId: sourceClip?.id,
+      };
+      if (!prepared.issue) {
+        if (sourceClip) return this.openingView(owner, state, sourceClip);
+        return await this.storePreparedOpening(state, entry, assertCurrent);
+      }
+      const token = crypto.randomUUID();
+      entry.timer = setTimeout(
+        () => this.discardOpeningReview(token),
+        20 * 60_000,
+      );
+      entry.timer.unref();
+      this.openingReviews.set(token, entry);
+      waiting = true;
+      return {
+        review: {
+          ...prepared.issue,
+          token,
+          duration: prepared.duration,
+          url: this.url(owner, `opening-review/${token}.mp4`),
+          ...(prepared.trimmed && {
+            trimUrl: this.url(owner, `opening-review/${token}/trim.mp4`),
+          }),
         },
+      };
+    } finally {
+      if (!waiting) await fsp.rm(scratch, { recursive: true, force: true });
+    }
+  }
+  discardOpeningReview(token) {
+    const entry = this.openingReviews.get(token);
+    if (!entry || entry.saving) return;
+    clearTimeout(entry.timer);
+    this.openingReviews.delete(token);
+    return fsp
+      .rm(entry.scratch, {
+        recursive: true,
+        force: true,
+        maxRetries: 4,
+        retryDelay: 150,
+      })
+      .catch(() => {});
+  }
+  async finishOpeningReview(owner, state, input, assertCurrent) {
+    const entry = this.openingReviews.get(input.token);
+    domain.ensure(entry?.owner === owner, "开场试听已结束，请重新选择视频");
+    if (entry.saving) return entry.saving;
+    if (input.choice === "cancel") {
+      await this.discardOpeningReview(input.token);
+      return null;
+    }
+    const issue = entry.issue;
+    domain.ensure(
+      issue.kind === "damaged"
+        ? input.choice === "recover"
+        : (input.choice === "keep" && issue.canKeep) ||
+            (input.choice === "trim" && entry.trimmed),
+      "请选择可用的开场处理方式",
+    );
+    entry.saving = (async () => {
+      let { file, duration, name } = entry;
+      if (input.choice === "trim") ({ file, duration } = entry.trimmed);
+      if (entry.sourceId || issue.kind === "damaged") {
+        const label = {
+          recover: "可播放片段",
+          keep: "保留尾音",
+          trim: "按画面裁齐",
+        }[input.choice];
+        name = path.parse(name).name + "-" + label + ".mp4";
+      }
+      return this.storePreparedOpening(
+        state,
+        { ...entry, file, duration, name },
         assertCurrent,
       );
+    })();
+    try {
+      return await entry.saving;
     } finally {
-      await fsp.rm(scratch, { recursive: true, force: true });
+      entry.saving = undefined;
+      await this.discardOpeningReview(input.token);
     }
   }
   async storePreparedOpening(
@@ -482,6 +527,7 @@ class PanoramaWorkflow {
       name,
       duration,
       saveToLibrary,
+      sourceId,
     },
     assertCurrent,
   ) {
@@ -534,10 +580,17 @@ class PanoramaWorkflow {
       assertCurrent();
       const assets = state.openingAssets;
       const videos = state.openingVideos;
-      const clip = { id, name: name.slice(-120), duration };
+      const savedName =
+        sourceId && videos?.find((video) => video.id === id)?.name;
+      const clip = { id, name: savedName || name.slice(-120), duration };
+      const oldCues = assets?.[sourceId]?.captions;
+      const captions = oldCues
+        ?.filter((cue) => cue.start < duration)
+        .map((cue) => ({ ...cue, end: Math.min(cue.end, duration) }));
       state.openingAssets = {
         ...assets,
         [id]: {
+          ...(captions && { captions }),
           ...assets?.[id],
           ...clip,
           captionLayout: 3,
@@ -881,9 +934,43 @@ class PanoramaWorkflow {
   openingVideoURL(owner, id) {
     return this.url(owner, `opening/${id}.mp4`);
   }
-  async readyOpeningFile(owner, id) {
+  async readSavedOpening(owner, id, read) {
+    const file = this.openingVideoFile(owner, id);
     await this.ensureCloudFile?.(owner, "opening", id);
-    return media.playableIntro(this.openingVideoFile(owner, id));
+    let result, failure;
+    try {
+      result = await read(file);
+      if (result?.issue?.kind !== "damaged") return result;
+    } catch (error) {
+      failure = error;
+    }
+    const backup = this.store(owner).cloudLibrary?.["opening:" + id];
+    if (backup?.revision && !backup.deleted && this.restoreOpeningCopy) {
+      let restore = this.openingRestores.get(file);
+      if (!restore) {
+        restore = (async () => {
+          const bytes = await fsp.readFile(file).catch((error) => {
+            if (error.code !== "ENOENT") throw error;
+          });
+          if (bytes && domain.hash(bytes) === id) return false;
+          return this.restoreOpeningCopy(owner, id);
+        })();
+        this.openingRestores.set(file, restore);
+      }
+      try {
+        if (await restore.catch(() => false)) return await read(file);
+      } finally {
+        if (this.openingRestores.get(file) === restore)
+          this.openingRestores.delete(file);
+      }
+    }
+    if (failure?.code === "ENOENT")
+      throw Error("本机找不到这个开场视频，请重新导入完整原片");
+    if (failure) throw failure;
+    return result;
+  }
+  readyOpeningFile(owner, id) {
+    return this.readSavedOpening(owner, id, media.playableIntro);
   }
   openingVideoFile(owner, id) {
     domain.ensure(
@@ -1300,10 +1387,23 @@ class PanoramaWorkflow {
       );
       return null;
     }
+    if (method === "opening-clip-import")
+      return this.importOpeningClip(
+        owner,
+        state,
+        assertCurrent,
+        input.saveToLibrary === true,
+        input.seconds,
+        selectedFiles?.[0],
+      );
+    if (method === "opening-review-finish")
+      return this.finishOpeningReview(owner, state, input, assertCurrent);
     if (method === "opening-clip-layout") {
-      const file = this.openingVideoFile(owner, input.id);
-      await this.ensureCloudFile?.(owner, "opening", input.id);
-      const { info } = await media.storedOpening(file);
+      const { info } = await this.readSavedOpening(
+        owner,
+        input.id,
+        media.storedOpening,
+      );
       const video = info.streams.find(
         (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
       );
@@ -1317,15 +1417,28 @@ class PanoramaWorkflow {
         landscape: (Math.abs(rotation) % 180 === 90 ? 1 / ratio : ratio) > 1,
       };
     }
-    if (method === "opening-clip-import")
+    if (method === "opening-clip-health" || method === "opening-clip-repair") {
+      const saved = state.openingVideos?.find((item) => item.id === input.id);
+      const clip = state.openingAssets?.[input.id] ?? saved;
+      domain.ensure(clip, "找不到这个开场视频");
+      const { issue } = await this.readSavedOpening(
+        owner,
+        clip.id,
+        media.storedOpening,
+      );
+      assertCurrent();
+      if (method === "opening-clip-health") return issue ?? null;
+      if (!issue) return this.openingView(owner, state, saved ?? clip);
       return this.importOpeningClip(
         owner,
         state,
         assertCurrent,
-        input.saveToLibrary === true,
-        input.seconds,
-        selectedFiles?.[0],
+        !!saved,
+        undefined,
+        this.openingVideoFile(owner, clip.id),
+        saved ?? clip,
       );
+    }
     if (method === "opening-original-export") {
       const clip = state.openingVideos?.find((item) => item.id === input.id);
       domain.ensure(clip, "请先选择已保存的开场视频");
@@ -1350,7 +1463,12 @@ class PanoramaWorkflow {
     }
     if (method === "opening-clip-get") {
       const clip = state.openingAssets?.[input.id];
-      if (!clip || !(await media.exists(this.openingVideoFile(owner, clip.id))))
+      if (!clip) return null;
+      const backup = state.cloudLibrary?.["opening:" + clip.id];
+      if (
+        !(backup?.revision && !backup.deleted) &&
+        !(await media.exists(this.openingVideoFile(owner, clip.id)))
+      )
         return null;
       assertCurrent();
       return this.openingView(owner, state, clip);
@@ -2609,6 +2727,8 @@ class PanoramaWorkflow {
   }
   stop() {
     this.queue.stop();
+    for (const token of this.openingReviews.keys())
+      void this.discardOpeningReview(token);
     this.vrImports.clear();
     for (const { controller } of this.active.values()) controller.abort();
     for (const controller of this.previews) controller.abort();
@@ -2688,6 +2808,17 @@ class PanoramaWorkflow {
     const prefix = `/${owner}/`;
     domain.ensure(url.pathname.startsWith(prefix), "无权访问此素材");
     const relative = url.pathname.slice(prefix.length);
+    if (relative.startsWith("opening-review/")) {
+      const match = /^opening-review\/([a-f0-9-]{36})(\/trim)?\.mp4$/.exec(
+        relative,
+      );
+      const entry = match && this.openingReviews.get(match[1]);
+      domain.ensure(
+        entry?.owner === owner && (!match[2] || entry.trimmed),
+        "开场试听已结束",
+      );
+      return match[2] ? entry.trimmed.file : entry.file;
+    }
     if (relative.startsWith("music/"))
       return music.file(this.root, this.directory(owner), relative.slice(6));
     domain.ensure(

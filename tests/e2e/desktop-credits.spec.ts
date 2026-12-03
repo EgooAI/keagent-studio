@@ -89,6 +89,12 @@ test("个人面板和侧栏隐藏积分，积分与兑换可查看余额和实�
         granted: { available: 50, held: 0 },
         ledger: [
           {
+            kind: "grant",
+            amount: 50,
+            metadata: { source: "admin_grant", note: "版本更新补偿" },
+            createdAt: "2026-11-13T05:00:00Z",
+          },
+          {
             kind: "capture",
             amount: 0,
             op: "script",
@@ -135,6 +141,9 @@ test("个人面板和侧栏隐藏积分，积分与兑换可查看余额和实�
   await expect(page.locator(".personal-panel")).not.toContainText("积分");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("tab", { name: "积分与兑换" }).click();
+  await expect(
+    page.getByRole("row").filter({ hasText: "版本更新补偿" }),
+  ).toContainText("+50");
   await expect(
     page.locator(".settings-credit-balances").getByText("100", { exact: true }),
   ).toBeVisible();

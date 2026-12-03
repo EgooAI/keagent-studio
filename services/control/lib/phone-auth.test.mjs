@@ -126,6 +126,20 @@ test("bound phone login uses the original account, limits OTP use, and revokes s
   const query = (token) =>
     auth.api.getSession({ headers: { Authorization: "Bearer " + token } });
   assert.equal((await query(phoneToken)).user.id, account.user.id);
+  const passwordLogin = await post("sign-in/email", {
+    email: "+86" + phone,
+    password,
+  });
+  assert.equal(passwordLogin.status, 200);
+  assert.equal(
+    (await query(passwordLogin.headers.get("set-auth-token"))).user.id,
+    account.user.id,
+  );
+  assert.equal(
+    (await post("sign-in/email", { email: phone, password: "incorrect" }))
+      .status,
+    401,
+  );
   const expired = await send("password", {}, token);
   await db.query(
     "UPDATE keagent_phone_code SET sent_at=now()-interval '6 minutes' WHERE id=$1",
@@ -171,6 +185,15 @@ test("bound phone login uses the original account, limits OTP use, and revokes s
   assert.equal((await post("sign-in/email", { email, password })).status, 401);
   assert.equal(
     (await post("sign-in/email", { email, password: newPassword })).status,
+    200,
+  );
+  assert.equal(
+    (await post("sign-in/email", { email: phone, password })).status,
+    401,
+  );
+  assert.equal(
+    (await post("sign-in/email", { email: phone, password: newPassword }))
+      .status,
     200,
   );
   const unavailable = await post("phone/send", {

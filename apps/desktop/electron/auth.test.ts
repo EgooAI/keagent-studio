@@ -108,16 +108,32 @@ it("stores preview failures with an opaque reference and a fixed reason for the 
 });
 
 it("links missing opening frames to an opaque asset and returns the saved incident for this account", async () => {
-  const {handler,event,identity,fetch,logs}=desktopIdentity();
-  fetch.mockResolvedValueOnce(Response.json({token:"access-token"})).mockResolvedValueOnce(Response.json({userId:"user"}));
+  const { handler, event, identity, fetch, logs } = desktopIdentity();
+  fetch
+    .mockResolvedValueOnce(Response.json({ token: "access-token" }))
+    .mockResolvedValueOnce(Response.json({ userId: "user" }));
   await identity.previewIdentity();
-  const operationId="7d143d36-eae7-40ad-aeb1-987345e600d8";
-  const input={operationId,ref:"keagent://media/private-owner/private-clip.mp4",reason:"no_frame"};
+  const operationId = "7d143d36-eae7-40ad-aeb1-987345e600d8";
+  const input = {
+    operationId,
+    ref: "keagent://media/private-owner/private-clip.mp4",
+    reason: "no_frame",
+  };
   logs.mockClear().mockReturnValueOnce(operationId);
-  expect(await handler(event,"diagnostics.opening-preview",[input])).toBe(operationId);
-  expect(logs.mock.calls[0][1]).toMatchObject({action:"opening_first_frame",code:"media_format",detail:"no_video_frame",operationId,assetId:expect.stringMatching(/^[a-f0-9]{32}$/)});
+  expect(await handler(event, "diagnostics.opening-preview", [input])).toBe(
+    operationId,
+  );
+  expect(logs.mock.calls[0][1]).toMatchObject({
+    action: "opening_first_frame",
+    code: "media_format",
+    detail: "no_video_frame",
+    operationId,
+    assetId: expect.stringMatching(/^[a-f0-9]{32}$/),
+  });
   expect(JSON.stringify(logs.mock.calls)).not.toContain("private");
-  await handler(event,"diagnostics.opening-preview",[{...input,reason:"private-text"}]);
+  await handler(event, "diagnostics.opening-preview", [
+    { ...input, reason: "private-text" },
+  ]);
   expect(logs).toHaveBeenCalledTimes(1);
 });
 it("shares a session check for concurrent previews without renewing the local lease or surviving revocation", async () => {

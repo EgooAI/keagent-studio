@@ -85,7 +85,7 @@ func (s *server) governance(r *http.Request, a actor, body []byte) (any, error) 
 			if !access.platform && r.URL.Query().Get("archived") == "true" {
 				return nil, fail(403, "归档账号仅平台管理员可查看")
 			}
-			return channelList(ctx, tx, `SELECT u.id,u.name,u.email,COALESCE(to_jsonb(u)->>'role','user') role,COALESCE(u.banned,false) banned,
+			return channelList(ctx, tx, `SELECT u.id,u.name,`+loginContactSQL("u")+` email,COALESCE(to_jsonb(u)->>'role','user') role,COALESCE(u.banned,false) banned,
     u.keagent_archived_at archived_at,p.store_id,s.name store_name,m.store_id managed_store,ms.name managed_name
     FROM "user" u LEFT JOIN keagent_account_profile p ON p.user_id=u.id LEFT JOIN keagent_store s ON s.id=p.store_id LEFT JOIN keagent_store_manager m ON m.user_id=u.id LEFT JOIN keagent_store ms ON ms.id=m.store_id
     WHERE ($1 OR (p.store_id=$2 AND p.plan_type='enterprise' AND `+ordinaryMemberSQL+`)) AND (u.keagent_archived_at IS NOT NULL)=$3
@@ -116,7 +116,7 @@ func (s *server) governance(r *http.Request, a actor, body []byte) (any, error) 
 		if !access.platform && (in.Role != "member" || in.StoreID != access.store) {
 			return nil, fail(403, "仅可为本店开通普通成员")
 		}
-		if in.Name == "" || len([]rune(in.Name)) > 80 || len(in.Email) > 254 || !staffTicketID.MatchString(in.Ticket) {
+		if strings.HasPrefix(in.Email, "customer:") || in.Name == "" || len([]rune(in.Name)) > 80 || len(in.Email) > 254 || !staffTicketID.MatchString(in.Ticket) {
 			return nil, fail(422, "请填写姓名和有效的账号凭据")
 		}
 		var hash string
@@ -132,15 +132,7 @@ func (s *server) governance(r *http.Request, a actor, body []byte) (any, error) 
 		if in.Role == "platform" {
 			role = "admin"
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO "user"(id,name,email,"emailVerified","createdAt","updatedAt",role,banned) VALUES($1,$2,$3,false,now(),now(),$4,false)`, target, in.Name, in.Email, role)
-		if isUniqueViolation(err) {
-			return nil, fail(409, "邮箱已存在，已有账号可以直接授权")
-		}
-		if err != nil {
-			return nil, err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO account(id,"userId","accountId","providerId",password,"createdAt","updatedAt") VALUES($1,$2,$2,'credential',$3,now(),now())`, id(), target, hash)
-		if err != nil {
+		if err = insertCredentialUser(ctx, tx, target, in.Name, in.Email, role, hash); err != nil {
 			return nil, err
 		}
 		if in.Role == "member" {
@@ -242,6 +234,18 @@ func (s *server) governance(r *http.Request, a actor, body []byte) (any, error) 
 	}
 	return object{"id": target}, tx.Commit()
 }
+func insertCredentialUser(ctx context.Context, tx *sql.Tx, target, name, email, role, hash string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO "user"(id,name,email,"emailVerified","createdAt","updatedAt",role,banned) VALUES($1,$2,$3,false,now(),now(),$4,false)`, target, name, email, role)
+	if isUniqueViolation(err) {
+		return fail(409, "该登录账号已存在")
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO account(id,"userId","accountId","providerId",password,"createdAt","updatedAt") VALUES($1,$2,$2,'credential',$3,now(),now())`, id(), target, hash)
+	return err
+}
+
 func assignManager(ctx context.Context, tx *sql.Tx, user, store string) error {
 	result, err := tx.ExecContext(ctx, `INSERT INTO keagent_store_manager(user_id,store_id) SELECT $1,id FROM keagent_store WHERE id=$2 AND status='active' AND (expires_at IS NULL OR expires_at>now())`, user, store)
 	if err != nil {
@@ -273,6 +277,8 @@ func (s *server) auditFailedFinance(r *http.Request, a actor, body []byte, cause
 	switch {
 	case path == "credits/grant":
 		action, target = "credit.grant", ids.OwnerID
+	case path == "credits/compensation":
+		action, target = "credit.compensation", ids.RequestKey
 	case path == "credits/adjust":
 		action, target = "credit.adjust", ids.OwnerID
 	case path == "orders/topup":
@@ -286,7 +292,7 @@ func (s *server) auditFailedFinance(r *http.Request, a actor, body []byte, cause
 	if len(target) > 256 {
 		return
 	}
-	if ids.RequestKey != "" && len(ids.RequestKey) <= 256 {
+	if ids.RequestKey != "" && len(ids.RequestKey) <= 256 && path != "credits/compensation" {
 		info["orderId"] = ids.RequestKey
 	}
 	_ = writeCreditAudit(r.Context(), s.db, a.UserID, action, target, info)

@@ -13,6 +13,7 @@ import {
 } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { serviceRequest } from "@keagent/api-client";
+import { accountNameRefresh } from "./admin-api";
 import type {
   AccountProfile,
   PartnerRow,
@@ -23,6 +24,7 @@ import type {
 export function useChannel<T>(path: string, enabled = true) {
   return useQuery({
     queryKey: ["admin", "channel", path],
+    ...(path === "accounts" ? accountNameRefresh : {}),
     enabled,
     queryFn: () => serviceRequest<T>("/v1/admin/" + path),
   });

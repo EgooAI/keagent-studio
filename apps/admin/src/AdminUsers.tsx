@@ -20,7 +20,7 @@ import {
   Tooltip,
   Typography,
 } from "antd";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Plus, RefreshCw, UserPlus } from "lucide-react";
 import { serviceRequest, type SessionUser } from "@keagent/api-client";
@@ -46,6 +46,7 @@ import {
   useDirectory,
 } from "./ChannelForms";
 import {
+  accountNameRefresh,
   auth,
   dateTime,
   listPagination,
@@ -119,17 +120,16 @@ function useAccountOperations({
 }) {
   const { modal, message } = App.useApp();
   const action = useAdminAction();
-  const client = useQueryClient();
   const [editing, setEditing] = useState<AccountProfile | null>(null);
   const [resetUser, setResetUser] = useState<AdminUser | null>(null);
   const [createPreset, setCreatePreset] = useState<CreatePreset | null>(null);
   const [createForm] = Form.useForm<{
-    name: string;
-    email: string;
-    password: string;
+    name?: string;
+    identifier: string;
     planType: "enterprise" | "personal";
     storeId?: string;
   }>();
+  const [openedIdentifier, setOpenedIdentifier] = useState("");
   const [passwordForm] = Form.useForm<{ password: string; confirm: string }>();
 
   useEffect(() => {
@@ -278,7 +278,8 @@ function useAccountOperations({
           destroyOnHidden
         >
           <p className="admin-secondary">
-            开通后，用户使用邮箱和初始密码登录客户端，并自动获得开号赠送积分。
+            填写手机号或邮箱即可开户。初始密码为
+            0123456789，用户登录后可自行修改。
           </p>
           <Form
             form={createForm}
@@ -291,28 +292,18 @@ function useAccountOperations({
             onFinish={async (values) => {
               if (
                 await action.run(async () => {
-                  const made = await unwrap(
-                    auth.admin.createUser({
-                      name: values.name.trim(),
-                      email: values.email.trim(),
-                      password: values.password,
-                      role: "user",
-                    }),
+                  const identifier = values.identifier.trim().toLowerCase();
+                  const { ticket } = await serviceRequest<{ ticket: string }>(
+                    "/api/auth/staff/prepare",
+                    { identifier },
                   );
-                  setCreatePreset(null);
-                  try {
-                    await serviceRequest("/v1/admin/accounts/provision", {
-                      ...profileValues(values),
-                      userId: made.user.id,
-                    });
-                  } catch (error) {
-                    throw new Error(
-                      "账号已创建，请在「全部账号」补全归属并发放积分。" +
-                        (error instanceof Error ? error.message : ""),
-                    );
-                  } finally {
-                    await client.invalidateQueries({ queryKey: ["admin"] });
-                  }
+                  await serviceRequest("/v1/admin/accounts/open", {
+                    ...profileValues(values),
+                    name: values.name?.trim(),
+                    identifier,
+                    ticket,
+                  });
+                  setOpenedIdentifier(identifier);
                 }, "账号已开通")
               ) {
                 setCreatePreset(null);
@@ -320,6 +311,32 @@ function useAccountOperations({
               }
             }}
           >
+            <Form.Item
+              name="identifier"
+              label="手机号或邮箱"
+              rules={[
+                { required: true, message: "请输入手机号或邮箱" },
+                {
+                  pattern:
+                    /^(?:(?:\+86)?1[3-9]\d{9}|[^\s@]+@[^\s@]+\.[^\s@]+)$/,
+                  transform: (value) => value?.trim(),
+                  message: "请输入有效的手机号或邮箱",
+                },
+              ]}
+            >
+              <Input
+                placeholder="请输入手机号，也可填写邮箱"
+                autoComplete="off"
+                maxLength={254}
+              />
+            </Form.Item>
+            <Form.Item
+              name="name"
+              label="用户姓名（选填）"
+              rules={[{ max: 60 }]}
+            >
+              <Input autoComplete="off" />
+            </Form.Item>
             <ProfileFields
               opening
               lockedPlan={
@@ -327,36 +344,28 @@ function useAccountOperations({
               }
               lockedStoreId={createPreset?.storeId}
             />
-            <Form.Item
-              name="name"
-              label="用户姓名"
-              rules={[
-                { required: true, whitespace: true, message: "请输入用户姓名" },
-                { max: 60 },
-              ]}
-            >
-              <Input autoComplete="off" />
-            </Form.Item>
-            <Form.Item
-              name="email"
-              label="登录邮箱"
-              rules={[
-                { required: true, type: "email", message: "请输入有效邮箱" },
-              ]}
-            >
-              <Input autoComplete="off" />
-            </Form.Item>
-            <Form.Item
-              name="password"
-              label="初始密码"
-              rules={[
-                { required: true, message: "请输入初始密码" },
-                passwordLengthRule,
-              ]}
-            >
-              <Input.Password autoComplete="new-password" />
-            </Form.Item>
           </Form>
+        </Modal>
+
+        <Modal
+          title="账号已开通"
+          open={!!openedIdentifier}
+          onCancel={() => setOpenedIdentifier("")}
+          footer={
+            <Button type="primary" onClick={() => setOpenedIdentifier("")}>
+              完成
+            </Button>
+          }
+        >
+          <p>登录账号　{openedIdentifier}</p>
+          <p>初始密码　0123456789</p>
+          <Typography.Text
+            copyable={{
+              text: `AI来客登录账号：${openedIdentifier}\n初始密码：0123456789`,
+            }}
+          >
+            复制登录信息
+          </Typography.Text>
         </Modal>
 
         <Modal
@@ -712,7 +721,7 @@ function StoresAndEnterpriseTab({ ops }: { ops: AccountOps }) {
       <div className="admin-filter-strip">
         <Space wrap>
           <Input.Search
-            placeholder="搜索门店名、城市、店东或成员姓名/邮箱"
+            placeholder="搜索门店名、城市、店东或成员姓名/手机号/邮箱"
             allowClear
             style={{ width: 290 }}
             onSearch={setSearch}
@@ -962,11 +971,48 @@ function StoresAndEnterpriseTab({ ops }: { ops: AccountOps }) {
   );
 }
 
+type AccountStatus = "enabled" | "disabled" | "all";
+
+function AccountStatusFilter({
+  value,
+  counts,
+  onChange,
+}: {
+  value: AccountStatus;
+  counts?: { enabled: number; disabled: number };
+  onChange: (status: AccountStatus) => void;
+}) {
+  const options = [
+    { key: "enabled", label: "已启用", count: counts?.enabled },
+    { key: "disabled", label: "已停用", count: counts?.disabled },
+    {
+      key: "all",
+      label: "全部",
+      count: counts && counts.enabled + counts.disabled,
+    },
+  ] as const;
+  return (
+    <Space wrap role="group" aria-label="按账号状态筛选">
+      {options.map(({ key, label, count }) => (
+        <Button
+          key={key}
+          aria-pressed={key === value}
+          type={key === value ? "primary" : "default"}
+          onClick={() => onChange(key)}
+        >
+          {label} {count ?? "—"} 人
+        </Button>
+      ))}
+    </Space>
+  );
+}
+
 function PersonalCustomersTab({ ops }: { ops: AccountOps }) {
   const { setParams } = useAdminParams();
   const accountsQuery = useChannel<AccountProfile[]>("accounts");
   const [search, setSearch] = useState("");
   const [filterState, setFilterState] = useState("");
+  const [status, setStatus] = useState<AccountStatus>("enabled");
 
   const personalRows = useMemo(
     () =>
@@ -977,20 +1023,9 @@ function PersonalCustomersTab({ ops }: { ops: AccountOps }) {
   );
 
   const nowMs = Date.now();
-  const expiringCount = personalRows.filter((a) => {
-    if (!a.expiresAt) return false;
-    const diff = Date.parse(a.expiresAt) - nowMs;
-    return diff > 0 && diff <= 30 * 24 * 60 * 60 * 1000;
-  }).length;
-  const expiredCount = personalRows.filter(
-    (a) => a.expiresAt && Date.parse(a.expiresAt) <= nowMs,
-  ).length;
-
-  const filtered = useMemo(() => {
+  const matching = useMemo(() => {
     const q = search.trim().toLowerCase();
     return personalRows.filter((a) => {
-      if (filterState === "active" && a.banned) return false;
-      if (filterState === "banned" && !a.banned) return false;
       if (filterState === "expired") {
         if (!a.expiresAt || Date.parse(a.expiresAt) > nowMs) return false;
       }
@@ -1008,6 +1043,11 @@ function PersonalCustomersTab({ ops }: { ops: AccountOps }) {
         .includes(q);
     });
   }, [personalRows, search, filterState, nowMs]);
+  const disabled = matching.filter((a) => a.banned).length;
+  const filtered =
+    status === "all"
+      ? matching
+      : matching.filter((a) => !!a.banned === (status === "disabled"));
 
   return (
     <section className="admin-panel admin-table-panel">
@@ -1042,42 +1082,36 @@ function PersonalCustomersTab({ ops }: { ops: AccountOps }) {
       <div className="admin-filter-strip">
         <Space wrap>
           <Input.Search
-            placeholder="搜索个人客户姓名、邮箱或招商经理"
+            placeholder="搜索姓名、手机号、邮箱或招商经理"
             allowClear
             style={{ width: 270 }}
             onSearch={setSearch}
             onChange={(e) => !e.target.value && setSearch("")}
           />
           <Select
-            placeholder="全部状态"
+            aria-label="客户业务状态"
+            placeholder="全部业务状态"
             allowClear
             style={{ width: 150 }}
             value={filterState || undefined}
             onChange={(v) => setFilterState(v || "")}
             options={[
-              { value: "active", label: "正常" },
               { value: "expiring", label: "30 天内到期" },
               { value: "expired", label: "已到期" },
               { value: "unprovisioned", label: "待补档发分" },
-              { value: "banned", label: "已停用" },
             ]}
           />
         </Space>
-        <div className="admin-summary-strip">
-          <span>
-            个人客户 <strong>{personalRows.length}</strong> 位
-          </span>
-          {expiringCount > 0 && (
-            <Tag color="orange" style={{ margin: 0 }}>
-              30 天内到期 {expiringCount}
-            </Tag>
-          )}
-          {expiredCount > 0 && (
-            <Tag color="red" style={{ margin: 0 }}>
-              已到期 {expiredCount}
-            </Tag>
-          )}
-        </div>
+        <AccountStatusFilter
+          value={status}
+          onChange={setStatus}
+          counts={
+            accountsQuery.data && {
+              enabled: matching.length - disabled,
+              disabled,
+            }
+          }
+        />
       </div>
 
       {accountsQuery.error && (
@@ -1091,6 +1125,7 @@ function PersonalCustomersTab({ ops }: { ops: AccountOps }) {
       )}
 
       <Table<AccountProfile>
+        key={JSON.stringify([search, filterState, status])}
         size="small"
         rowKey="userId"
         loading={accountsQuery.isLoading}
@@ -1191,6 +1226,19 @@ function PersonalCustomersTab({ ops }: { ops: AccountOps }) {
 function AllUsersTab({ ops }: { ops: AccountOps }) {
   const { params, setParams } = useAdminParams();
   const query = useAdminList("users");
+  useEffect(() => {
+    const page = query.data;
+    if (page && page.offset > 0 && page.offset >= page.total) {
+      const last = Math.max(0, Math.ceil(page.total / page.limit) - 1);
+      setParams(
+        { offset: last ? String(last * page.limit) : undefined },
+        false,
+      );
+    }
+  }, [query.data, setParams]);
+  const banned = params.get("banned");
+  const status =
+    banned === "true" ? "disabled" : banned === "all" ? "all" : "enabled";
   const profiles = useChannel<AccountProfile[]>("accounts");
   const profileByUser = new Map(
     (profiles.data ?? []).map((p) => [p.userId, p]),
@@ -1221,7 +1269,7 @@ function AllUsersTab({ ops }: { ops: AccountOps }) {
           <Input.Search
             key={params.get("q") || ""}
             aria-label="搜索用户"
-            placeholder="搜索姓名或邮箱"
+            placeholder="搜索姓名、手机号或邮箱"
             defaultValue={params.get("q") || ""}
             onSearch={(q) => setParams({ q: q || undefined })}
             allowClear
@@ -1239,17 +1287,19 @@ function AllUsersTab({ ops }: { ops: AccountOps }) {
               { value: "admin", label: "管理员" },
             ]}
           />
-          <Select
-            aria-label="账号状态"
-            placeholder="全部状态"
-            value={params.get("banned") || undefined}
-            onChange={(banned) => setParams({ banned })}
-            allowClear
-            style={{ width: 136 }}
-            options={[
-              { value: "false", label: "正常" },
-              { value: "true", label: "已停用" },
-            ]}
+          <AccountStatusFilter
+            value={status}
+            counts={query.data?.statusCounts}
+            onChange={(next) =>
+              setParams({
+                banned:
+                  next === "all"
+                    ? "all"
+                    : next === "disabled"
+                      ? "true"
+                      : "false",
+              })
+            }
           />
         </Space>
         <Button
@@ -1703,6 +1753,7 @@ function UserDetail() {
   const userId = params.get("userId") || "";
   const query = useQuery({
     queryKey: ["admin", "user", userId],
+    ...accountNameRefresh,
     enabled: !!userId,
     queryFn: () => unwrap(auth.admin.getUser({ query: { id: userId } })),
   });
@@ -1767,7 +1818,7 @@ function UserDetail() {
                 label: "用户姓名",
                 children: user.name || "未命名用户",
               },
-              { key: "email", label: "登录邮箱", children: user.email },
+              { key: "email", label: "登录账号", children: user.email },
               {
                 key: "store",
                 label: "账号归属",

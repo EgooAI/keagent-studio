@@ -1,4 +1,4 @@
-import { useOpeningImport } from "./OpeningImport";
+import { openingHealthQuery, useOpeningImport } from "./OpeningImport";
 import { TransitionPreview } from "./studio/TransitionPreview";
 import { OwnerContext } from "../lib/owner";
 import { readDraft, saveDraft } from "../lib/studioDraft";
@@ -236,7 +236,7 @@ function StudioWizard({ owner }: { owner: string }) {
   });
 
   const { modal, message } = App.useApp();
-  const { importClip } = useOpeningImport();
+  const { importClip, repairClip } = useOpeningImport();
   const client = useQueryClient();
   const desktop = !!window.desktop;
   const voices = useVoiceLibrary();
@@ -1093,17 +1093,39 @@ function StudioWizard({ owner }: { owner: string }) {
     setWizardStep(step);
   }
 
+  async function selectRepairedOpening(selected: FactoryOpeningClip) {
+    if (openingVideos.data?.some((v) => v.id === openingClip?.id)) {
+      await openingVideos.refetch();
+      setSavedOpeningId(selected.id);
+      setTemporaryOpening(undefined);
+    } else {
+      setSavedOpeningId(undefined);
+      setTemporaryOpening(selected);
+    }
+    setIssues([]);
+  }
+
   async function create() {
     const selectedImages = Object.fromEntries(
       shotProperties.map(({ id }) => [id, sceneIdsByProperty[id]]),
     );
-    const openingClipId = needsOpeningForBatch ? openingClip?.id : undefined;
+    let selectedOpening = needsOpeningForBatch ? openingClip : undefined;
+    if (
+      selectedOpening &&
+      (await client.fetchQuery(openingHealthQuery(selectedOpening.id)))
+    ) {
+      const selected = await repairClip(selectedOpening.id);
+      if (!selected) return;
+      await selectRepairedOpening(selected);
+      selectedOpening = selected;
+    }
+    const openingClipId = selectedOpening?.id;
     let openingCaptions: FactoryOpeningClip["captions"];
-    if (openingClipId && openingClip) {
-      const options = openingCaptionQuery(openingClip);
+    if (selectedOpening) {
+      const options = openingCaptionQuery(selectedOpening);
       openingCaptions =
         client.getQueryData<FactoryOpeningClip["captions"]>(options.queryKey) ??
-        openingClip.captions;
+        selectedOpening.captions;
       if (
         !openingCaptions &&
         client.getQueryState(options.queryKey)?.status !== "error"
@@ -1935,6 +1957,7 @@ function StudioWizard({ owner }: { owner: string }) {
                   }
                   openingDirty={openingDirty}
                   onOpeningDirtyChange={setOpeningDirty}
+                  onOpeningRepaired={selectRepairedOpening}
                   onSelectSavedOpening={(id) => {
                     setSavedOpeningId(id);
                     setTemporaryOpening(undefined);

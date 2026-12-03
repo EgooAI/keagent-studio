@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { CreditReports } from "./CreditReports";
+import CreditCompensation from "./CreditCompensation";
 import { useEffect, useState } from "react";
 import {
   Alert,
@@ -175,13 +176,16 @@ function OwnerBalances({
             按总可用余额排序。客户实付充值请通过「实名充值」登记收款单，企业版账号后续使用付费积分生成视频时按条分润。
           </p>
         </div>
-        <Button
-          icon={<RefreshCw size={14} />}
-          loading={balances.isFetching}
-          onClick={() => void balances.refetch()}
-        >
-          刷新
-        </Button>
+        <Space wrap>
+          <CreditCompensation />
+          <Button
+            icon={<RefreshCw size={14} />}
+            loading={balances.isFetching}
+            onClick={() => void balances.refetch()}
+          >
+            刷新
+          </Button>
+        </Space>
       </div>
 
       <div className="admin-filter-strip">
