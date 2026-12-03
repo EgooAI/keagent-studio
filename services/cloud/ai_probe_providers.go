@@ -62,6 +62,8 @@ func (s *server) performAIProbe(ctx context.Context, p *aiProbe) error {
 		return err
 	}
 	ctx = withAIGroup(ctx, p.Group, p.Version, values)
+	ctx = context.WithValue(ctx, traceKey{}, callTrace{s, p.Actor, p.ID, ""})
+	ctx = context.WithValue(ctx, probeCallKey{}, true)
 	if p.Progress.Task == "" {
 		if err = s.aiStep(ctx, p, "检查已保存的配置"); err != nil {
 			return err

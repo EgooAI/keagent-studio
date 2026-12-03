@@ -258,22 +258,70 @@ function openingDuration(info) {
   if (!video) return NaN;
   return Number(video.duration) || Number(info.format?.duration);
 }
-async function cropIntro(file, seconds, cwd, signal) {
+function compatibleIntro(info) {
+  const video = info?.streams?.filter(
+    (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
+  );
+  const audio = info?.streams?.filter((s) => s.codec_type === "audio");
+  return (
+    video?.length === 1 &&
+    video[0].codec_name === "h264" &&
+    video[0].pix_fmt === "yuv420p" &&
+    audio.length <= 1 &&
+    audio.every((s) => s.codec_name === "aac") &&
+    info.format?.format_name?.split(",").includes("mp4")
+  );
+}
+async function verifyIntroFrame(file, cwd, signal) {
+  const frame = await run(
+    ffmpeg(),
+    [
+      "-v",
+      "error",
+      "-xerror",
+      "-f",
+      "mov",
+      "-i",
+      file,
+      "-map",
+      "0:V:0",
+      "-frames:v",
+      "1",
+      "-vf",
+      "scale=2:2",
+      "-pix_fmt",
+      "rgb24",
+      "-f",
+      "rawvideo",
+      "pipe:1",
+    ],
+    cwd,
+    signal,
+    undefined,
+    "buffer",
+  );
+  ensure(frame.length === 12, "开场视频无法解出有效画面");
+}
+async function cropIntro(file, seconds, cwd, signal, format = "mov") {
   await run(
     ffmpeg(),
     [
       "-v",
       "error",
+      "-xerror",
       "-f",
-      "mov",
+      format,
       "-i",
       file,
-      "-t",
-      String(seconds),
+      ...(seconds == null ? [] : ["-t", String(seconds)]),
       "-map",
       "0:V:0",
       "-map",
       "0:a:0?",
+      "-vf",
+      "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+      "-pix_fmt",
+      "yuv420p",
       "-c:v",
       "libx264",
       "-preset",
@@ -291,6 +339,46 @@ async function cropIntro(file, seconds, cwd, signal) {
     cwd,
     signal,
   );
+}
+// Content-addressed cloud files keep their original bytes. Derivatives are local.
+const pendingIntros = new Map();
+const checkedIntros = new Set();
+async function playableIntro(file) {
+  if (checkedIntros.has(file)) return file;
+  if (pendingIntros.has(file)) return pendingIntros.get(file);
+  const operation = (async () => {
+    const folder = path.join(
+      path.dirname(path.dirname(file)),
+      "cache",
+      "opening-video",
+    );
+    const target = path.join(folder, path.basename(file));
+    if (await exists(target)) return target;
+    const signal = AbortSignal.timeout(120000);
+    const info = await probe(file, path.dirname(file), signal, "mov");
+    if (compatibleIntro(info)) {
+      await verifyIntroFrame(file, path.dirname(file), signal);
+      checkedIntros.add(file);
+      return file;
+    }
+    await fs.mkdir(folder, { recursive: true });
+    const scratch = await fs.mkdtemp(path.join(folder, "convert-"));
+    try {
+      await cropIntro(file, undefined, scratch, signal);
+      const converted = path.join(scratch, "intro.mp4");
+      await verifyIntroFrame(converted, scratch, signal);
+      await fs.rename(converted, target);
+      return target;
+    } finally {
+      await fs.rm(scratch, { recursive: true, force: true });
+    }
+  })();
+  pendingIntros.set(file, operation);
+  try {
+    return await operation;
+  } finally {
+    pendingIntros.delete(file);
+  }
 }
 async function openingAudio(file, id, cwd, signal) {
   const info = await probe(file, cwd, signal, "mov");
@@ -1012,7 +1100,10 @@ async function render(
     const localOpening =
       uploadedOpening || (segment.kind === "opening" && c.openingClip);
     const openingVideo =
-      localOpening && path.join(ownerDir, "opening", `${localOpening}.mp4`);
+      localOpening &&
+      (await playableIntro(
+        path.join(ownerDir, "opening", `${localOpening}.mp4`),
+      ));
     const spatialClip =
       !openingVideo && spatial ? spatialClips?.[index] : undefined;
     ensure(
@@ -1306,7 +1397,10 @@ async function render(
                 : `volume=${c.backgroundMusic.volume / 100},adelay=${Math.round(musicOffset * 1000)}:all=1[music]`,
             ].join(",") +
               ";[1:a:0]aformat=sample_rates=48000:channel_layouts=stereo[voice];" +
-              "[voice][music]amix=inputs=2:duration=first:normalize=0,alimiter=limit=1:level=0:latency=1[final_audio]",
+              (c.backgroundMusic.ducking
+                ? "[voice]asplit=2[narrator][key];[music][key]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=450[bed];[narrator][bed]"
+                : "[voice][music]") +
+              "amix=inputs=2:duration=first:normalize=0,alimiter=limit=1:level=0:latency=1[final_audio]",
           ]
         : []),
       ...(listingFrame ? ["-i", "cover.jpg"] : []),
@@ -1469,6 +1563,9 @@ module.exports = {
   joinTransition,
   openingDuration,
   cropIntro,
+  compatibleIntro,
+  playableIntro,
+  verifyIntroFrame,
   openingAudio,
   render,
   panoramaShots,

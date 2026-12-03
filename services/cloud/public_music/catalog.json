@@ -1,0 +1,50 @@
+[
+  {
+    "file": "morning-keys.mp3",
+    "id": "cloud-f5b3273fcabb01fe174907496d4d0b81074a1ba59a5e7bea210634dfc8bc0ea6.mp3",
+    "name": "晨窗微光",
+    "style": "温暖钢琴",
+    "scene": "采光户型",
+    "duration": 47.514
+  },
+  {
+    "file": "neighborhood-walk.mp3",
+    "id": "cloud-3032a33e4f32bfdc6da0aa6c13bd136d78eb713f7e1ffd1c94ff31085e180481.mp3",
+    "name": "街角漫步",
+    "style": "原声吉他",
+    "scene": "社区探访",
+    "duration": 38.723
+  },
+  {
+    "file": "city-lights.mp3",
+    "id": "cloud-17a0dcc30a5d20007f1e16a62d3dd68a6866259bcdfb32f949a4626692d04c0e.mp3",
+    "name": "城市脉动",
+    "style": "轻快电子",
+    "scene": "城市区位",
+    "duration": 34.903
+  },
+  {
+    "file": "weekend-room.mp3",
+    "id": "cloud-c047644791ddeeb9d285eebf3246b487acaa3a5928b467b5fb399ef578b2cc19.mp3",
+    "name": "周末客厅",
+    "style": "轻爵士",
+    "scene": "生活配套",
+    "duration": 43.539
+  },
+  {
+    "file": "tree-shadows.mp3",
+    "id": "cloud-fe96ffbaec2f7fb4d09579ea2011d458fb489108bc303a460c48ec9d512f20ac.mp3",
+    "name": "树影之间",
+    "style": "Lo-fi",
+    "scene": "园林绿化",
+    "duration": 51.031
+  },
+  {
+    "file": "open-horizon.mp3",
+    "id": "cloud-d28beada9101f7d613144651a2789130726d4199816c39168fae40d3cf45bbe3.mp3",
+    "name": "远山入画",
+    "style": "氛围弦乐",
+    "scene": "景观展示",
+    "duration": 55.133
+  }
+]

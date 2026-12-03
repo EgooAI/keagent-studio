@@ -48,7 +48,7 @@ func openingWAVDuration(wav []byte) int {
 	return 0
 }
 
-func (s *server) openingASR(ctx context.Context, input object) (any, error) {
+func (s *server) openingASR(ctx context.Context, input object) (result any, callErr error) {
 	encoded, _ := input["audio"].(string)
 	wav, err := base64.StdEncoding.Strict().DecodeString(encoded)
 	duration := openingWAVDuration(wav)
@@ -62,6 +62,8 @@ func (s *server) openingASR(ctx context.Context, input object) (any, error) {
 	payload := object{"model": openingASRModel, "input": object{"messages": []object{{"role": "user", "content": []object{content}}}}, "parameters": object{"format": "wav", "sample_rate": "24000", "keep_dialect": true}}
 	endpoint := "https://" + aiValue(ctx, "DASHSCOPE_WORKSPACE_ID") + ".cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
 	headers := http.Header{"Content-Type": {"application/json"}, "Authorization": {"Bearer " + strings.TrimSpace(aiValue(ctx, "DASHSCOPE_API_KEY"))}, "X-DashScope-Sse": {"enable"}}
+	finish := startServiceCall(ctx, speechAIGroup, "opening-asr", "bailian", openingASRModel)
+	defer func() { finish(callErr) }()
 	raw, err := providerBody(ctx, http.MethodPost, endpoint, headers, mustJSON(payload), 2<<20)
 	if err != nil {
 		return nil, err

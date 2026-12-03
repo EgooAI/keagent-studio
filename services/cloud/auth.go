@@ -156,6 +156,20 @@ func (s *server) authenticate(r *http.Request, body []byte) (actor, error) {
 	// Signature checks are stateless; revocation and current permissions deliberately are not.
 	err = s.db.QueryRowContext(r.Context(), `SELECT u.name, u.email, COALESCE(u.role,'user') FROM "session" s JOIN "user" u ON u.id=s."userId" WHERE s.id=$1 AND s."userId"=$2 AND s."expiresAt">now() AND (NOT COALESCE(u.banned,false) OR u."banExpires"<=now())`, a.SessionID, a.UserID).Scan(&a.Name, &a.Email, &a.Role)
 	if errors.Is(err, sql.ErrNoRows) {
+		var banned, archived, changed bool
+		reasonErr := s.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM "user" WHERE id=$1 AND banned AND ("banExpires" IS NULL OR "banExpires">now())), EXISTS(SELECT 1 FROM "user" u WHERE id=$1 AND to_jsonb(u)->>'keagent_archived_at' IS NOT NULL), EXISTS(SELECT 1 FROM keagent_session_end WHERE owner_id=$1 AND session_id=$2 AND reason='PASSWORD_CHANGED' AND expires_at>now())`, a.UserID, a.SessionID).Scan(&banned, &archived, &changed)
+		if reasonErr != nil {
+			return actor{}, fail(503, "身份状态暂不可用")
+		}
+		if archived {
+			return actor{}, exchangeFail(403, "ACCOUNT_ARCHIVED", "账号已归档，请联系管理员")
+		}
+		if banned {
+			return actor{}, exchangeFail(403, "ACCOUNT_DISABLED", "账号已停用，请联系管理员")
+		}
+		if changed {
+			return actor{}, exchangeFail(403, "PASSWORD_CHANGED", "密码已修改，请重新登录")
+		}
 		return actor{}, fail(401, "会话已失效，请重新登录")
 	}
 	if err != nil {
@@ -180,6 +194,7 @@ func (s *server) cors(w http.ResponseWriter, r *http.Request) bool {
 			return false
 		}
 		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Expose-Headers", "X-Request-Id")
 	}
 	if r.Method == "OPTIONS" {
 		if origin == "" || (r.Header.Get("Access-Control-Request-Method") != "GET" && r.Header.Get("Access-Control-Request-Method") != "POST" && !(strings.HasPrefix(r.URL.Path, "/v1/admin/") && r.Header.Get("Access-Control-Request-Method") == "PUT")) {
@@ -188,14 +203,14 @@ func (s *server) cors(w http.ResponseWriter, r *http.Request) bool {
 		}
 		for _, header := range strings.Split(r.Header.Get("Access-Control-Request-Headers"), ",") {
 			switch strings.ToLower(strings.TrimSpace(header)) {
-			case "", "authorization", "content-type", "x-keagent-device":
+			case "", "authorization", "content-type", "x-keagent-device", "x-request-id", "x-keagent-task":
 			default:
 				respond(w, nil, fail(403, "跨域请求头无效"))
 				return false
 			}
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Keagent-Device")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Keagent-Device, X-Request-Id, X-Keagent-Task")
 		w.Header().Set("Access-Control-Max-Age", "300")
 		w.WriteHeader(http.StatusNoContent)
 		return false

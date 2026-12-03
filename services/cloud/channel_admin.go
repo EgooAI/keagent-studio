@@ -15,7 +15,7 @@ type channelInput struct {
 	ID, UserID, PlanType, StoreID, AgentID, BDID              string
 	OwnerUserID, ReferrerUserID, CityCode, CityName           string
 	PartnerType, ParentBDID, Name, DisplayName, Phone, Status string
-	Note, PayNote, RequestKey                                 string
+	Note, PayNote, RequestKey, Reason                         string
 	ExpiresAt                                                 *time.Time
 	RecordOrder                                               bool
 	inheritStoreExpiry                                        bool
@@ -176,7 +176,7 @@ func (s *server) channelAdmin(r *http.Request, a actor, path string, body []byte
 		target, err = recordTopup(ctx, tx, a, in)
 	case strings.HasPrefix(path, "orders/") && strings.HasSuffix(path, "/refund") && r.Method == "POST":
 		target = strings.TrimSuffix(strings.TrimPrefix(path, "orders/"), "/refund")
-		err = refundOrder(ctx, tx, a, target)
+		err = refundOrder(ctx, tx, a, target, in.Reason)
 	default:
 		return nil, fail(405, "不支持此操作")
 	}
@@ -373,7 +373,18 @@ func saveProfile(ctx context.Context, tx *sql.Tx, a actor, in channelInput, p ch
 	default:
 		return fail(422, "请选择账号版本")
 	}
+	var oldStore string
+	if e := tx.QueryRowContext(ctx, "SELECT store_id FROM keagent_account_profile WHERE user_id=$1 FOR UPDATE", in.UserID).Scan(&oldStore); e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return e
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO keagent_account_profile(user_id,plan_type,store_id,agent_id,bd_id,referrer_user_id,expires_at,open_grant_done,note) VALUES($1,$2,$3,$4,$5,$6,$7,true,$8) ON CONFLICT(user_id) DO UPDATE SET plan_type=$2,store_id=$3,agent_id=$4,bd_id=$5,referrer_user_id=$6,expires_at=$7,open_grant_done=keagent_account_profile.open_grant_done OR $9,note=$8,updated_at=now()`, in.UserID, in.PlanType, in.StoreID, in.AgentID, in.BDID, in.ReferrerUserID, in.ExpiresAt, in.Note, provision)
+	if err == nil && !provision && oldStore != in.StoreID {
+		reason := strings.TrimSpace(in.Reason)
+		if reason == "" {
+			reason = "调整商业归属"
+		}
+		err = writeCreditAudit(ctx, tx, a.UserID, "governance.transfer", in.UserID, object{"before": oldStore, "after": in.StoreID, "reason": reason, "result": "succeeded"})
+	}
 	if err != nil || !provision {
 		return err
 	}

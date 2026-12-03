@@ -1,3 +1,4 @@
+import { MediaDrop } from "../MediaDrop";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -113,7 +114,7 @@ export interface StudioConfigStepProps {
   openingDirty: boolean;
   onOpeningDirtyChange: (dirty: boolean) => void;
   onSelectSavedOpening: (id?: string) => void;
-  onImportOpening: () => void;
+  onImportOpening: (files?: File[]) => void;
   onStoreTemporaryOpening?: () => Promise<void>;
   landscapeAvatar: boolean;
   equationText: string;
@@ -540,19 +541,23 @@ export function StudioConfigStep({
                   <Film size={16} aria-hidden="true" />{" "}
                   真人开场视频（当前模式必选）
                 </h3>
-                <Space>
+                <MediaDrop
+                  label="或拖入开场视频"
+                  disabled={disabled || openingDirty}
+                  onFiles={onImportOpening}
+                >
                   <Button
                     size="small"
                     icon={<Upload size={14} />}
                     disabled={disabled || openingDirty}
-                    onClick={onImportOpening}
+                    onClick={() => onImportOpening()}
                   >
-                    {temporaryOpening ? "更换临时视频" : "临时上传 MP4"}
+                    {temporaryOpening ? "更换临时视频" : "临时上传视频"}
                   </Button>
                   <Link to="/settings/appearance" className="text-link">
                     管理片头库
                   </Link>
-                </Space>
+                </MediaDrop>
               </div>
               <div className="wizard-opening-grid">
                 {(openingVideos ?? []).map((clip) => {
@@ -573,7 +578,7 @@ export function StudioConfigStep({
                 })}
                 {!openingVideosLoading && !(openingVideos ?? []).length && (
                   <span className="muted">
-                    片头库暂无视频，可直接点击右上角「临时上传 MP4」（支持 2–30
+                    片头库暂无视频，可直接点击右上角「临时上传视频」（支持 2–30
                     秒、50MB 内）。
                   </span>
                 )}

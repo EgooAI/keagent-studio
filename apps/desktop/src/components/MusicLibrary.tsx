@@ -1,5 +1,6 @@
+import { MediaDrop, importMedia } from "./MediaDrop";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   App,
@@ -18,9 +19,20 @@ type MusicTrack = {
   name: string;
   duration: number;
   builtin?: boolean;
+  cloud?: boolean;
+  style?: string;
+  scene?: string;
   category?: string;
   url: string;
 };
+
+export function musicGroup(track: MusicTrack) {
+  return track.cloud
+    ? "云端内置 · " + track.style + (track.scene ? " · " + track.scene : "")
+    : track.builtin
+      ? "内置音乐"
+      : track.category || "未分类";
+}
 
 export function useMusicTracks(enabled: boolean) {
   return useQuery({
@@ -82,16 +94,155 @@ export function MusicPreview({
         onCanPlay={() => setFailed(false)}
       />
       {failed && (
-        <small role="status">无法播放此曲目。请检查本机音乐文件。</small>
+        <small role="status">
+          {track.cloud
+            ? "无法播放此曲目，请检查网络后重试。"
+            : "无法播放此曲目。请检查本机音乐文件。"}
+        </small>
       )}
     </>
   );
 }
 
+function BuiltinTracks({
+  tracks,
+  onSelect,
+  onRefresh,
+  refreshing,
+}: {
+  tracks: MusicTrack[];
+  onSelect?: (id: string) => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
+}) {
+  const [style, setStyle] = useState("");
+  const [scene, setScene] = useState("");
+  const builtins = tracks.filter((t) => t.builtin);
+  const styles = [
+    ...new Set(builtins.map((t) => t.style).filter((v): v is string => !!v)),
+  ];
+  const scenes = [
+    ...new Set(builtins.map((t) => t.scene).filter((v): v is string => !!v)),
+  ];
+  const visibleTracks = builtins.filter(
+    (t) => (!style || t.style === style) && (!scene || t.scene === scene),
+  );
+  return (
+    <>
+      <Space wrap>
+        <Select
+          aria-label="内置音乐风格"
+          virtual={false}
+          value={style}
+          onChange={setStyle}
+          options={[
+            { value: "", label: "全部风格" },
+            ...styles.map((value) => ({ value, label: value })),
+          ]}
+        />
+        <Select
+          aria-label="内置音乐场景"
+          virtual={false}
+          value={scene}
+          onChange={setScene}
+          options={[
+            { value: "", label: "全部场景" },
+            ...scenes.map((value) => ({ value, label: value })),
+          ]}
+        />
+        {onRefresh && (
+          <Button loading={refreshing} onClick={onRefresh}>
+            刷新曲库
+          </Button>
+        )}
+      </Space>
+      {!visibleTracks.length && <p className="muted">当前筛选下没有曲目</p>}
+      <div className="settings-music-list">
+        {visibleTracks.map((track) => (
+          <div className="settings-music-row" key={track.id}>
+            <div>
+              <strong>{track.name}</strong>
+              <small>
+                {track.style
+                  ? [
+                      track.style,
+                      track.scene,
+                      track.duration.toFixed(1) + " 秒",
+                    ].join(" · ")
+                  : track.duration.toFixed(1) + " 秒"}
+              </small>
+            </div>
+            <Space wrap>
+              <MusicPreview track={track} />
+              {onSelect && (
+                <Button
+                  autoInsertSpace={false}
+                  onClick={() => onSelect(track.id)}
+                >
+                  选用
+                </Button>
+              )}
+            </Space>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+export function BuiltinMusicPicker({
+  tracks,
+  onSelect,
+  disabled,
+}: {
+  tracks: MusicTrack[];
+  onSelect: (id: string) => void;
+  disabled: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button disabled={disabled} onClick={() => setOpen(true)}>
+        试听选曲
+      </Button>
+      <Modal
+        title="试听内置曲库"
+        open={open}
+        onCancel={() => setOpen(false)}
+        footer={null}
+        width={720}
+        destroyOnHidden
+      >
+        <BuiltinTracks
+          tracks={tracks}
+          onSelect={(id) => {
+            onSelect(id);
+            setOpen(false);
+          }}
+        />
+      </Modal>
+    </>
+  );
+}
 export function MusicLibrary() {
   const { message } = App.useApp();
   const desktop = !!window.desktop;
   const tracks = useMusicTracks(desktop);
+  const queryClient = useQueryClient(),
+    [refreshing, setRefreshing] = useState(false);
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      const latest = await request<MusicTrack[]>("music-tracks", {
+        refresh: true,
+      });
+      queryClient.setQueryData(["background-music"], latest);
+    } catch (e) {
+      void message.error(e instanceof Error ? e.message : "云端曲库刷新失败");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   const categories = useQuery({
     queryKey: ["music-categories"],
     queryFn: () => request<string[]>("music-categories"),
@@ -116,15 +267,16 @@ export function MusicLibrary() {
       | "music-remove"
       | "music-category-change",
     input?: unknown,
+    files?: File[],
   ) {
     setBusy(true);
     try {
       if (method === "music-import") {
-        const result = await request<{
+        const result = await importMedia<{
           imported: MusicTrack[];
           skipped: number;
           failed: { file: string; reason: string }[];
-        }>(method, input);
+        }>(method, files, input);
         const summary =
           "已导入 " +
           result.imported.length +
@@ -172,19 +324,28 @@ export function MusicLibrary() {
     <>
       <h2>背景音乐库</h2>
       <p className="muted">
-        添加 MP3 或 WAV（50 MB
+        个人音乐支持 MP3、WAV、M4A、AAC、FLAC、OGG 和 WebM 音频（50 MB
         以内）。保存的音乐可在同一账号的个人云素材库中同步。
       </p>
       {desktop ? (
-        <Button
-          type="primary"
-          loading={busy}
-          onClick={() =>
-            void change("music-import", { category: activeCategory })
+        <MediaDrop
+          label="或拖入一首或多首音乐"
+          multiple
+          disabled={busy}
+          onFiles={(files) =>
+            void change("music-import", { category: activeCategory }, files)
           }
         >
-          上传音乐
-        </Button>
+          <Button
+            type="primary"
+            loading={busy}
+            onClick={() =>
+              void change("music-import", { category: activeCategory })
+            }
+          >
+            上传音乐
+          </Button>
+        </MediaDrop>
       ) : (
         <Alert type="info" showIcon title="请在桌面客户端管理背景音乐" />
       )}
@@ -200,19 +361,11 @@ export function MusicLibrary() {
       {tracks.isSuccess && (
         <>
           <h3 className="settings-music-heading">内置音乐</h3>
-          <div className="settings-music-list">
-            {tracks.data
-              .filter((track) => track.builtin)
-              .map((track) => (
-                <div className="settings-music-row" key={track.id}>
-                  <div>
-                    <strong>{track.name}</strong>
-                    <small>{track.duration.toFixed(1)} 秒</small>
-                  </div>
-                  <MusicPreview track={track} />
-                </div>
-              ))}
-          </div>
+          <BuiltinTracks
+            tracks={tracks.data}
+            refreshing={refreshing}
+            onRefresh={() => void refresh()}
+          />
           <h3 className="settings-music-heading">我的音乐</h3>
           <Space wrap>
             <Select

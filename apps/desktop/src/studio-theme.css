@@ -2021,3 +2021,34 @@
     animation: none !important;
   }
 }
+
+.personal-summary.sidebar-credit-card {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+}
+.personal-summary .sidebar-profile {
+  flex: 1;
+  min-width: 0;
+}
+.personal-summary .sidebar-profile strong {
+  font: inherit;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.personal-summary .sidebar-profile .sidebar-credit-balance {
+  font-size: 11px;
+  line-height: 1.4;
+}
+@media (max-width: 760px) {
+  .personal-summary.sidebar-credit-card {
+    flex-direction: column;
+  }
+  .personal-summary .sidebar-profile {
+    justify-content: center;
+  }
+  .personal-summary .sidebar-profile .sidebar-credit-balance {
+    display: block;
+  }
+}

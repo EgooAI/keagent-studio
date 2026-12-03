@@ -1,3 +1,4 @@
+import { MediaDrop, importMedia } from "./MediaDrop";
 import { useState } from "react";
 import {
   Alert,
@@ -30,7 +31,7 @@ export function OpeningVideos() {
     enabled: !!window.desktop,
   });
 
-  async function update(id?: string, cropSeconds?: number) {
+  async function update(id?: string, cropSeconds?: number, files?: File[]) {
     setBusy(true);
     try {
       if (editing) {
@@ -40,8 +41,9 @@ export function OpeningVideos() {
         await request("opening-video-remove", { id });
         if (expanded === id) setExpanded(undefined);
       } else {
-        const clip = await request<FactoryOpeningClip | null>(
+        const clip = await importMedia<FactoryOpeningClip | null>(
           "opening-clip-import",
+          files,
           { saveToLibrary: true, seconds: cropSeconds },
         );
         if (!clip) return;
@@ -83,7 +85,8 @@ export function OpeningVideos() {
       <h2>开场视频库</h2>
       <p className="muted">
         开场视频可保存到个人素材库，制作时手动选择。支持 2–30 秒、50 MB 以内的
-        MP4。配置云存储后，已保存的视频会同步；字幕识别仅将原声音轨提交至阿里云百炼。
+        MP4、MOV 或
+        MKV。配置云存储后，已保存的视频会同步；字幕识别仅将原声音轨提交至阿里云百炼。
       </p>
       {!window.desktop && (
         <Alert type="info" showIcon title="请在桌面客户端管理开场视频" />
@@ -97,19 +100,25 @@ export function OpeningVideos() {
           action={<Button onClick={() => void videos.refetch()}>重试</Button>}
         />
       )}
-      <Button
-        type="primary"
+      <MediaDrop
+        label="或拖入开场视频"
         disabled={!window.desktop || busy || dirty}
-        onClick={() => void update()}
+        onFiles={(files) => void update(undefined, undefined, files)}
       >
-        上传并保存视频
-      </Button>
-      <Button
-        disabled={!window.desktop || busy || dirty}
-        onClick={() => setCropping(true)}
-      >
-        从视频截取开头
-      </Button>
+        <Button
+          type="primary"
+          disabled={!window.desktop || busy || dirty}
+          onClick={() => void update()}
+        >
+          上传并保存视频
+        </Button>
+        <Button
+          disabled={!window.desktop || busy || dirty}
+          onClick={() => setCropping(true)}
+        >
+          从视频截取开头
+        </Button>
+      </MediaDrop>
       <Modal
         title="从视频截取开头"
         open={cropping}
@@ -121,17 +130,25 @@ export function OpeningVideos() {
         }}
         onOk={() => seconds !== null && void update(undefined, seconds)}
       >
-        <label>
-          从视频起点保留的秒数{" "}
-          <InputNumber
-            aria-label="开场时长（秒）"
-            min={2}
-            max={30}
-            step={0.1}
-            value={seconds}
-            onChange={setSeconds}
-          />
-        </label>
+        <MediaDrop
+          label="或拖入要截取的视频"
+          disabled={busy || seconds === null || seconds < 2 || seconds > 30}
+          onFiles={(files) =>
+            void update(undefined, seconds ?? undefined, files)
+          }
+        >
+          <label>
+            从视频起点保留的秒数{" "}
+            <InputNumber
+              aria-label="开场时长（秒）"
+              min={2}
+              max={30}
+              step={0.1}
+              value={seconds}
+              onChange={setSeconds}
+            />
+          </label>
+        </MediaDrop>
       </Modal>
       {videos.isSuccess && !videos.data.length && (
         <Empty

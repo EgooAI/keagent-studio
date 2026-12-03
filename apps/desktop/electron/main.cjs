@@ -427,6 +427,10 @@ app.whenReady().then(() => {
     (record, generation) => publishing?.reconciled(record, generation),
     releaseOrigin,
   );
+  require("electron").powerMonitor.on("resume", () => {
+    if (mainWindow && !mainWindow.isDestroyed())
+      mainWindow.webContents.send("identity:resume");
+  });
   protocol.handle("keagent", async (request) => {
     const url = new URL(request.url);
     if (url.hostname === "douyin") {
@@ -448,6 +452,11 @@ app.whenReady().then(() => {
       try {
         const response = await net.fetch(
           pathToFileURL(await identity.media(request.url)).toString(),
+          {
+            headers: request.headers.has("Range")
+              ? { Range: request.headers.get("Range") }
+              : {},
+          },
         );
         const headers = new Headers(response.headers);
         const origin = request.headers.get("Origin");

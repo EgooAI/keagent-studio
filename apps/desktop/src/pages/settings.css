@@ -467,3 +467,68 @@
     padding: 12px;
   }
 }
+
+.media-drop {
+  border: 1px dashed var(--border, #aebdc4);
+  padding: 12px 14px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.media-drop.is-over {
+  border-color: var(--accent, #127863);
+  background: var(--accent-soft, #e6f5ee);
+}
+.media-drop-hint {
+  color: var(--text-secondary, #57666b);
+  font-size: 12px;
+}
+.voice-capture {
+  display: grid;
+  gap: 8px;
+  margin-block: 10px;
+}
+.voice-capture audio {
+  max-width: 100%;
+}
+
+.personal-panel {
+  display: grid;
+  gap: 20px;
+  max-width: 740px;
+}
+.personal-panel-head,
+.personal-panel-line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.personal-panel-head h2,
+.personal-panel-line h3,
+.personal-panel-line h4 {
+  margin: 0;
+}
+.personal-panel-head .ant-avatar {
+  background: var(--accent, #147960);
+}
+.personal-panel-head > button,
+.personal-panel-line > :last-child {
+  margin-left: auto;
+}
+.personal-panel section {
+  border-top: 1px solid var(--border, #d4dbde);
+  padding-top: 16px;
+}
+.personal-panel-line {
+  min-height: 40px;
+}
+.personal-panel small {
+  color: var(--muted, #667085);
+}
+
+.settings-diagnostic-upload {
+  margin-top: 24px;
+}

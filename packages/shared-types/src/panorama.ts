@@ -1,4 +1,5 @@
 export interface BackgroundMusicSelection {
+  ducking?: boolean;
   id: string;
   volume: number;
 }

@@ -64,21 +64,21 @@ func providerBody(ctx context.Context, method, endpoint string, headers http.Hea
 	defer transport.CloseIdleConnections()
 	response, err := client.Do(req)
 	if err != nil {
-		return nil, fail(502, "供应商结果未知，请核对后处理")
+		return nil, transportFailure(fail(502, "供应商结果未知，请核对后处理"), err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode/100 != 2 {
 		if method == http.MethodPost && response.StatusCode >= 500 {
-			return nil, fail(502, "供应商提交结果未知，请核对后处理")
+			return nil, providerStatusFailure(response.StatusCode, fail(502, "供应商提交结果未知，请核对后处理"))
 		}
-		return nil, providerResponseFailure(response)
+		return nil, providerStatusFailure(response.StatusCode, providerResponseFailure(response))
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil || int64(len(data)) > limit {
 		if method == http.MethodPost {
-			return nil, fail(502, "供应商提交结果未知，请核对后处理")
+			return nil, transportFailure(fail(502, "供应商提交结果未知，请核对后处理"), err)
 		}
-		return nil, fail(502, "供应商响应不完整或过大")
+		return nil, transportFailure(fail(502, "供应商响应不完整或过大"), err)
 	}
 	return data, nil
 }

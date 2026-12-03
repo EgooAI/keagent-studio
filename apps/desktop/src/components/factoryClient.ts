@@ -102,6 +102,7 @@ export function matchesMix(a: FactoryBundle, b: FactoryBundle) {
     a.version === b.version &&
     a.backgroundMusic?.id === b.backgroundMusic?.id &&
     a.backgroundMusic?.volume === b.backgroundMusic?.volume &&
+    !!a.backgroundMusic?.ducking === !!b.backgroundMusic?.ducking &&
     partKinds.every(
       (kind) => templateKey(a.parts[kind]) === templateKey(b.parts[kind]),
     )

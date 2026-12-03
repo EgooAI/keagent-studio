@@ -66,6 +66,10 @@
       "target": "nsis"
     },
     "mac": {
+      "entitlements": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "录制用于创建个人音色的声音样本。"
+      },
       "signIgnore": "/channels-browser/Chromium\\.app(?:/|$)",
       "icon": "build/icon.png",
       "target": [

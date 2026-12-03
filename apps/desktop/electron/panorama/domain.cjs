@@ -136,15 +136,20 @@ function backgroundMusic(input) {
   if (input === undefined) return;
   ensure(
     typeof input?.id === "string" &&
-      /^(?:(?:warm|bright|calm)-v1|[a-f0-9]{64}\.(?:mp3|wav))$/.test(
+      /^(?:(?:warm|bright|calm)-v1|(?:cloud-)?[a-f0-9]{64}\.(?:mp3|wav))$/.test(
         input.id,
       ) &&
       Number.isInteger(input.volume) &&
-      input.volume >= 1 &&
-      input.volume <= 30,
+      input.volume >= 0 &&
+      input.volume <= 100 &&
+      (input.ducking === undefined || typeof input.ducking === "boolean"),
     "背景音乐或音量无效",
   );
-  return { id: input.id, volume: input.volume };
+  return {
+    id: input.id,
+    volume: input.volume,
+    ...(input.ducking === undefined ? {} : { ducking: input.ducking }),
+  };
 }
 
 function openingCaptions(cues, duration = 30) {

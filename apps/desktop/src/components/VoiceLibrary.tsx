@@ -1,3 +1,4 @@
+import { VoiceSampleInput } from "./VoiceSampleInput";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -13,10 +14,9 @@ import {
   Space,
   Spin,
   Tag,
-  Upload,
 } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { UploadCloud } from "lucide-react";
+
 import { authRequest } from "@keagent/api-client";
 import type { PersonalVoice, VoiceUpload } from "@keagent/shared-types";
 import { creditPricingQuery } from "../lib/creditSummary";
@@ -24,7 +24,6 @@ import {
   audioBlobURL,
   encodeRecording,
   useVoiceLibrary,
-  validateRecording,
   voiceFormat,
 } from "../lib/voiceLibrary";
 
@@ -53,6 +52,7 @@ export function VoiceLibraryPanel() {
   const [name, setName] = useState("");
   const [language, setLanguage] = useState<PersonalVoice["language"]>("zh-CN");
   const [file, setFile] = useState<File>();
+  const [sampleBusy, setSampleBusy] = useState(false);
   const [authorized, setAuthorized] = useState(false);
   const [busy, setBusy] = useState(false);
   const [audioURL, setAudioURL] = useState("");
@@ -99,6 +99,7 @@ export function VoiceLibraryPanel() {
   function resetUpload() {
     setName("");
     setFile(undefined);
+    setSampleBusy(false);
     setAuthorized(false);
     setLanguage("zh-CN");
     requestKey.current = crypto.randomUUID();
@@ -136,11 +137,7 @@ export function VoiceLibraryPanel() {
         <h2>声音与音色</h2>
         <Space wrap>
           <span className="muted">{clonePriceText}</span>
-          <Button
-            type="primary"
-            onClick={resetUpload}
-            disabled={!library.data?.cloneEnabled || busy}
-          >
+          <Button type="primary" onClick={resetUpload} disabled={busy}>
             上传本人声音
           </Button>
         </Space>
@@ -295,6 +292,15 @@ export function VoiceLibraryPanel() {
         open={open}
         onCancel={() => !busy && setOpen(false)}
         onOk={() => void create()}
+        okButtonProps={{
+          disabled:
+            sampleBusy ||
+            !authorized ||
+            !file ||
+            clonePrice === undefined ||
+            !library.data?.cloneEnabled,
+        }}
+        destroyOnHidden
         confirmLoading={busy}
         okText="提交声音复刻"
         cancelButtonProps={{ disabled: busy }}
@@ -309,7 +315,7 @@ export function VoiceLibraryPanel() {
             <>
               <strong>{clonePriceText}</strong>
               <br />
-              建议10–20秒，录音中应有至少5秒连续清晰的人声。建议使用您平时拍探盘视频的自然明快语速录制（不要慢速朗读），复刻出的音色会与您的开场视频衔接更自然。录音会发送给阿里云百炼复刻，本应用数据库仅保存音色信息。
+              建议10–15秒，录音中应有至少5秒连续清晰的人声。建议使用您平时拍探盘视频的自然明快语速录制（不要慢速朗读），复刻出的音色会与您的开场视频衔接更自然。录音会发送给阿里云百炼复刻，本应用数据库仅保存音色信息。
             </>
           }
           style={{ marginBottom: 20 }}
@@ -344,29 +350,25 @@ export function VoiceLibraryPanel() {
               />
             </Form.Item>
           </div>
+          {!library.data?.cloneEnabled && (
+            <Alert
+              type="info"
+              title="可在本机录音与试听，开通声音复刻后即可提交"
+            />
+          )}
           <Form.Item label="本人录音" htmlFor="settings-voice-file" required>
-            <Upload
-              className="settings-voice-upload"
-              id="settings-voice-file"
-              accept=".wav,.mp3,.m4a"
-              showUploadList={false}
-              beforeUpload={async (selected) => {
-                try {
-                  await validateRecording(selected);
-                  setFile(selected);
+            {open && (
+              <VoiceSampleInput
+                file={file}
+                disabled={busy}
+                onWorking={setSampleBusy}
+                onChange={(sample) => {
+                  setFile(sample);
+                  setAuthorized(false);
                   requestKey.current = crypto.randomUUID();
-                } catch (error) {
-                  void message.error(
-                    error instanceof Error ? error.message : "录音无效",
-                  );
-                }
-                return false;
-              }}
-            >
-              <Button icon={<UploadCloud aria-hidden="true" size={24} />}>
-                {file?.name || "选择 WAV / MP3 / M4A（不超过10 MB）"}
-              </Button>
-            </Upload>
+                }}
+              />
+            )}
           </Form.Item>
           <Checkbox
             checked={authorized}

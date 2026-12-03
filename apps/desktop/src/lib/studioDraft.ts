@@ -10,6 +10,7 @@ export interface StudioDraft {
   voiceId?: string;
   musicId: string;
   musicVolume: number;
+  musicDucking?: boolean;
   savedOpeningId?: string;
   temporaryOpeningId?: string;
   manualRate?: number;

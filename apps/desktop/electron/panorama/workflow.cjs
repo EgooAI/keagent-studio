@@ -46,6 +46,11 @@ function cleanOpeningCaptions(cues) {
     ?.map((cue) => ({ ...cue, text: openingCaptionText(cue.text) }))
     .filter((cue) => cue.text);
 }
+const {
+  projectTasks,
+  taskContext,
+  failureKind,
+} = require("../observability.cjs");
 class PanoramaWorkflow {
   constructor(root, sampleRoot, dialogs, remote) {
     this.root = root;
@@ -110,6 +115,7 @@ class PanoramaWorkflow {
     for (const job of state.jobs) {
       if (job.status === "running") {
         job.status = "failed";
+        job.failureKind = "interrupted";
         job.error = "客户端退出导致中断，可重试并复用已完成素材";
       }
       if (job.status !== "succeeded")
@@ -136,6 +142,9 @@ class PanoramaWorkflow {
     return state;
   }
   persist(owner) {
+    const changes = [];
+    if (this.observability)
+      projectTasks(this.stores.get(owner), (entry) => changes.push(entry));
     const file = path.join(this.directory(owner), "workspace.json");
     fs.writeFileSync(file + ".tmp", JSON.stringify(this.stores.get(owner)), {
       mode: 0o600,
@@ -156,6 +165,10 @@ class PanoramaWorkflow {
           10 * (attempt + 1),
         );
       }
+    }
+    if (changes.length) {
+      for (const entry of changes) this.observability.log(owner, entry);
+      this.observability.wake(owner);
     }
   }
   url(owner, relative) {
@@ -299,53 +312,74 @@ class PanoramaWorkflow {
     );
     return this.importBytes(owner, await fsp.readFile(file), room, kind);
   }
-  async importOpeningClip(owner, state, assertCurrent, saveToLibrary, seconds) {
-    const file = await this.dialogs.openIntro();
+  async importOpeningClip(
+    owner,
+    state,
+    assertCurrent,
+    saveToLibrary,
+    seconds,
+    selectedFile,
+  ) {
+    const file = selectedFile ?? (await this.dialogs.openIntro());
     assertCurrent();
     if (!file) return null;
-    const maxMB = 50;
-    const maxSeconds = 30;
-    const maxBytes = maxMB * 1024 * 1024;
+    const maxMB = 50,
+      maxSeconds = 30,
+      maxBytes = maxMB * 1024 * 1024;
+    const ext = path.extname(file).toLowerCase();
+    const format = ext === ".mkv" ? "matroska" : "mov";
     const stat = await fsp.stat(file);
     domain.ensure(
-      path.extname(file).toLowerCase() === ".mp4" &&
+      [".mp4", ".mov", ".mkv"].includes(ext) &&
         stat.isFile() &&
         stat.size > 0 &&
         stat.size <= maxBytes,
-      `请选择 ${maxMB} MB 以内的 MP4 视频`,
+      "请选择 50 MB 以内的 MP4、MOV 或 MKV 视频",
+    );
+    const scratch = await fsp.mkdtemp(
+      path.join(require("node:os").tmpdir(), "keagent-intro-"),
     );
     let bytes;
-    if (seconds !== undefined) {
+    try {
+      const signal = AbortSignal.timeout(120000);
+      const info = await media
+        .probe(file, scratch, signal, format)
+        .catch(() => null);
+      const sourceDuration = media.openingDuration(info);
       domain.ensure(
-        Number.isFinite(seconds) && seconds >= 2 && seconds <= maxSeconds,
-        "请选择 2–30 秒的开场时长",
+        Number.isFinite(sourceDuration),
+        "开场视频缺少可读取的画面轨",
       );
-      const scratch = await fsp.mkdtemp(
-        path.join(require("node:os").tmpdir(), "keagent-intro-"),
-      );
-      try {
-        const source = await media.probe(
-          file,
-          scratch,
-          AbortSignal.timeout(12000),
-          "mov",
-        );
+      if (seconds !== undefined) {
         domain.ensure(
-          media.openingDuration(source) >= seconds,
-          "所选时长超过原视频长度",
+          Number.isFinite(seconds) &&
+            seconds >= 2 &&
+            seconds <= maxSeconds &&
+            seconds <= sourceDuration,
+          "截取时长需为 2–30 秒且不超过原视频长度",
         );
-        await media.cropIntro(
-          file,
-          seconds,
-          scratch,
-          AbortSignal.timeout(120000),
+      } else
+        domain.ensure(
+          sourceDuration >= 2 && sourceDuration <= maxSeconds,
+          "开场需为 2–30 秒，较长的视频请使用「从视频截取开头」",
         );
-        bytes = await fsp.readFile(path.join(scratch, "intro.mp4"));
-      } finally {
-        await fsp.rm(scratch, { recursive: true, force: true });
+      let prepared = file;
+      if (
+        seconds !== undefined ||
+        ext !== ".mp4" ||
+        !media.compatibleIntro(info)
+      ) {
+        await media.cropIntro(file, seconds, scratch, signal, format);
+        prepared = path.join(scratch, "intro.mp4");
       }
-    } else {
-      bytes = await fsp.readFile(file);
+      await media.verifyIntroFrame(prepared, scratch, signal);
+      domain.ensure(
+        (await fsp.stat(prepared)).size <= maxBytes,
+        "转换后的开场视频超过 50 MB，请缩短片段",
+      );
+      bytes = await fsp.readFile(prepared);
+    } finally {
+      await fsp.rm(scratch, { recursive: true, force: true });
     }
     domain.ensure(bytes.length <= maxBytes, `视频文件超过 ${maxMB} MB`);
     const directory = path.join(this.directory(owner), "opening");
@@ -661,20 +695,35 @@ class PanoramaWorkflow {
       throw error;
     }
   }
-  async musicTracks(owner, state) {
+  async musicTracks(owner, state, refresh = false) {
     await Promise.all(
       music.builtIns.map((track) => this.resolveMusic(owner, track.id)),
     );
     return [
       ...music.builtIns.map((track) => ({ ...track, builtin: true })),
+      ...(this.publicMusic ? await this.publicMusic.list(owner, refresh) : []),
       ...(state.musicTracks ?? []),
     ].map((track) => ({ ...track, url: this.url(owner, `music/${track.id}`) }));
   }
   async resolveMusic(owner, id) {
-    await this.ensureCloudFile?.(owner, "music", id);
+    if (music.publicID.test(id)) {
+      domain.ensure(this.publicMusic, "请连接背景音乐库后重试");
+      return this.publicMusic.resolve(owner, id);
+    }
+    if (!music.builtIns.some((track) => track.id === id))
+      await this.ensureCloudFile?.(owner, "music", id);
     return music.resolve(this.root, this.directory(owner), id);
   }
   async batchMusic(owner, id) {
+    if (music.publicID.test(id)) {
+      const tracks = await this.publicMusic?.list(owner, true);
+      domain.ensure(
+        tracks?.some((track) => track.id === id),
+        "所选云端背景音乐已下架，请重新选择",
+      );
+      await this.resolveMusic(owner, id);
+      return;
+    }
     domain.ensure(
       music.builtIns.some((track) => track.id === id) ||
         this.store(owner).musicTracks?.some((track) => track.id === id),
@@ -697,7 +746,7 @@ class PanoramaWorkflow {
   }
   async readyOpeningFile(owner, id) {
     await this.ensureCloudFile?.(owner, "opening", id);
-    return this.openingVideoFile(owner, id);
+    return media.playableIntro(this.openingVideoFile(owner, id));
   }
   openingVideoFile(owner, id) {
     domain.ensure(
@@ -905,6 +954,7 @@ class PanoramaWorkflow {
     property,
     assertCurrent = () => {},
     productionItem,
+    selectedFiles,
   ) {
     assertCurrent();
     domain.ensure(!this.cloudCleanup, "正在释放本机空间，请稍后重试");
@@ -958,7 +1008,8 @@ class PanoramaWorkflow {
           propertyId: job.property.id,
         }));
     if (method === "state") return this.view(owner, state);
-    if (method === "music-tracks") return this.musicTracks(owner, state);
+    if (method === "music-tracks")
+      return this.musicTracks(owner, state, input.refresh === true);
     if (method === "music-categories") return music.categories(state);
     if (method === "music-category-change") {
       const { action, previous } = input;
@@ -1006,7 +1057,7 @@ class PanoramaWorkflow {
       return null;
     }
     if (method === "music-import") {
-      const source = await this.dialogs.openMusic();
+      const source = selectedFiles ?? (await this.dialogs.openMusic());
       assertCurrent();
       const result = { imported: [], skipped: 0, failed: [] };
       const pending = [];
@@ -1094,6 +1145,7 @@ class PanoramaWorkflow {
         assertCurrent,
         input.saveToLibrary === true,
         input.seconds,
+        selectedFiles?.[0],
       );
     if (method === "opening-original-export") {
       const clip = state.openingVideos?.find((item) => item.id === input.id);
@@ -2113,6 +2165,11 @@ class PanoramaWorkflow {
     };
   }
   execute(owner, job, productionItem) {
+    return taskContext.run(productionItem?.id || job.id, () =>
+      this.executeJob(owner, job, productionItem),
+    );
+  }
+  executeJob(owner, job, productionItem) {
     const billingContext = this.billingContext(job.draftId, productionItem);
     const controller = new AbortController();
     const signal = controller.signal;
@@ -2217,6 +2274,9 @@ class PanoramaWorkflow {
         await this.releaseVideoHold(owner, billingContext.taskId);
         if (job.status !== "canceled") {
           job.status = "failed";
+          job.failureKind = signal.aborted
+            ? "interrupted"
+            : failureKind(error, job.stage);
           job.error = signal.aborted
             ? "任务已中断；可重试并复用已完成素材"
             : error.message;

@@ -1,3 +1,4 @@
+import { AccountPanel } from "../components/AccountPanel";
 import { CloudLibrary } from "../components/CloudLibrary";
 import { DesktopUpdates } from "../components/DesktopUpdates";
 import DouyinAccounts from "../components/DouyinAccounts";
@@ -171,7 +172,11 @@ function BeikeAccount() {
   );
 }
 
-export default function SettingsPage() {
+export default function SettingsPage({
+  onLogout,
+}: {
+  onLogout?: () => Promise<void>;
+}) {
   const { section = "account" } = useParams();
   const navigate = useNavigate();
   const screens = Grid.useBreakpoint();
@@ -319,7 +324,13 @@ export default function SettingsPage() {
       ))}
     </>
   );
-  const accountSettings = (
+  const accountSettings = isLive ? (
+    <AccountPanel
+      name={data.profile.name}
+      account={account.data}
+      onLogout={onLogout}
+    />
+  ) : (
     <>
       <h2>账号信息</h2>
       <div className="settings-profile">
@@ -336,21 +347,7 @@ export default function SettingsPage() {
         <div>
           <strong>{data.profile.name}</strong>
           <p>
-            {isLive ? (
-              <>
-                {account.data?.email ||
-                  (account.isError
-                    ? "未能读取账号"
-                    : account.isPending
-                      ? "正在读取账号"
-                      : "未提供邮箱")}{" "}
-                {account.data && <Tag color="green">已登录</Tag>}
-              </>
-            ) : (
-              <>
-                个人演示工作区 <Tag>Mock</Tag>
-              </>
-            )}
+            个人演示工作区 <Tag>Mock</Tag>
           </p>
         </div>
       </div>
@@ -360,20 +357,12 @@ export default function SettingsPage() {
           {
             key: "type",
             label: "账号类型",
-            children: isLive
-              ? account.data
-                ? account.data.role === "admin"
-                  ? "管理员账号"
-                  : "用户账号"
-                : "待读取"
-              : "前端演示账号",
+            children: "前端演示账号",
           },
           {
             key: "scope",
             label: "数据范围",
-            children: isLive
-              ? "当前登录账号的云端工作区与本机制作数据"
-              : "仅保存在当前浏览器或桌面应用的数据目录中",
+            children: "仅保存在当前浏览器或桌面应用的数据目录中",
           },
           {
             key: "auth",
@@ -560,14 +549,35 @@ export default function SettingsPage() {
       </div>
       <p style={{ color: "#667085", maxWidth: 640, lineHeight: 1.8 }}>
         {isLive
-          ? "面向房产经纪人的内容生产工作台。支持后台公共模板、原始 VR 全景素材、配音与本地视频合成，并可将正式成果交接至发布中心。各服务状态可在“制作服务状态”中查看。"
+          ? "面向房产经纪人的内容生产工作台。支持后台公共模板、原始 VR 全景素材、配音与本地视频合成，并可将正式成果交接至发布中心。"
           : "面向房产经纪人的内容生产工作台。当前提供前端演示操作与模拟任务流程。"}
       </p>
       <DesktopUpdates />
+      <Button
+        onClick={() =>
+          navigate(
+            section === "diagnostics"
+              ? "/settings/about"
+              : "/settings/diagnostics",
+          )
+        }
+        aria-expanded={section === "diagnostics"}
+      >
+        制作诊断
+      </Button>
+      {section === "diagnostics" &&
+        (isLive ? (
+          <ProductionServiceStatus />
+        ) : (
+          <div>
+            <h2>制作诊断</h2>
+            <p>演示模式未连接制作服务。</p>
+          </div>
+        ))}
     </>
   );
   const items = [
-    { key: "account", label: "账号信息", children: accountSettings },
+    { key: "account", label: "个人面板", children: accountSettings },
     { key: "appearance", label: "开场视频库", children: <OpeningVideos /> },
     { key: "music", label: "背景音乐库", children: <MusicLibrary /> },
     {
@@ -585,18 +595,6 @@ export default function SettingsPage() {
         </>
       ) : (
         demoConnections
-      ),
-    },
-    {
-      key: "service-status",
-      label: "制作服务状态",
-      children: isLive ? (
-        <ProductionServiceStatus />
-      ) : (
-        <>
-          <h2>制作服务状态</h2>
-          <p className="muted">演示模式未连接制作服务。</p>
-        </>
       ),
     },
     {
@@ -620,15 +618,16 @@ export default function SettingsPage() {
   ];
   return (
     <div className="settings-page">
-      <PageHeader
-        title="设置"
-        description="管理账号和工作环境，查看制作服务状态。"
-      />
+      <PageHeader title="设置" description="管理账号、素材和工作环境。" />
       <section className="settings-workspace" aria-label="工作区设置">
         <Tabs
           tabPosition={screens.lg ? "left" : "top"}
           activeKey={
-            items.some((item) => item.key === section) ? section : "account"
+            section === "diagnostics"
+              ? "about"
+              : items.some((item) => item.key === section)
+                ? section
+                : "account"
           }
           onChange={(key) => navigate(`/settings/${key}`)}
           items={items.map(({ key, label, children }) => ({

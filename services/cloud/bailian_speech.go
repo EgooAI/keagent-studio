@@ -51,11 +51,21 @@ func (s *server) qwenSpeechRequest(ctx context.Context, operation, model string,
 	return providerBody(ctx, http.MethodPost, endpoint, headers, body, maxSpeechResponse)
 }
 
-func (s *server) qwenVoiceCall(ctx context.Context, operation string, input object) ([]byte, error) {
+func (s *server) qwenVoiceCall(ctx context.Context, operation string, input object) (raw []byte, callErr error) {
 	switch operation {
 	case "create_voice", "list_voice", "query_voice", "delete_voice":
 	default:
 		return nil, fail(400, "无效的音色管理操作")
+	}
+	if s.speech != nil || qwenSpeechConfigured(ctx) {
+		finish := startServiceCall(ctx, speechAIGroup, operation, "bailian", "voice-enrollment")
+		defer func() {
+			err := callErr
+			if err == nil {
+				_, err = parseQwenVoiceResponse(raw)
+			}
+			finish(err)
+		}()
 	}
 	if s.speech != nil {
 		return s.speech(ctx, operation, input, "")
@@ -210,7 +220,7 @@ func speechEventUsage(data []byte, usage *providerUsage) {
 	}
 }
 
-func (s *server) synthesizePCM(ctx context.Context, language, text, voice, resource string, rate float64) (any, error) {
+func (s *server) synthesizePCM(ctx context.Context, language, text, voice, resource string, rate float64) (result any, callErr error) {
 	if resource != qwenAudioModel || !qwenVoiceID.MatchString(voice) {
 		return nil, fail(503, "百炼配音模型或音色无效")
 	}
@@ -226,6 +236,10 @@ func (s *server) synthesizePCM(ctx context.Context, language, text, voice, resou
 	usage := providerUsage{Provider: "bailian", Model: resource, Unit: "characters", Status: "unknown"}
 	if usageScope(ctx).owner != "" && (s.speech != nil || qwenSpeechConfigured(ctx)) {
 		defer func() { s.recordProviderUsage(ctx, usage) }()
+	}
+	if s.speech != nil || qwenSpeechConfigured(ctx) {
+		finish := startServiceCall(ctx, speechAIGroup, "tts", "bailian", resource)
+		defer func() { finish(callErr) }()
 	}
 	if s.speech != nil {
 		raw, err = s.speech(ctx, qwenSynthesis, input, resource)

@@ -56,7 +56,7 @@ func parseAdminPage(kind string, q url.Values) (adminPage, error) {
 	fields := map[string][]string{
 		"users": {"role", "banned"}, "devices": {"ownerId", "revoked"},
 		"resources": {"type", "state"}, "tasks": {"ownerId", "status", "stage"},
-		"audit": {"actorId", "targetId", "action"}, "auth-audit": {"actorId", "targetId", "action", "status"},
+		"audit": {"actorId", "targetId", "action", "status"}, "auth-audit": {"actorId", "targetId", "action", "status"},
 	}
 	for _, field := range fields[kind] {
 		value := q.Get(field)
@@ -73,14 +73,16 @@ func parseAdminPage(kind string, q url.Values) (adminPage, error) {
 		}
 		if field == "status" {
 			choices[field] = "queued,running,awaiting_review,succeeded,failed,canceled"
-			if kind == "auth-audit" {
+			if kind == "auth-audit" || kind == "audit" {
 				choices[field] = "started,succeeded,failed"
 			}
 		}
 		if allowed, ok := choices[field]; ok && !slices.Contains(strings.Split(allowed, ","), value) {
 			return p, fail(422, "筛选值无效："+field)
 		}
-		if field == "role" {
+		if field == "targetId" && kind == "audit" {
+			p.where("(data->>'targetId'=$%[1]d OR data->'details'->>'ownerId'=$%[1]d)", value)
+		} else if field == "role" {
 			p.where("$%d = ANY(string_to_array(data->>'role', ','))", value)
 		} else {
 			p.where("data->>'"+field+"' = $%d", value)
@@ -128,7 +130,7 @@ func taskSummarySQL() string {
 func adminSource(kind string, productionOnly bool, catalog string) (string, error) {
 	switch kind {
 	case "users":
-		return `SELECT jsonb_build_object('id',u.id,'name',u.name,'email',u.email,'role',COALESCE(u.role,'user'),'banned',COALESCE(u.banned,false),'banReason',u."banReason",'createdAt',u."createdAt") data, u."createdAt" sort_at, concat_ws(' ',u.id,u.name,u.email) search FROM "user" u`, nil
+		return `SELECT jsonb_build_object('id',u.id,'name',u.name,'email',u.email,'role',COALESCE(u.role,'user'),'banned',COALESCE(u.banned,false),'banReason',u."banReason",'createdAt',u."createdAt") data, u."createdAt" sort_at, concat_ws(' ',u.id,u.name,u.email) search FROM "user" u WHERE to_jsonb(u)->>'keagent_archived_at' IS NULL`, nil
 	case "devices":
 		return `SELECT jsonb_build_object('id',d.id,'ownerId',d.owner_id,'owner',` + identitySQL("u") + `,'name',d.name,'platform',d.platform,'revoked',d.revoked,'lastSeenAt',d.seen_at) data, d.seen_at sort_at, concat_ws(' ',d.id,d.name,d.platform,d.owner_id,u.name,u.email) search FROM keagent_device d LEFT JOIN "user" u ON u.id=d.owner_id`, nil
 	case "resources":
@@ -150,7 +152,7 @@ func adminSource(kind string, productionOnly bool, catalog string) (string, erro
 	case "tasks":
 		return `SELECT ` + taskSummarySQL() + ` data, (t.value->>'createdAt')::timestamptz sort_at, concat_ws(' ',t.value->>'id',t.value->>'batchId',t.value#>>'{propertySnapshot,title}',t.value#>>'{propertySnapshot,propertyNumber}',w.owner_id,u.name,u.email) search` + taskFrom, nil
 	case "audit":
-		return `SELECT jsonb_build_object('id',a.id,'actorId',a.actor_id,'actor',` + identitySQL("u") + `,'targetId',a.target_id,'target',NULL,'targetLabel',COALESCE(NULLIF(a.metadata->>'name',''),r.payload->>'name',d.name,a.target_id),'action',a.action,'createdAt',a.created_at,'details',a.metadata) data, a.created_at sort_at, concat_ws(' ',a.id,a.actor_id,u.name,u.email,a.target_id,a.action,a.metadata->>'name',r.payload->>'name',d.name) search FROM keagent_audit a LEFT JOIN "user" u ON u.id=a.actor_id LEFT JOIN keagent_resource r ON r.id=a.target_id LEFT JOIN keagent_device d ON d.id=a.target_id`, nil
+		return `SELECT jsonb_build_object('id',a.id,'actorId',a.actor_id,'actor',` + identitySQL("u") + `,'targetId',a.target_id,'target',` + identitySQL("tu") + `,'targetLabel',COALESCE(NULLIF(a.metadata->>'name',''),tu.name,r.payload->>'name',d.name,a.target_id),'action',a.action,'status',a.metadata->>'result','createdAt',a.created_at,'details',a.metadata) data, a.created_at sort_at, concat_ws(' ',a.id,a.actor_id,u.name,u.email,a.target_id,a.action,a.metadata->>'name',r.payload->>'name',d.name) search FROM keagent_audit a LEFT JOIN "user" u ON u.id=a.actor_id LEFT JOIN "user" tu ON tu.id=a.target_id LEFT JOIN keagent_resource r ON r.id=a.target_id LEFT JOIN keagent_device d ON d.id=a.target_id`, nil
 	case "auth-audit":
 		return `SELECT jsonb_build_object('id',a.id,'actorId',a."actorId",'actor',` + identitySQL("u") + `,'targetId',a."targetId",'target',` + identitySQL("target_user") + `,'targetLabel',COALESCE(NULLIF(target_user.name,''),CASE WHEN a."targetId"='new-user' THEN '创建用户（未记录账号）' WHEN a.action='admin.revoke-user-session' OR a."targetId"='unknown-session' THEN '登录会话（对象不可用）' ELSE '用户已删除或对象不可用' END),'action',a.action,'createdAt',a."createdAt",'operationId',a."operationId",'status',a.status,'reason',a.reason,'details','{}'::jsonb) data, a."createdAt" sort_at, concat_ws(' ',a.id,a."actorId",u.name,u.email,a."targetId",target_user.name,target_user.email,a.action) search FROM "adminAuditLog" a LEFT JOIN "user" u ON u.id=a."actorId" LEFT JOIN "user" target_user ON target_user.id=a."targetId"`, nil
 	}
@@ -242,7 +244,7 @@ func publicFields(input object, keys ...string) object {
 
 func auditDetails(input object) object {
 	out := object{}
-	for _, key := range []string{"name", "type", "version", "published", "ownerId", "platform", "reason", "service", "result"} {
+	for _, key := range []string{"name", "type", "version", "published", "ownerId", "platform", "reason", "service", "result", "before", "after", "storeId", "orderId", "delta", "amount", "kind", "note", "recovered", "shortfall", "lotId", "holdId", "balanceBefore", "balanceAfter", "amountFen"} {
 		if value, ok := input[key]; ok {
 			if _, nested := value.(map[string]any); !nested {
 				out[key] = fmt.Sprint(value)

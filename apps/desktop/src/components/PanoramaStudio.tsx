@@ -1,3 +1,4 @@
+import { importMedia } from "./MediaDrop";
 import { TransitionPreview } from "./studio/TransitionPreview";
 import { OwnerContext } from "../lib/owner";
 import { readDraft, saveDraft } from "../lib/studioDraft";
@@ -56,7 +57,12 @@ import { PageHeader } from "./common";
 import { openingCaptionQuery } from "./OpeningCaptions";
 import { coverHooks } from "../../electron/production/cover-hooks.mjs";
 import { portraitPanSpeed } from "../../electron/production/shot-framing.mjs";
-import { MusicPreview, useMusicTracks } from "./MusicLibrary";
+import {
+  MusicPreview,
+  useMusicTracks,
+  musicGroup,
+  BuiltinMusicPicker,
+} from "./MusicLibrary";
 import { FactoryTaskDetail } from "./FactoryResult";
 import { StudioPropertyStep } from "./studio/StudioPropertyStep";
 import { StudioShotStep } from "./studio/StudioShotStep";
@@ -188,8 +194,11 @@ function StudioWizard({ owner }: { owner: string }) {
   const [voiceId, setVoiceId] = useState<string | undefined>(draft?.voiceId);
   const [musicId, setMusicId] = useState(draft?.musicId ?? "");
   const [musicVolume, setMusicVolume] = useState(draft?.musicVolume ?? 15);
+  const [musicDucking, setMusicDucking] = useState(
+    draft?.musicDucking ?? !draft?.musicId,
+  );
   const backgroundMusic = musicId
-    ? { id: musicId, volume: musicVolume }
+    ? { id: musicId, volume: musicVolume, ducking: musicDucking }
     : undefined;
   const [openingDirty, setOpeningDirty] = useState(false);
   const [pacePreset, setPacePreset] = useState<"calm" | "match" | "brisk">(
@@ -453,6 +462,7 @@ function StudioWizard({ owner }: { owner: string }) {
     applyMix(mix);
     setMusicId(mix.backgroundMusic?.id ?? "");
     setMusicVolume(mix.backgroundMusic?.volume ?? 15);
+    setMusicDucking(mix.backgroundMusic ? !!mix.backgroundMusic.ducking : true);
   }
 
   async function saveMix(mix: FactoryBundle, name: string) {
@@ -683,6 +693,7 @@ function StudioWizard({ owner }: { owner: string }) {
     if (
       musicTracks.data &&
       musicId &&
+      !musicId.startsWith("cloud-") &&
       !musicTracks.data.some((t) => t.id === musicId)
     )
       setMusicId("");
@@ -708,6 +719,7 @@ function StudioWizard({ owner }: { owner: string }) {
             voiceId,
             musicId,
             musicVolume,
+            musicDucking,
             savedOpeningId,
             temporaryOpeningId,
             manualRate,
@@ -728,6 +740,7 @@ function StudioWizard({ owner }: { owner: string }) {
     voiceId,
     musicId,
     musicVolume,
+    musicDucking,
     savedOpeningId,
     manualRate,
     pacePreset,
@@ -881,6 +894,7 @@ function StudioWizard({ owner }: { owner: string }) {
       setVoiceId(undefined);
       setMusicId("");
       setMusicVolume(15);
+      setMusicDucking(true);
       setSavedOpeningId(undefined);
       setTemporaryOpening(undefined);
       setExcluded(new Set());
@@ -1027,9 +1041,10 @@ function StudioWizard({ owner }: { owner: string }) {
     }
   }
 
-  async function importOpening() {
-    const selected = await request<FactoryOpeningClip | null>(
+  async function importOpening(files?: File[]) {
+    const selected = await importMedia<FactoryOpeningClip | null>(
       "opening-clip-import",
+      files,
     );
     if (!selected) return;
     setSavedOpeningId(undefined);
@@ -1224,6 +1239,7 @@ function StudioWizard({ owner }: { owner: string }) {
       <div className="factory-music-options">
         <Select
           aria-label="选择背景音乐"
+          showSearch={{ optionFilterProp: "label" }}
           value={musicId}
           style={{ flex: 1, minWidth: 180 }}
           disabled={busy}
@@ -1234,20 +1250,11 @@ function StudioWizard({ owner }: { owner: string }) {
               ? [{ value: musicId, label: "所选曲目不可用", disabled: true }]
               : []),
             ...[
-              ...new Set(
-                (musicTracks.data ?? []).map((t) =>
-                  t.builtin ? "内置音乐" : t.category || "未分类",
-                ),
-              ),
+              ...new Set((musicTracks.data ?? []).map((t) => musicGroup(t))),
             ].map((label) => ({
               label,
               options: (musicTracks.data ?? [])
-                .filter(
-                  (track) =>
-                    (track.builtin
-                      ? "内置音乐"
-                      : track.category || "未分类") === label,
-                )
+                .filter((track) => musicGroup(track) === label)
                 .map((track) => ({
                   value: track.id,
                   label: track.name,
@@ -1255,6 +1262,14 @@ function StudioWizard({ owner }: { owner: string }) {
             })),
           ]}
           onChange={(id) => {
+            setMusicId(id);
+            setIssues([]);
+          }}
+        />
+        <BuiltinMusicPicker
+          tracks={musicTracks.data || []}
+          disabled={busy}
+          onSelect={(id) => {
             setMusicId(id);
             setIssues([]);
           }}
@@ -1274,13 +1289,38 @@ function StudioWizard({ owner }: { owner: string }) {
             音量 {musicVolume}%
             <input
               type="range"
-              min={1}
-              max={30}
+              min={0}
+              max={100}
               value={musicVolume}
               disabled={busy}
               aria-label="音乐音量"
               onChange={(event) => setMusicVolume(Number(event.target.value))}
             />
+          </label>
+          <Space wrap>
+            {[
+              ["轻柔", 15],
+              ["适中", 30],
+              ["动感", 50],
+            ].map(([label, value]) => (
+              <Button
+                key={label}
+                size="small"
+                disabled={busy}
+                onClick={() => setMusicVolume(Number(value))}
+              >
+                {label} {value}%
+              </Button>
+            ))}
+          </Space>
+          <label>
+            <input
+              type="checkbox"
+              checked={musicDucking}
+              disabled={busy}
+              onChange={(event) => setMusicDucking(event.target.checked)}
+            />{" "}
+            说话时自动压低音乐
           </label>
         </div>
       )}
@@ -1644,7 +1684,9 @@ function StudioWizard({ owner }: { owner: string }) {
                     setTemporaryOpening(undefined);
                     setIssues([]);
                   }}
-                  onImportOpening={() => void run(importOpening)}
+                  onImportOpening={(files) =>
+                    void run(() => importOpening(files))
+                  }
                   onStoreTemporaryOpening={
                     temporaryOpening &&
                     openingClip &&

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import {
   Link,
   NavLink,
@@ -13,7 +13,6 @@ import {
   App as AntApp,
   Avatar,
   Button,
-  Dropdown,
   Empty,
   Popconfirm,
   Skeleton,
@@ -23,7 +22,6 @@ import {
   ArrowRight,
   Building2,
   House,
-  LogOut,
   Moon,
   Send,
   Settings,
@@ -102,7 +100,6 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
   const navigate = useNavigate();
   const { message } = AntApp.useApp();
   const { mode: themeMode, toggleMode } = useThemeMode();
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const { data: update } = useDesktopUpdateState(true);
   const updateBadge =
     update?.phase === "ready"
@@ -245,23 +242,6 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
           )}
         </nav>
         <div className="sidebar-bottom">
-          {isLive && (
-            <div className="sidebar-credit-card">
-              <div id="sidebar-credit-balance">
-                <small>可用创作积分</small>
-                <strong>
-                  {balance
-                    ? availableCredits.toLocaleString("zh-CN")
-                    : creditSummary.isError
-                      ? "暂不可用"
-                      : "—"}
-                </strong>
-              </div>
-              <NavLink to={creditsPath} aria-label="积分兑换" end>
-                兑换 <ArrowRight size={12} aria-hidden="true" />
-              </NavLink>
-            </div>
-          )}
           <div className="sidebar-account-group">
             <NavLink
               to={updateBadge ? "/settings/about" : "/settings"}
@@ -275,45 +255,40 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
               <span>设置</span>
               {updateBadge && <span className="nav-count">{updateBadge}</span>}
             </NavLink>
-            <Dropdown
-              trigger={["click"]}
-              placement="topLeft"
-              open={userMenuOpen}
-              onOpenChange={setUserMenuOpen}
-              disabled={!onLogout}
-              menu={{
-                items: onLogout
-                  ? [
-                      {
-                        key: "logout",
-                        label: "退出登录",
-                        icon: <LogOut size={16} />,
-                        onClick: () =>
-                          void onLogout().catch((e: Error) =>
-                            message.error(e.message),
-                          ),
-                      },
-                    ]
-                  : [],
-              }}
-            >
+            <div className="sidebar-credit-card personal-summary">
               <button
-                type="button"
                 className="sidebar-profile"
-                title={profileName}
-                aria-label="用户菜单"
+                type="button"
+                aria-label="个人面板"
                 aria-describedby={isLive ? "sidebar-credit-balance" : undefined}
-                aria-haspopup="menu"
-                aria-expanded={userMenuOpen}
-                disabled={!onLogout}
+                onClick={() => navigate("/settings/account")}
               >
-                <Avatar size={40}>{Array.from(profileName)[0]}</Avatar>
+                <Avatar size={36}>{Array.from(profileName)[0]}</Avatar>
                 <span>
                   <strong>{profileName}</strong>
-                  <small>{isLive ? "点击管理账号 / 退出" : "演示工作区"}</small>
+                  {isLive && (
+                    <small
+                      id="sidebar-credit-balance"
+                      className="sidebar-credit-balance"
+                    >
+                      <span>可用创作积分</span>{" "}
+                      <b>
+                        {balance
+                          ? availableCredits.toLocaleString("zh-CN")
+                          : creditSummary.isError
+                            ? "暂不可用"
+                            : "—"}
+                      </b>
+                    </small>
+                  )}
                 </span>
               </button>
-            </Dropdown>
+              {isLive && (
+                <NavLink to={creditsPath} aria-label="积分兑换">
+                  兑换 <ArrowRight size={12} />
+                </NavLink>
+              )}
+            </div>
           </div>
         </div>
       </aside>
@@ -410,16 +385,30 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
                   path="/leads/comment-observation"
                   element={<CommentObservationPage />}
                 />
-                <Route path="/settings" element={<SettingsPage />} />
+                <Route
+                  path="/settings"
+                  element={<SettingsPage onLogout={onLogout} />}
+                />
                 <Route
                   path="/settings/profile"
                   element={<Navigate to="/settings/account" replace />}
                 />
                 <Route
                   path="/settings/defaults"
-                  element={<Navigate to="/settings/service-status" replace />}
+                  element={<Navigate to="/settings/diagnostics" replace />}
                 />
-                <Route path="/settings/:section" element={<SettingsPage />} />
+                <Route
+                  path="/settings/service-status"
+                  element={<Navigate to="/settings/diagnostics" replace />}
+                />
+                <Route
+                  path="/settings/ai"
+                  element={<Navigate to="/settings/diagnostics" replace />}
+                />
+                <Route
+                  path="/settings/:section"
+                  element={<SettingsPage onLogout={onLogout} />}
+                />
                 <Route
                   path="*"
                   element={

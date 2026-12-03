@@ -1,4 +1,5 @@
 import Portal from "./Portal";
+import { AccountGovernance } from "./AccountGovernance";
 import { ChannelFinancePage } from "./Settlements";
 import { PartnersPage, OrdersPage } from "./ChannelPages";
 import { useEffect, useRef, useState } from "react";
@@ -32,6 +33,7 @@ import {
   Cpu,
   Eye,
   LayoutDashboard,
+  Music2,
   LogOut,
   Receipt,
   Settings,
@@ -56,6 +58,7 @@ import AdminAI from "./AdminAI";
 import AdminAudit from "./AdminAudit";
 import AdminCredits from "./AdminCredits";
 import AdminSettings from "./AdminSettings";
+import AdminMusic from "./AdminMusic";
 import ResourcesPanel from "./ResourcesPanel";
 import { auth, unwrap, useAdminAction, userLabel } from "./admin-api";
 
@@ -95,6 +98,13 @@ const pages = [
     group: "招商与渠道",
     icon: <Wallet size={17} />,
     description: "查看分润明细、按月生成结佣单与维护招商分润政策。",
+  },
+  {
+    key: "music",
+    label: "背景音乐",
+    group: "运营与生产",
+    icon: <Music2 size={17} />,
+    description: "管理桌面端可试听和选用的公共背景音乐。",
   },
   {
     key: "resources",
@@ -197,7 +207,7 @@ export default function LiveAdmin() {
       const value = await authRequest<SessionUser>("session");
       const context = await serviceRequest<PortalMe>("/v1/portal/me");
       if (!mounted.current) return;
-      const nextIdentity = `${value.userId}:${value.role}:${context.roles.join(",")}`;
+      const nextIdentity = `${value.userId}:${value.role}:${[context.isAdmin, ...context.roles, ...(context.managedStores || []).map((s) => s.id)].join(",")}`;
       if (identity.current !== nextIdentity) clearAdminState();
       identity.current = nextIdentity;
       setPortal(context);
@@ -276,7 +286,7 @@ export default function LiveAdmin() {
             <div>
               <h1 id="admin-login-title">登录 AI来客管理后台</h1>
               <p className="admin-secondary">
-                使用平台管理员、店东、区域代理或招商经理账号登录。
+                使用平台管理员、门店管理员、店东、区域代理或招商经理账号登录。
               </p>
             </div>
           </div>
@@ -336,7 +346,12 @@ export default function LiveAdmin() {
         </section>
       </main>
     );
-  if (portal && portal.roles.length && (!portal.isAdmin || portalMode))
+  const managedStore = portal?.managedStores?.[0];
+  if (
+    portal &&
+    portal.roles.length &&
+    ((!portal.isAdmin && !managedStore) || portalMode)
+  )
     return (
       <Portal
         key={user.userId}
@@ -344,7 +359,7 @@ export default function LiveAdmin() {
         me={portal}
         logout={() => void logout()}
         onReturnAdmin={
-          portal.isAdmin
+          portal.isAdmin || managedStore
             ? () => {
                 setPortalMode(false);
                 navigate("/admin/dashboard");
@@ -352,6 +367,28 @@ export default function LiveAdmin() {
             : undefined
         }
       />
+    );
+  if (managedStore && !portal?.isAdmin)
+    return (
+      <main className="admin-content">
+        <header className="admin-page-head">
+          <div>
+            <h1>{managedStore.name}</h1>
+            <p>门店管理 · {user.name}</p>
+          </div>
+          <Space>
+            {!!portal?.roles.length && (
+              <Button onClick={() => setPortalMode(true)}>切换渠道视角</Button>
+            )}
+            <Button onClick={() => void logout()}>退出登录</Button>
+          </Space>
+        </header>
+        <AccountGovernance
+          key={managedStore.id}
+          currentId={user.userId}
+          store={managedStore}
+        />
+      </main>
     );
   if (!portal?.isAdmin)
     return (
@@ -366,7 +403,7 @@ export default function LiveAdmin() {
           <h1 id="admin-denied-title">当前账号没有后台查看权限</h1>
           <p className="admin-denied-email">{user.email}</p>
           <p className="admin-secondary">
-            仅平台管理员、店东、区域代理和招商经理可登录查看后台数据；普通经纪人账号请使用桌面客户端。如需开通渠道或店东查看权限，请联系平台管理员。
+            仅平台管理员、门店管理员、店东、区域代理和招商经理可登录查看后台数据；普通经纪人账号请使用桌面客户端。如需开通渠道或店东查看权限，请联系平台管理员。
           </p>
           <Button
             type="primary"
@@ -533,6 +570,7 @@ export default function LiveAdmin() {
                 />
               }
             />
+            <Route path="/admin/music" element={<AdminMusic />} />
             <Route path="/admin/resources" element={<ResourcesPanel />} />
             <Route path="/admin/tasks" element={<AdminTasks />} />
             <Route path="/admin/publishing" element={<AdminPublishing />} />

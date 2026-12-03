@@ -35,6 +35,11 @@ export interface DesktopUpdateState {
 declare global {
   interface Window {
     desktop?: {
+      importMedia?: (
+        method: string,
+        files: File[],
+        input?: unknown,
+      ) => Promise<unknown>;
       artifactMedia?: {
         request(method: string, input?: unknown): Promise<unknown>;
       };
@@ -130,22 +135,33 @@ export async function serviceRequest<T>(
   path: string,
   body?: unknown,
   method: "GET" | "POST" | "PUT" = body === undefined ? "GET" : "POST",
+  responseType: "json" | "blob" = "json",
 ): Promise<T> {
   if (!path.startsWith("/v1/") && !path.startsWith("/api/"))
     throw new Error("无效的服务路径");
   const business = path.startsWith("/v1/");
+  const multipart = typeof FormData !== "undefined" && body instanceof FormData;
   const generation = identityGeneration;
   const send = (token: string) =>
     fetch((business ? businessBaseURL : authBaseURL) + path, {
       method,
       credentials: business ? "omit" : "include",
       headers: {
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(body === undefined || multipart
+          ? {}
+          : { "Content-Type": "application/json" }),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body:
+        body === undefined
+          ? undefined
+          : multipart
+            ? body
+            : JSON.stringify(body),
       redirect: "error",
-      signal: AbortSignal.timeout(65000),
+      signal: AbortSignal.timeout(
+        multipart || responseType === "blob" ? 300000 : 65000,
+      ),
     });
   const token = business ? await getAccessToken() : "";
   if (generation !== identityGeneration) throw new Error("请重新登录");
@@ -160,6 +176,11 @@ export async function serviceRequest<T>(
     const next = await getAccessToken();
     if (generation !== identityGeneration) throw new Error("请重新登录");
     response = await send(next);
+  }
+  if (response.ok && responseType === "blob") {
+    const data = await response.blob();
+    if (generation !== identityGeneration) throw new Error("登录状态已变更");
+    return data as T;
   }
   const data = await response.json().catch(() => {
     if (response.ok) throw new Error("服务返回无效数据");
@@ -209,13 +230,19 @@ export async function authRequest<T>(
   if (window.desktop?.request) {
     const reply = await window.desktop.request(method, args);
     if (
-      method === "session" &&
+      (method === "session" ||
+        method === "login" ||
+        method.startsWith("phone.")) &&
       reply &&
       typeof reply === "object" &&
       "error" in reply
     ) {
-      const error = reply.error as { message: string; status: number };
-      throw new ServiceRequestError(error.message, error.status);
+      const error = reply.error as {
+        message: string;
+        status: number;
+        code?: string;
+      };
+      throw new ServiceRequestError(error.message, error.status, error.code);
     }
     if (Object.hasOwn(creditRoutes, method)) {
       // Credits IPC uses the same envelope as the exchange routes to keep the
@@ -275,12 +302,28 @@ export async function authRequest<T>(
   )
     return serviceRequest<T>(`/v1/voices/${method.slice(6)}`, args[0] ?? {});
   if (method === "session") return serviceRequest<T>("/v1/session");
-  if (method === "login" || method === "logout") {
+  if (["phone.status", "phone.send", "phone.verify"].includes(method)) {
+    const result = await serviceRequest<T>(
+      "/api/auth/phone/" + method.slice(6),
+      method === "phone.status" ? undefined : args[0],
+    );
+    if (
+      method === "phone.verify" &&
+      (args[0] as { purpose?: string })?.purpose === "password"
+    )
+      clearAccessToken();
+    return result;
+  }
+  if (method === "login" || method === "logout" || method === "phone.login") {
     clearAccessToken();
     try {
       return await serviceRequest<T>(
-        method === "login" ? "/api/auth/sign-in/email" : "/api/auth/sign-out",
-        method === "login" ? args[0] : {},
+        method === "phone.login"
+          ? "/api/auth/phone/verify"
+          : method === "login"
+            ? "/api/auth/sign-in/email"
+            : "/api/auth/sign-out",
+        method === "logout" ? {} : args[0],
       );
     } finally {
       clearAccessToken();

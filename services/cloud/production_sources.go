@@ -87,7 +87,14 @@ func normalizeBeike(city, address string, facts, pictures object) (object, error
 	return object{"property": property, "images": assets, "panoramas": []object{}, "referenceImages": references, "panoramaAvailability": "not_exposed_by_this_interface"}, nil
 }
 
-func (s *server) productionBody(ctx context.Context, method, endpoint string, headers http.Header, body []byte, limit int64) ([]byte, error) {
+func (s *server) productionBody(ctx context.Context, method, endpoint string, headers http.Header, body []byte, limit int64) (result []byte, callErr error) {
+	if strings.HasPrefix(endpoint, minimaxBase+"/") {
+		finish := startServiceCall(ctx, "minimax", "opening-query", "minimax", "legacy")
+		defer func() { finish(callErr) }()
+	} else if strings.HasPrefix(endpoint, "https://gw-open.ke.com/") {
+		finish := startServiceCall(ctx, "beike", "beike-import", "beike", "house")
+		defer func() { finish(callErr) }()
+	}
 	if s.sourceHTTP != nil {
 		return s.sourceHTTP(ctx, method, endpoint, headers, body, limit)
 	}

@@ -1,5 +1,6 @@
+import { PhoneVerification } from "./components/PhoneVerification";
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Form, Input, Spin } from "antd";
+import { Alert, Button, Form, Input, Spin, Segmented } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
 import {
@@ -15,6 +16,7 @@ export default function LoginGate() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [checking, setChecking] = useState(true);
   const [retrying, setRetrying] = useState(false);
+  const [mobile, setMobile] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const client = useQueryClient();
@@ -29,7 +31,9 @@ export default function LoginGate() {
     let active = true;
     let pending = false;
     let lastVerified = Date.now();
-    const invalidate = () => {
+    const invalidate = (event?: Event) => {
+      if (event instanceof CustomEvent && event.detail?.message)
+        setError(event.detail.message);
       active = false;
       lock();
     };
@@ -49,7 +53,7 @@ export default function LoginGate() {
           e instanceof ServiceRequestError &&
           (e.status === 401 || e.status === 403)
         ) {
-          setError(e.status === 403 ? e.message : "");
+          setError(e.message === "请重新登录" ? "" : e.message);
           invalidate();
         } else {
           if (Date.now() - lastVerified > 90000) {
@@ -65,11 +69,20 @@ export default function LoginGate() {
     const timer = setInterval(() => {
       void check();
     }, 15000);
+    const visible = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    window.addEventListener("online", check);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", visible);
     window.addEventListener("keagent:unauthorized", invalidate);
     window.addEventListener("keagent:check-session", check);
     return () => {
       active = false;
       clearInterval(timer);
+      window.removeEventListener("online", check);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("keagent:unauthorized", invalidate);
       window.removeEventListener("keagent:check-session", check);
     };
@@ -120,42 +133,80 @@ export default function LoginGate() {
         {error && (
           <Alert type="error" title={error} style={{ marginBottom: 16 }} />
         )}
-        <Form
-          layout="vertical"
-          onFinish={async (values) => {
-            setBusy(true);
+        <Segmented
+          block
+          aria-label="登录方式"
+          value={mobile ? "手机验证码" : "邮箱密码"}
+          options={["邮箱密码", "手机验证码"]}
+          onChange={(v) => {
+            setMobile(v === "手机验证码");
             setError("");
-            try {
-              await authRequest("login", [values]);
+          }}
+          style={{ marginBottom: 16 }}
+        />
+        {mobile ? (
+          <PhoneVerification
+            purpose="login"
+            onDone={() => {
               client.clear();
               setRetrying(false);
               setChecking(true);
-            } catch (e) {
-              setError(e instanceof Error ? e.message : "登录失败");
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <Form.Item
-            name="email"
-            label="邮箱"
-            rules={[{ required: true, type: "email" }]}
+              setError("");
+            }}
+          />
+        ) : (
+          <Form
+            layout="vertical"
+            onFinish={async (values) => {
+              setBusy(true);
+              setError("");
+              try {
+                await authRequest("login", [values]);
+                client.clear();
+                setRetrying(false);
+                setChecking(true);
+              } catch (e) {
+                setError(e instanceof Error ? e.message : "登录失败");
+              } finally {
+                setBusy(false);
+              }
+            }}
           >
-            <Input
-              type="email"
-              autoComplete="username"
-              spellCheck={false}
-              autoCapitalize="none"
-            />
-          </Form.Item>
-          <Form.Item name="password" label="密码" rules={[{ required: true }]}>
-            <Input.Password autoComplete="current-password" />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" loading={busy} block>
-            登录
-          </Button>
-        </Form>
+            <Form.Item
+              name="email"
+              label="邮箱"
+              rules={[{ required: true, type: "email" }]}
+            >
+              <Input
+                type="email"
+                autoComplete="username"
+                spellCheck={false}
+                autoCapitalize="none"
+              />
+            </Form.Item>
+            <Form.Item
+              name="password"
+              label="密码"
+              rules={[{ required: true }]}
+            >
+              <Input.Password autoComplete="current-password" />
+            </Form.Item>
+            <Button
+              type="link"
+              size="small"
+              onClick={() => {
+                setError("");
+                setMobile(true);
+              }}
+              style={{ paddingInline: 0, marginBottom: 12 }}
+            >
+              忘记密码？使用已绑定的手机号
+            </Button>
+            <Button type="primary" htmlType="submit" loading={busy} block>
+              登录
+            </Button>
+          </Form>
+        )}
       </section>
     </main>
   );

@@ -50,7 +50,7 @@ const filters: Record<keyof AdminListTypes, string[]> = {
   devices: ["q", "ownerId", "revoked"],
   resources: ["q", "state"],
   tasks: ["q", "ownerId", "status", "stage"],
-  audit: ["q", "actorId", "targetId", "action", "from", "to"],
+  audit: ["q", "actorId", "targetId", "action", "status", "from", "to"],
   "auth-audit": ["q", "actorId", "targetId", "action", "status", "from", "to"],
 };
 

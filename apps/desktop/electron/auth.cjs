@@ -3,6 +3,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
+const {
+  DesktopObservability,
+  taskContext,
+  safeID,
+  requestStage,
+  failureKind,
+  errorDetail,
+  desktopStage,
+} = require("./observability.cjs");
+
 function registerAuth(
   onTargetStopped,
   devOrigin = "http://127.0.0.1:5173",
@@ -53,7 +63,7 @@ function registerAuth(
         const result = await dialog.showOpenDialog({
           title: "导入真人开场视频",
           properties: ["openFile"],
-          filters: [{ name: "MP4 视频", extensions: ["mp4"] }],
+          filters: [{ name: "开场视频", extensions: ["mp4", "mov", "mkv"] }],
         });
         return result.canceled ? undefined : result.filePaths[0];
       },
@@ -61,7 +71,12 @@ function registerAuth(
         const result = await dialog.showOpenDialog({
           title: "添加背景音乐",
           properties: ["openFile", "multiSelections"],
-          filters: [{ name: "MP3 / WAV 音频", extensions: ["mp3", "wav"] }],
+          filters: [
+            {
+              name: "音乐文件",
+              extensions: ["mp3", "wav", "m4a", "aac", "flac", "ogg", "webm"],
+            },
+          ],
         });
         return result.canceled ? [] : result.filePaths;
       },
@@ -130,6 +145,16 @@ function registerAuth(
   let tokenRequest;
   let identityGeneration = 0;
   let verifiedUserId;
+  const diagnostics = new DesktopObservability(
+    workflow,
+    () => verifiedUserId,
+    async (route, payload) => (await request(route, payload)).data,
+    () =>
+      app.isPackaged
+        ? app.getVersion()
+        : require("../../../package.json").version,
+  );
+  workflow.observability = diagnostics;
   const identityListeners = new Set();
   const library = new (require("./panorama/cloud-library.cjs").CloudLibrary)(
     workflow,
@@ -138,6 +163,17 @@ function registerAuth(
     () => verifiedUserId,
   );
   identityListeners.add(() => library.stop());
+  const { PublicMusic } = require("./panorama/public-music.cjs");
+  workflow.publicMusic = new PublicMusic(
+    workflow,
+    async (route, binary, signal) =>
+      (await request(route, undefined, true, signal, binary)).data,
+    (owner) => {
+      if (!verifiedUserId || workflow.owner(verifiedUserId) !== owner)
+        throw Error("请重新登录后读取音乐");
+    },
+  );
+  identityListeners.add(() => workflow.publicMusic.stop());
   let lease;
   const timers = require("node:timers");
   function renewLease() {
@@ -234,15 +270,36 @@ function registerAuth(
       if (tokenRequest === pending) tokenRequest = undefined;
     }
   }
-  async function request(route, body, retry = true, signal) {
+  async function request(route, body, retry = true, signal, binary = false) {
     const business = route.startsWith("/v1/");
     const generation = identityGeneration;
     const credential = business ? await getAccessToken() : token;
     if (generation !== identityGeneration) throw new Error("请重新登录");
+    const trace = business ? crypto.randomUUID() : undefined;
+    const taskId = safeID(taskContext.getStore()) || safeID(body?.taskId);
+    const stage = requestStage(route),
+      started = Date.now();
+    const account = verifiedUserId && workflow.owner(verifiedUserId);
+    const logResult = (status, code, detail) => {
+      if (account && stage && generation === identityGeneration)
+        diagnostics.log(account, {
+          at: new Date().toISOString(),
+          kind: "request",
+          detail,
+          stage,
+          code,
+          status,
+          taskId,
+          requestId: trace,
+          durationMs: Math.min(86400000, Math.max(0, Date.now() - started)),
+        });
+    };
     const response = await fetch((business ? apiBase : base) + route, {
       method: body === undefined ? "GET" : "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(trace ? { "X-Request-Id": trace } : {}),
+        ...(business && taskId ? { "X-Keagent-Task": taskId } : {}),
         ...(!business ? { Origin: origin.origin } : {}),
         ...(business && deviceId ? { "X-Keagent-Device": deviceId } : {}),
         ...(credential ? { Authorization: `Bearer ${credential}` } : {}),
@@ -250,25 +307,55 @@ function registerAuth(
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "error",
       signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(65000)])
+        ? AbortSignal.any([
+            signal,
+            AbortSignal.timeout(binary ? 240000 : 65000),
+          ])
         : AbortSignal.timeout(65000),
+    }).catch((error) => {
+      logResult(
+        0,
+        error.name === "TimeoutError"
+          ? "timeout"
+          : error.name === "AbortError"
+            ? "canceled"
+            : "network",
+      );
+      throw error;
     });
     if (generation !== identityGeneration) {
       await response.body?.cancel();
       throw new Error("请重新登录");
     }
     if (business && response.status === 401 && retry) {
+      logResult(401, "http_error");
       await response.body?.cancel();
       if (generation !== identityGeneration) throw new Error("登录状态已变更");
       if (accessToken === credential) accessToken = "";
-      return request(route, body, false, signal);
+      return request(route, body, false, signal, binary);
+    }
+    if (binary && response.ok) {
+      logResult(response.status, "ok");
+      return { data: response };
     }
     const next = response.headers.get("set-auth-token");
     const data = await response.json().catch(() => {
-      if (response.ok) throw new Error("服务返回无效数据");
+      if (response.ok) {
+        logResult(response.status, "unknown");
+        throw new Error("服务返回无效数据");
+      }
       return {};
     });
     if (generation !== identityGeneration) throw new Error("请重新登录");
+    logResult(
+      response.status,
+      response.ok
+        ? "ok"
+        : data.error?.code === "PROVIDER_TIMEOUT"
+          ? failureKind({ code: "PROVIDER_TIMEOUT" }, stage)
+          : "http_error",
+      errorDetail(data.error),
+    );
     if (!response.ok) {
       if (
         ["CREDITS_INSUFFICIENT", "ACCOUNT_EXPIRED"].includes(data.error?.code)
@@ -278,8 +365,18 @@ function registerAuth(
             win.webContents.send("credits:problem", data.error.code);
         }
       }
-      if (response.status === 401 || data.error?.code === "DEVICE_REPLACED")
-        clear();
+      const expired = [
+        "DEVICE_REPLACED",
+        "ACCOUNT_DISABLED",
+        "ACCOUNT_ARCHIVED",
+        "PASSWORD_CHANGED",
+      ].includes(data.error?.code);
+      if (expired && token) {
+        for (const win of require("electron").BrowserWindow.getAllWindows())
+          if (!win.isDestroyed())
+            win.webContents.send("identity:expired", data.error.message);
+      }
+      if (response.status === 401 || expired) clear();
       if (
         business &&
         response.status === 403 &&
@@ -297,7 +394,10 @@ function registerAuth(
     if (route === "/v1/session") {
       verifiedUserId = data.userId;
       renewLease();
-      if (workflow.stores) library.wake(data.userId);
+      if (workflow.stores) {
+        library.wake(data.userId);
+        diagnostics.wake(workflow.owner(data.userId));
+      }
     }
     if (!business && next && token) {
       token = next;
@@ -332,7 +432,7 @@ function registerAuth(
     "connectAccount",
     "disconnectAccount",
   ]);
-  ipcMain.handle("identity:request", async (event, method, args = []) => {
+  async function dispatch(event, method, args = [], selectedFiles) {
     const url = new URL(event.senderFrame.url);
     const trusted =
       app.isPackaged || process.argv.includes("--built")
@@ -346,19 +446,50 @@ function registerAuth(
         (method === "voice.create" ? 14 * 1024 * 1024 : 1048576)
     )
       throw new Error("非法桌面请求");
-    if (method === "login") {
+    if (method === "diagnostics.upload" || method === "diagnostics.pending") {
+      const end = Date.now();
+      const user = verifiedUserId || (await request("/v1/session")).data.userId;
+      const owner = workflow.owner(user);
+      if (method === "diagnostics.pending")
+        return Boolean(diagnostics.pending(owner));
+      return diagnostics.upload(owner, end);
+    }
+    if (
+      method === "phone.send" ||
+      method === "phone.status" ||
+      method === "phone.verify"
+    ) {
+      if (method === "phone.verify" && args[0]?.purpose === "login")
+        throw Error("请从登录页进行手机验证");
+      const route = "/api/auth/phone/" + method.slice(6);
+      const result = await request(
+        route,
+        method === "phone.status" ? undefined : args[0],
+      );
+      if (method === "phone.verify" && args[0]?.purpose === "password") clear();
+      return result.data;
+    }
+    if (method === "login" || method === "phone.login") {
       const input = args[0];
+      const mobile = method === "phone.login";
       if (
         !input ||
-        typeof input.email !== "string" ||
-        typeof input.password !== "string"
+        (!mobile &&
+          (typeof input.email !== "string" ||
+            typeof input.password !== "string"))
       )
-        throw new Error("请输入邮箱和密码");
+        throw Error("请输入登录信息");
       clear();
-      const result = await request("/api/auth/sign-in/email", {
-        email: input.email,
-        password: input.password,
-      });
+      const result = mobile
+        ? await request("/api/auth/phone/verify", {
+            challengeId: input.challengeId,
+            code: input.code,
+            purpose: "login",
+          })
+        : await request("/api/auth/sign-in/email", {
+            email: input.email,
+            password: input.password,
+          });
       if (!result.next) throw new Error("服务器未返回有效凭据");
       token = result.next;
       const identity = (await request("/api/session")).data;
@@ -425,6 +556,16 @@ function registerAuth(
       }
     }
     if (!token) throw new Error("请重新登录");
+    if (method === "voice.prepare" && selectedFiles?.length === 1) {
+      const generation = identityGeneration;
+      await request("/v1/session");
+      const audio = await require("./panorama/music.cjs").prepareVoice(
+        selectedFiles[0],
+      );
+      if (!token || generation !== identityGeneration)
+        throw Error("登录状态已变更");
+      return audio;
+    }
     if (method.startsWith("library.")) {
       const user = (await request("/v1/session")).data.userId;
       return library.action(user, method.slice(8), args[0]);
@@ -681,6 +822,8 @@ function registerAuth(
           if (generation !== identityGeneration || !token)
             throw new Error("请重新登录");
         },
+        undefined,
+        selectedFiles,
       );
       if (generation !== identityGeneration) throw new Error("请重新登录");
       if (
@@ -726,6 +869,65 @@ function registerAuth(
     }
     if (!commands.has(method)) throw new Error("此桌面能力未开放");
     return (await request(`/v1/commands/${method}`, args)).data;
+  }
+  async function observedDispatch(event, method, args, files) {
+    const stage = desktopStage(method),
+      started = Date.now(),
+      user = verifiedUserId;
+    if (!stage || !user) return dispatch(event, method, args, files);
+    let failure;
+    try {
+      return await dispatch(event, method, args, files);
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      if (user === verifiedUserId)
+        diagnostics.log(workflow.owner(user), {
+          at: new Date().toISOString(),
+          kind: "desktop",
+          stage,
+          code: failure ? failureKind(failure, stage) : "ok",
+          detail: errorDetail(failure),
+          durationMs: Math.min(86400000, Math.max(0, Date.now() - started)),
+        });
+    }
+  }
+  ipcMain.handle("identity:request", async (event, method, args) => {
+    try {
+      return await observedDispatch(event, method, args);
+    } catch (error) {
+      if (
+        method !== "login" &&
+        !(typeof method === "string" && method.startsWith("phone."))
+      )
+        throw error;
+      return {
+        error: {
+          status: error.status || 0,
+          message:
+            error instanceof TypeError
+              ? "暂时无法连接账号服务，请稍后重试"
+              : error.message,
+          code: error.code,
+        },
+      };
+    }
+  });
+  ipcMain.handle("identity:files", (event, method, paths, input) => {
+    if (
+      ![
+        "panorama.opening-clip-import",
+        "panorama.music-import",
+        "voice.prepare",
+      ].includes(method) ||
+      !Array.isArray(paths) ||
+      paths.length < 1 ||
+      paths.length > (method === "panorama.music-import" ? 100 : 1) ||
+      paths.some((file) => typeof file !== "string" || !path.isAbsolute(file))
+    )
+      throw Error("拖入文件无效");
+    return observedDispatch(event, method, [input || {}], paths);
   });
   app.on("will-quit", () => workflow.stop());
   return {
@@ -783,12 +985,16 @@ function registerAuth(
       const url = new URL(requestURL);
       const [, owner, kind, id, filename] = url.pathname.split("/");
       if (owner === workflow.owner(identity.userId)) {
-        if (kind === "opening" || kind === "music")
-          await workflow.ensureCloudFile(
+        if (kind === "opening" && /^[a-f0-9]{64}\.mp4$/.test(id) && !filename) {
+          const playable = await workflow.readyOpeningFile(
             owner,
-            kind,
-            kind === "opening" ? id.replace(/\.mp4$/, "") : id,
+            id.slice(0, -4),
           );
+          if (generation !== identityGeneration) throw Error("登录状态已变更");
+          return playable;
+        }
+        if (kind === "music" && !filename)
+          await workflow.resolveMusic(owner, id);
         if (kind === "jobs" && ["final.mp4", "cover.jpg"].includes(filename))
           await workflow.ensureCloudFile(owner, "film", id);
       }

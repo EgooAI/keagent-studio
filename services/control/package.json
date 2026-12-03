@@ -7,5 +7,11 @@
     "build": "next build",
     "start": "next start --hostname 127.0.0.1 --port 18080",
     "setup": "node --env-file-if-exists=../../.env.local setup.mjs"
+  },
+  "dependencies": {
+    "@alicloud/dypnsapi20170525": "^3.0.0",
+    "@alicloud/openapi-client": "^0.4.15",
+    "better-auth": "1.7.6",
+    "zod": "^4.6.7"
   }
 }

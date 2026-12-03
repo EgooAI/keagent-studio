@@ -25,7 +25,7 @@ export function voiceFormat(
 }
 export function validateRecordingDuration(duration: number) {
   if (!Number.isFinite(duration) || duration < 5 || duration > 30)
-    throw new Error("录音需要5–30秒，建议使用10–20秒的清晰单人讲话");
+    throw new Error("录音需要5–30秒，建议使用10–15秒的清晰单人讲话");
 }
 export async function validateRecording(file: File) {
   voiceFormat(file);
@@ -80,4 +80,79 @@ export function audioBlobURL(audio: string, mime: string) {
     character.charCodeAt(0),
   );
   return URL.createObjectURL(new Blob([bytes], { type: mime }));
+}
+
+export const voiceAccept = ".wav,.mp3,.m4a,.aac,.flac,.ogg,.webm";
+
+export async function localVoiceSample(
+  file: File,
+  microphone = false,
+): Promise<File> {
+  if (
+    !microphone &&
+    (!voiceAccept
+      .split(",")
+      .includes("." + file.name.split(".").pop()?.toLowerCase()) ||
+      file.size > 10 * 1024 * 1024)
+  )
+    throw Error("请选择不超过 10 MB 的支持格式录音");
+  const name = file.name.replace(/\.[^.]+$/, "") + ".wav";
+  if (!microphone && window.desktop?.importMedia) {
+    const audio = (await window.desktop.importMedia("voice.prepare", [
+      file,
+    ])) as string;
+    return new File(
+      [Uint8Array.from(atob(audio), (ch) => ch.charCodeAt(0))],
+      name,
+      { type: "audio/wav" },
+    );
+  }
+  const decoder = new AudioContext();
+  let decoded: AudioBuffer;
+  try {
+    decoded = await decoder.decodeAudioData(await file.arrayBuffer());
+  } finally {
+    await decoder.close();
+  }
+  const duration = microphone
+    ? Math.min(30, decoded.duration)
+    : decoded.duration;
+  validateRecordingDuration(duration);
+  const rate = 24000,
+    frames = Math.round(duration * rate);
+  const offline = new OfflineAudioContext(1, frames, rate);
+  const source = offline.createBufferSource();
+  source.buffer = decoded;
+  source.connect(offline.destination);
+  source.start();
+  const samples = (await offline.startRendering()).getChannelData(0);
+  const bytes = new ArrayBuffer(44 + frames * 2),
+    view = new DataView(bytes);
+  function tag(offset: number, text: string) {
+    for (let i = 0; i < text.length; i++)
+      view.setUint8(offset + i, text.charCodeAt(i));
+  }
+  tag(0, "RIFF");
+  view.setUint32(4, 36 + frames * 2, true);
+  tag(8, "WAVE");
+  tag(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, "data");
+  view.setUint32(40, frames * 2, true);
+  for (let i = 0; i < frames; i++)
+    view.setInt16(
+      44 + 2 * i,
+      Math.round(
+        Math.max(-1, Math.min(1, samples[i])) *
+          (samples[i] < 0 ? 32768 : 32767),
+      ),
+      true,
+    );
+  return new File([bytes], name, { type: "audio/wav" });
 }

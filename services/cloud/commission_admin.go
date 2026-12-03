@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -130,6 +131,9 @@ func recordTopup(ctx context.Context, tx *sql.Tx, a actor, in channelInput) (str
 		return "", err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO keagent_order(id,order_type,target_type,target_id,amount_fen,credits_granted,credit_lot_id,pay_note,operator_id,metadata) VALUES($1,'credit_topup','user',$2,$3,$4,$5,$6,$7,$8)`, o.id, in.UserID, in.AmountFen, credits, lot, in.PayNote, a.UserID, mustJSON(object{"storeId": o.store, "agentId": agent, "bdId": bd, "ownerUserId": owner}))
+	if err == nil {
+		err = writeCreditAudit(ctx, tx, a.UserID, "channel.order.activate", o.id, object{"ownerId": in.UserID, "orderId": o.id, "amountFen": in.AmountFen, "amount": credits, "lotId": lot, "storeId": o.store, "reason": in.PayNote, "result": "succeeded"})
+	}
 	return o.id, err
 }
 
@@ -178,10 +182,17 @@ ON CONFLICT (order_id,event_type,beneficiary_user_id,beneficiary_role) DO NOTHIN
 	return err
 }
 
-func refundOrder(ctx context.Context, tx *sql.Tx, a actor, key string) error {
+func refundOrder(ctx context.Context, tx *sql.Tx, a actor, key string, reasons ...string) error {
+	reason := "订单退单"
+	if len(reasons) > 0 && strings.TrimSpace(reasons[0]) != "" {
+		reason = strings.TrimSpace(reasons[0])
+	}
+	if len([]rune(reason)) > 300 {
+		return fail(422, "退单原因最多 300 字")
+	}
 	var status, lot, user, kind string
-	var granted int64
-	err := tx.QueryRowContext(ctx, `SELECT status,credit_lot_id,target_id,credits_granted,order_type FROM keagent_order WHERE id=$1 FOR UPDATE`, key).Scan(&status, &lot, &user, &granted, &kind)
+	var granted, fen int64
+	err := tx.QueryRowContext(ctx, `SELECT status,credit_lot_id,target_id,credits_granted,order_type,amount_fen FROM keagent_order WHERE id=$1 FOR UPDATE`, key).Scan(&status, &lot, &user, &granted, &kind, &fen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fail(404, "收款单不存在")
 	}
@@ -205,10 +216,15 @@ func refundOrder(ctx context.Context, tx *sql.Tx, a actor, key string) error {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,ref_id,operator_id) VALUES($1,$2,'adjust',$3,$4,$5,$6)`, id(), user, lot, -available, key, a.UserID); err != nil {
 			return err
 		}
-		if err = writeCreditAudit(ctx, tx, a.UserID, "credit.topup.refund", key, object{"recovered": available, "shortfall": granted - available}); err != nil {
+		if err = writeCreditAudit(ctx, tx, a.UserID, "credit.topup.refund", key, object{"recovered": available, "shortfall": granted - available, "orderId": key, "ownerId": user, "amountFen": fen, "before": available, "after": 0, "reason": reason, "result": "succeeded"}); err != nil {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE keagent_order SET status='refunded',refunded_at=now() WHERE id=$1`, key)
+	if kind != "credit_topup" {
+		if err = writeCreditAudit(ctx, tx, a.UserID, "channel.order.refund", key, object{"orderId": key, "before": "已入账", "after": "已退款", "amountFen": fen, "reason": reason, "result": "succeeded"}); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE keagent_order SET status='refunded',refunded_at=now(),metadata=metadata||jsonb_build_object('refundOperator',$2::text,'refundReason',$3::text) WHERE id=$1`, key, a.UserID, reason)
 	return err
 }

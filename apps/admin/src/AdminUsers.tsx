@@ -27,6 +27,8 @@ import { serviceRequest, type SessionUser } from "@keagent/api-client";
 import type {
   AccountProfile,
   AdminDevice,
+  AdminAudit as AuditRow,
+  AdminList,
   AdminUser,
   StoreRow,
 } from "@keagent/shared-types";
@@ -55,6 +57,9 @@ import {
   userLabel,
 } from "./admin-api";
 import AdminUserSelect from "./AdminUserSelect";
+import { AccountGovernance } from "./AccountGovernance";
+import { CreditReports } from "./CreditReports";
+import { auditActionLabels } from "./AdminAudit";
 import {
   ExpiryBadge,
   storeActivityColumns,
@@ -1605,6 +1610,94 @@ function DevicesTable() {
   );
 }
 
+function UserActivity({
+  userId,
+  kind,
+}: {
+  userId: string;
+  kind: "devices" | "audit" | "auth-audit";
+}) {
+  const [page, setPage] = useState(1);
+  const params = new URLSearchParams({
+    [kind === "devices" ? "ownerId" : "targetId"]: userId,
+    limit: "10",
+    offset: String((page - 1) * 10),
+  });
+  const request = useQuery({
+    queryKey: ["admin", kind, params.toString()],
+    queryFn: () =>
+      serviceRequest<AdminList<AdminDevice | AuditRow>>(
+        "/v1/admin/" + kind + "/list?" + params,
+      ),
+  });
+  if (request.error)
+    return (
+      <Alert
+        type="error"
+        title="关联记录读取失败"
+        description={request.error.message}
+      />
+    );
+  const pagination = {
+    current: page,
+    total: request.data?.total || 0,
+    pageSize: 10,
+    onChange: setPage,
+    showSizeChanger: false,
+  };
+  if (kind === "devices")
+    return (
+      <Table<AdminDevice>
+        rowKey="id"
+        size="small"
+        dataSource={request.data?.items as AdminDevice[]}
+        loading={request.isLoading}
+        pagination={pagination}
+        columns={[
+          { title: "设备名称", dataIndex: "name" },
+          { title: "平台", dataIndex: "platform" },
+          { title: "最近在线", dataIndex: "lastSeenAt", render: dateTime },
+          {
+            title: "状态",
+            render: (_, r) => (r.revoked ? "已解绑" : "已绑定"),
+          },
+        ]}
+      />
+    );
+  return (
+    <Table<AuditRow>
+      rowKey="id"
+      size="small"
+      dataSource={request.data?.items as AuditRow[]}
+      loading={request.isLoading}
+      pagination={pagination}
+      columns={[
+        { title: "时间", dataIndex: "createdAt", render: dateTime },
+        {
+          title: "操作",
+          render: (_, r) => auditActionLabels[r.action] || r.action,
+        },
+        {
+          title: "操作人",
+          render: (_, r) => r.actor?.name || r.actorId || "系统",
+        },
+        {
+          title: "结果",
+          render: (_, r) =>
+            ({ failed: "失败", succeeded: "成功", started: "已开始" })[
+              r.status || r.details?.result || ""
+            ] || "—",
+        },
+        {
+          title: "原因",
+          render: (_, r) =>
+            r.reason || r.details?.reason || r.details?.note || "—",
+        },
+      ]}
+    />
+  );
+}
+
 function UserDetail() {
   const { params, setParams } = useAdminParams();
   const userId = params.get("userId") || "";
@@ -1614,11 +1707,24 @@ function UserDetail() {
     queryFn: () => unwrap(auth.admin.getUser({ query: { id: userId } })),
   });
   const user = query.data;
+  const detail = useQuery({
+    queryKey: ["admin", "governance-profile", userId],
+    enabled: !!userId,
+    queryFn: () =>
+      serviceRequest<{
+        storeName: string;
+        storeId: string;
+        managedName: string;
+        planType: string;
+        archivedAt: string | null;
+      }>("/v1/governance/profile?userId=" + encodeURIComponent(userId)),
+    retry: false,
+  });
   return (
     <Drawer
       rootClassName="admin-detail-drawer"
       title="用户详情"
-      width={580}
+      width="min(1120px,96vw)"
       open={!!userId}
       onClose={() => setParams({ userId: undefined }, false)}
     >
@@ -1637,12 +1743,18 @@ function UserDetail() {
           <div className="admin-detail-summary">
             <strong>{user.name || "未命名用户"}</strong>
             <Tag color={user.banned ? "default" : "green"}>
-              {user.banned ? "已停用" : "正常"}
+              {detail.data?.archivedAt
+                ? "已归档"
+                : user.banned
+                  ? "已停用"
+                  : "正常"}
             </Tag>
             <Tag
               color={(user.role || "").includes("admin") ? "purple" : "blue"}
             >
-              {roleLabel(user.role || "user")}
+              {detail.data?.managedName
+                ? "门店管理员"
+                : roleLabel(user.role || "user")}
             </Tag>
           </div>
           <Descriptions
@@ -1657,14 +1769,39 @@ function UserDetail() {
               },
               { key: "email", label: "登录邮箱", children: user.email },
               {
+                key: "store",
+                label: "账号归属",
+                children: detail.error
+                  ? "归属信息加载失败"
+                  : detail.data?.storeName ||
+                    (detail.data?.planType === "personal"
+                      ? "个人客户"
+                      : "未归属门店"),
+              },
+              ...(detail.data?.managedName
+                ? [
+                    {
+                      key: "managed",
+                      label: "管理门店",
+                      children: detail.data.managedName,
+                    },
+                  ]
+                : []),
+              {
                 key: "role",
                 label: "角色",
-                children: roleLabel(user.role || "user"),
+                children: detail.data?.managedName
+                  ? "门店管理员"
+                  : roleLabel(user.role || "user"),
               },
               {
                 key: "state",
                 label: "账号状态",
-                children: user.banned ? "已停用" : "正常",
+                children: detail.data?.archivedAt
+                  ? "已归档"
+                  : user.banned
+                    ? "已停用"
+                    : "正常",
               },
               ...(user.banned
                 ? [
@@ -1702,17 +1839,54 @@ function UserDetail() {
             >
               <Button>查看账号操作记录</Button>
             </Link>
+            <Link
+              to={
+                "/admin/audit?tab=business&targetId=" +
+                encodeURIComponent(user.id)
+              }
+            >
+              <Button>查看业务操作记录</Button>
+            </Link>
           </Space>
-          <p className="admin-secondary admin-block">
-            仅展示账号资料，不显示登录凭据。
-          </p>
+          <Tabs
+            key={user.id}
+            defaultActiveKey="credits"
+            destroyOnHidden
+            items={[
+              {
+                key: "credits",
+                label: "积分流水",
+                children: (
+                  <>
+                    <h3 className="admin-detail-heading">个人积分明细</h3>
+                    <CreditReports ownerId={user.id} initialView="entries" />
+                  </>
+                ),
+              },
+              {
+                key: "devices",
+                label: "用户设备",
+                children: <UserActivity userId={user.id} kind="devices" />,
+              },
+              {
+                key: "audit",
+                label: "业务操作",
+                children: <UserActivity userId={user.id} kind="audit" />,
+              },
+              {
+                key: "auth",
+                label: "账号安全",
+                children: <UserActivity userId={user.id} kind="auth-audit" />,
+              },
+            ]}
+          />
         </>
       )}
     </Drawer>
   );
 }
 
-const validTabs = ["stores", "personal", "all", "devices"];
+const validTabs = ["stores", "personal", "all", "devices", "governance"];
 
 export default function AdminUsers({
   currentUser,
@@ -1763,6 +1937,11 @@ export default function AdminUsers({
             key: "all",
             label: "全部账号与管理员",
             children: <AllUsersTab ops={ops} />,
+          },
+          {
+            key: "governance",
+            label: "管理员与归档",
+            children: <AccountGovernance currentId={currentUser.userId} />,
           },
           {
             key: "devices",

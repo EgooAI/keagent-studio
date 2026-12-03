@@ -100,7 +100,7 @@ func (s *server) channelRead(ctx context.Context, path string, q url.Values) (an
  LEFT JOIN keagent_partner bdp ON bdp.id=p.bd_id
  LEFT JOIN "user" bdu ON bdu.id=bdp.user_id
  LEFT JOIN LATERAL(SELECT sum(remaining) FILTER(WHERE kind='purchased') purchased,sum(remaining) FILTER(WHERE kind='granted' AND expires_at>now()) granted FROM keagent_credit_lot WHERE owner_id=u.id) bal ON true
- ORDER BY u.name,u.id`)
+ WHERE to_jsonb(u)->>'keagent_archived_at' IS NULL ORDER BY u.name,u.id`)
 	case "orders":
 		return s.channelOrders(ctx, q)
 	case "commissions":
@@ -125,16 +125,21 @@ func (s *server) commissions(ctx context.Context, q url.Values, user, role strin
 }
 
 type PortalMe struct {
-	IsAdmin     bool         `json:"isAdmin"`
-	Roles       []string     `json:"roles"`
-	Agent       channelRow   `json:"agent"`
-	BD          channelRow   `json:"bd"`
-	OwnedStores []channelRow `json:"ownedStores"`
+	ManagedStores []channelRow `json:"managedStores,omitempty"`
+	IsAdmin       bool         `json:"isAdmin"`
+	Roles         []string     `json:"roles"`
+	Agent         channelRow   `json:"agent"`
+	BD            channelRow   `json:"bd"`
+	OwnedStores   []channelRow `json:"ownedStores"`
 }
 
 func (s *server) portalMe(ctx context.Context, a actor) (PortalMe, error) {
 	me := PortalMe{IsAdmin: strings.Contains(","+a.Role+",", ",admin,"), Roles: []string{}}
 	stores, err := channelList(ctx, s.db, `SELECT id,name,seat_limit,expires_at FROM keagent_store WHERE owner_user_id=$1 ORDER BY name`, a.UserID)
+	if err != nil {
+		return me, err
+	}
+	me.ManagedStores, err = channelList(ctx, s.db, "SELECT s.id,s.name FROM keagent_store_manager m JOIN keagent_store s ON s.id=m.store_id WHERE m.user_id=$1 AND s.status='active' AND (s.expires_at IS NULL OR s.expires_at>now()) ORDER BY s.name", a.UserID)
 	if err != nil {
 		return me, err
 	}

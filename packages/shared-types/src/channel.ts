@@ -158,6 +158,7 @@ export interface EffectiveCreditPricing {
   creditsPerYuan: number;
 }
 export interface PortalMe {
+  managedStores?: { id: string; name: string }[];
   isAdmin: boolean;
   roles: PortalRole[];
   agent: PartnerRow | null;

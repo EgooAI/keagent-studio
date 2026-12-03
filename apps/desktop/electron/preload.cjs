@@ -1,4 +1,12 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
+ipcRenderer.on("identity:resume", () =>
+  window.dispatchEvent(new Event("keagent:check-session")),
+);
+ipcRenderer.on("identity:expired", (_, message) =>
+  window.dispatchEvent(
+    new CustomEvent("keagent:unauthorized", { detail: { message } }),
+  ),
+);
 ipcRenderer.on("credits:problem", (_, code) => {
   if (code === "CREDITS_INSUFFICIENT")
     window.dispatchEvent(new Event("keagent:insufficient-credits"));
@@ -29,6 +37,10 @@ contextBridge.exposeInMainWorld(
         return () => ipcRenderer.removeListener("updates:changed", handler);
       },
     }),
+    importMedia: (method, files, input = {}) => {
+      const paths = files.map((file) => webUtils.getPathForFile(file));
+      return ipcRenderer.invoke("identity:files", method, paths, input);
+    },
     platform: process.platform,
     mode: "authenticated",
     request: (method, args) =>

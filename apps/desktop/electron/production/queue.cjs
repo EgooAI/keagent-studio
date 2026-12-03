@@ -3,6 +3,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { renderShotFrame } = require("./station-projection.cjs");
 const stationViews = require("./station-views.cjs");
+const { taskContext, failureKind } = require("../observability.cjs");
 const { randomUUID } = require("node:crypto");
 const factory = require("./factory.cjs");
 const { coverHooks } = require("./cover-hooks.mjs");
@@ -121,8 +122,10 @@ class ProductionQueue {
       const jobs = new Map(state.jobs.map((job) => [job.id, job]));
       let interrupted = 0;
       for (const item of data.items) {
-        if (item.phase === "preparing") item.phase = "pending";
-        else if (item.phase === "running") {
+        if (item.phase === "preparing") {
+          item.phase = "pending";
+          item.interruptedPreparation = true;
+        } else if (item.phase === "running") {
           const job = jobs.get(item.jobId);
           item.phase =
             job?.status === "succeeded"
@@ -1400,6 +1403,9 @@ class ProductionQueue {
   }
 
   run(scope, item, step) {
+    return taskContext.run(item.id, () => this.runStep(scope, item, step));
+  }
+  runStep(scope, item, step) {
     const controller = step === "prepare" ? new AbortController() : undefined;
     if (controller)
       this.preparing.set(item.id, { propertyId: item.property.id, controller });
@@ -1516,7 +1522,19 @@ class ProductionQueue {
             : "failed";
         try {
           assertCurrent();
-          patch({ phase, error: reason(error) });
+          patch({
+            phase,
+            error: reason(error),
+            failureStage: step === "prepare" ? "preparing" : undefined,
+            failureKind:
+              step === "archive"
+                ? "archive"
+                : job?.failureKind ||
+                  failureKind(
+                    error,
+                    step === "prepare" ? "preparing" : job?.stage || "render",
+                  ),
+          });
           if (phase === "failed" || phase === "archiveFailed")
             await this.workflow.releaseVideoHold(owner, item.id);
         } catch (checkpointError) {

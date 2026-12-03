@@ -8,6 +8,7 @@ import (
 )
 
 const desktopSessionSchema = `
+CREATE TABLE IF NOT EXISTS keagent_session_end(session_id text PRIMARY KEY,owner_id text NOT NULL,reason text NOT NULL,expires_at timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS keagent_active_desktop(owner_id text PRIMARY KEY, device_id text NOT NULL, session_id text NOT NULL);
 ALTER TABLE keagent_active_desktop ADD COLUMN IF NOT EXISTS pending_work boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS keagent_retired_desktop_session(owner_id text NOT NULL, session_id text NOT NULL, PRIMARY KEY(owner_id,session_id));

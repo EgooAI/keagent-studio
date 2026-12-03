@@ -1,5 +1,7 @@
 import { getMigrations } from "@app/auth-sdk/migrations";
 import { getAuth } from "./lib/auth.mjs";
+import { staffIdentitySchema } from "./lib/staff-auth.mjs";
+import { phoneSchema } from "./lib/phone-auth.mjs";
 const auth = getAuth();
 const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim();
 const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
@@ -10,6 +12,8 @@ if (password && password.length < minPasswordLength)
   throw new Error(`管理员初始密码至少需要 ${minPasswordLength} 个字符。`);
 
 await (await getMigrations(auth.options)).runMigrations();
+await auth.options.database.query(phoneSchema);
+await auth.options.database.query(staffIdentitySchema);
 if (email && password) {
   const context = await auth.$context;
   const existing = await context.internalAdapter.findUserByEmail(email);

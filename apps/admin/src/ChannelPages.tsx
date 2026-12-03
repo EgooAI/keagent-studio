@@ -8,7 +8,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  Popconfirm,
   Progress,
   Select,
   Space,
@@ -573,6 +572,8 @@ export function PartnersPage() {
 }
 
 export function OrdersPage() {
+  const [refund, setRefund] = useState<OrderRow | null>(null),
+    [reason, setReason] = useState("");
   const [params, setParams] = useState<Record<string, string>>({});
   const patch = (k: string, v?: string) =>
     setParams((p) => ({ ...p, [k]: v || "" }));
@@ -745,29 +746,56 @@ export function OrdersPage() {
             align: "right" as const,
             render: (_, r) =>
               r.status === "activated" ? (
-                <Popconfirm
-                  title={
-                    r.orderType === "credit_topup"
-                      ? "确认收回该单剩余积分，并冲红已有的历史充值分润？"
-                      : "确认退单并冲红该单全部分润？"
-                  }
-                  okText="确认退单"
-                  cancelText="取消"
-                  okButtonProps={{ danger: true }}
-                  onConfirm={() =>
-                    save("orders/" + encodeURIComponent(r.id) + "/refund", {})
-                  }
+                <Button
+                  type="link"
+                  disabled={busy}
+                  danger
+                  onClick={() => {
+                    setReason("");
+                    setRefund(r);
+                  }}
                 >
-                  <Button type="link" disabled={busy} danger>
-                    退单冲红
-                  </Button>
-                </Popconfirm>
+                  退单冲红
+                </Button>
               ) : (
                 <span className="admin-empty-val">已冲红</span>
               ),
           },
         ]}
       />
+      <Modal
+        title="确认退单冲红"
+        open={!!refund}
+        onCancel={() => !busy && setRefund(null)}
+        confirmLoading={busy}
+        okText="确认退单"
+        okButtonProps={{ danger: true, disabled: !reason.trim() }}
+        onOk={async () => {
+          if (
+            refund &&
+            reason.trim() &&
+            (await save("orders/" + encodeURIComponent(refund.id) + "/refund", {
+              reason: reason.trim(),
+            }))
+          )
+            setRefund(null);
+        }}
+      >
+        <p>
+          {refund?.orderType === "credit_topup"
+            ? "将收回该单剩余积分，并冲红该单分润。"
+            : "将冲红该单分润。"}{" "}
+          订单 {refund?.id}
+        </p>
+        <label>
+          退单原因
+          <Input.TextArea
+            value={reason}
+            maxLength={300}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+      </Modal>
     </section>
   );
 }

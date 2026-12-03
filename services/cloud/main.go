@@ -97,7 +97,7 @@ func initial(name string) object {
 	return w
 }
 
-const schema = desktopSessionSchema + librarySchema + aiSettingsSchema + minimaxOpeningSchema + creditSchema + creditPilotSchema + providerUsageSchema + `
+var schema = desktopSessionSchema + librarySchema + aiSettingsSchema + minimaxOpeningSchema + creditSchema + creditPilotSchema + providerUsageSchema + `
 CREATE TABLE IF NOT EXISTS keagent_workspace (owner_id text PRIMARY KEY, payload jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS keagent_resource (id text PRIMARY KEY, payload jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS keagent_factory_mix (
@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS keagent_device (id text PRIMARY KEY, owner_id text NO
 CREATE TABLE IF NOT EXISTS keagent_setting (id text PRIMARY KEY, payload jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS keagent_audit (id text PRIMARY KEY, actor_id text NOT NULL, action text NOT NULL, target_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE keagent_audit ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
-` + channelCommercialSchema
+` + channelCommercialSchema + governanceSchema + observabilitySchema + publicMusicSchema
 
 func (s *server) verify(r *http.Request, body []byte) (actor, error) {
 	var a actor
@@ -202,16 +202,28 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/v1/collection/comments/import") {
 		limit = 2 << 20
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-	if err != nil {
-		respond(w, nil, fail(413, "请求过大"))
-		return
+	var body []byte
+	var err error
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/admin/music/upload" {
+		// Authenticate the bearer and check platform access before consuming a large file.
+		if r.Header.Get("Authorization") == "" {
+			respond(w, nil, fail(401, "请使用管理员账号登录"))
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, publicMusicLimit+(256<<10))
+	} else {
+		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+		if err != nil {
+			respond(w, nil, fail(413, "请求过大"))
+			return
+		}
 	}
 	a, err := s.authenticate(r, body)
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
+	r = monitoredRequest(s, r, a, w)
 	var displaced bool
 	if s.db != nil {
 		err = s.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM keagent_retired_desktop_session WHERE owner_id=$1 AND session_id=$2)", a.UserID, a.SessionID).Scan(&displaced)
@@ -236,6 +248,30 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/music/tracks" {
+		rows, e := s.publicMusicList(r.Context(), false)
+		respond(w, rows, e)
+		return
+	}
+	if track, ok := strings.CutPrefix(r.URL.Path, "/v1/music/file/"); ok && r.Method == http.MethodGet {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(4 * time.Minute))
+		s.publicMusicAudio(w, r, a, track)
+		return
+	}
+	if r.URL.Path == "/v1/diagnostics/upload" || r.URL.Path == "/v1/monitor/tasks" {
+		if r.Method != http.MethodPost || a.DeviceID == "" {
+			respond(w, nil, fail(403, "请使用当前登录的桌面端"))
+			return
+		}
+		var v any
+		if r.URL.Path == "/v1/diagnostics/upload" {
+			v, err = s.uploadDiagnostic(r.Context(), a, body)
+		} else {
+			v, err = s.uploadTaskObservations(r.Context(), a, body)
+		}
+		respond(w, v, err)
+		return
+	}
 	if op, ok := strings.CutPrefix(r.URL.Path, "/v1/library/"); ok {
 		if r.Method != "POST" || a.DeviceID == "" {
 			respond(w, nil, fail(403, "请使用当前登录的桌面端"))
@@ -253,6 +289,19 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		r = r.WithContext(ctx)
 	}
+	if strings.HasPrefix(r.URL.Path, "/v1/governance/") {
+		v, e := s.governance(r, a, body)
+		if e != nil && r.Method == "POST" {
+			var input staffInput
+			_ = json.Unmarshal(body, &input)
+			op := strings.TrimPrefix(r.URL.Path, "/v1/governance/")
+			if len(op) <= 24 && len(input.UserID) <= 180 {
+				_ = writeCreditAudit(r.Context(), s.db, a.UserID, "governance."+op, input.UserID, object{"result": "failed", "reason": safeGovernanceFailure(e)})
+			}
+		}
+		respond(w, v, e)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/v1/portal/") {
 		v, e := s.portal(r, a)
 		respond(w, v, e)
@@ -263,7 +312,15 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(w, nil, fail(403, "需要管理员权限"))
 			return
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/admin/music/upload" {
+			controller := http.NewResponseController(w)
+			_ = controller.SetReadDeadline(time.Now().Add(3 * time.Minute))
+			_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Minute))
+		}
 		v, e := s.admin(r, a, body)
+		if e != nil && r.Method == "POST" {
+			s.auditFailedFinance(r, a, body, e)
+		}
 		respond(w, v, e)
 		return
 	}
@@ -494,6 +551,14 @@ func (s *server) command(ctx context.Context, a actor, cmd string, args []any) (
 		if patch == nil {
 			return nil, fail(422, "资料无效")
 		}
+		if value, present := patch["name"]; present {
+			name, ok := value.(string)
+			name = strings.TrimSpace(name)
+			if !ok || len([]rune(name)) < 1 || len([]rune(name)) > 32 {
+				return nil, fail(422, "昵称需为 1–32 个字符")
+			}
+			patch["name"] = name
+		}
 		for _, k := range []string{"name", "brokerage", "city", "regions", "phone", "introduction", "defaults"} {
 			if v, ok := patch[k]; ok {
 				obj(w["profile"])[k] = v
@@ -704,6 +769,20 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/admin/douyin/") {
 		return s.adminDouyin(r, a, body)
+	}
+	switch {
+	case r.URL.Path == "/v1/admin/music" && r.Method == http.MethodGet:
+		return s.publicMusicList(ctx, true)
+	case r.URL.Path == "/v1/admin/music/upload" && r.Method == http.MethodPost:
+		return s.uploadPublicMusic(r, a)
+	case r.URL.Path == "/v1/admin/music/update" && r.Method == http.MethodPost:
+		return s.updatePublicMusic(ctx, a, body)
+	case r.URL.Path == "/v1/admin/runtime" && r.Method == http.MethodGet:
+		return s.runtimeMonitor(ctx, r.URL.Query())
+	case r.URL.Path == "/v1/admin/diagnostics" && r.Method == http.MethodGet:
+		return s.listDiagnostics(ctx, r.URL.Query())
+	case r.URL.Path == "/v1/admin/diagnostics/download" && r.Method == http.MethodPost:
+		return s.downloadDiagnostic(ctx, a, body)
 	}
 	kind := strings.TrimPrefix(r.URL.Path, "/v1/admin/")
 	if kind == "settlements" || strings.HasPrefix(kind, "settlements/") {
@@ -1160,7 +1239,7 @@ func completionWithInstruction(ctx context.Context, client *http.Client, endpoin
 	property, _ := json.Marshal(p)
 	return completionWithContent(ctx, client, endpoint, model, key, string(property), instruction, nil)
 }
-func completionWithContent(ctx context.Context, client *http.Client, endpoint, model, key string, content any, instruction string, temperature *float64) (string, error) {
+func completionWithContent(ctx context.Context, client *http.Client, endpoint, model, key string, content any, instruction string, temperature *float64) (result string, callErr error) {
 	body := object{"model": model, "messages": []any{object{"role": "system", "content": instruction}, object{"role": "user", "content": content}}}
 	if temperature != nil {
 		body["temperature"] = *temperature
@@ -1176,23 +1255,25 @@ func completionWithContent(ctx context.Context, client *http.Client, endpoint, m
 	if scope := usageScope(ctx); scope.server != nil {
 		defer func() { scope.server.recordProviderUsage(ctx, usage) }()
 	}
+	finish := startServiceCall(ctx, "script", "script", usage.Provider, model)
+	defer func() { finish(callErr) }()
 	response, err := client.Do(req)
 	if err != nil {
-		return "", errors.New("供应商结果未知，请核查后再处理，不要直接重试")
+		return "", transportFailure(errors.New("供应商结果未知，请核查后再处理，不要直接重试"), err)
 	}
 	defer response.Body.Close()
 	usage.ProviderRef = response.Header.Get("X-Request-Id")
 	if response.StatusCode/100 != 2 {
 
 		if response.StatusCode >= 500 {
-			return "", errors.New("供应商结果未知：服务异常，请先核查，不要直接重试")
+			return "", providerStatusFailure(response.StatusCode, errors.New("供应商结果未知：服务异常，请先核查，不要直接重试"))
 		}
 		usage.Status = "failed"
-		return "", fmt.Errorf("AI 服务返回 HTTP %d，请检查服务端配置", response.StatusCode)
+		return "", providerStatusFailure(response.StatusCode, fmt.Errorf("AI 服务返回 HTTP %d，请检查服务端配置", response.StatusCode))
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
 	if err != nil || len(data) > 1<<20 {
-		return "", errors.New("供应商结果未知：读取响应失败")
+		return "", transportFailure(errors.New("供应商结果未知：读取响应失败"), err)
 	}
 	var output struct {
 		Choices []struct{ Message struct{ Content string } }
@@ -1229,6 +1310,9 @@ func main() {
 	}
 	if _, err = db.Exec(schema); err != nil {
 		log.Fatal("business migration failed")
+	}
+	if err = seedPublicMusic(context.Background(), db); err != nil {
+		log.Fatalf("public music migration failed: %v", err)
 	}
 	if err = seedVideoTemplates(context.Background(), db); err != nil {
 		log.Fatal("video template migration failed")
@@ -1290,6 +1374,7 @@ func main() {
 		origins = "http://127.0.0.1:5174,http://127.0.0.1:5173"
 	}
 	s := &server{mediaStore: configuredLibrary(), db: db, secret: secret, jwt: verifier, origins: strings.Split(origins, ",")}
+	go s.diagnosticJanitor(context.Background())
 	go s.libraryJanitor(context.Background())
 	go s.work(context.Background())
 	go s.douyinBackground(context.Background())

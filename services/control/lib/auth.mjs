@@ -1,6 +1,8 @@
 import { APIError, BASE_ERROR_CODES, betterAuth } from "@app/auth-sdk/server";
 import { admin, bearer, jwt } from "@app/auth-sdk/plugins";
 import { Pool } from "pg";
+import { staffAuth } from "./staff-auth.mjs";
+import { phoneAuth } from "./phone-auth.mjs";
 
 const minPasswordLength = 8;
 let instance;
@@ -11,9 +13,10 @@ export function getAuth() {
   }
   if (process.env.BETTER_AUTH_SECRET.length < 32)
     throw new Error("服务端密钥至少 32 字符");
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   instance = betterAuth({
     appName: "AI来客",
-    database: new Pool({ connectionString: process.env.DATABASE_URL }),
+    database: pool,
     secret: process.env.BETTER_AUTH_SECRET,
     baseURL: process.env.BETTER_AUTH_URL || "http://127.0.0.1:18080",
     basePath: "/api/auth",
@@ -29,6 +32,20 @@ export function getAuth() {
     },
     hooks: {
       async before(ctx) {
+        if (
+          ctx.path === "/admin/remove-user" ||
+          (ctx.request &&
+            (ctx.path === "/admin/set-role" ||
+              (ctx.path === "/admin/update-user" &&
+                Object.hasOwn(ctx.body?.data || {}, "role")) ||
+              (ctx.path === "/admin/create-user" &&
+                ((ctx.body?.role && ctx.body.role !== "user") ||
+                  Object.hasOwn(ctx.body?.data || {}, "role")))))
+        ) {
+          throw new APIError("FORBIDDEN", {
+            message: "请通过后台账号治理办理归档或管理员授权",
+          });
+        }
         const password = ctx.body?.password;
         if (
           ctx.path === "/admin/create-user" &&
@@ -44,6 +61,8 @@ export function getAuth() {
     },
     session: { cookieCache: { enabled: false } },
     plugins: [
+      phoneAuth(pool),
+      staffAuth(pool),
       admin({ auditLog: true }),
       bearer({ requireSignature: true }),
       jwt({

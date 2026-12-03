@@ -1,3 +1,4 @@
+import { RuntimeMonitor, DiagnosticReports } from "./RuntimeMonitor";
 import { Alert, App, Button, Empty, Skeleton, Tabs, Tag } from "antd";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -111,7 +112,10 @@ export default function AdminAI() {
   const serviceButtons = useRef(new Map<string, HTMLButtonElement>());
   const lastService = useRef<string | null>(null);
   const prompted = useRef(false);
-  const activeTab = params.get("tab") === "voices" ? "voices" : "services";
+  const selectedTab = params.get("tab") || "services";
+  const activeTab = ["voices", "runtime", "diagnostics"].includes(selectedTab)
+    ? selectedTab
+    : "services";
   const query = useQuery({
     queryKey: ["admin", "ai-config"],
     queryFn: () => serviceRequest<AdminAIConfig>("/v1/admin/ai-config"),
@@ -381,6 +385,12 @@ export default function AdminAI() {
               )}
             </>
           ),
+        },
+        { key: "runtime", label: "运行监控", children: <RuntimeMonitor /> },
+        {
+          key: "diagnostics",
+          label: "诊断日志",
+          children: <DiagnosticReports />,
         },
         {
           key: "voices",

@@ -312,6 +312,7 @@ export function ProfileDrawer({
                 : "accounts/" + encodeURIComponent(profile.userId) + "/profile",
               {
                 ...profileValues(v),
+                reason: v.reason,
                 ...(!expiryEdited && !opening ? { expiresAt: undefined } : {}),
                 userId: profile.userId,
               },
@@ -321,6 +322,33 @@ export function ProfileDrawer({
             close();
         }}
       >
+        <Form.Item
+          noStyle
+          shouldUpdate={(a, b) =>
+            a.storeId !== b.storeId || a.planType !== b.planType
+          }
+        >
+          {({ getFieldValue }) =>
+            !opening &&
+            (getFieldValue("planType") === "enterprise"
+              ? getFieldValue("storeId")
+              : "") !== (profile.storeId || "") ? (
+              <Form.Item
+                name="reason"
+                label="调整归属原因"
+                rules={[
+                  {
+                    required: true,
+                    whitespace: true,
+                    message: "请填写调整原因",
+                  },
+                ]}
+              >
+                <Input maxLength={300} />
+              </Form.Item>
+            ) : null
+          }
+        </Form.Item>
         <ProfileFields opening={opening} previousPlan={profile.planType} />
         <Button htmlType="submit" type="primary" loading={busy}>
           保存

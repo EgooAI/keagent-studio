@@ -68,7 +68,7 @@ func runBeikeCLI(ctx context.Context, executable, key, operation, city, value st
 
 // runBeikeCLIArgs 以任意参数运行贝壳 CLI 子进程，并复用缓存与并发闸门。
 // strict 为 true 时要求输出是 {ok,data} 封套（search/detail 用）；为 false 时接受非封套输出（如 contact 的人读文本）。
-func runBeikeCLIArgs(ctx context.Context, executable, key string, args []string, strict bool) ([]byte, error) {
+func runBeikeCLIArgs(ctx context.Context, executable, key string, args []string, strict bool) (result []byte, callErr error) {
 	if !filepath.IsAbs(executable) {
 		return nil, errors.New("请配置贝壳 CLI 可执行文件的绝对路径")
 	}
@@ -111,6 +111,8 @@ func runBeikeCLIArgs(ctx context.Context, executable, key string, args []string,
 	stdout := &beikeCLIOutput{limit: 4 << 20}
 	stderr := &beikeCLIOutput{limit: 64 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	finish := startServiceCall(ctx, "beike-cli", "beike-cli", "beike", "CLI")
+	defer func() { finish(callErr) }()
 	runErr := cmd.Run()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

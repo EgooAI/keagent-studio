@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { CreditReports } from "./CreditReports";
 import { useEffect, useState } from "react";
 import {
   Alert,
@@ -590,7 +592,14 @@ function OwnerDetailDrawer({
             ]}
           />
 
-          <h3 className="admin-detail-heading">变动流水（最近 50 条）</h3>
+          <div className="admin-section-heading">
+            <h3 className="admin-detail-heading">变动流水（最近 50 条）</h3>
+            <Link
+              to={"/admin/users?userId=" + encodeURIComponent(ownerId || "")}
+            >
+              查看全部积分明细
+            </Link>
+          </div>
           <Table
             size="small"
             rowKey={(row, idx) =>
@@ -1661,7 +1670,16 @@ const legacyTabRedirect: Record<string, { tab: string; sub?: string }> = {
   "lead-trial": { tab: "auxiliary", sub: "lead-trial" },
 };
 
-const validTabs = ["balances", "holds", "pricing", "analytics", "auxiliary"];
+const validTabs = [
+  "overview",
+  "daily",
+  "entries",
+  "balances",
+  "holds",
+  "pricing",
+  "analytics",
+  "auxiliary",
+];
 
 export default function AdminCredits() {
   const { params, setParams } = useAdminParams();
@@ -1714,6 +1732,21 @@ export default function AdminCredits() {
                 onOperate={(ownerId) => setOpTarget({ open: true, ownerId })}
               />
             ),
+          },
+          {
+            key: "overview",
+            label: "平台积分概览",
+            children: <CreditReports initialView="groups" />,
+          },
+          {
+            key: "daily",
+            label: "每日流水",
+            children: <CreditReports initialView="daily" />,
+          },
+          {
+            key: "entries",
+            label: "逐笔明细",
+            children: <CreditReports initialView="entries" />,
           },
           {
             key: "holds",

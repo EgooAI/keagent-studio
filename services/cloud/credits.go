@@ -696,7 +696,7 @@ func (s *server) adjustCredits(ctx context.Context, ownerID string, delta int64,
 	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(remaining),0) FROM keagent_credit_lot WHERE owner_id=$1`, ownerID).Scan(&balance); err != nil {
 		return nil, err
 	}
-	if err = writeCreditAudit(ctx, tx, operatorID, "credit.adjust", ownerID, object{"delta": delta, "note": note}); err != nil {
+	if err = writeCreditAudit(ctx, tx, operatorID, "credit.adjust", ownerID, object{"delta": delta, "note": note, "balanceBefore": balance - delta, "balanceAfter": balance, "result": "succeeded"}); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {

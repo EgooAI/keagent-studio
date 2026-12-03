@@ -347,11 +347,11 @@ func (s *server) adminCreditGrant(ctx context.Context, a actor, input object) (a
 	if err != nil {
 		return nil, err
 	}
-	if err = writeCreditAudit(ctx, tx, a.UserID, "credit.grant", ownerID, object{"kind": kind, "amount": amount, "validityDays": days, "note": note, "lotId": lotID}); err != nil {
-		return nil, err
-	}
 	var balance int64
 	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(remaining),0) FROM keagent_credit_lot WHERE owner_id=$1`, ownerID).Scan(&balance); err != nil {
+		return nil, err
+	}
+	if err = writeCreditAudit(ctx, tx, a.UserID, "credit.grant", ownerID, object{"result": "succeeded", "kind": kind, "amount": amount, "validityDays": days, "note": note, "lotId": lotID, "balanceBefore": balance - amount, "balanceAfter": balance}); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {

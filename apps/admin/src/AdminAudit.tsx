@@ -27,6 +27,21 @@ import AdminUserSelect from "./AdminUserSelect";
 import { resourceTypeLabels } from "./ResourcesPanel";
 
 export const auditActionLabels: Record<string, string> = {
+  "music.upload": "上传公共音乐",
+  "music.edit": "编辑公共音乐",
+  "music.publish": "上架公共音乐",
+  "music.unpublish": "下架公共音乐",
+  "diagnostics.download": "下载客户端诊断日志",
+  "governance.create": "创建后台账号",
+  "governance.access": "调整管理员权限",
+  "governance.archive": "归档账号",
+  "governance.restore": "恢复归档账号",
+  "governance.enable": "启用账号",
+  "governance.disable": "停用账号",
+  "governance.transfer": "调整门店归属",
+  "credit.topup.refund": "充值退单回收积分",
+  "channel.order.activate": "确认收款入账",
+  "channel.order.refund": "订单退单冲红",
   "admin.create-user": "创建用户",
   "admin.ban-user": "停用用户",
   "admin.unban-user": "启用用户",
@@ -84,6 +99,21 @@ const detailLabels: Record<string, string> = {
   deviceName: "设备名称",
   ownerId: "归属用户编号",
   reason: "操作原因",
+  before: "变更前",
+  after: "变更后",
+  storeId: "门店编号",
+  orderId: "订单编号",
+  amount: "积分数",
+  delta: "增减积分",
+  note: "备注",
+  lotId: "积分批次",
+  holdId: "冻结单",
+  balanceBefore: "变更前可用积分",
+  balanceAfter: "变更后可用积分",
+  recovered: "实际回收积分",
+  shortfall: "未收回积分",
+  amountFen: "金额（分）",
+  kind: "积分类型",
   role: "角色",
   email: "邮箱",
   banReason: "停用原因",
@@ -93,6 +123,9 @@ const detailLabels: Record<string, string> = {
 };
 
 function detailValue(key: string, value: string) {
+  if (key === "result") return statusLabels[value] || value;
+  if ((key === "before" || key === "after") && value === "")
+    return "未归属门店";
   if (key === "published") return value === "true" ? "已上架" : "未上架";
   if (key === "type")
     return (
@@ -184,21 +217,21 @@ export default function AdminAudit() {
                 ...actions.map(([value, label]) => ({ value, label })),
               ]}
             />
-            {account && (
-              <Select
-                aria-label="操作结果"
-                value={params.get("status") || ""}
-                style={{ width: 124 }}
-                onChange={(status) => setParams({ status })}
-                options={[
-                  { value: "", label: "全部结果" },
-                  ...Object.entries(statusLabels).map(([value, label]) => ({
-                    value,
-                    label,
-                  })),
-                ]}
-              />
-            )}
+
+            <Select
+              aria-label="操作结果"
+              value={params.get("status") || ""}
+              style={{ width: 124 }}
+              onChange={(status) => setParams({ status })}
+              options={[
+                { value: "", label: "全部结果" },
+                ...Object.entries(statusLabels).map(([value, label]) => ({
+                  value,
+                  label,
+                })),
+              ]}
+            />
+
             <AdminUserSelect
               label="操作人"
               value={params.get("actorId") || undefined}
@@ -321,28 +354,24 @@ export default function AdminAudit() {
                   ? userLink(r.target, r.targetId)
                   : r.targetLabel || "对象不可用",
             },
-            ...(account
-              ? [
-                  {
-                    title: "结果",
-                    key: "status",
-                    width: 100,
-                    render: (_: unknown, r: AuditRecord) => (
-                      <Tag
-                        color={
-                          r.status === "failed"
-                            ? "red"
-                            : r.status === "succeeded"
-                              ? "green"
-                              : "default"
-                        }
-                      >
-                        {statusLabels[r.status || ""] || "未记录结果"}
-                      </Tag>
-                    ),
-                  },
-                ]
-              : []),
+            {
+              title: "结果",
+              key: "status",
+              width: 100,
+              render: (_: unknown, r: AuditRecord) => (
+                <Tag
+                  color={
+                    r.status === "failed"
+                      ? "red"
+                      : r.status === "succeeded"
+                        ? "green"
+                        : "default"
+                  }
+                >
+                  {statusLabels[r.status || ""] || "未记录结果"}
+                </Tag>
+              ),
+            },
             {
               title: "详情",
               key: "details",
@@ -374,7 +403,7 @@ export default function AdminAudit() {
               <strong>
                 {auditActionLabels[detail.action] || "其他管理操作"}
               </strong>
-              {account && (
+              {detail.status && (
                 <Tag
                   color={
                     detail.status === "failed"
