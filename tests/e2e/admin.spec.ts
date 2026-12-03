@@ -240,6 +240,11 @@ async function fixture(page: Page) {
     if (path.endsWith("/unban-user") && user) user.banned = false;
     return json({ user, success: true });
   });
+  const policy = {
+    storeDeployFeeFen: 349900,
+    agentVideoShareFen: 40,
+    accountOpenGrantCredits: 1200,
+  };
   await page.route("**/v1/**", async (route) => {
     const url = new URL(route.request().url());
     requests.push(url.pathname + url.search);
@@ -264,6 +269,14 @@ async function fixture(page: Page) {
       ].some((name) => url.pathname === "/v1/admin/" + name)
     )
       return json([]);
+    if (url.pathname === "/v1/admin/channel/policy") {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        writes.push({ path: url.pathname, body });
+        Object.assign(policy, body);
+      }
+      return json(policy);
+    }
     if (url.pathname === "/v1/admin/commissions")
       return json({ items: [], totalFen: "0" });
     if (url.pathname === "/v1/portal/me")
@@ -2096,4 +2109,39 @@ test("设备解绑先确认，失败保留对话框并允许重试", async ({ pa
   expect(
     data.writes.filter((write) => write.path.endsWith("/devices/revoke")),
   ).toHaveLength(2);
+});
+
+test("分润政策以元填写金额，积分保持原单位", async ({ page }) => {
+  const { writes } = await fixture(page);
+  await page.goto(adminBase + "/#/admin/commissions?tab=policy");
+  const fee = page.getByLabel("门店部署费（元）");
+  const reward = page.getByLabel("每条付费视频代理分润（元）");
+  const credits = page.getByLabel("开号赠送积分");
+  const save = page.getByRole("button", { name: "保存招商与分润政策" });
+  const saved = () =>
+    writes.filter((v) => v.path === "/v1/admin/channel/policy");
+
+  await expect(fee).toHaveValue("3499.00");
+  await expect(reward).toHaveValue("0.40");
+  await expect(credits).toHaveValue("1200");
+  await reward.fill("0.001");
+  await save.click();
+  await expect(page.getByText("请输入非负金额，最多两位小数")).toBeVisible();
+  expect(saved()).toHaveLength(0);
+
+  await fee.fill("3499.29");
+  await reward.fill("0");
+  await save.click();
+  await expect
+    .poll(() => saved().map((v) => v.body))
+    .toEqual([
+      {
+        storeDeployFeeFen: 349929,
+        agentVideoShareFen: 0,
+        accountOpenGrantCredits: 1200,
+      },
+    ]);
+  await page.reload();
+  await expect(fee).toHaveValue("3499.29");
+  await expect(reward).toHaveValue("0.00");
 });

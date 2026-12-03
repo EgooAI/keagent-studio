@@ -85,8 +85,9 @@ export function adjustmentFen(value: string): bigint | null {
     (value.startsWith("-") ? -1n : 1n);
   return fen < -(2n ** 63n) || fen >= 2n ** 63n ? null : fen;
 }
+const yuanPattern = /^\d{1,13}(?:\.\d{1,2})?$/;
 export function parseYuan(value: string) {
-  if (!/^\d{1,13}(?:\.\d{1,2})?$/.test(value)) return 0n;
+  if (!yuanPattern.test(value)) return 0n;
   const [yuan, fraction = ""] = value.split(".");
   return BigInt(yuan) * 100n + BigInt(fraction.padEnd(2, "0"));
 }
@@ -471,31 +472,29 @@ function TopupDialog({
 export const policyLabels: Record<string, string> = {
   accountOpenGrantCredits: "开号赠送积分",
   accountOpenGrantValidityDays: "开号赠分有效天数",
-  agentFeeFen: "代理签约费（分）",
-  storeDeployFeeFen: "门店部署费（分）",
+  agentFeeFen: "代理签约费（元）",
+  storeDeployFeeFen: "门店部署费（元）",
   storeValidityYears: "门店服务年数",
   storeDefaultSeatLimit: "门店默认席位",
-  personalAnnualFeeFen: "个人年费（分）",
+  personalAnnualFeeFen: "个人年费（元）",
   personalValidityYears: "个人服务年数",
   agentTierThreshold: "代理第一阶门店数",
-  agentTierLowFen: "第一阶每店奖励（分）",
-  agentTierHighFen: "超额每店奖励（分）",
-  bdAgentBonusFen: "签代理招商奖励（分）",
-  bdStoreBonusFen: "开店招商奖励（分）",
-  bdPersonalBonusFen: "个人开户招商奖励（分）",
-  agentVideoShareFen: "每条付费视频代理分润（分）",
-  storeOwnerVideoShareFen: "每条付费视频店东分润（分）",
-  bdVideoShareFen: "每条付费视频招商分润（分）",
-  referralStoreCredits: "推荐门店赠分",
-  referralPersonalCredits: "推荐个人赠分",
+  agentTierLowFen: "第一阶每店奖励（元）",
+  agentTierHighFen: "超额每店奖励（元）",
+  bdAgentBonusFen: "签代理招商奖励（元）",
+  bdStoreBonusFen: "开店招商奖励（元）",
+  bdPersonalBonusFen: "个人开户招商奖励（元）",
+  agentVideoShareFen: "每条付费视频代理分润（元）",
+  storeOwnerVideoShareFen: "每条付费视频店东分润（元）",
+  bdVideoShareFen: "每条付费视频招商分润（元）",
+  referralStoreCredits: "推荐门店赠送积分",
+  referralPersonalCredits: "推荐个人赠送积分",
   referralGrantValidityDays: "转介绍赠分有效天数",
 };
-function PolicyHint({ field }: { field: string }) {
+function PolicyRateHint({ field }: { field: string }) {
   const value = Form.useWatch(field, Form.useFormInstance());
   if (typeof value !== "number" || !Number.isSafeInteger(value)) return null;
-  return field.endsWith("Fen")
-    ? "= " + money(BigInt(value), true)
-    : "= " + fenToYuan(BigInt(value)) + "%";
+  return "= " + fenToYuan(BigInt(value)) + "%";
 }
 const policyGroups = [
   {
@@ -577,8 +576,23 @@ export function PolicyPanel() {
     <Form
       className="admin-stack"
       layout="vertical"
-      initialValues={p.data}
-      onFinish={(v) => save("channel/policy", v)}
+      initialValues={Object.fromEntries(
+        Object.entries(p.data).map(([key, value]) => [
+          key,
+          key.endsWith("Fen") ? fenToYuan(value) : value,
+        ]),
+      )}
+      onFinish={(values) =>
+        save(
+          "channel/policy",
+          Object.fromEntries(
+            Object.entries(values).map(([key, value]) => [
+              key,
+              key.endsWith("Fen") ? Number(parseYuan(String(value))) : value,
+            ]),
+          ),
+        )
+      }
     >
       {groups.map((group) => (
         <section key={group.title} className="admin-panel">
@@ -591,19 +605,46 @@ export function PolicyPanel() {
             </div>
           </div>
           <div className="admin-policy-grid">
-            {group.keys.map((k) => (
-              <Form.Item
-                key={k}
-                label={policyLabels[k] || k}
-                extra={
-                  /(Fen|Bps)$/.test(k) ? <PolicyHint field={k} /> : undefined
-                }
-                name={k}
-                rules={[{ required: true, message: "请输入整数值" }]}
-              >
-                <InputNumber min={0} precision={0} style={{ width: "100%" }} />
-              </Form.Item>
-            ))}
+            {group.keys.map((k) =>
+              k.endsWith("Fen") ? (
+                <Form.Item
+                  key={k}
+                  label={policyLabels[k] || k + "（元）"}
+                  name={k}
+                  rules={[
+                    { required: true, message: "请输入人民币金额" },
+                    {
+                      pattern: yuanPattern,
+                      message: "请输入非负金额，最多两位小数",
+                    },
+                    {
+                      validator: (_, value) =>
+                        parseYuan(value || "") <= 1_000_000_000_000n
+                          ? Promise.resolve()
+                          : Promise.reject(new Error("金额不能超过 100 亿元")),
+                    },
+                  ]}
+                >
+                  <Input inputMode="decimal" />
+                </Form.Item>
+              ) : (
+                <Form.Item
+                  key={k}
+                  label={policyLabels[k] || k}
+                  extra={
+                    k.endsWith("Bps") ? <PolicyRateHint field={k} /> : undefined
+                  }
+                  name={k}
+                  rules={[{ required: true, message: "请输入整数值" }]}
+                >
+                  <InputNumber
+                    min={0}
+                    precision={0}
+                    style={{ width: "100%" }}
+                  />
+                </Form.Item>
+              ),
+            )}
           </div>
         </section>
       ))}
