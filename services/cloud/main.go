@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"image/jpeg"
 	"io"
 	"log"
 	"net"
@@ -569,7 +570,25 @@ func (s *server) command(ctx context.Context, a actor, cmd string, args []any) (
 			}
 			patch["name"] = name
 		}
-		for _, k := range []string{"name", "brokerage", "city", "regions", "phone", "introduction", "defaults"} {
+		if raw, present := patch["avatar"]; present {
+			avatar, ok := raw.(string)
+			const prefix = "data:image/jpeg;base64,"
+			if !ok || len(avatar) > 96*1024 || !strings.HasPrefix(avatar, prefix) {
+				return nil, fail(422, "头像格式无效")
+			}
+			data, err := base64.StdEncoding.Strict().DecodeString(strings.TrimPrefix(avatar, prefix))
+			if err != nil {
+				return nil, fail(422, "头像数据无效")
+			}
+			frame, err := jpeg.DecodeConfig(bytes.NewReader(data))
+			if err != nil || frame.Width != 192 || frame.Height != 192 {
+				return nil, fail(422, "头像尺寸无效")
+			}
+			if _, err := jpeg.Decode(bytes.NewReader(data)); err != nil {
+				return nil, fail(422, "头像图片无效")
+			}
+		}
+		for _, k := range []string{"avatar", "name", "brokerage", "city", "regions", "phone", "introduction", "defaults"} {
 			if v, ok := patch[k]; ok {
 				obj(w["profile"])[k] = v
 			}

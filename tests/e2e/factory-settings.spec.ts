@@ -1033,6 +1033,85 @@ test("云端下架后阻止提交旧搭配，重新选择可用搭配后恢复",
   expect((await submission(page)).pairs).toHaveLength(1);
 });
 
+test("个人头像支持预览、取消、保存并同步到侧栏", async ({ page }) => {
+  await fixture(page);
+  await page.goto("/#/settings/account");
+  await page.evaluate(() => {
+    const desktop = (window as any).desktop;
+    const request = desktop.request;
+    desktop.request = async (method: string, args: any[]) => {
+      if (method === "updateProfile") {
+        return Object.assign(
+          (window as any).factorySettingsTest.workspace.profile,
+          args[0],
+        );
+      }
+      return request(method, args);
+    };
+  });
+  const open = page.getByRole("button", { name: "更换头像" });
+  const dialog = page.getByRole("dialog", { name: "更换头像" });
+  const sidebar = page.getByRole("button", { name: "个人面板" });
+  const png = await page.evaluate(
+    () => document.createElement("canvas").toDataURL().split(",")[1],
+  );
+  const file = {
+    name: "avatar.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  };
+  await open.click();
+  await dialog.getByLabel("头像图片").setInputFiles({
+    name: "bad.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("invalid"),
+  });
+  await expect(dialog.getByText("图片无法读取，请重新选择")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "保存头像" })).toBeDisabled();
+  await dialog.getByLabel("头像图片").setInputFiles(file);
+  await expect(dialog.getByAltText("头像预览")).toBeVisible();
+  await dialog.getByRole("button", { name: /^取\s*消$/ }).click();
+  await expect(sidebar.locator("img")).toHaveCount(0);
+  await open.click();
+  await dialog.getByLabel("头像图片").setInputFiles(file);
+  await dialog.getByRole("button", { name: "保存头像" }).click();
+  await expect(dialog).toBeHidden();
+  const src = await sidebar.getByAltText("个人头像").getAttribute("src");
+  expect(src).toMatch(/^data:image\/jpeg;base64,/);
+  await expect(
+    page.locator(".personal-panel").getByAltText("个人头像"),
+  ).toHaveAttribute("src", src!);
+});
+
+for (const price of [0, undefined]) {
+  test(`声音复刻${price === 0 ? "免费时展示零积分" : "缺价时禁止提交"}`, async ({
+    page,
+  }) => {
+    await fixture(page);
+    await page.goto("/#/settings/account");
+    await page.evaluate((free) => {
+      const state = (window as any).factorySettingsTest;
+      state.voiceCloneEnabled = true;
+      state.creditPricing = {
+        version: "local",
+        prices: free ? { voice_clone: 0 } : {},
+      };
+    }, price === 0);
+    await page.getByRole("tab", { name: "声音与音色" }).click();
+    await page.getByRole("button", { name: "上传本人声音" }).click();
+    const dialog = page.getByRole("dialog", { name: "上传本人声音" });
+    await expect(
+      dialog.getByText(
+        price === 0 ? "本次复刻 0 积分" : "暂时无法获取复刻价格",
+      ),
+    ).toBeVisible();
+    await expect(dialog.getByText(/再次计费/)).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", { name: /^确认复刻/ }),
+    ).toBeDisabled();
+  });
+}
+
 test("声音设置展示当前声音复刻及配音价目", async ({ page }) => {
   await fixture(page);
   await page.goto("/#/settings");
@@ -1050,11 +1129,54 @@ test("声音设置展示当前声音复刻及配音价目", async ({ page }) => 
   ).toBeVisible();
   await expect(page.getByText(/配音每千字 12 积分/)).toBeVisible();
   await page.getByRole("button", { name: "上传本人声音", exact: true }).click();
-  await expect(
-    page
-      .getByRole("dialog", { name: "上传本人声音" })
-      .getByText("复刻 240 积分／次"),
-  ).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "上传本人声音" });
+  await expect(dialog.getByText("请用接近真人开场的声音录制")).toHaveCSS(
+    "font-size",
+    "16px",
+  );
+  await expect(dialog.getByText("本次复刻 240 积分")).toBeVisible();
+  await expect(dialog.getByText(/再次计费/)).toBeVisible();
+  const submit = dialog.getByRole("button", { name: "确认复刻 · 240 积分" });
+  await expect(submit).toBeDisabled();
+  await dialog.getByLabel("音色名称").fill("本机测试音色");
+  await page.evaluate(() => {
+    const desktop = (window as any).desktop;
+
+    const request = desktop.request;
+    desktop.request = async (method: string, args: any[]) => {
+      if (method === "voice.create") {
+        (window as any).factorySettingsTest.cloneConsent = args[0].authorized;
+        return { status: "ready" };
+      }
+      return request(method, args);
+    };
+  });
+  const wav = Buffer.alloc(44 + 96000);
+  wav.write("RIFF");
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(wav.length - 44, 40);
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: "sample.wav",
+    mimeType: "audio/wav",
+    buffer: wav,
+  });
+  await expect(dialog.locator("audio[controls]")).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await dialog.getByRole("checkbox").check();
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  expect(
+    await page.evaluate(() => (window as any).factorySettingsTest.cloneConsent),
+  ).toBe(true);
 });
 
 test("推荐同款独立换三项，保存后重新打开并跨房源批量使用", async ({
@@ -2792,7 +2914,9 @@ test("新视频沿用已保存的模板与配音偏好", async ({ page }) => {
   await expect(page.getByLabel("开场介绍")).toBeVisible();
 });
 
-test("制作诊断收纳在关于，支持刷新和旧链接", async ({ page }, testInfo) => {
+test("关于页直接上传诊断日志，支持失败重试和旧链接", async ({
+  page,
+}, testInfo) => {
   await fixture(page);
   await page.goto("/#/settings/profile");
   await expect(page).toHaveURL(/#\/settings\/account$/);
@@ -2802,29 +2926,33 @@ test("制作诊断收纳在关于，支持刷新和旧链接", async ({ page }, 
     page.getByRole("tab", { name: "制作服务状态", exact: true }),
   ).toHaveCount(0);
   await page.getByRole("tab", { name: "软件更新与关于" }).click();
-  await page.getByRole("button", { name: "制作诊断", exact: true }).click();
-  await expect(page).toHaveURL(/#\/settings\/diagnostics$/);
-  await expect(
-    page.getByRole("heading", { name: "制作诊断", exact: true }),
-  ).toBeVisible();
   const panel = page.getByRole("tabpanel", { name: "软件更新与关于" });
-  await expect(panel.getByText("AI 扩图")).toHaveCount(0);
-  await expect(panel.getByRole("combobox")).toHaveCount(0);
   await expect(
-    panel.getByRole("cell", { name: /AI 文案.*未配置/ }),
+    panel.getByRole("heading", { name: "上传诊断日志" }),
   ).toBeVisible();
+  await expect(panel.getByRole("button", { name: "制作诊断" })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "刷新状态" })).toHaveCount(0);
   await expect(
-    panel.getByRole("cell", { name: /百炼配音.*已配置/ }),
-  ).toBeVisible();
-  await expect(panel.getByText("本机合成工具：已就绪")).toBeVisible();
-
+    panel.getByText(/百炼配音|贝壳房源接入|本机合成工具/),
+  ).toHaveCount(0);
   await page.evaluate(() => {
-    (window as any).factorySettingsTest.aiConfigured = true;
+    const desktop = (window as any).desktop;
+    const original = desktop.request;
+    let attempts = 0;
+    desktop.request = async (method: string, args: unknown[]) => {
+      if (method === "diagnostics.pending") return attempts === 1;
+      if (method === "diagnostics.upload") {
+        if (++attempts === 1) throw new Error("本机模拟网络中断");
+        return { id: "local-test-log", entries: 3 };
+      }
+      return original(method, args);
+    };
   });
-  await panel.getByRole("button", { name: "刷新状态" }).click();
-  await expect(
-    panel.getByRole("cell", { name: /AI 文案.*已配置/ }),
-  ).toBeVisible();
+  await panel.getByRole("button", { name: "上传最近 5 分钟日志" }).click();
+  await expect(panel.getByText("日志上传失败")).toBeVisible();
+  await panel.getByRole("button", { name: "重试上传原日志" }).click();
+  await expect(panel.getByText("诊断日志已上传")).toBeVisible();
+  await expect(panel.getByText("local-test-log")).toBeVisible();
 
   await page.goto("/#/settings/service-status");
   await expect(page).toHaveURL(/#\/settings\/diagnostics$/);
@@ -2832,12 +2960,14 @@ test("制作诊断收纳在关于，支持刷新和旧链接", async ({ page }, 
   await expect(page).toHaveURL(/#\/settings\/diagnostics$/);
   for (const width of [1440, 600]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(panel.getByText("贝壳房源接入")).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "上传最近 5 分钟日志" }),
+    ).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);
     await page.screenshot({
-      path: testInfo.outputPath(`service-status-${width}.png`),
+      path: testInfo.outputPath(`diagnostic-upload-${width}.png`),
       animations: "disabled",
     });
   }

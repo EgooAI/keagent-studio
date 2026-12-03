@@ -277,12 +277,6 @@
 .settings-credit-usage {
   margin-bottom: 24px;
 }
-.settings-content .settings-status-grid .ant-descriptions-item-content {
-  justify-content: flex-end;
-}
-.settings-content .settings-status-grid .ant-descriptions-item-container {
-  width: 100%;
-}
 .settings-content .settings-row {
   display: flex;
   align-items: center;
@@ -387,6 +381,17 @@
 }
 .settings-action-modal .ant-alert-info .ant-alert-icon {
   color: var(--accent);
+}
+.settings-voice-guidance {
+  margin: 12px 0;
+}
+.settings-voice-guidance strong,
+.settings-voice-cost strong {
+  font-size: 16px;
+}
+.settings-voice-cost {
+  margin-top: 14px;
+  line-height: 1.6;
 }
 .settings-action-modal .settings-voice-fields {
   display: grid;
@@ -514,7 +519,7 @@
 .personal-panel-head .ant-avatar {
   background: var(--accent, #147960);
 }
-.personal-panel-head > button,
+.personal-panel-actions,
 .personal-panel-line > :last-child {
   margin-left: auto;
 }

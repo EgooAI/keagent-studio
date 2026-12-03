@@ -3,7 +3,7 @@ import { createInitialWorkspace } from "../../packages/api-client/src/fixtures";
 
 test.use({ timezoneId: "America/Los_Angeles" });
 
-test("桌面侧栏显示可用积分并直达兑换，也可按日期查看实际消耗", async ({
+test("个人面板和侧栏隐藏积分，积分与兑换可查看余额和实际消耗", async ({
   page,
 }) => {
   const base = "http://127.0.0.1:5183";
@@ -30,6 +30,7 @@ test("桌面侧栏显示可用积分并直达兑换，也可按日期查看实�
     if (url.pathname === "/v1/session")
       return json({ userId: "u1", name: "测试用户", role: "user" });
     if (url.pathname === "/v1/workspace") return json(createInitialWorkspace());
+    if (url.pathname === "/v1/announcements") return json([]);
     if (url.pathname === "/v1/credits/packs")
       return json({
         instructions: "联系试点运营领取兑换码",
@@ -107,8 +108,8 @@ test("桌面侧栏显示可用积分并直达兑换，也可按日期查看实�
   await page.goto(base + "/#/dashboard");
   const sidebar = page.locator("aside.sidebar");
   const userMenu = sidebar.getByRole("button", { name: "个人面板" });
-  const redeemLink = sidebar.getByRole("link", { name: "积分兑换" });
-  await expect(userMenu).toHaveAccessibleDescription(/可用创作积分\s*150/);
+  await expect(userMenu).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: "积分兑换" })).toHaveCount(0);
   for (const mode of ["dark", "light"]) {
     if ((await page.locator("html").getAttribute("data-theme")) !== mode)
       await page.locator(".theme-toggle-btn").click();
@@ -128,10 +129,15 @@ test("桌面侧栏显示可用积分并直达兑换，也可按日期查看实�
     }
   }
   await page.setViewportSize({ width: 600, height: 900 });
-  await expect(sidebar.getByText("150", { exact: true })).toBeVisible();
-  await redeemLink.click();
-  await expect(page).toHaveURL(/#\/settings\/credits$/);
-  await expect(redeemLink).toHaveAttribute("aria-current", "page");
+  await expect(sidebar.getByText("150", { exact: true })).toHaveCount(0);
+  await userMenu.click();
+  await expect(page.getByRole("button", { name: "更换头像" })).toBeVisible();
+  await expect(page.locator(".personal-panel")).not.toContainText("积分");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("tab", { name: "积分与兑换" }).click();
+  await expect(
+    page.locator(".settings-credit-balances").getByText("100", { exact: true }),
+  ).toBeVisible();
   const packs = page.getByRole("region", { name: "试点积分包" });
   await expect(packs.getByText("约 2 条普通房源视频")).toBeVisible();
   await expect(packs.getByText("约 10 条普通房源视频")).toBeVisible();
@@ -140,7 +146,9 @@ test("桌面侧栏显示可用积分并直达兑换，也可按日期查看实�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("textbox", { name: "兑换码" }).fill("TEST-CREDIT-CODE");
   await page.getByRole("button", { name: /^兑\s*换$/ }).click();
-  await expect(userMenu).toHaveAccessibleDescription(/可用创作积分\s*170/);
+  await expect(
+    page.locator(".settings-credit-balances").getByText("120", { exact: true }),
+  ).toBeVisible();
 
   const usage = page.getByRole("region", { name: "服务消耗", exact: true });
   await expect(usage.getByLabel("开始日期")).toHaveValue("2026-10-15");

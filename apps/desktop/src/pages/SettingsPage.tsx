@@ -39,7 +39,7 @@ import {
 } from "@keagent/api-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { VoiceLibraryPanel } from "../components/VoiceLibrary";
-import { ProductionServiceStatus } from "../components/ProductionServiceStatus";
+import { DiagnosticUpload } from "../components/DiagnosticUpload";
 import { CreditsPanel } from "../components/CreditsPanel";
 import { OpeningVideos } from "../components/OpeningVideos";
 import { MusicLibrary } from "../components/MusicLibrary";
@@ -327,6 +327,7 @@ export default function SettingsPage({
   const accountSettings = isLive ? (
     <AccountPanel
       name={data.profile.name}
+      avatar={data.profile.avatar}
       account={account.data}
       onLogout={onLogout}
     />
@@ -553,27 +554,7 @@ export default function SettingsPage({
           : "面向房产经纪人的内容生产工作台。当前提供前端演示操作与模拟任务流程。"}
       </p>
       <DesktopUpdates />
-      <Button
-        onClick={() =>
-          navigate(
-            section === "diagnostics"
-              ? "/settings/about"
-              : "/settings/diagnostics",
-          )
-        }
-        aria-expanded={section === "diagnostics"}
-      >
-        制作诊断
-      </Button>
-      {section === "diagnostics" &&
-        (isLive ? (
-          <ProductionServiceStatus />
-        ) : (
-          <div>
-            <h2>制作诊断</h2>
-            <p>演示模式未连接制作服务。</p>
-          </div>
-        ))}
+      {isLive && window.desktop && <DiagnosticUpload />}
     </>
   );
   const items = [

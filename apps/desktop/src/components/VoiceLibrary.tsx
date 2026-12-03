@@ -53,7 +53,8 @@ export function VoiceLibraryPanel() {
   const [language, setLanguage] = useState<PersonalVoice["language"]>("zh-CN");
   const [file, setFile] = useState<File>();
   const [sampleBusy, setSampleBusy] = useState(false);
-  const [authorized, setAuthorized] = useState(false);
+  const [acceptedPrice, setAcceptedPrice] = useState<number>();
+  const authorized = clonePrice !== undefined && acceptedPrice === clonePrice;
   const [busy, setBusy] = useState(false);
   const [audioURL, setAudioURL] = useState("");
   const requestKey = useRef(crypto.randomUUID());
@@ -100,13 +101,19 @@ export function VoiceLibraryPanel() {
     setName("");
     setFile(undefined);
     setSampleBusy(false);
-    setAuthorized(false);
+    setAcceptedPrice(undefined);
     setLanguage("zh-CN");
     requestKey.current = crypto.randomUUID();
     setOpen(true);
   }
   async function create() {
-    if (!file || !authorized || !name.trim()) {
+    if (
+      sampleBusy ||
+      !library.data?.cloneEnabled ||
+      !file ||
+      !authorized ||
+      !name.trim()
+    ) {
       void message.warning("请填写名称、选择录音并确认授权");
       return;
     }
@@ -294,6 +301,7 @@ export function VoiceLibraryPanel() {
         onOk={() => void create()}
         okButtonProps={{
           disabled:
+            !name.trim() ||
             sampleBusy ||
             !authorized ||
             !file ||
@@ -302,24 +310,15 @@ export function VoiceLibraryPanel() {
         }}
         destroyOnHidden
         confirmLoading={busy}
-        okText="提交声音复刻"
+        okText={
+          clonePrice === undefined
+            ? "确认复刻"
+            : `确认复刻 · ${clonePrice} 积分`
+        }
         cancelButtonProps={{ disabled: busy }}
         closable={!busy}
         maskClosable={!busy}
       >
-        <Alert
-          type="info"
-          showIcon
-          title="准备5–30秒的清晰单人录音"
-          description={
-            <>
-              <strong>{clonePriceText}</strong>
-              <br />
-              建议10–15秒，录音中应有至少5秒连续清晰的人声。建议使用您平时拍探盘视频的自然明快语速录制（不要慢速朗读），复刻出的音色会与您的开场视频衔接更自然。录音会发送给阿里云百炼复刻，本应用数据库仅保存音色信息。
-            </>
-          }
-          style={{ marginBottom: 20 }}
-        />
         <Form layout="vertical" disabled={busy}>
           <div className="settings-voice-fields">
             <Form.Item label="音色名称" htmlFor="settings-voice-name" required>
@@ -356,6 +355,13 @@ export function VoiceLibraryPanel() {
               title="可在本机录音与试听，开通声音复刻后即可提交"
             />
           )}
+          <Alert
+            type="info"
+            showIcon
+            className="settings-voice-guidance"
+            title={<strong>请用接近真人开场的声音录制</strong>}
+            description="请在安静处用开场视频中的语气、语速和音量自然说话。建议录制 10–15 秒，可上传 5–30 秒，其中至少有 5 秒连续清晰的人声。请避开背景音乐、回声和他人说话声，提交前先试听。"
+          />
           <Form.Item label="本人录音" htmlFor="settings-voice-file" required>
             {open && (
               <VoiceSampleInput
@@ -364,18 +370,33 @@ export function VoiceLibraryPanel() {
                 onWorking={setSampleBusy}
                 onChange={(sample) => {
                   setFile(sample);
-                  setAuthorized(false);
+                  setAcceptedPrice(undefined);
                   requestKey.current = crypto.randomUUID();
                 }}
               />
             )}
           </Form.Item>
           <Checkbox
+            disabled={clonePrice === undefined || !file || sampleBusy}
             checked={authorized}
-            onChange={(event) => setAuthorized(event.target.checked)}
+            onChange={(event) =>
+              setAcceptedPrice(event.target.checked ? clonePrice : undefined)
+            }
           >
-            我确认这是本人声音或已获得明确授权，并同意将录音提交给阿里云百炼进行声音复刻。
+            我确认有权使用这段录音，已试听并认可录音质量，同意提交给阿里云百炼进行声音复刻。我已了解本次费用，以及录音质量对复刻效果的影响。
           </Checkbox>
+          <div className="settings-voice-cost">
+            <strong>
+              {clonePrice === undefined
+                ? clonePriceText
+                : `本次复刻 ${clonePrice} 积分`}
+            </strong>
+            {clonePrice !== undefined && clonePrice > 0 && (
+              <div>
+                如果录音质量影响效果，更换录音重新复刻将按届时价格再次计费。
+              </div>
+            )}
+          </div>
         </Form>
       </Modal>
     </>

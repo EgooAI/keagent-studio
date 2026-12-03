@@ -19,9 +19,8 @@ import {
   Popconfirm,
   Skeleton,
 } from "antd";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowRight,
   Building2,
   House,
   Moon,
@@ -94,11 +93,6 @@ const navigation = [
 export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
   const { data, error, isPending } = useWorkspace();
   const queryClient = useQueryClient();
-  const creditSummary = useQuery({
-    ...creditSummaryQuery,
-    enabled: isLive,
-    refetchInterval: 30_000,
-  });
   const location = useLocation();
   const socialScope = new URLSearchParams(location.search);
   const navigate = useNavigate();
@@ -204,9 +198,6 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
     : demoActiveTasks;
   const profileName =
     data?.profile.name.trim() || (isLive ? "用户" : "演示经纪人");
-  const balance = creditSummary.data;
-  const availableCredits =
-    (balance?.purchased?.available ?? 0) + (balance?.granted?.available ?? 0);
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
@@ -309,34 +300,15 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
                 className="sidebar-profile"
                 type="button"
                 aria-label="个人面板"
-                aria-describedby={isLive ? "sidebar-credit-balance" : undefined}
                 onClick={() => navigate("/settings/account")}
               >
-                <Avatar size={36}>{Array.from(profileName)[0]}</Avatar>
+                <Avatar size={36} src={data?.profile.avatar} alt="个人头像">
+                  {Array.from(profileName)[0]}
+                </Avatar>
                 <span>
                   <strong>{profileName}</strong>
-                  {isLive && (
-                    <small
-                      id="sidebar-credit-balance"
-                      className="sidebar-credit-balance"
-                    >
-                      <span>可用创作积分</span>{" "}
-                      <b>
-                        {balance
-                          ? availableCredits.toLocaleString("zh-CN")
-                          : creditSummary.isError
-                            ? "暂不可用"
-                            : "—"}
-                      </b>
-                    </small>
-                  )}
                 </span>
               </button>
-              {isLive && (
-                <NavLink to={creditsPath} aria-label="积分兑换">
-                  兑换 <ArrowRight size={12} />
-                </NavLink>
-              )}
             </div>
           </div>
         </div>

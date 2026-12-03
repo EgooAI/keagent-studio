@@ -169,6 +169,7 @@ export interface PlatformAccount {
   lastCheckedAt: string;
 }
 export interface AgentProfile {
+  avatar?: string;
   name: string;
   brokerage: string;
   city: string;
