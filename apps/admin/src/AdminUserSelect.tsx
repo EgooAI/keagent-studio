@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { Select } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { serviceRequest } from "@keagent/api-client";
@@ -9,10 +9,12 @@ export default function AdminUserSelect({
   value,
   onChange,
   label = "归属用户",
+  style,
 }: {
   value?: string;
   onChange: (value: string | undefined) => void;
   label?: string;
+  style?: CSSProperties;
 }) {
   const [search, setSearch] = useState("");
   const users = useQuery({
@@ -50,7 +52,7 @@ export default function AdminUserSelect({
       onChange={onChange}
       loading={users.isFetching}
       options={options}
-      style={{ width: 280 }}
+      style={style ?? { width: 280 }}
       notFoundContent={
         users.error ? "用户读取失败，请重新搜索" : "没有匹配用户"
       }
