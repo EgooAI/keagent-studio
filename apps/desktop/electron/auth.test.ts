@@ -47,6 +47,9 @@ function desktopIdentity() {
         if (name === "./panorama/workflow.cjs")
           return {
             PanoramaWorkflow: class {
+              owner(userId: string) {
+                return userId;
+              }
               stop() {}
             },
           };

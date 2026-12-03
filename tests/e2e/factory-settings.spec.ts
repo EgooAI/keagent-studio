@@ -969,6 +969,8 @@ test("推荐同款独立换三项，保存后重新打开并跨房源批量使�
   await choose(page, "选择背景音乐", "暖意");
   const volume = page.getByRole("slider", { name: "音乐音量" });
   await volume.press("End");
+  await expect(volume).toHaveValue("100");
+  await page.getByRole("button", { name: "适中 30%" }).click();
   await saveMix(page, "周末带看");
   await page.reload();
   await page.getByText(/^我的搭配 \(/).click();
@@ -982,7 +984,11 @@ test("推荐同款独立换三项，保存后重新打开并跨房源批量使�
   const submitted = await submission(page);
   expect(submitted.pairs).toHaveLength(2);
   expect(submitted.voiceId).toBe("public-zh");
-  expect(submitted.backgroundMusic).toEqual({ id: "warm-v1", volume: 30 });
+  expect(submitted.backgroundMusic).toEqual({
+    id: "warm-v1",
+    volume: 30,
+    ducking: true,
+  });
   expect(submitted.mixes).toEqual([
     {
       id: "mine-1",
@@ -1190,6 +1196,52 @@ test("素材不足或读取失败时不能进入配置，重试后重新检查",
   await expect(nextConfig(page)).toBeDisabled();
 });
 
+test("导演配置可按场景试听云端内置配乐并把同一曲目提交给制作任务", async ({
+  page,
+}) => {
+  await fixture(page);
+  const id = "cloud-" + "a".repeat(64) + ".mp3";
+  await page.addInitScript(
+    (track) => sessionStorage.setItem("music-tracks", JSON.stringify([track])),
+    {
+      id,
+      name: "小区清晨",
+      style: "暖调",
+      scene: "社区探访",
+      builtin: true,
+      cloud: true,
+      duration: 45,
+      url: "/media/bgm-test.mp3",
+    },
+  );
+  await page.route("**/media/bgm-test.mp3", (route) =>
+    route.fulfill({
+      path: "apps/desktop/electron/panorama/music/warm-v1.mp3",
+      contentType: "audio/mpeg",
+    }),
+  );
+  await openConfig(page);
+  await selectTemplates(page, ["标准房源带看 · 1.0.0"]);
+  await page.getByRole("button", { name: "试听选曲" }).click();
+  const dialog = page.getByRole("dialog", { name: "试听内置曲库" });
+  await choose(page, "内置音乐场景", "社区探访");
+  await expect(dialog.locator("audio")).toHaveCount(1);
+  await dialog
+    .getByLabel("试听 小区清晨")
+    .evaluate((el) => (el as HTMLAudioElement).play());
+  await expect
+    .poll(() =>
+      dialog
+        .locator("audio")
+        .evaluate((el) => (el as HTMLAudioElement).currentTime),
+    )
+    .toBeGreaterThan(0);
+  await dialog.getByRole("button", { name: "选用" }).click();
+  await expect(dialog).toHaveCount(0);
+  await choose(page, "批次音色", "公共讲解音色 · zh-CN");
+  await submitReview(page, 1);
+  expect((await submission(page)).backgroundMusic).toMatchObject({ id });
+});
 test("背景音乐库和新建视频共用本机曲目，默认不配乐", async ({ page }, info) => {
   await fixture(page);
   await page.route("**/media/bgm-test.mp3", (route) =>
@@ -1222,6 +1274,8 @@ test("背景音乐库和新建视频共用本机曲目，默认不配乐", async
   await expect(audio).toHaveJSProperty("volume", 0.15);
   const volume = page.getByRole("slider", { name: "音乐音量" });
   await volume.press("End");
+  await expect(volume).toHaveValue("100");
+  await page.getByRole("button", { name: "适中 30%" }).click();
   await expect(volume).toHaveValue("30");
   await audio.evaluate(async (element: HTMLAudioElement) => {
     await element.play();
@@ -1243,6 +1297,7 @@ test("背景音乐库和新建视频共用本机曲目，默认不配乐", async
   expect(submission.backgroundMusic).toEqual({
     id: "a".repeat(64) + ".mp3",
     volume: 30,
+    ducking: true,
   });
   await page.getByRole("button", { name: "新建下一批视频" }).click();
   await openConfig(page);
@@ -1353,7 +1408,7 @@ test("经纪人开场每批必选，可选择本机视频库或临时上传，�
   await page.getByRole("button", { name: "新建下一批视频" }).click();
   await configureBatch();
   await expect(create).toBeDisabled();
-  await page.getByRole("button", { name: "临时上传 MP4", exact: true }).click();
+  await page.getByRole("button", { name: "临时上传视频", exact: true }).click();
   await expect(create).toBeEnabled();
   await create.click();
   await expect.poll(submitted).toEqual(["2".repeat(64), "a".repeat(64)]);
@@ -1451,7 +1506,7 @@ test("多模板同批提交只将手动配音倍率应用于经纪人开场", as
     "经纪人开场测试模板 · 1.0.0",
   ]);
   await expect(createButton(page, 2)).toBeDisabled();
-  await page.getByRole("button", { name: "临时上传 MP4" }).click();
+  await page.getByRole("button", { name: "临时上传视频" }).click();
   await page.getByText("高级倍率", { exact: true }).click();
   const rate = page.getByRole("spinbutton", { name: "后段配音语速" });
   await rate.fill("1.3");
@@ -1518,7 +1573,7 @@ test("空间走动审核可单独保存目标拍摄点并隐藏旋转方向", as
   await fixture(page, false, true);
   await openConfig(page);
   await selectTemplates(page, ["空间走动带看 · 经纪人开场 · 1.0.0"]);
-  await page.getByRole("button", { name: "临时上传 MP4" }).click();
+  await page.getByRole("button", { name: "临时上传视频" }).click();
   await submitReview(page);
   expect((await submission(page)).pairs[0]).not.toHaveProperty(
     "renderOverrides",
@@ -2267,18 +2322,22 @@ test("新视频沿用已保存的模板与配音偏好", async ({ page }) => {
   await expect(page.getByLabel("开场介绍")).toBeVisible();
 });
 
-test("设置只展示制作服务状态，支持刷新和旧链接", async ({ page }, testInfo) => {
+test("制作诊断收纳在关于，支持刷新和旧链接", async ({ page }, testInfo) => {
   await fixture(page);
   await page.goto("/#/settings/profile");
   await expect(page).toHaveURL(/#\/settings\/account$/);
   await expect(page.getByRole("tab", { name: "经纪人资料" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "默认生成配置" })).toHaveCount(0);
-  await page.getByRole("tab", { name: "制作服务状态", exact: true }).click();
-  await expect(page).toHaveURL(/#\/settings\/service-status$/);
   await expect(
-    page.getByRole("heading", { name: "制作服务状态", exact: true }),
+    page.getByRole("tab", { name: "制作服务状态", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("tab", { name: "软件更新与关于" }).click();
+  await page.getByRole("button", { name: "制作诊断", exact: true }).click();
+  await expect(page).toHaveURL(/#\/settings\/diagnostics$/);
+  await expect(
+    page.getByRole("heading", { name: "制作诊断", exact: true }),
   ).toBeVisible();
-  const panel = page.getByRole("tabpanel", { name: "制作服务状态" });
+  const panel = page.getByRole("tabpanel", { name: "软件更新与关于" });
   await expect(panel.getByText("AI 扩图")).toHaveCount(0);
   await expect(panel.getByRole("combobox")).toHaveCount(0);
   await expect(
@@ -2297,8 +2356,10 @@ test("设置只展示制作服务状态，支持刷新和旧链接", async ({ pa
     panel.getByRole("cell", { name: /AI 文案.*已配置/ }),
   ).toBeVisible();
 
+  await page.goto("/#/settings/service-status");
+  await expect(page).toHaveURL(/#\/settings\/diagnostics$/);
   await page.goto("/#/settings/defaults");
-  await expect(page).toHaveURL(/#\/settings\/service-status$/);
+  await expect(page).toHaveURL(/#\/settings\/diagnostics$/);
   for (const width of [1440, 600]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(panel.getByText("贝壳房源接入")).toBeVisible();
@@ -2640,7 +2701,7 @@ test("导演配置切换语速档位后试听开场衔接并提交同一档位",
     .locator(".wizard-bundle-info")
     .getByText("短视频带看 · 经纪人开场", { exact: true })
     .click();
-  await page.getByRole("button", { name: "临时上传 MP4" }).click();
+  await page.getByRole("button", { name: "临时上传视频" }).click();
   const listen = page.getByRole("button", { name: "试听开场衔接" });
   await listen.click();
   await expect(page.getByLabel("开场与配音衔接试听")).toBeVisible();

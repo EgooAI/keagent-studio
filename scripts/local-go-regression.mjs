@@ -61,6 +61,19 @@ try {
   );
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
+  if (process.exitCode === 0) {
+    const guard = spawnSync(
+      process.execPath,
+      ["--test", "services/control/lib/staff-auth.test.mjs"],
+      {
+        env: { ...process.env, ADMIN_TEST_DATABASE_URL: url.href },
+        stdio: "inherit",
+        windowsHide: true,
+      },
+    );
+    if (guard.error) throw guard.error;
+    process.exitCode = guard.status ?? 1;
+  }
 } finally {
   if (maintenance) {
     try {

@@ -1489,6 +1489,9 @@ describe("production queue", () => {
   });
 
   it("upgrades old captions explicitly and reuses timed recognition after restart", async () => {
+    vi.spyOn(media, "playableIntro").mockImplementation(
+      async (file: unknown) => file,
+    );
     const { workflow, owner } = fixture();
     const id = domain.hash("old opening");
     const original = [{ text: "校对过的字幕", start: 0.1, end: 1.2 }];
@@ -1563,8 +1566,14 @@ describe("production queue", () => {
     workflow.dialogs.openIntro = vi.fn().mockResolvedValue(source);
     vi.spyOn(media, "probe").mockResolvedValue({
       format: { format_name: "mov,mp4,m4a,3gp,3g2,mj2", duration: "3.0" },
-      streams: [{ codec_type: "video" }],
+      streams: [
+        { codec_type: "video", codec_name: "h264", pix_fmt: "yuv420p" },
+      ],
     });
+    vi.spyOn(media, "verifyIntroFrame").mockResolvedValue(undefined);
+    vi.spyOn(media, "playableIntro").mockImplementation(
+      async (file: unknown) => file,
+    );
     const save = (contents: string, saveToLibrary: boolean) => {
       fs.writeFileSync(source, contents.repeat(10));
       return workflow.handle("user-a", "opening-clip-import", {
@@ -1753,7 +1762,7 @@ describe("production queue", () => {
       })
       .mockResolvedValue({
         format: { duration: "12" },
-        streams: [{ codec_type: "audio" }],
+        streams: [{ codec_type: "audio", codec_name: "pcm_s16le" }],
       });
     await expect(workflow.handle("user-a", "music-import")).rejects.toThrow(
       "无法读取音频",
@@ -1828,7 +1837,7 @@ describe("production queue", () => {
       call("create", {
         ...input,
         requestId: "invalid-volume",
-        backgroundMusic: { ...backgroundMusic, volume: 31 },
+        backgroundMusic: { ...backgroundMusic, volume: 101 },
       }),
     ).rejects.toThrow("音量无效");
     await expect(
@@ -1864,6 +1873,9 @@ describe("production queue", () => {
   it.each([undefined, { style: "owner", prompt: "只写两句，不用邀约" }])(
     "produces one unchanged agent voice track after the real opening (%j)",
     async (options) => {
+      vi.spyOn(media, "playableIntro").mockImplementation(
+        async (file: unknown) => file,
+      );
       const { workflow, owner, call, act, pairs, scenes, templates } =
         batchFixture();
       const recipe = templates[0].production;

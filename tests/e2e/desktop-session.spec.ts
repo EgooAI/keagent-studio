@@ -88,7 +88,7 @@ test("桌面会话在短暂断网后保留工作台，失效后停在登录页",
   await page.evaluate(() => {
     document.documentElement.dataset.result = "unavailable";
   });
-  await page.getByLabel("邮箱").fill("user@example.test");
+  await page.getByRole("textbox", { name: /邮箱/ }).fill("user@example.test");
   await page.getByLabel("密码", { exact: true }).fill("fixture-password");
   await page.getByRole("button", { name: /^登\s*录$/ }).click();
   await expect(page.getByText("暂时无法连接登录服务，正在重试…")).toBeVisible();
@@ -111,8 +111,8 @@ test("启动时服务不可用会等待验证，用户退出后忽略迟到的�
     document.documentElement.dataset.result = "slow";
   });
   await page.clock.fastForward(15_000);
-  await page.getByRole("button", { name: "用户菜单" }).click();
-  await page.getByRole("menuitem", { name: "退出登录" }).click();
+  await page.getByRole("button", { name: "个人面板" }).click();
+  await page.getByRole("button", { name: "退出登录" }).click();
   const login = page.getByRole("heading", { name: "登录 AI来客" });
   await expect(login).toBeVisible();
   await page.evaluate(() => {
@@ -121,4 +121,30 @@ test("启动时服务不可用会等待验证，用户退出后忽略迟到的�
   });
   await page.clock.fastForward(30_000);
   await expect(login).toBeVisible();
+});
+
+test("回到窗口、恢复联网与唤醒时立即复核资格，保留后端的退出原因", async ({
+  page,
+}) => {
+  await openDesktop(page);
+  await expect(page.locator(".sidebar")).toBeVisible();
+  for (const event of ["focus", "online", "keagent:check-session"]) {
+    const previous = await page.evaluate((event) => {
+      const state = document.documentElement.dataset;
+      const before = Number(state.polls);
+      state.result = event === "keagent:check-session" ? "revoked" : "online";
+      window.dispatchEvent(new Event(event));
+      return before;
+    }, event);
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-polls",
+      String(previous + 1),
+    );
+  }
+  await expect(page.getByText("设备已解绑", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "登录 AI来客" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /忘记密码/ }).click();
+  await expect(page.getByRole("button", { name: "手机号登录" })).toBeVisible();
 });

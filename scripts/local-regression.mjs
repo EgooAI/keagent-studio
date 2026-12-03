@@ -116,6 +116,7 @@ const nodeTests = [
   "scripts/realsee-panorama.test.mjs",
   "scripts/load-test.test.mjs",
   "services/control/lib/cors.test.mjs",
+  "services/control/lib/phone-auth.test.mjs",
   "services/control/lib/gateway.test.mjs",
 ];
 const stages = [];
@@ -289,8 +290,8 @@ for (const [i, s] of stages.entries()) {
   const passed =
     output.match(/^\s*Tests\s+(\d+) passed/m)?.[1] ??
     output.match(/^\s*(\d+) passed \(/m)?.[1] ??
-    output.match(/^ℹ pass (\d+)$/m)?.[1] ??
-    (output.match(/^--- PASS: /gm) ?? []).length;
+    Number(output.match(/^ℹ pass (\d+)$/m)?.[1] ?? 0) +
+      (output.match(/^--- PASS: /gm) ?? []).length;
   s.detail = [
     passed ? `${passed} 项通过` : "",
     skipped

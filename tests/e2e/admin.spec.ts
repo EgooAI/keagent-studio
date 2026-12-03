@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import type {
   AdminAIConfig,
   AdminAIManagement,
@@ -259,6 +260,7 @@ async function fixture(page: Page) {
         "regions",
         "orders",
         "settlements",
+        "music",
       ].some((name) => url.pathname === "/v1/admin/" + name)
     )
       return json([]);
@@ -1219,6 +1221,51 @@ test("文案配置验证期间保留生效模型并在验证通过后更新", as
     });
 });
 
+test("管理员在曲库登记商用授权后可以上传音乐", async ({ page }) => {
+  await fixture(page);
+  let uploaded: FormData | undefined;
+  await page.route("**/v1/admin/music/upload", async (route) => {
+    const req = route.request();
+    if (req.method() !== "POST") return route.fallback();
+    uploaded = await new Response(new Uint8Array(req.postDataBuffer()!), {
+      headers: { "content-type": req.headers()["content-type"] },
+    }).formData();
+    return route.fulfill({
+      headers: { "access-control-allow-origin": adminBase },
+      json: { published: true, duplicate: false },
+    });
+  });
+  await page.goto(adminBase + "/#/admin/music");
+  await page.getByRole("button", { name: "上传音乐" }).click();
+  const dialog = page.getByRole("dialog", { name: "上传背景音乐" });
+  const sample = readFileSync(
+    "apps/desktop/electron/panorama/music/warm-v1.mp3",
+  );
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: "warm-v1.mp3",
+    mimeType: "audio/mpeg",
+    buffer: sample,
+  });
+  await dialog.getByLabel("曲名", { exact: true }).fill("小区清晨");
+  await dialog.getByLabel("风格", { exact: true }).fill("轻快");
+  await dialog.getByLabel("适用场景", { exact: true }).fill("社区探访");
+  await dialog.getByLabel("商用授权来源", { exact: true }).fill("平台原创");
+  await dialog.getByRole("button", { name: "上传并上架" }).click();
+  await expect(dialog.getByText("请确认授权")).toBeVisible();
+  expect(uploaded).toBeUndefined();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "上传并上架" }).click();
+  await expect(dialog).toBeHidden();
+  expect(uploaded?.get("name")).toBe("小区清晨");
+  expect(uploaded?.get("style")).toBe("轻快");
+  expect(uploaded?.get("scene")).toBe("社区探访");
+  expect(uploaded?.get("license")).toBe("平台原创");
+  expect(uploaded?.get("authorized")).toBe("true");
+  const audio = uploaded?.get("audio") as File;
+  expect(audio.name).toBe("warm-v1.mp3");
+  expect(audio.size).toBe(sample.length);
+});
+
 test("管理入口职责明确，真实路由和旧入口可恢复", async ({ page }) => {
   await fixture(page);
   const menus = [
@@ -1227,6 +1274,7 @@ test("管理入口职责明确，真实路由和旧入口可恢复", async ({ pa
     ["partners", "区域与代理"],
     ["orders", "合作与充值"],
     ["commissions", "分润与结佣"],
+    ["music", "背景音乐"],
     ["resources", "公共模板"],
     ["tasks", "云端任务"],
     ["ai", "AI 服务"],

@@ -456,7 +456,7 @@ func TestVideoShareCaptureBoundaries(t *testing.T) {
 		scalar(t, s, `SELECT amount_fen FROM keagent_commission_event WHERE order_id=$1 AND beneficiary_user_id='agent'`, "hold:"+h.ID) != 73 {
 		t.Fatal("disabled or zero-rate beneficiary paid, or custom policy ignored")
 	}
-	if _, err = s.db.Exec(`DELETE FROM keagent_setting WHERE id='channel_policy'; DROP TABLE keagent_store`); err != nil {
+	if _, err = s.db.Exec(`DELETE FROM keagent_setting WHERE id='channel_policy'; DROP TABLE keagent_store_manager, keagent_store`); err != nil {
 		t.Fatal(err)
 	}
 	h = testCreditHold(t, s, "employee", "video_produce", "unseeded", 180)

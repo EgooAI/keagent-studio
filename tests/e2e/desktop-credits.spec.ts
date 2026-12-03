@@ -106,7 +106,7 @@ test("桌面侧栏显示可用积分并直达兑换，也可按日期查看实�
   });
   await page.goto(base + "/#/dashboard");
   const sidebar = page.locator("aside.sidebar");
-  const userMenu = sidebar.getByRole("button", { name: "用户菜单" });
+  const userMenu = sidebar.getByRole("button", { name: "个人面板" });
   const redeemLink = sidebar.getByRole("link", { name: "积分兑换" });
   await expect(userMenu).toHaveAccessibleDescription(/可用创作积分\s*150/);
   for (const mode of ["dark", "light"]) {
