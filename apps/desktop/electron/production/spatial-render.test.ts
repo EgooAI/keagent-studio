@@ -5,6 +5,7 @@ import path from "node:path";
 
 const require = createRequire(import.meta.url);
 const {
+  cachedRouteClips,
   verifyWorks,
   shotOptions,
   assertFrameVisible,
@@ -105,6 +106,33 @@ function importedWork() {
 }
 
 describe("spatial capture preflight", () => {
+  it("offers only locally rendered takes for the requested scene, target and aspect", async () => {
+    const { ownerDir, scene } = importedWork();
+    const selection = {
+      ...scene,
+      spatial: { ...scene.spatial, targets: [{ index: 1, label: "餐厅" }] },
+    };
+    const cache = path.join(ownerDir, "cache");
+    expect(await cachedRouteClips(ownerDir, selection, "9:16")).toEqual([]);
+    fs.mkdirSync(cache);
+    const shot = shotOptions(
+      { scene, frames: 100, fps: 25 },
+      { aspectRatio: "9:16", resolution: "720p" },
+    );
+    const name =
+      "spatial-" + hash(["spatial-fly-v4-model-geometry", shot]) + ".mp4";
+    fs.writeFileSync(
+      path.join(cache, name + ".json"),
+      JSON.stringify({ shot }),
+    );
+    expect(await cachedRouteClips(ownerDir, selection, "9:16")).toEqual([]);
+    fs.writeFileSync(path.join(cache, name), Buffer.alloc(64));
+    expect(await cachedRouteClips(ownerDir, selection, "9:16")).toEqual([
+      { target: 1, yaw: 35, file: name },
+    ]);
+    expect(await cachedRouteClips(ownerDir, selection, "16:9")).toEqual([]);
+  });
+
   it("rejects unloaded black frames even with opaque alpha or a stray bright pixel", () => {
     const black = Buffer.alloc(128 * 128 * 4);
     const nearBlack = Buffer.alloc(black.length, 8);

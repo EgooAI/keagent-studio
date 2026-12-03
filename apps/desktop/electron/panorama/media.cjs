@@ -1,5 +1,9 @@
 const { source, projection } = require("../production/station-projection.cjs");
-const { videoLenses, panDuration } = require("../production/shot-framing.mjs");
+const {
+  videoLenses,
+  panDuration,
+  panYaw,
+} = require("../production/shot-framing.mjs");
 const { execFile } = require("node:child_process");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -759,14 +763,12 @@ async function joinTransition(opening, narration, out, cwd, signal) {
       "-v",
       "error",
       "-y",
-      "-ss",
-      String(Math.max(0, opening.duration - 3)),
       "-i",
       opening.audio,
       "-i",
       narration.audio,
       "-filter_complex",
-      "[0:a]asetpts=N/SR/TB[a];[1:a]atrim=end=3.5,asetpts=N/SR/TB[b];[a][b]concat=n=2:v=0:a=1[out]",
+      "[0:a]asetpts=N/SR/TB[a];[1:a]asetpts=N/SR/TB[b];[a][b]concat=n=2:v=0:a=1[out]",
       "-map",
       "[out]",
       "-c:a",
@@ -876,7 +878,8 @@ function panoramaShots(scenes, audio, config, matchScenes = false) {
         : scenes[visit % scenes.length];
       ensure(scene, "文案段落关联的镜头不存在");
       const panStart = (start - visit * shotDuration) / shotDuration;
-      const startYaw = wrapYaw(scene.yaw - sweep / 2 + panStart * sweep);
+      const direction = scene.direction ?? 1;
+      const startYaw = panYaw(scene.yaw, sweep, direction, panStart);
       shots.push({
         ...segment,
         sceneId: scene.id,
@@ -886,7 +889,7 @@ function panoramaShots(scenes, audio, config, matchScenes = false) {
           ...motion(startYaw, duration, {
             speed: angularSpeed,
             maxSweep: sweep,
-            direction: 1,
+            direction,
           }),
           angularSpeed,
           pitch: scene.pitch ?? 0,

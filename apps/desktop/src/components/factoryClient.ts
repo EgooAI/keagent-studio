@@ -197,6 +197,8 @@ export const phaseLabel = {
   canceled: "已取消",
 };
 export type FactoryRow = {
+  sample?: boolean;
+  billingEstimate?: { estimatedCredits: number; estimateVersion: string };
   coverReason?: string;
   id: string;
   batchId?: string;
@@ -215,6 +217,12 @@ export type FactoryRow = {
   artifactId?: string;
 };
 export type FactoryDetail = FactoryRow & {
+  setup?: {
+    sceneIds: string[];
+    mix?: FactoryBundle;
+    manualRate?: number;
+    pacePreset?: "calm" | "match" | "brisk";
+  };
   config: PanoramaConfig;
   draft?: PanoramaDraft;
   job?: PanoramaJob;

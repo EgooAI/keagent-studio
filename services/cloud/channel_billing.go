@@ -95,6 +95,81 @@ func pricedVideoHold(ctx context.Context, tx *sql.Tx, a actor, op, ref, key stri
 	meta["unitPrice"] = p.Prices[op]
 	return holdCreditsTx(ctx, tx, a.UserID, op, ref, p.Prices[op], key, p.Version, meta)
 }
+
+// Script calls share the task's AI allowance but do not touch the wallet.
+func (s *server) requireDraftScript(ctx context.Context, a actor) error {
+	if err := requireActiveAccount(ctx, s.db, a); err != nil {
+		return err
+	}
+	task := billingTaskFromContext(ctx)
+	if task.TaskID == "" {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = channelLock(ctx, tx, "billing:"+a.UserID+":video_produce:"+task.TaskID); err != nil {
+		return err
+	}
+	var calls int
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM keagent_audit WHERE actor_id=$1 AND target_id=$2 AND action IN ('credit.video.draft-ai','credit.video.ai')`, a.UserID, task.TaskID).Scan(&calls)
+	if err != nil {
+		return err
+	}
+	if calls >= 10 {
+		return creditFail(429, "VIDEO_AI_LIMIT", "本视频任务已达 10 次 AI 调用上限，请新建视频任务")
+	}
+	if err = writeCreditAudit(ctx, tx, a.UserID, "credit.video.draft-ai", task.TaskID, object{"stage": task.Stage}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *server) reserveVideoHold(ctx context.Context, a actor, body []byte) (any, error) {
+	var input object
+	if json.Unmarshal(body, &input) != nil {
+		return nil, fail(422, "视频任务参数无效")
+	}
+	ctx, err := withBillingTask(ctx, object{"billingContext": input}, "video_produce")
+	if err != nil {
+		return nil, err
+	}
+	task := billingTaskFromContext(ctx)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	_, meta := creditChargeDetails(ctx, task.TaskID, "video", 1, 0)
+	h, err := pricedVideoHold(ctx, tx, a, "video_produce", task.TaskID, task.TaskID, meta)
+	if err != nil {
+		return nil, err
+	}
+	if task.EstimatedCredits != nil && h.Amount != *task.EstimatedCredits {
+		current, err := effectivePricingForUser(ctx, tx, a.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if current.Prices["video_produce"] != *task.EstimatedCredits || h.State != "held" {
+			return nil, creditFail(409, "VIDEO_PRICE_CHANGED", "视频制作价格已更新，请核对当前价格后重新确认")
+		}
+		// Earlier desktop versions could reserve the former tariff while preparing the script.
+		if err := releaseHoldWithReasonTx(ctx, tx, h.ID, "reprice"); err != nil {
+			return nil, err
+		}
+		h, err = pricedVideoHold(ctx, tx, a, "video_produce", task.TaskID, task.TaskID, meta)
+		if err != nil {
+			return nil, err
+		}
+		if h.Amount != *task.EstimatedCredits {
+			return nil, creditFail(409, "VIDEO_PRICE_CHANGED", "视频制作价格已更新，请重新确认")
+		}
+	}
+	return object{"estimatedCredits": h.Amount, "estimateVersion": h.PriceVersion}, tx.Commit()
+}
+
 func (s *server) ensureVideoProduceHold(ctx context.Context, a actor) error {
 	task := billingTaskFromContext(ctx)
 	if task.TaskID == "" {
@@ -111,7 +186,7 @@ func (s *server) ensureVideoProduceHold(ctx context.Context, a actor) error {
 		return err
 	}
 	var calls int
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(sum((metadata->>'aiCalls')::int),0) FROM keagent_credit_hold WHERE owner_id=$1 AND op='video_produce' AND idem_key IN($2,$3)`, a.UserID, task.TaskID, h.IdemKey).Scan(&calls)
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(sum((metadata->>'aiCalls')::int),0) + (SELECT count(*) FROM keagent_audit WHERE actor_id=$1 AND target_id=$2 AND action='credit.video.draft-ai') FROM keagent_credit_hold WHERE owner_id=$1 AND op='video_produce' AND idem_key IN($2,$3)`, a.UserID, task.TaskID, h.IdemKey).Scan(&calls)
 	if err != nil {
 		return err
 	}

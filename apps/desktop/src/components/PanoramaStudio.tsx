@@ -20,19 +20,12 @@ import {
   App,
   Button,
   InputNumber,
+  Modal,
   Segmented,
   Select,
   Space,
-  Tooltip,
 } from "antd";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Plus,
-  Send,
-  Sparkles,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Plus, Send } from "lucide-react";
 import {
   Link,
   useBlocker,
@@ -45,12 +38,8 @@ import type {
   PanoramaSegment,
 } from "@keagent/shared-types";
 import { isLive } from "@keagent/api-client";
-import {
-  estimateBatchCost,
-  estimateBreakdownText,
-  estimateSummaryText,
-} from "../lib/creditEstimate";
-import { creditPricingQuery } from "../lib/creditSummary";
+import { estimateBatchCost } from "../lib/creditEstimate";
+import { creditPricingQuery, creditSummaryQuery } from "../lib/creditSummary";
 import { useVoiceLibrary } from "../lib/voiceLibrary";
 import { useWorkspace } from "../lib/workspace";
 import { PageHeader } from "./common";
@@ -142,6 +131,82 @@ export function PanoramaStudio() {
       key={owner + "/" + (route.get("propertyId") || "")}
       owner={owner}
     />
+  );
+}
+
+type RemakeQuote = NonNullable<FactoryRow["billingEstimate"]>;
+
+function RemakeConfirmation({
+  sample,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  sample: boolean;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: (quote: RemakeQuote) => void;
+}) {
+  const pricing = useQuery({
+    ...creditPricingQuery,
+    enabled: !sample,
+    refetchOnMount: "always",
+  });
+  const cost = estimateBatchCost(pricing.data, 1);
+  const quote = sample
+    ? { estimatedCredits: 0, estimateVersion: "default" }
+    : pricing.isSuccess && !pricing.isFetching && cost && pricing.data
+      ? {
+          estimatedCredits: cost.perTask,
+          estimateVersion: pricing.data.version,
+        }
+      : undefined;
+  return (
+    <Modal
+      open
+      title="重新制作这条视频？"
+      mask={{ closable: false }}
+      cancelText="取消"
+      okText={
+        quote ? `继续重做（预计 ${quote.estimatedCredits} 积分）` : "继续重做"
+      }
+      okButtonProps={{ disabled: !quote }}
+      confirmLoading={busy}
+      cancelButtonProps={{ disabled: busy }}
+      closable={!busy}
+      keyboard={!busy}
+      onCancel={() => {
+        if (!busy) onCancel();
+      }}
+      onOk={() => {
+        if (quote) onConfirm(quote);
+      }}
+    >
+      <p>将复制当前任务供你编辑，原作品会保留。</p>
+      {sample ? (
+        <p>这是本机示例任务，预计消耗 0 积分。</p>
+      ) : quote ? (
+        <>
+          <p>
+            重做按新制作 1 条视频计费，预计消耗{" "}
+            <strong>{quote.estimatedCredits} 积分</strong>。
+          </p>
+          <p>确认制作时预占积分，成片成功入库后结算。</p>
+        </>
+      ) : pricing.isFetching ? (
+        <p role="status">正在获取当前账号的制作价格…</p>
+      ) : (
+        <Alert
+          type="warning"
+          title="暂时无法获取制作价格"
+          action={
+            <Button size="small" onClick={() => void pricing.refetch()}>
+              重新获取
+            </Button>
+          }
+        />
+      )}
+    </Modal>
   );
 }
 
@@ -240,6 +305,14 @@ function StudioWizard({ owner }: { owner: string }) {
     () => params.get("batchId") || undefined,
   );
   const [detailId, setDetailId] = useState<string | undefined>(initialTaskId);
+  const [editingSetup, setEditingSetup] = useState<{
+    id: string;
+    revision: number;
+  }>();
+  const [remake, setRemake] = useState<{
+    sourceId: string;
+    requestId: string;
+  }>();
   const [fromPublish, setFromPublish] = useState(
     () =>
       (params.get("from") === "publish" || params.get("view") === "tasks") &&
@@ -249,6 +322,7 @@ function StudioWizard({ owner }: { owner: string }) {
     draft: PanoramaDraft;
     segments: PanoramaSegment[];
     scenes: PanoramaScene[];
+    reviewRate?: number | "auto";
     coverTitle?: string;
     coverReason?: string;
   }>();
@@ -265,10 +339,12 @@ function StudioWizard({ owner }: { owner: string }) {
       edits.scenes.some(
         (scene, i) =>
           scene.yaw !== edits.draft.scenes[i].yaw ||
+          (scene.pitch ?? 0) !== (edits.draft.scenes[i].pitch ?? 0) ||
           scene.direction !== edits.draft.scenes[i].direction ||
           scene.spatial?.targetPanoIndex !==
             edits.draft.scenes[i].spatial?.targetPanoIndex,
       ) ||
+      edits.reviewRate !== undefined ||
       coverTitleChanged ||
       (edits.coverReason !== undefined &&
         edits.coverReason !== edits.draft.coverReason));
@@ -300,6 +376,7 @@ function StudioWizard({ owner }: { owner: string }) {
   useEffect(() => {
     if (!initialTaskId) return;
     setEdits(undefined);
+    setEditingSetup(undefined);
     setDetailId(initialTaskId);
     setWizardStep(4);
     setFromPublish(linkedFromPublish);
@@ -335,7 +412,7 @@ function StudioWizard({ owner }: { owner: string }) {
 
   const pricing = useQuery({
     ...creditPricingQuery,
-    enabled: desktop && isLive,
+    enabled: desktop && isLive && wizardStep === 4,
   });
 
   const defaults = useQuery({
@@ -658,7 +735,9 @@ function StudioWizard({ owner }: { owner: string }) {
   });
   const openingClip =
     temporaryOpening ??
-    openingVideos.data?.find((clip) => clip.id === savedOpeningId);
+    openingVideos.data?.find(
+      (clip) => clip.id === (savedOpeningId ?? temporaryOpeningId),
+    );
   const openingCues = useQuery({
     queryKey: ["opening-captions", openingClip?.id],
     enabled: false,
@@ -705,7 +784,8 @@ function StudioWizard({ owner }: { owner: string }) {
       setSavedOpeningId(undefined);
   }, [musicTracks.data, musicId, openingVideos.data, savedOpeningId]);
   useEffect(() => {
-    if (wizardStep === 4 || wizardStep === 5 || initialTaskId) return;
+    if (wizardStep === 4 || wizardStep === 5 || initialTaskId || editingSetup)
+      return;
     saveDraft(
       owner,
       propertyIds.length
@@ -731,6 +811,7 @@ function StudioWizard({ owner }: { owner: string }) {
   }, [
     owner,
     initialTaskId,
+    editingSetup,
     wizardStep,
     propertyIds,
     sceneIdsByProperty,
@@ -748,10 +829,9 @@ function StudioWizard({ owner }: { owner: string }) {
     excluded,
   ]);
   const selectedMusic = musicTracks.data?.find((track) => track.id === musicId);
-  const costEstimate = useMemo(
-    () => estimateBatchCost(pricing.data, pairs.length),
-    [pricing.data, pairs.length],
-  );
+  const unitPrice = pricing.isSuccess
+    ? estimateBatchCost(pricing.data, 1)?.perTask
+    : undefined;
 
   const list = useQuery({
     queryKey: ["factory-list", "studio-context", batchId, detailId],
@@ -904,6 +984,7 @@ function StudioWizard({ owner }: { owner: string }) {
       setOpeningDirty(false);
       setPreviewReasons(newPreviewReasons());
       submission.current = undefined;
+      setEditingSetup(undefined);
       setEdits(undefined);
       setDetailId(undefined);
       setFromPublish(false);
@@ -932,12 +1013,58 @@ function StudioWizard({ owner }: { owner: string }) {
     });
   }
 
+  function backToSetup(step: WizardStep) {
+    if (!row?.draft || row.phase !== "review" || busy) return;
+    const { config, property } = row.draft;
+    const setup = row.setup;
+    setEditingSetup({ id: row.id, revision: row.draft.revision });
+    submission.current = undefined;
+    setPropertyIds([property.id]);
+    setSceneIdsByProperty({
+      [property.id]: setup?.sceneIds ?? sceneIdsByProperty[property.id] ?? [],
+    });
+    setTemplateIds([
+      templateKey({
+        id: config.templateId,
+        version: row.templateVersion ?? "1",
+      }),
+    ]);
+    const parts = row.draft.templateSnapshot?.parts;
+    const mix =
+      setup?.mix ??
+      (parts && {
+        id: "free-mix",
+        name: "当前任务搭配",
+        version: "1.0.0",
+        parts,
+      });
+    setChosenMix(
+      mix ? { ...mix, name: mix.name || row.templateName } : undefined,
+    );
+    setAdditionalMixes([]);
+    setExcluded(new Set());
+    setIssues([]);
+    setVoiceId(config.voice || undefined);
+    setMusicId(config.backgroundMusic?.id ?? "");
+    setMusicVolume(config.backgroundMusic?.volume ?? 15);
+    setMusicDucking(config.backgroundMusic?.ducking ?? true);
+    setManualRate(setup?.manualRate);
+    setPacePreset(setup?.pacePreset ?? "match");
+    const savedClip = openingVideos.data?.find(
+      (clip) => clip.id === config.openingVideo,
+    );
+    setSavedOpeningId(savedClip?.id);
+    setTemporaryOpeningId(savedClip ? undefined : config.openingVideo);
+    setOpeningDirty(false);
+    setWizardStep(step);
+  }
+
   async function create() {
     const selectedImages = Object.fromEntries(
       shotProperties.map(({ id }) => [id, sceneIdsByProperty[id]]),
     );
     const openingClipId = needsOpeningForBatch ? openingClip?.id : undefined;
-    let openingCaptions;
+    let openingCaptions: FactoryOpeningClip["captions"];
     if (openingClipId && openingClip) {
       const options = openingCaptionQuery(openingClip);
       openingCaptions =
@@ -977,6 +1104,24 @@ function StudioWizard({ owner }: { owner: string }) {
           : {}),
       };
     });
+    const reviewEdits =
+      editingSetup && dirty && edits
+        ? {
+            texts: edits.segments.map((segment) => segment.text),
+            cameras: edits.scenes.map(
+              ({ id, yaw, pitch, direction, spatial }) => ({
+                id,
+                yaw,
+                pitch,
+                direction,
+                targetPanoIndex: spatial?.targetPanoIndex,
+              }),
+            ),
+            coverTitle: edits.coverTitle,
+            coverReason: edits.coverReason,
+            reviewRate: edits.reviewRate,
+          }
+        : undefined;
     const signature = JSON.stringify([
       submittedPairs,
       pacePreset,
@@ -986,32 +1131,59 @@ function StudioWizard({ owner }: { owner: string }) {
       openingCaptions,
       backgroundMusic,
       mixes,
+      editingSetup,
+      reviewEdits,
     ]);
     if (submission.current?.signature !== signature)
       submission.current = { signature, id: crypto.randomUUID() };
-    const result = await factoryRequest<{
-      batchId?: string;
-      issues: FactoryIssue[];
-    }>("create", {
-      requestId: submission.current.id,
-      pairs: submittedPairs,
-      pacePreset,
-      ...(mixes ? { mixes } : {}),
-      sceneIdsByProperty: selectedImages,
-      voiceId,
-      openingVideo: openingClipId,
-      openingCaptions,
-      ...(backgroundMusic ? { backgroundMusic } : {}),
-      ...(costEstimate && pricing.data
-        ? {
-            billingEstimate: {
-              estimatedCredits: costEstimate.perTask,
-              estimateVersion: pricing.data.version,
-            },
-          }
-        : {}),
-    });
+    const submit = (replaceScript?: boolean) =>
+      factoryRequest<{
+        batchId?: string;
+        taskId?: string;
+        requiresRegeneration?: boolean;
+        issues: FactoryIssue[];
+      }>("create", {
+        requestId: submission.current!.id,
+        ...(editingSetup && {
+          editReview: { ...editingSetup, replaceScript, edits: reviewEdits },
+        }),
+        pairs: submittedPairs,
+        pacePreset,
+        ...(mixes ? { mixes } : {}),
+        sceneIdsByProperty: selectedImages,
+        voiceId,
+        openingVideo: openingClipId,
+        openingCaptions,
+        ...(backgroundMusic ? { backgroundMusic } : {}),
+      });
+    let result = await submit();
+    if (result.requiresRegeneration) {
+      const yes = await modal.confirm({
+        title: "按新文案模板重写口播？",
+        content:
+          "重写会替换当前口播，包括手动修改的文字。两种选择都会应用本次导演配置。",
+        okText: "重写口播",
+        cancelText: "保留当前口播",
+        keyboard: false,
+        mask: { closable: false },
+      });
+      result = await submit(yes === true);
+    }
     setIssues(result.issues);
+    if (editingSetup && result.taskId) {
+      const updated = await factoryRequest<FactoryDetail>("detail", {
+        id: result.taskId,
+      });
+      client.setQueryData(["factory-detail", result.taskId], updated);
+      setEdits(undefined);
+      setBatchId(result.batchId);
+      setDetailId(result.taskId);
+      setEditingSetup(undefined);
+      submission.current = undefined;
+      setWizardStep(4);
+      await refresh();
+      return;
+    }
     if (!result.batchId) return;
     saveDraft(owner);
     setWizardStep(4);
@@ -1065,11 +1237,13 @@ function StudioWizard({ owner }: { owner: string }) {
         const hasLocalCover =
           current?.coverTitle !== undefined ||
           current?.coverReason !== undefined;
-        if (!hasLocalCover) return undefined;
+        if (!hasLocalCover && current?.reviewRate === undefined)
+          return undefined;
         return {
           draft: updated.draft,
           segments: updated.draft.segments,
           scenes: updated.draft.scenes,
+          reviewRate: current?.reviewRate,
           coverTitle: current?.coverTitle,
           coverReason: current?.coverReason,
         };
@@ -1095,6 +1269,7 @@ function StudioWizard({ owner }: { owner: string }) {
     const saved = await request<PanoramaDraft>("save", {
       id: draft.id,
       revision: draft.revision,
+      reviewRate: edits?.reviewRate,
       ...(edits?.coverReason !== undefined ? { coverReason } : {}),
       config: {
         ...draft.config,
@@ -1120,19 +1295,40 @@ function StudioWizard({ owner }: { owner: string }) {
   async function act(
     action: FactoryAction,
     rows: { id: string; revision?: number }[],
+    remakeRequest?: { requestId: string; billingEstimate: RemakeQuote },
   ) {
     const results = await factoryRequest<FactoryActionResult[]>("act", {
       action,
       rows,
+      ...(remakeRequest && { remake: remakeRequest }),
+      ...(action === "confirm" &&
+        pricing.data &&
+        unitPrice !== undefined && {
+          billingEstimate: {
+            estimatedCredits: unitPrice,
+            estimateVersion: pricing.data.version,
+          },
+        }),
     });
     const copied = results.find((result) => result.createdId);
-    if (copied) {
+    if (copied?.createdId) {
       setEdits(undefined);
+      setRemake(undefined);
+      setBatchId(undefined);
       setDetailId(copied.createdId);
       setWizardStep(4);
+      const next = new URLSearchParams(params);
+      next.delete("batchId");
+      next.delete("view");
+      next.set("taskId", copied.createdId);
+      if (fromPublish) next.set("from", "publish");
+      setParams(next);
     }
     const failed = results.filter((result) => !result.ok);
+    if (["confirm", "retry", "withdraw", "cancel"].includes(action))
+      void client.invalidateQueries({ queryKey: creditSummaryQuery.queryKey });
     await refresh();
+    if (failed.length && action === "confirm") void pricing.refetch();
     if (failed.length)
       modal.warning({
         title:
@@ -1361,7 +1557,7 @@ function StudioWizard({ owner }: { owner: string }) {
       step: 1,
       title: "挑选房源",
       sub: propertyIds.length ? `已选 ${propertyIds.length} 套` : "选择房源",
-      canJump: wizardStep <= 3,
+      canJump: wizardStep <= 3 || (wizardStep === 4 && row?.phase === "review"),
     },
     {
       step: 2,
@@ -1369,22 +1565,30 @@ function StudioWizard({ owner }: { owner: string }) {
       sub: shotProperties.length
         ? `${selectedPropertyCount}/${shotProperties.length} 套已满 6 镜`
         : "挑选 6 镜",
-      canJump: propertyIds.length > 0 && wizardStep <= 3,
+      canJump:
+        (propertyIds.length > 0 && wizardStep <= 3) ||
+        (wizardStep === 4 && row?.phase === "review"),
     },
     {
       step: 3,
       title: "导演配置",
       sub: currentMix?.name || "模板与配音",
       canJump:
-        propertyIds.length > 0 &&
-        selectedPropertyCount === shotProperties.length &&
-        wizardStep <= 3,
+        (propertyIds.length > 0 &&
+          selectedPropertyCount === shotProperties.length &&
+          wizardStep <= 3) ||
+        (wizardStep === 4 && row?.phase === "review"),
     },
     {
       step: 4,
       title: "统一核对",
       sub: "封面样式与限字",
-      canJump: !!detailId && wizardStep >= 4,
+      canJump:
+        !!detailId &&
+        (wizardStep >= 4 ||
+          (!!editingSetup &&
+            selectedPropertyCount === shotProperties.length &&
+            !step3Blockers.length)),
     },
     {
       step: 5,
@@ -1404,6 +1608,28 @@ function StudioWizard({ owner }: { owner: string }) {
 
   return (
     <div className="video-factory wizard-studio-page">
+      {remake && row?.id === remake.sourceId && (
+        <RemakeConfirmation
+          key={remake.requestId}
+          sample={
+            !!(
+              row.draft?.sample ||
+              row.job?.sample ||
+              row.propertyId === "panorama-cc0-sample"
+            )
+          }
+          busy={busy}
+          onCancel={() => setRemake(undefined)}
+          onConfirm={(billingEstimate) =>
+            void run(async () => {
+              await act("copy", [{ id: row.id }], {
+                requestId: remake.requestId,
+                billingEstimate,
+              });
+            })
+          }
+        />
+      )}
       <PageHeader
         title="AI 视频工厂"
         description="专注视频创作：选房源 → 6 镜导播 → 风格与封面预演 → 统一限字核对 → 渲染与成片。"
@@ -1503,7 +1729,16 @@ function StudioWizard({ owner }: { owner: string }) {
                     disabled={!item.canJump && !isActive}
                     className={`wizard-rail-node${isActive ? " is-active" : ""}${isDone ? " is-done" : ""}`}
                     onClick={() => {
-                      if (item.canJump) setWizardStep(item.step);
+                      if (!item.canJump || busy) return;
+                      if (wizardStep === 4 && item.step < 4)
+                        backToSetup(item.step);
+                      else if (
+                        editingSetup &&
+                        wizardStep < 4 &&
+                        item.step === 4
+                      )
+                        void run(create);
+                      else setWizardStep(item.step);
                     }}
                   >
                     <span className="wizard-rail-num">
@@ -1706,16 +1941,6 @@ function StudioWizard({ owner }: { owner: string }) {
                     )?.config.aspectRatio === "16:9"
                   }
                   equationText={`${propertyIds.length} 套房源 × ${templateIds.length} 搭配 = ${pairs.length} 条视频`}
-                  costSummary={
-                    costEstimate
-                      ? {
-                          total: costEstimate.total,
-                          perTask: costEstimate.perTask,
-                          breakdown: estimateBreakdownText(costEstimate),
-                          count: pairs.length,
-                        }
-                      : undefined
-                  }
                 />
               </>
             )}
@@ -1756,12 +1981,32 @@ function StudioWizard({ owner }: { owner: string }) {
                 {row ? (
                   <FactoryTaskDetail
                     row={row}
+                    reviewPriceLoading={pricing.isFetching}
+                    reviewCost={row.draft?.sample || row.sample ? 0 : unitPrice}
+                    onBack={() => backToSetup(3)}
+                    onRefreshPrice={() => void pricing.refetch()}
                     reviewing={row.phase === "review"}
                     hideInternalSteps
                     segments={segments}
                     scenes={scenes}
                     coverTitle={coverTitle}
                     coverReason={coverReason}
+                    reviewRate={edits?.reviewRate}
+                    onReviewRate={(rate) => {
+                      const draft = row.draft;
+                      if (!draft) return;
+                      const unchanged =
+                        rate === "auto"
+                          ? draft.automaticNarration?.matched
+                          : rate === draft.config.rate;
+                      setEdits((current) => ({
+                        ...current,
+                        draft: current?.draft || draft,
+                        segments: current?.segments || draft.segments,
+                        scenes: current?.scenes || draft.scenes,
+                        reviewRate: unchanged ? undefined : rate,
+                      }));
+                    }}
                     dirty={dirty}
                     busy={busy}
                     regenerating={regenerating}
@@ -1814,11 +2059,22 @@ function StudioWizard({ owner }: { owner: string }) {
                       void run(async () => {
                         await save();
                         await refresh();
-                        void message.success("文案和封面修改已保存");
+                        void message.success("核对修改已保存");
                       })
                     }
                     onConfirm={() => void run(confirmNext)}
                     onAct={(action) => {
+                      if (action === "copy") {
+                        setRemake((current) =>
+                          current?.sourceId === row.id
+                            ? current
+                            : {
+                                sourceId: row.id,
+                                requestId: crypto.randomUUID(),
+                              },
+                        );
+                        return;
+                      }
                       if (action === "withdraw") {
                         void run(async () => {
                           if (await act(action, [row])) setWizardStep(4);
@@ -1877,16 +2133,6 @@ function StudioWizard({ owner }: { owner: string }) {
                         {propertyIds.length} 套 × {templateIds.length} 搭配 ={" "}
                         <strong>{pairs.length}</strong> 条
                       </span>
-                      {costEstimate && (
-                        <Tooltip
-                          title={`${estimateSummaryText(costEstimate)} · ${pricing.data?.planType === "enterprise" ? "企业版" : "个人版"}`}
-                        >
-                          <span className="wizard-footer-credits">
-                            <Sparkles size={13} /> 预计约 {costEstimate.total}{" "}
-                            积分
-                          </span>
-                        </Tooltip>
-                      )}
                       {step3Blockers.length > 0 && (
                         <span className="wizard-footer-blocker">
                           {step3Blockers[0]}
@@ -1942,7 +2188,9 @@ function StudioWizard({ owner }: { owner: string }) {
                       }
                       onClick={() => void run(create)}
                     >
-                      生成 {pairs.length} 条文案并进入统一核对{" "}
+                      {editingSetup
+                        ? "应用配置并返回统一核对"
+                        : `生成 ${pairs.length} 条文案并进入统一核对`}{" "}
                       <ArrowRight size={15} />
                     </Button>
                   )}

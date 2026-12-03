@@ -35,6 +35,8 @@ import {
   type FactoryPhase,
   type FactoryRow,
 } from "./factoryClient";
+import { creditPricingQuery, creditSummaryQuery } from "../lib/creditSummary";
+import { estimateBatchCost } from "../lib/creditEstimate";
 import { stageNames } from "./panoramaClient";
 
 export type ProductionViewKey =
@@ -340,10 +342,12 @@ export function ProductionQueuePanel({
   async function executeAct(
     action: FactoryAction,
     rows: { id: string; revision?: number }[],
+    billingEstimate?: FactoryRow["billingEstimate"],
   ) {
     const results = await factoryRequest<FactoryActionResult[]>("act", {
       action,
       rows,
+      billingEstimate,
     });
     const copied = results.find((result) => result.createdId);
     const failed = results.filter((result) => !result.ok);
@@ -352,6 +356,7 @@ export function ProductionQueuePanel({
         (item) => !results.some((result) => result.id === item.id && result.ok),
       ),
     );
+    void client.invalidateQueries({ queryKey: creditSummaryQuery.queryKey });
     await refresh();
     if (failed.length) {
       void message.warning(
@@ -374,6 +379,37 @@ export function ProductionQueuePanel({
   ) {
     if (!rows.length) return;
     const refs = rows.map((item) => ({ id: item.id, revision: item.revision }));
+    if (action === "confirm") {
+      void run(async () => {
+        const paid = rows.filter((item) => !item.sample).length;
+        const pricing = paid
+          ? await client.fetchQuery({ ...creditPricingQuery, staleTime: 0 })
+          : undefined;
+        const amount = estimateBatchCost(pricing, 1)?.perTask;
+        if (paid && amount === undefined)
+          throw new Error("暂时无法获取视频制作价格，请重试");
+        const confirmed = await modal.confirm({
+          title: `确认制作 ${rows.length} 条视频？`,
+          content: (
+            <span className="review-credit-total">
+              {paid} 条 × {amount ?? 0} 积分，预计共{" "}
+              <strong>{paid * (amount ?? 0)}</strong> 积分
+            </span>
+          ),
+          okText: "确认并开始渲染",
+          cancelText: "返回",
+        });
+        if (confirmed)
+          await executeAct(
+            action,
+            refs,
+            pricing && amount !== undefined
+              ? { estimatedCredits: amount, estimateVersion: pricing.version }
+              : undefined,
+          );
+      });
+      return;
+    }
     if (action === "cancel") {
       modal.confirm({
         title: `取消这 ${rows.length} 条视频任务？`,

@@ -164,6 +164,29 @@ async function resolveViews(workflow, owner, scene, assertCurrent, signal) {
   return views;
 }
 
+function selectedSceneId(shotId) {
+  const uuid = hash(["station-view", shotId]);
+  return `${uuid.slice(0, 8)}-${uuid.slice(8, 12)}-5${uuid.slice(13, 16)}-8${uuid.slice(17, 20)}-${uuid.slice(20, 32)}`;
+}
+
+function restoreShotIds(stations, selected) {
+  return selected.flatMap((scene) => {
+    for (const station of stations) {
+      if (station.asset !== scene.asset) continue;
+      const candidates = options(station).map((option) => option.id);
+      if (Number.isFinite(scene.yaw))
+        candidates.push(
+          formatCustomShotId(station.id, scene.yaw, scene.pitch ?? 0),
+        );
+      const match = candidates.find(
+        (shot) => selectedSceneId(shot) === scene.id,
+      );
+      if (match) return [match];
+    }
+    return [];
+  });
+}
+
 async function selectViews(
   workflow,
   owner,
@@ -200,7 +223,6 @@ async function selectViews(
           signal,
         );
     assertCurrent();
-    const uuid = hash(["station-view", shot.id]);
     const spatial = scene.spatial;
     const hasModel =
       spatial &&
@@ -216,7 +238,7 @@ async function selectViews(
     selected.push({
       ...scene,
       spatial: hasModel ? spatial : undefined,
-      id: `${uuid.slice(0, 8)}-${uuid.slice(8, 12)}-5${uuid.slice(13, 16)}-8${uuid.slice(17, 20)}-${uuid.slice(20, 32)}`,
+      id: selectedSceneId(shot.id),
       room: `${scene.room.slice(0, 72)} · ${face ? directions[face] : yaw + "°"}`,
       viewAsset,
       yaw,
@@ -235,5 +257,6 @@ module.exports = {
   options,
   resolveViews,
   selectViews,
+  restoreShotIds,
   storeImage,
 };

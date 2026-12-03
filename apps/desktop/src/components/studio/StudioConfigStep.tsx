@@ -118,12 +118,6 @@ export interface StudioConfigStepProps {
   onStoreTemporaryOpening?: () => Promise<void>;
   landscapeAvatar: boolean;
   equationText: string;
-  costSummary?: {
-    total: number;
-    perTask: number;
-    breakdown: string;
-    count: number;
-  };
 }
 
 export function StudioConfigStep({
@@ -162,7 +156,6 @@ export function StudioConfigStep({
   onStoreTemporaryOpening,
   landscapeAvatar,
   equationText,
-  costSummary,
 }: StudioConfigStepProps) {
   const [bundleTab, setBundleTab] = useState<"recommended" | "personal">(
     "recommended",
@@ -729,20 +722,6 @@ export function StudioConfigStep({
               <span>预计生成规模</span>
               <strong>{equationText}</strong>
             </div>
-            {costSummary && (
-              <>
-                <div className="precheck-checklist-row">
-                  <span>预计消耗积分</span>
-                  <strong style={{ color: "var(--accent-bright)" }}>
-                    约 {costSummary.total} 积分
-                  </strong>
-                </div>
-                <div className="precheck-checklist-row">
-                  <span>明细</span>
-                  <strong>{costSummary.breakdown}</strong>
-                </div>
-              </>
-            )}
           </div>
         </aside>
       </div>

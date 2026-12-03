@@ -262,6 +262,14 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 			}
 			return segments, nil
 		})
+	case "preview-tts":
+		if err := validateVoiceSynthesis(input); err != nil {
+			return nil, err
+		}
+		if err := requireActiveAccount(ctx, s.db, a); err != nil {
+			return nil, err
+		}
+		return s.synthesizeVoice(s.withProviderUsage(ctx, a.UserID, "tts"), a, input)
 	case "tts":
 		if err := validateVoiceSynthesis(input); err != nil {
 			return nil, err

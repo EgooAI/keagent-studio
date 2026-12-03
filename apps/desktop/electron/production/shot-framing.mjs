@@ -13,6 +13,9 @@ export const portraitPanSpeed = 25;
 export function panDuration(speed) {
   return 100 / speed;
 }
+export function panYaw(center, sweep, direction, progress) {
+  return wrapYaw(center + direction * sweep * (progress - 0.5));
+}
 export function wrapYaw(value) {
   const n = ((((value + 180) % 360) + 360) % 360) - 180;
   return n === -180 ? 180 : n;

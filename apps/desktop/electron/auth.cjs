@@ -91,8 +91,8 @@ function registerAuth(
     async (operation, payload, signal) => {
       signal?.throwIfAborted();
       const result = await request(
-        operation === "release-video-hold"
-          ? "/v1/credits/release-video-hold"
+        operation === "release-video-hold" || operation === "reserve-video-hold"
+          ? `/v1/credits/${operation}`
           : operation === "calibrate-public" ||
               operation === "calibrate-personal"
             ? `/v1/voices/${operation === "calibrate-public" ? "preview-public" : "preview"}`
@@ -775,7 +775,12 @@ function registerAuth(
       if (cachedCatalog && (!token || !verifiedUserId)) return null;
       const identity =
         cachedCatalog ||
-        (method === "panorama.property-vr-status" && verifiedUserId)
+        ([
+          "panorama.property-vr-status",
+          "panorama.factory-review-shot",
+        ].includes(method) &&
+          token &&
+          verifiedUserId)
           ? { userId: verifiedUserId }
           : (await request("/v1/session")).data;
       let property;

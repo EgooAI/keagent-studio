@@ -339,17 +339,17 @@ func (s *server) chargeSync(ctx context.Context, ownerID, op, refID string, amou
 
 // chargedScript AI 文案生成的扣费封装：幂等键取请求内容哈希，同内容重放不重复扣费。
 func (s *server) chargedScript(ctx context.Context, a actor, input object, run func(context.Context) (any, error)) (any, error) {
-	if err := s.ensureVideoProduceHold(ctx, a); err != nil {
-		return nil, err
-	}
-	pricing, err := effectivePricingForUser(ctx, s.db, a.UserID)
-	prices, version := pricing.Prices, pricing.Version
-	if err != nil {
+	if err := s.requireDraftScript(ctx, a); err != nil {
 		return nil, err
 	}
 	if billingTaskFromContext(ctx).TaskID != "" {
 		return run(ctx)
 	}
+	pricing, err := effectivePricingForUser(ctx, s.db, a.UserID)
+	if err != nil {
+		return nil, err
+	}
+	prices, version := pricing.Prices, pricing.Version
 	ref, metadata := creditChargeDetails(ctx, "", "request", 1, prices["script"])
 	return s.chargeSync(ctx, a.UserID, "script", ref, prices["script"], digestBytes(mustJSON(input)), version, metadata, run)
 }

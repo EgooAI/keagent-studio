@@ -1,14 +1,13 @@
-import { useState, useEffect, useRef } from "react";
-import { Alert, Button, Modal, Segmented, Space, Spin } from "antd";
+import { useState } from "react";
+import { Alert, Button, Modal, Segmented, Space } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { factoryRequest } from "./factoryClient";
-import { stationRenderer, type Pano } from "./stationRenderer";
+import { PanoramaViewport } from "./PanoramaViewport";
+import type { Pano } from "./stationRenderer";
 import {
   lenses,
   videoLenses,
-  panDuration,
   portraitPanSpeed,
-  wrapYaw,
   type Ratio,
   type Shot,
 } from "../../electron/production/shot-framing.mjs";
@@ -42,17 +41,7 @@ export function StationFramingModal({
     video === "mixed" ? "9:16" : video,
   );
   const lens = guide === "download" ? lenses[ratio] : videoLenses[guide];
-  const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
-  const drag = useRef<{
-    x: number;
-    y: number;
-    yaw: number;
-    pitch: number;
-  } | null>(null);
-  const [draw, setDraw] = useState<
-    ((yaw: number, pitch: number, fov: number) => void) | null
-  >(null);
-  const [error, setError] = useState("");
+  const [ready, setReady] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [playing, setPlaying] = useState(false);
   const data = useQuery({
@@ -66,36 +55,6 @@ export function StationFramingModal({
     staleTime: Infinity,
     retry: false,
   });
-  useEffect(() => {
-    if (!data.data || !canvas) return;
-    const ctl = new AbortController();
-    stationRenderer(canvas, data.data.pano, ctl.signal)
-      .then((fn) => {
-        if (!ctl.signal.aborted) setDraw(() => fn);
-      })
-      .catch((e) => {
-        if (!ctl.signal.aborted) setError(String(e.message || e));
-      });
-    return () => ctl.abort();
-  }, [data.data, canvas]);
-  useEffect(() => {
-    if (!draw) return;
-    if (!playing) {
-      draw(angles.yaw, angles.pitch, lens.hFov);
-      return;
-    }
-    let frame = 0;
-    const start = performance.now();
-    const durationMs = panDuration(speed) * 1000;
-    const animate = (now: number) => {
-      const p = Math.min(1, (now - start) / durationMs);
-      draw(angles.yaw + lens.sweep * (p - 0.5), angles.pitch, lens.hFov);
-      if (p < 1) frame = requestAnimationFrame(animate);
-      else setPlaying(false);
-    };
-    animate(start);
-    return () => cancelAnimationFrame(frame);
-  }, [draw, angles, lens, playing, speed]);
   return (
     <Modal
       open
@@ -117,7 +76,7 @@ export function StationFramingModal({
           <Button onClick={onClose}>取消</Button>
           <Button
             type="primary"
-            disabled={!draw}
+            disabled={!ready}
             onClick={() => setFeedback(onSave(angles.yaw, angles.pitch) || "")}
           >
             {editing ? "更新此镜头" : "确认选用"}
@@ -138,51 +97,26 @@ export function StationFramingModal({
           { label: "下载 " + ratio, value: "download" },
         ]}
       />
-      <div className="station-framing-stage">
-        <canvas
-          ref={setCanvas}
-          aria-label="拖动调整全景取景"
-          width={lens.width / 2}
-          height={lens.height / 2}
-          onPointerDown={(e) => {
-            if (e.button !== 0) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = { x: e.clientX, y: e.clientY, ...angles };
-            setPlaying(false);
-          }}
-          onPointerMove={(e) => {
-            const d = drag.current;
-            if (!d) return;
-            const scale = lens.hFov / e.currentTarget.clientWidth;
-            setAngles({
-              yaw: wrapYaw(d.yaw + (d.x - e.clientX) * scale),
-              pitch: Math.max(
-                -18,
-                Math.min(18, d.pitch + (e.clientY - d.y) * scale),
-              ),
-            });
-            setFeedback("");
-          }}
-          onLostPointerCapture={() => {
-            drag.current = null;
-          }}
-        />
-        {!draw && (
-          <div className="station-framing-status">
-            {error || data.error ? (
-              <Alert type="error" title={error || data.error?.message} />
-            ) : (
-              <Spin description="正在加载全景" />
-            )}
-          </div>
-        )}
-      </div>
+      <PanoramaViewport
+        pano={data.data?.pano}
+        loadError={data.error?.message}
+        angles={angles}
+        onAngles={(a) => {
+          setAngles(a);
+          setFeedback("");
+        }}
+        lens={lens}
+        playing={playing}
+        setPlaying={setPlaying}
+        speed={speed}
+        onReady={setReady}
+      />
       <div className="factory-image-toolbar">
         <span>
           水平 {angles.yaw.toFixed(1)}° · 俯仰 {angles.pitch.toFixed(1)}°
         </span>
         <Button
-          disabled={!draw}
+          disabled={!ready}
           onClick={() => {
             if (!playing && guide === "download")
               setGuide(video === "mixed" ? "9:16" : video);

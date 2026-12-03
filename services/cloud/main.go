@@ -362,6 +362,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(w, pricing, nil)
 		return
 	}
+	if r.Method == "POST" && r.URL.Path == "/v1/credits/reserve-video-hold" {
+		v, e := s.reserveVideoHold(r.Context(), a, body)
+		respond(w, v, e)
+		return
+	}
 	if r.Method == "POST" && r.URL.Path == "/v1/credits/release-video-hold" {
 		v, e := s.releaseVideoHold(r.Context(), a, body)
 		respond(w, v, e)

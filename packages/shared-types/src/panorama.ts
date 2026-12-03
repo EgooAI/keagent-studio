@@ -100,6 +100,7 @@ export interface PanoramaProperty {
   sample?: boolean;
 }
 export interface PanoramaDraft {
+  automaticNarration?: { rate: number; matched: boolean };
   coverReason?: string;
   confirmation?: "whole";
   templateVersion?: string;

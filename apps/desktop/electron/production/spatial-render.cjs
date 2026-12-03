@@ -214,6 +214,42 @@ async function validClip(file, shot, signal) {
   );
 }
 
+// Reuse a verified local camera take from a previous render of this property.
+async function cachedRouteClips(dir, scene, aspectRatio) {
+  const cache = path.join(dir, "cache");
+  const names = await fs.readdir(cache).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const clips = [];
+  for (const name of names.filter((name) =>
+    /^spatial-[a-f0-9]{64}\.mp4\.json$/.test(name),
+  )) {
+    try {
+      const { shot } = JSON.parse(
+        await fs.readFile(path.join(cache, name), "utf8"),
+      );
+      if (
+        shot.workId !== scene.spatial.workId ||
+        shot.from !== scene.spatial.panoIndex ||
+        !scene.spatial.targets.some((t) => t.index === shot.to) ||
+        shot.width < shot.height !== (aspectRatio === "9:16")
+      )
+        continue;
+      const file =
+        "spatial-" + hash(["spatial-fly-v4-model-geometry", shot]) + ".mp4";
+      if (
+        name === file + ".json" &&
+        (await media.exists(path.join(cache, file)))
+      )
+        clips.push({ target: shot.to, yaw: shot.yaw, file });
+    } catch {
+      /* Interrupted cache writes can be regenerated during rendering. */
+    }
+  }
+  return clips;
+}
+
 async function bounded(promise, milliseconds, message) {
   let timer;
   try {
@@ -548,4 +584,10 @@ async function renderRuns(
   }
 }
 
-module.exports = { renderRuns, verifyWorks, shotOptions, assertFrameVisible };
+module.exports = {
+  cachedRouteClips,
+  renderRuns,
+  verifyWorks,
+  shotOptions,
+  assertFrameVisible,
+};

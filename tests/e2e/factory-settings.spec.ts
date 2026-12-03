@@ -129,7 +129,7 @@ async function fixture(
           { id: "public-zh", name: "公共讲解音色", language: "zh-CN" },
         ],
         voiceCloneEnabled: false,
-        creditPricing: undefined as
+        creditPricing: { version: "v1", prices: { video_produce: 180 } } as
           { version: string; prices: Record<string, number> } | undefined,
         calls: [] as { method: string; input: any }[],
         retiredParts: [] as string[],
@@ -248,6 +248,14 @@ async function fixture(
               return structuredClone(state.workspace);
             if (method === "credits.pricing" && state.creditPricing)
               return { ok: true, data: state.creditPricing };
+            if (
+              method === "credits.activity" &&
+              state.rows.some((r) => r.billingEstimate)
+            )
+              return {
+                ok: true,
+                data: { items: [], totalSpent: 0, hasMore: false },
+              };
             if (method === "voice.list")
               return {
                 voices: [],
@@ -431,7 +439,13 @@ async function fixture(
               return clip;
             }
             if (method === "panorama.preview-opening-transition")
-              return { url: "/media/transition-fixture.mp3", rate: 1.35 };
+              return {
+                url: "/media/transition-fixture.mp3",
+                rate:
+                  typeof input.reviewRate === "number"
+                    ? input.reviewRate
+                    : 1.35,
+              };
             if (method === "panorama.opening-captions")
               return JSON.parse(
                 sessionStorage.getItem("captions-" + input.id) ||
@@ -661,6 +675,26 @@ async function fixture(
                 )?.id,
               };
             }
+            if (method === "panorama.factory-review-shot") {
+              const row = state.rows.find((r) => r.draft?.id === input.draftId);
+              if (row?.config.cameraMode === "spatial")
+                return {
+                  points: [
+                    { index: 0, position: [0, 0, 0] },
+                    { index: 1, position: [2, 0, 3] },
+                    { index: 2, position: [-3, 0, 2] },
+                  ],
+                  clips: [],
+                };
+              return {
+                pano: {
+                  kind: "equirect",
+                  url:
+                    (state as any).reviewPanorama ||
+                    "/media/panoramas/hotel_room.jpg",
+                },
+              };
+            }
             if (method === "panorama.factory-materials") {
               if ((state as any).materialError)
                 throw new Error("素材读取失败，请重试");
@@ -705,6 +739,34 @@ async function fixture(
             )
               return { saved: true, count: input.shotIds?.length ?? 1 };
             if (method === "panorama.factory-create") {
+              if (input.editReview) {
+                const row = state.rows.find(
+                  (r) => r.id === input.editReview.id,
+                );
+                const changed =
+                  input.pairs[0].templateId !== row.draft.config.templateId;
+                if (
+                  changed &&
+                  typeof input.editReview.replaceScript !== "boolean"
+                )
+                  return { requiresRegeneration: true, issues: [] };
+                row.draft.config.templateId = input.pairs[0].templateId;
+                const edits = input.editReview.edits;
+                if (edits?.texts)
+                  row.draft.segments.forEach(
+                    (segment: { text: string }, i: number) => {
+                      segment.text = edits.texts[i];
+                    },
+                  );
+                if (edits?.coverTitle !== undefined)
+                  row.draft.config.coverTitle = edits.coverTitle;
+                if (edits?.coverReason !== undefined)
+                  row.draft.coverReason = edits.coverReason;
+                if (changed && input.editReview.replaceScript)
+                  row.draft.segments[0].text = "这是按新模板重写的口播。";
+                row.revision = ++row.draft.revision;
+                return { batchId: row.batchId, taskId: row.id, issues: [] };
+              }
               state.rows = input.pairs.map((pair: any, i: number) => {
                 const p = state.workspace.properties.find(
                   (item) => item.id === pair.propertyId,
@@ -717,6 +779,16 @@ async function fixture(
                 const id = "review-" + i;
                 const config = {
                   ...t.production.config,
+                  templateId: pair.templateId,
+                  ...(input.openingVideo &&
+                    t.production.config.videoMode === "avatar" && {
+                      rate: 1.43,
+                      pace: {
+                        baseCps: 3.08,
+                        targetCps: 4.4,
+                        speaker: "local-voice",
+                      },
+                    }),
                   ...input.renderOverrides,
                   ...pair.renderOverrides,
                   voice:
@@ -725,6 +797,12 @@ async function fixture(
                 };
                 const draft = {
                   id,
+                  ...(config.openingVideo && {
+                    automaticNarration: {
+                      rate: 1.43,
+                      matched: config.rate === 1.43,
+                    },
+                  }),
                   property: p,
                   revision: 1,
                   config,
@@ -806,6 +884,7 @@ async function fixture(
                   id,
                   revision: 1,
                   batchId: input.requestId,
+                  setup: { sceneIds: input.sceneIdsByProperty[p.id] },
                   propertyTitle: p.title,
                   propertyNumber: p.propertyNumber,
                   templateName: t.name,
@@ -833,6 +912,21 @@ async function fixture(
               return state.rows.find((row) => row.id === input.id);
             if (method === "panorama.factory-act")
               return input.rows.map(({ id }: { id: string }) => {
+                if (input.action === "copy" && input.remake) {
+                  const copy = structuredClone(
+                    state.rows.find((row) => row.id === id),
+                  );
+                  Object.assign(copy, {
+                    id: input.remake.requestId,
+                    billingEstimate: input.remake.billingEstimate,
+                    phase: "review",
+                    job: undefined,
+                    artifactId: undefined,
+                    batchId: undefined,
+                  });
+                  state.rows.unshift(copy);
+                  return { id, ok: true, createdId: copy.id };
+                }
                 state.rows.find((row) => row.id === id).phase = "queued";
                 return { id, ok: true };
               });
@@ -842,7 +936,15 @@ async function fixture(
               row.draft = {
                 ...row.draft,
                 revision: row.revision,
-                config: input.config,
+                config: {
+                  ...input.config,
+                  ...(input.reviewRate !== undefined && {
+                    rate:
+                      input.reviewRate === "auto"
+                        ? row.draft.automaticNarration.rate
+                        : input.reviewRate,
+                  }),
+                },
                 ...(input.coverReason !== undefined
                   ? { coverReason: input.coverReason }
                   : {}),
@@ -1535,6 +1637,183 @@ test("多模板同批提交只将手动配音倍率应用于经纪人开场", as
   );
 });
 
+test("成片重做先确认最新单条积分，取消保留原片，连续确认只生成一份带预估的副本", async ({
+  page,
+}) => {
+  await fixture(page);
+  await openConfig(page);
+  await selectTemplates(page, ["短视频带看 · 1.1.0"]);
+  await submitReview(page);
+  await page.evaluate(() => {
+    const state = (window as any).factorySettingsTest;
+    const original = state.rows[0];
+    original.phase = "archived";
+    original.artifactId = "original-film";
+    original.job = {
+      ...original.draft,
+      id: "finished-job",
+      status: "succeeded",
+    };
+    original.billingEstimate = { estimatedCredits: 100, estimateVersion: "v1" };
+    state.creditPricing = { version: "v2", prices: { video_produce: 235 } };
+  });
+  const redo = page.getByRole("button", { name: "二次编辑 / 复制重做" });
+  await redo.dblclick();
+  const dialog = page.getByRole("dialog", { name: "重新制作这条视频？" });
+  await expect(dialog).toHaveCount(1);
+  await expect(
+    dialog.getByRole("button", { name: "继续重做（预计 235 积分）" }),
+  ).toBeEnabled();
+  await dialog.getByRole("button", { name: /取\s*消/ }).click();
+  const copies = () =>
+    page.evaluate(() =>
+      (window as any).factorySettingsTest.calls.filter(
+        (c: any) =>
+          c.method === "panorama.factory-act" && c.input.action === "copy",
+      ),
+    );
+  expect(await copies()).toHaveLength(0);
+  await expect(redo).toBeVisible();
+  await page.evaluate(() => {
+    (window as any).factorySettingsTest.creditPricing = undefined;
+  });
+  await redo.click();
+  await expect(dialog.getByRole("button", { name: "继续重做" })).toBeDisabled();
+  await page.evaluate(() => {
+    (window as any).factorySettingsTest.creditPricing = {
+      version: "v3",
+      prices: { video_produce: 260 },
+    };
+  });
+  await dialog.getByRole("button", { name: "重新获取" }).click();
+  await dialog
+    .getByRole("button", { name: "继续重做（预计 260 积分）" })
+    .evaluate((el) => {
+      (el as HTMLButtonElement).click();
+      (el as HTMLButtonElement).click();
+    });
+  const review = page.getByLabel("视频生成前统一核对");
+  await expect(review.getByLabel("本条预计消耗 260 积分")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  const calls = await copies();
+  expect(calls).toHaveLength(1);
+  const { requestId, billingEstimate } = calls[0].input.remake;
+  expect(billingEstimate).toEqual({
+    estimatedCredits: 260,
+    estimateVersion: "v3",
+  });
+  await expect(page).toHaveURL(new RegExp("taskId=" + requestId));
+  await review.getByRole("link", { name: "任务账单" }).click();
+  await expect(page.getByText(/制作预估 260 积分/)).toBeVisible();
+  expect(
+    await page.evaluate(
+      () =>
+        (window as any).factorySettingsTest.rows.find(
+          (r: any) => r.artifactId === "original-film",
+        ).billingEstimate.estimatedCredits,
+    ),
+  ).toBe(100);
+});
+
+test("生产队列批量确认显示单价和合计，取消保留两条待核对任务", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/#/studio/create");
+  await page.evaluate(() => {
+    const state = (window as any).factorySettingsTest;
+    state.rows = [1, 2].map((i) => ({
+      id: "draft-" + i,
+      revision: 1,
+      propertyTitle: "核价测试房源" + i,
+      templateName: "带看模板",
+      templateVersion: "1",
+      phase: "review",
+      progress: 0,
+      createdAt: new Date().toISOString(),
+    }));
+    location.hash = "/publish?tab=production";
+  });
+  for (const i of [1, 2])
+    await page.getByRole("checkbox", { name: "选择 核价测试房源" + i }).check();
+  const approve = page.getByRole("button", { name: "确认文案并入队 2 条" });
+  await approve.click();
+  const dialog = page.getByRole("dialog", { name: "确认制作 2 条视频？" });
+  await expect(dialog).toContainText("2 条 × 180 积分，预计共 360 积分");
+  await dialog.getByRole("button", { name: /返\s*回/ }).click();
+  await expect(approve).toBeVisible();
+  await approve.click();
+  await dialog.getByRole("button", { name: "确认并开始渲染" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).factorySettingsTest.rows.map((r: any) => r.phase),
+      ),
+    )
+    .toEqual(["queued", "queued"]);
+  const action = await page.evaluate(() =>
+    (window as any).factorySettingsTest.calls.find(
+      (c: any) => c.method === "panorama.factory-act",
+    ),
+  );
+  expect(action.input.billingEstimate).toEqual({
+    estimatedCredits: 180,
+    estimateVersion: "v1",
+  });
+});
+
+test("导演配置免费往返，统一核对底部展示积分并保留手改文案", async ({
+  page,
+}) => {
+  await fixture(page);
+  await openConfig(page);
+  await selectTemplates(page, ["短视频带看 · 1.1.0"]);
+  await expect(page.getByText(/预计消耗|预估扣费/)).toHaveCount(0);
+  await submitReview(page);
+  const cost = page.getByLabel("本条预计消耗 180 积分");
+  await expect(cost.locator("strong")).toHaveText("180");
+  const script = page.getByLabel("开场介绍");
+  const edited = "我最喜欢这套房子的客厅，推开窗就能看见花园。";
+  await script.fill(edited);
+  const back = page.getByRole("button", { name: "上一步", exact: true });
+  await back.click();
+  await expect(page.getByText(/预计消耗|预估扣费/)).toHaveCount(0);
+  await back.click();
+  await back.click();
+  await page.getByRole("button", { name: "下一步：导播选景" }).click();
+  await nextConfig(page).click();
+  await page.getByRole("button", { name: "应用配置并返回统一核对" }).click();
+  await expect(script).toHaveValue(edited);
+  await expect(cost).toBeVisible();
+  const state = await page.evaluate(() => (window as any).factorySettingsTest);
+  expect(state.rows).toHaveLength(1);
+  expect(
+    state.calls.some((c: any) => c.method === "panorama.factory-act"),
+  ).toBe(false);
+});
+
+test("更换文案模板可保留口播，再次换模板可确认重写", async ({ page }) => {
+  await fixture(page);
+  await openConfig(page);
+  await selectTemplates(page, ["短视频带看 · 1.1.0"]);
+  await submitReview(page);
+  const script = page.getByLabel("开场介绍");
+  const edited = "这段口播是我在统一核对时写的。";
+  await script.fill(edited);
+  const changeTemplate = async (name: string) => {
+    await page.getByRole("button", { name: "上一步", exact: true }).click();
+    await selectTemplates(page, [name]);
+    await page.getByRole("button", { name: "应用配置并返回统一核对" }).click();
+    return page.getByRole("dialog", { name: "按新文案模板重写口播？" });
+  };
+  const keep = await changeTemplate("标准房源带看 · 1.0.0");
+  await keep.getByRole("button", { name: "保留当前口播" }).click();
+  await expect(script).toHaveValue(edited);
+  const rewrite = await changeTemplate("短视频带看 · 1.1.0");
+  await rewrite.getByRole("button", { name: "重写口播", exact: true }).click();
+  await expect(script).toHaveValue("这是按新模板重写的口播。");
+});
+
 test("统一核对校验口播字数，离开提醒后可保存并按最新修订开始渲染", async ({
   page,
 }) => {
@@ -1542,6 +1821,9 @@ test("统一核对校验口播字数，离开提醒后可保存并按最新修�
   await openConfig(page);
   await selectTemplates(page, ["短视频带看 · 1.1.0"]);
   await submitReview(page);
+  await expect(page.getByRole("slider", { name: "后段配音语速" })).toHaveCount(
+    0,
+  );
   const script = page.getByLabel("开场介绍");
   const save = page.getByRole("button", { name: "保存草稿" });
   const confirm = page.getByRole("button", { name: /确认无误，开始渲染/ });
@@ -1573,6 +1855,99 @@ test("统一核对校验口播字数，离开提醒后可保存并按最新修�
   });
 });
 
+test("统一核对从整篇口播逐镜拖动、切换、取消并保存运镜", async ({ page }) => {
+  await fixture(page, false, true);
+  await openConfig(page);
+  await selectTemplates(page, ["短视频带看 · 1.1.0"]);
+  await submitReview(page);
+  await page.evaluate(() => {
+    const state = (window as any).factorySettingsTest;
+    const testImage = document.createElement("canvas");
+    testImage.width = 720;
+    testImage.height = 360;
+    const ctx = testImage.getContext("2d")!;
+    const gradient = ctx.createLinearGradient(0, 0, 720, 0);
+    gradient.addColorStop(0.44, "black");
+    gradient.addColorStop(0.56, "white");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 720, 360);
+    state.reviewPanorama = testImage.toDataURL();
+    state.previewPixels = [];
+    const original = WebGL2RenderingContext.prototype.drawArrays;
+    WebGL2RenderingContext.prototype.drawArrays = function (...args) {
+      original.apply(this, args);
+      const buffer = new Uint8Array(4);
+      this.readPixels(
+        this.drawingBufferWidth >> 1,
+        this.drawingBufferHeight >> 1,
+        1,
+        1,
+        this.RGBA,
+        this.UNSIGNED_BYTE,
+        buffer,
+      );
+      state.previewPixels.push(buffer[0]);
+    };
+    const r = state.rows[0];
+    r.draft.scenes.push({ ...r.draft.scenes[0], id: "room-2", room: "卧室" });
+    r.draft.segments = [
+      {
+        id: "narration",
+        kind: "narration",
+        sceneId: "room-1",
+        text: "整篇口播介绍朝南客厅和旁边的卧室。".repeat(6),
+      },
+    ];
+    r.draft.revision = ++r.revision;
+  });
+  const first = page.getByRole("button", {
+    name: "预览第 1 镜 · 客厅",
+    exact: true,
+  });
+  await expect(
+    page.getByRole("button", { name: "预览第 2 镜 · 卧室" }),
+  ).toBeVisible();
+  await first.click();
+  const dlg = page.getByRole("dialog", { name: "第 1 镜 · 客厅" });
+  const replay = dlg.getByRole("button", { name: "重播本镜" });
+  await expect(replay).toBeEnabled();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const v: number[] = (window as any).factorySettingsTest.previewPixels;
+        return Math.max(...v) - v[0];
+      }),
+    )
+    .toBeGreaterThan(100);
+  const box = await dlg.locator("canvas").boundingBox();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    box!.x + box!.width / 2 + 30,
+    box!.y + box!.height / 2 + 20,
+    { steps: 3 },
+  );
+  await page.mouse.up();
+  await expect(
+    dlg.getByRole("spinbutton", { name: "俯仰角度" }),
+  ).not.toHaveValue("0");
+  await dlg.getByRole("spinbutton", { name: "取景中心" }).fill("35");
+  await dlg.getByRole("spinbutton", { name: "俯仰角度" }).fill("7");
+  await dlg.getByText("向左转", { exact: true }).click();
+  await replay.click();
+  await dlg.getByRole("button", { name: "下一镜" }).click();
+  await page.getByRole("button", { name: "应用并切换" }).click();
+  const second = page.getByRole("dialog", { name: "第 2 镜 · 卧室" });
+  await second.getByRole("spinbutton", { name: "取景中心" }).fill("80");
+  await second.getByRole("button", { name: /取\s*消/ }).click();
+  await page.getByRole("button", { name: "保存草稿", exact: true }).click();
+  const [a, b] = await page.evaluate(
+    () => (window as any).factorySettingsTest.rows[0].draft.scenes,
+  );
+  expect(a).toMatchObject({ yaw: 35, pitch: 7, direction: -1 });
+  expect(b).toMatchObject({ yaw: 0, direction: 1 });
+});
+
 test("空间走动审核可单独保存目标拍摄点并隐藏旋转方向", async ({ page }) => {
   await fixture(page, false, true);
   await openConfig(page);
@@ -1590,7 +1965,16 @@ test("空间走动审核可单独保存目标拍摄点并隐藏旋转方向", as
   ).toBeVisible();
   const save = page.getByRole("button", { name: "保存草稿", exact: true });
   await expect(save).toBeDisabled();
-  await choose(page, "第 1 镜 · 客厅走向拍摄点", "走廊");
+  await page
+    .getByRole("button", { name: "预览第 1 镜 · 客厅", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "第 1 镜 · 客厅" });
+  await expect(
+    dialog.getByRole("img", { name: "本地拍摄点走动路线" }),
+  ).toBeVisible();
+  await choose(page, "走向拍摄点", "走廊");
+  await expect(dialog.getByText("路线示意 · 客厅 → 走廊")).toBeVisible();
+  await dialog.getByRole("button", { name: "应用到本镜" }).click();
   await expect(save).toBeEnabled();
   await save.click();
   await expect(save).toBeDisabled();
@@ -2771,6 +3155,76 @@ test("云南选城、最近城市、已有房源和空壳详情", async ({ page 
   await seed();
   await page.getByRole("button", { name: "导入房源" }).click();
   await expect(dialog.locator(".ant-cascader")).toContainText("昆明");
+});
+
+test("统一核对用当前前两句试听，调速后可恢复自动并按最终倍率确认", async ({
+  page,
+}) => {
+  await fixture(page, false, true);
+  await page.route("**/media/transition-fixture.mp3", (route) =>
+    route.fulfill({
+      path: "apps/desktop/electron/panorama/music/warm-v1.mp3",
+      contentType: "audio/mpeg",
+    }),
+  );
+  await openConfig(page);
+  await selectTemplates(page, ["经纪人开场测试模板 · 1.0.0"]);
+  await page.getByRole("button", { name: "临时上传视频" }).click();
+  await submitReview(page);
+  const slider = page.getByRole("slider", { name: "后段配音语速" });
+  await expect(slider).toHaveValue("0");
+  await expect(slider).toHaveAttribute("aria-valuenow", "1.43");
+  await expect(page.getByText("自动推荐 1.43×")).toBeVisible();
+  await expect(
+    page.getByText(/先听完整真人开场，再听当前文案的前两句/),
+  ).toBeVisible();
+  const listen = page.getByRole("button", { name: "试听衔接", exact: true });
+  const audio = page.getByLabel("开场与配音衔接试听");
+  const calls = () =>
+    page.evaluate(() =>
+      (window as any).factorySettingsTest.calls
+        .filter((c: any) => c.method === "panorama.preview-opening-transition")
+        .map((c: any) => c.input),
+    );
+  await listen.click();
+  await expect(audio).toBeVisible();
+  const text =
+    "我们先从朝南的客厅开始看。" +
+    "走到阳台就能看到小区花园，下午坐在窗边也很舒服。".repeat(4);
+  await page.getByLabel("整篇配音口播").fill(text);
+  await expect(audio).toHaveCount(0);
+  await slider.fill("50");
+  await expect(slider).toHaveAttribute("aria-valuenow", "1.72");
+  expect(await calls()).toHaveLength(1);
+  await listen.click();
+  await expect(audio).toBeVisible();
+  expect((await calls()).at(-1)).toMatchObject({
+    draftId: "review-0",
+    revision: 1,
+    text,
+    reviewRate: 1.72,
+  });
+  await page.getByRole("button", { name: "再听一次" }).click();
+  expect(await calls()).toHaveLength(2);
+  await page.getByRole("button", { name: "恢复自动", exact: true }).click();
+  await expect(slider).toHaveValue("0");
+  await expect(slider).toHaveAttribute("aria-valuenow", "1.43");
+  await expect(audio).toHaveCount(0);
+  await slider.press("Home");
+  await expect(slider).toHaveAttribute("aria-valuenow", "0.5");
+  await slider.press("End");
+  await expect(slider).toHaveAttribute("aria-valuenow", "2");
+  await slider.press("ArrowLeft");
+  await expect(slider).toHaveAttribute("aria-valuenow", "1.99");
+  await page.getByRole("button", { name: /确认无误，开始渲染/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "AI 视频实时渲染剧场" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => (window as any).factorySettingsTest.rows[0].draft.config.rate,
+    ),
+  ).toBe(1.99);
 });
 
 test("导演配置切换语速档位后试听开场衔接并提交同一档位", async ({ page }) => {

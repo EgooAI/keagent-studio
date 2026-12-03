@@ -131,6 +131,50 @@ func TestWave1V2SeatLimitAndOpeningGrant(t *testing.T) {
 		t.Fatal("missing or duplicate grant")
 	}
 }
+func TestReviewConfirmationReservesAfterFreeScript(t *testing.T) {
+	s := commercialFixture(t)
+	a := actor{UserID: "employee", DeviceID: "d"}
+	store := chWrite(t, s, "POST", "stores", object{"name": "本机测试门店"})
+	chWrite(t, s, "POST", "accounts/provision", object{"userId": a.UserID, "planType": "enterprise", "storeId": store})
+	ctx, err := withBillingTask(t.Context(), object{"billingContext": object{"taskId": "review-one"}}, "script")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := chargeBalance(t, s, a.UserID)
+	run := func(context.Context) (any, error) { return "ok", nil }
+	if _, err = s.chargedScript(ctx, a, object{}, run); err != nil {
+		t.Fatal(err)
+	}
+	if n, held := chargeBalance(t, s, a.UserID); n != before || held != 0 {
+		t.Fatal(n, held)
+	}
+	_, err = s.reserveVideoHold(ctx, a, []byte(`{"taskId":"review-one","estimatedCredits":1,"estimateVersion":"v1"}`))
+	requireCoded(t, err, 409, "VIDEO_PRICE_CHANGED")
+	if n, held := chargeBalance(t, s, a.UserID); n != before || held != 0 {
+		t.Fatal(n, held)
+	}
+	for range 2 {
+		if _, err = s.reserveVideoHold(ctx, a, []byte(`{"taskId":"review-one","estimatedCredits":180,"estimateVersion":"v1"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, held := chargeBalance(t, s, a.UserID); n != before-180 || held != 180 {
+		t.Fatal(n, held)
+	}
+	if _, err = s.adjustCredits(ctx, a.UserID, -(before - 180), "super", "本机余额测试"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, err = withBillingTask(ctx, object{"billingContext": object{"taskId": "review-two"}}, "script")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.chargedScript(ctx, a, object{}, run); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.reserveVideoHold(ctx, a, []byte(`{"taskId":"review-two","estimatedCredits":180,"estimateVersion":"v1"}`))
+	requireCoded(t, err, 402, "CREDITS_INSUFFICIENT")
+}
+
 func TestWave1V3ProduceConcurrencyAndRollback(t *testing.T) {
 	s := commercialFixture(t)
 	store := chWrite(t, s, "POST", "stores", object{"name": "企业门店"})

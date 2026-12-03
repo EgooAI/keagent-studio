@@ -5,6 +5,7 @@ const { renderShotFrame } = require("./station-projection.cjs");
 const stationViews = require("./station-views.cjs");
 const { taskContext, failureKind } = require("../observability.cjs");
 const { randomUUID } = require("node:crypto");
+const { scriptChanged, reuseReview } = require("./review-copy.cjs");
 const factory = require("./factory.cjs");
 const { coverHooks } = require("./cover-hooks.mjs");
 const { listingCoverError } = require("./presentation.cjs");
@@ -55,6 +56,19 @@ const reason = (error) => (error instanceof Error ? error.message : "操作失�
 const validID = (id) =>
   typeof id === "string" && id.length > 0 && id.length <= 160;
 const mixKey = ({ id, version }) => JSON.stringify([id, version]);
+function taskEstimate(estimate) {
+  if (
+    Number.isInteger(estimate?.estimatedCredits) &&
+    estimate.estimatedCredits >= 0 &&
+    estimate.estimatedCredits <= 3_000_000 &&
+    typeof estimate.estimateVersion === "string" &&
+    /^(default|v[0-9]{1,19})$/.test(estimate.estimateVersion)
+  )
+    return {
+      estimatedCredits: estimate.estimatedCredits,
+      estimateVersion: estimate.estimateVersion,
+    };
+}
 
 function withMixMusic(catalog, preferences) {
   if (!catalog?.library || !preferences) return catalog;
@@ -74,6 +88,7 @@ class ProductionQueue {
   constructor(workflow) {
     this.workflow = workflow;
     this.preparing = new Map();
+    this.actions = new Map();
     this.catalogRequests = new WeakMap();
     this.rendering = false;
     this.archiving = false;
@@ -179,6 +194,7 @@ class ProductionQueue {
     return {
       id: item.id,
       batchId: item.batchId,
+      billingEstimate: item.billingEstimate,
       propertyId: item.property.id,
       propertyTitle: item.property.title,
       propertyNumber: item.property.propertyNumber,
@@ -191,6 +207,7 @@ class ProductionQueue {
       error: item.error || (item.phase === "failed" ? job?.error : undefined),
       revision: draft?.revision,
       coverReason: draft?.coverReason,
+      sample: !!item.property.sample,
       artifactId: item.artifactId,
       started: !!item.jobId,
     };
@@ -201,6 +218,88 @@ class ProductionQueue {
       input && typeof input === "object" && !Array.isArray(input),
       "请求参数无效",
     );
+    if (method === "review-shot") {
+      const draft = this.workflow.draft(owner, input.draftId, input.revision);
+      const scene = draft.scenes.find((s) => s.id === input.sceneId);
+      ensure(scene, "分镜已变更，请重新打开核对稿");
+      const dir = this.workflow.directory(owner);
+      if (draft.config.cameraMode === "spatial") {
+        const spatial = scene.spatial;
+        ensure(
+          spatial && /^[a-f0-9]{64}$/.test(spatial.workId),
+          "分镜缺少本地空间素材",
+        );
+        const bytes = await fs.readFile(
+          path.join(dir, "spatial", spatial.workId, "work.json"),
+        );
+        ensure(
+          hash(bytes) === spatial.workId,
+          "本地空间点位已变更，请重新导入",
+        );
+        const work = JSON.parse(bytes);
+        const allowed = new Set([
+          spatial.panoIndex,
+          ...spatial.targets.map((t) => t.index),
+        ]);
+        const thumbnails = new Map(
+          (work._keagent?.panoramas ?? []).map((p) => [p.index, p.asset]),
+        );
+        const points = work.observers
+          .filter((p) => allowed.has(p.index))
+          .map(({ index, position }) => {
+            const asset = thumbnails.get(index);
+            return {
+              index,
+              position,
+              thumbnail:
+                typeof asset === "string" &&
+                /^[a-f0-9]{64}\.(jpg|png)$/.test(asset)
+                  ? this.workflow.url(owner, "assets/" + asset)
+                  : undefined,
+            };
+          });
+        const from = points.find((p) => p.index === spatial.panoIndex);
+        ensure(
+          from &&
+            spatial.targets.every((t) =>
+              points.some((p) => p.index === t.index),
+            ),
+          "本地空间路线不完整",
+        );
+        assertCurrent();
+        const clips = await require("./spatial-render.cjs").cachedRouteClips(
+          dir,
+          scene,
+          draft.config.aspectRatio,
+        );
+        assertCurrent();
+        return {
+          points,
+          clips: clips.map(({ target, yaw, file }) => ({
+            target,
+            yaw,
+            url: this.workflow.url(owner, "cache/" + file),
+          })),
+        };
+      }
+      const cube =
+        scene.cubeFaces ??
+        (scene.viewAsset && scene.spatial
+          ? await stationViews.readCubeFaces(dir, scene, assertCurrent)
+          : undefined);
+      assertCurrent();
+      const url = (asset) => this.workflow.url(owner, "assets/" + asset);
+      return {
+        pano: cube
+          ? {
+              kind: "cubemap",
+              faces: Object.fromEntries(
+                Object.entries(cube).map(([face, asset]) => [face, url(asset)]),
+              ),
+            }
+          : { kind: "equirect", url: url(scene.asset) },
+      };
+    }
     const data = this.data(owner);
     const state = this.workflow.store(owner);
     const scope = { userId, owner, assertCurrent };
@@ -564,6 +663,12 @@ class ProductionQueue {
       const job = state.jobs.find((value) => value.id === item.jobId);
       return {
         ...this.summary(item, job, draft),
+        setup: item.setup ?? {
+          sceneIds: stationViews.restoreShotIds(
+            state.imports[item.property.id]?.scenes ?? [],
+            item.scenes ?? draft?.scenes ?? [],
+          ),
+        },
         config: item.config,
         legacy: item.legacy,
         draft: draft && this.workflow.draftView(owner, draft),
@@ -585,7 +690,8 @@ class ProductionQueue {
     }
     if (method === "create") {
       const result = await this.create(scope, input);
-      if (!result.issues.length) this.kick(scope);
+      if (!result.issues.length && !result.requiresRegeneration)
+        this.kick(scope);
       return result;
     }
     if (method === "regenerate-script") {
@@ -635,23 +741,13 @@ class ProductionQueue {
           item,
           controller.signal,
           fresh,
+          previousDraft,
         );
         const created = state.drafts.find((d) => d.id === draftView.id);
-        if (created && previousDraft) {
-          let touched = false;
-          if (previousDraft.config?.coverTitle) {
-            created.config.coverTitle = previousDraft.config.coverTitle;
-            touched = true;
-          }
-          if (previousDraft.coverReason) {
-            created.coverReason = previousDraft.coverReason;
-            touched = true;
-          }
-          if (touched) this.update(owner, item, { config: created.config });
-        }
         const job = state.jobs.find((value) => value.id === item.jobId);
         return {
           ...this.summary(item, job, created),
+          setup: item.setup,
           config: item.config,
           legacy: item.legacy,
           draft: created && this.workflow.draftView(owner, created),
@@ -681,13 +777,28 @@ class ProductionQueue {
           assertCurrent();
           const item = items.get(id);
           ensure(item, "视频任务不存在");
-          const createdId = await this.act(
-            scope,
-            item,
-            input.action,
-            ref.revision,
-            checks,
-          );
+          const key = owner + ":" + id;
+          const pending = (this.actions.get(key) ?? Promise.resolve())
+            .catch(() => {})
+            .then(() => {
+              assertCurrent();
+              return this.act(
+                scope,
+                item,
+                input.action,
+                ref.revision,
+                checks,
+                input.remake,
+                taskEstimate(input.billingEstimate),
+              );
+            });
+          this.actions.set(key, pending);
+          let createdId;
+          try {
+            createdId = await pending;
+          } finally {
+            if (this.actions.get(key) === pending) this.actions.delete(key);
+          }
           this.kick(scope);
           results.push({ id, ok: true, createdId });
         } catch (error) {
@@ -703,18 +814,7 @@ class ProductionQueue {
     const data = this.data(owner);
     const overrides = renderOverrides(input.renderOverrides);
     const music = backgroundMusic(input.backgroundMusic);
-    const estimate = input.billingEstimate;
-    const billingEstimate =
-      Number.isInteger(estimate?.estimatedCredits) &&
-      estimate.estimatedCredits >= 0 &&
-      estimate.estimatedCredits <= 3_000_000 &&
-      typeof estimate.estimateVersion === "string" &&
-      /^(default|v[0-9]{1,19})$/.test(estimate.estimateVersion)
-        ? {
-            estimatedCredits: estimate.estimatedCredits,
-            estimateVersion: estimate.estimateVersion,
-          }
-        : undefined;
+    const billingEstimate = taskEstimate(input.billingEstimate);
     ensure(
       validID(input.requestId) &&
         Array.isArray(input.pairs) &&
@@ -778,8 +878,21 @@ class ProductionQueue {
       ...(music ? [{ backgroundMusic: music }] : []),
       ...(overrides ? [{ renderOverrides: overrides }] : []),
       ...(mixes ? [{ mixes }] : []),
+      ...(input.editReview
+        ? [input.editReview.revision, input.editReview.edits]
+        : []),
     ]);
     const existing = () => {
+      if (input.editReview) {
+        const source = data.items.find((row) => row.id === input.editReview.id);
+        if (source?.setupRequest === input.requestId) {
+          ensure(
+            source.setupFingerprint === fingerprint,
+            "提交标识已用于另一份配置",
+          );
+          return { batchId: source.batchId, taskId: source.id, issues: [] };
+        }
+      }
       const previous = data.batches.find(
         (batch) => batch.id === input.requestId,
       );
@@ -1072,6 +1185,14 @@ class ProductionQueue {
         templateVersion: template.version,
         templateName: template.name,
         templateSnapshot: { ...template, production },
+        setup: {
+          sceneIds: input.sceneIdsByProperty?.[property.id],
+          mix: mixes?.find(
+            (mix) => mix.id === pair.templateId && mix.version === pair.version,
+          ),
+          pacePreset: input.pacePreset,
+          manualRate: taskOverrides?.rate,
+        },
         ...(template.cover?.imageSource === "listing-frame"
           ? { coverReason: hook }
           : {}),
@@ -1083,6 +1204,16 @@ class ProductionQueue {
     assertCurrent();
     const completed = existing();
     if (completed) return completed;
+    if (input.editReview) {
+      return this.applyReviewSetup(
+        owner,
+        data,
+        items,
+        input,
+        fingerprint,
+        createdAt,
+      );
+    }
     data.batches.unshift({
       id: input.requestId,
       createdAt,
@@ -1098,6 +1229,82 @@ class ProductionQueue {
       throw error;
     }
     return { batchId: input.requestId, issues: [] };
+  }
+
+  applyReviewSetup(owner, data, items, input, fingerprint, createdAt) {
+    const source = data.items.find((row) => row.id === input.editReview.id);
+    ensure(
+      source?.phase === "review" &&
+        !this.actions.has(owner + ":" + source.id) &&
+        !this.preparing.has(source.id),
+      "任务状态已变化，请重新打开核对页",
+    );
+    const draft = this.workflow.draft(
+      owner,
+      source.draftId,
+      input.editReview.revision,
+    );
+    const matching = items.findIndex(
+      (i) =>
+        i.property.id === source.property.id &&
+        i.config.templateId === source.config.templateId,
+    );
+    const [next] = items.splice(Math.max(0, matching), 1);
+    const changed = scriptChanged(draft, next);
+    const decision = input.editReview.replaceScript;
+    if (changed && typeof decision !== "boolean")
+      return { requiresRegeneration: true, issues: [] };
+    const regenerate = changed && decision;
+    const prior = { ...source };
+    const priorDraft = { ...draft };
+    const batchId = source.batchId ?? input.requestId;
+    const batch = data.batches.find((b) => b.id === batchId);
+    const updated = reuseReview(
+      this.workflow,
+      owner,
+      draft,
+      source,
+      next,
+      input.editReview.edits ?? {},
+    );
+    Object.assign(draft, updated);
+    Object.assign(source, next, {
+      id: prior.id,
+      createdAt: prior.createdAt,
+      batchId,
+      config: updated.config,
+      renderOverrides: next.renderOverrides,
+      phase: regenerate ? "pending" : "review",
+      draftId: draft.id,
+      coverReason: updated.coverReason,
+      error: undefined,
+      setupRequest: input.requestId,
+      setupFingerprint: fingerprint,
+    });
+    for (const i of items) i.batchId = batchId;
+    data.items.unshift(...items);
+    if (batch) batch.count += items.length;
+    else
+      data.batches.unshift({
+        id: batchId,
+        count: items.length + 1,
+        createdAt,
+        fingerprint,
+      });
+    try {
+      this.workflow.persist(owner);
+    } catch (err) {
+      data.items.splice(0, items.length);
+      if (batch) batch.count -= items.length;
+      else data.batches.shift();
+      for (const k of Object.keys(source)) if (!(k in prior)) delete source[k];
+      Object.assign(source, prior);
+      for (const k of Object.keys(draft))
+        if (!(k in priorDraft)) delete draft[k];
+      Object.assign(draft, priorDraft);
+      throw err;
+    }
+    return { taskId: source.id, batchId, issues: [] };
   }
 
   async latestTemplate(item, assertCurrent, signal) {
@@ -1165,7 +1372,15 @@ class ProductionQueue {
     };
   }
 
-  async act({ userId, owner, assertCurrent }, item, action, revision, checks) {
+  async act(
+    { userId, owner, assertCurrent },
+    item,
+    action,
+    revision,
+    checks,
+    remake,
+    quote,
+  ) {
     const state = this.workflow.store(owner);
     const data = state.production;
     const patch = (values) => this.update(owner, item, values);
@@ -1190,7 +1405,29 @@ class ProductionQueue {
       if (item.approvedRevision === revision && item.phase !== "review") return;
       ensure(item.phase === "review", "任务已离开待审核状态");
       this.workflow.draft(owner, item.draftId, revision);
-      enqueue({ approvedRevision: revision });
+      if (!draft.sample) {
+        const billing = this.workflow.billingContext(draft.id, {
+          ...item,
+          billingEstimate: quote,
+        });
+        const estimate = await this.workflow.remote(
+          "reserve-video-hold",
+          billing,
+        );
+        try {
+          assertCurrent();
+          this.workflow.draft(owner, item.draftId, revision);
+          ensure(item.phase === "review", "任务状态已变化");
+          enqueue({
+            approvedRevision: revision,
+            billingEstimate:
+              taskEstimate(estimate) ?? quote ?? item.billingEstimate,
+          });
+        } catch (err) {
+          await this.workflow.releaseVideoHold(owner, item.id);
+          throw err;
+        }
+      } else enqueue({ approvedRevision: revision });
     } else if (action === "withdraw") {
       ensure(
         item.phase === "queued" && !item.jobId,
@@ -1208,6 +1445,7 @@ class ProductionQueue {
         draft.revision--;
         throw error;
       }
+      await this.workflow.releaseVideoHold(owner, item.id);
     } else if (action === "cancel") {
       ensure(
         ["pending", "preparing", "review", "queued", "running"].includes(
@@ -1253,8 +1491,20 @@ class ProductionQueue {
             approvedRevision: undefined,
             error: undefined,
           });
-        else if (item.approvedRevision) enqueue({});
-        else
+        else if (item.approvedRevision) {
+          if (!item.property.sample)
+            await this.workflow.remote(
+              "reserve-video-hold",
+              this.workflow.billingContext(item.draftId, item),
+            );
+          try {
+            assertCurrent();
+            enqueue({});
+          } catch (err) {
+            await this.workflow.releaseVideoHold(owner, item.id);
+            throw err;
+          }
+        } else
           patch({
             phase: item.draftId ? "review" : "pending",
             error: undefined,
@@ -1297,16 +1547,35 @@ class ProductionQueue {
         throw error;
       }
     } else if (action === "copy") {
+      const estimate = taskEstimate(remake?.billingEstimate);
+      const requestId = remake?.requestId;
+      if (remake !== undefined)
+        ensure(
+          typeof requestId === "string" &&
+            /^[a-f0-9-]{36}$/.test(requestId) &&
+            estimate,
+          "请重新确认本次重做的积分预估",
+        );
+      const previousCopy = () => {
+        const existing =
+          requestId && data.items.find((row) => row.id === requestId);
+        if (existing)
+          ensure(existing.copiedFrom === item.id, "重做请求已用于其他任务");
+        return existing?.id;
+      };
+      if (previousCopy()) return requestId;
       const fresh = await this.latestTemplate(item, assertCurrent);
+      if (previousCopy()) return requestId;
       const original = state.drafts.find((value) => value.id === item.draftId);
       const copy = {
         ...item,
         config: currentSpeechConfig(item.config),
         ...fresh,
         scenes: item.scenes || original?.scenes,
-        id: randomUUID(),
+        id: requestId ?? randomUUID(),
+        copiedFrom: item.id,
         batchId: undefined,
-        billingEstimate: undefined,
+        billingEstimate: estimate,
         createdAt: now(),
         jobId: undefined,
         draftId: undefined,
@@ -1444,6 +1713,9 @@ class ProductionQueue {
           assertCurrent,
           item,
           controller.signal,
+          undefined,
+          item.draftId &&
+            state.drafts.find((draft) => draft.id === item.draftId),
         );
       } else if (step === "render") {
         patch({ phase: "running" });
@@ -1519,7 +1791,9 @@ class ProductionQueue {
             ? job?.sample
               ? "done"
               : "archiveFailed"
-            : "failed";
+            : step === "prepare" && item.draftId
+              ? "review"
+              : "failed";
         try {
           assertCurrent();
           patch({
@@ -1535,7 +1809,10 @@ class ProductionQueue {
                     step === "prepare" ? "preparing" : job?.stage || "render",
                   ),
           });
-          if (phase === "failed" || phase === "archiveFailed")
+          if (
+            (phase === "failed" && step !== "prepare") ||
+            phase === "archiveFailed"
+          )
             await this.workflow.releaseVideoHold(owner, item.id);
         } catch (checkpointError) {
           if (generation !== this.generation) return;

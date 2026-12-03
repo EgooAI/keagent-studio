@@ -5,6 +5,11 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const domain = require("./domain.cjs");
+const {
+  resolveTargetCps,
+  nativeRate,
+  openingRate,
+} = require("../production/opening-rate.mjs");
 const media = require("./media.cjs");
 const {
   openingCaptionText,
@@ -17,6 +22,7 @@ const templateLibrary = require("../production/templates.cjs");
 const factory = require("../production/factory.cjs");
 const spatialSource = require("../production/spatial-source.cjs");
 const spatialRender = require("../production/spatial-render.cjs");
+const { reviewCover } = require("../production/review-copy.cjs");
 const { ProductionQueue } = require("../production/queue.cjs");
 const uuid = /^[a-f0-9-]{36}$/;
 const assetName = /^[a-f0-9]{64}\.(jpg|png)$/;
@@ -63,6 +69,7 @@ class PanoramaWorkflow {
     this.capabilityPromise = null;
     this.sourceFlight = new Map();
     this.openingFlights = new Map();
+    this.transitionFlights = new Map();
     this.calibrationFlights = new Map();
     this.vrImports = new Map();
     this.queue = new ProductionQueue(this);
@@ -243,8 +250,58 @@ class PanoramaWorkflow {
     };
   }
   draftView(owner, draft) {
-    return this.view(owner, { drafts: [draft], jobs: [], imageTasks: [] })
+    const view = this.view(owner, { drafts: [draft], jobs: [], imageTasks: [] })
       .drafts[0];
+    if (draft.config.openingVideo && draft.segments.length) {
+      const auto = this.reviewPacing(owner, draft, "auto");
+      view.automaticNarration = {
+        rate: auto.rate,
+        matched:
+          auto.rate === draft.config.rate &&
+          auto.pace?.targetCps === draft.config.pace?.targetCps,
+      };
+    }
+    return view;
+  }
+  reviewPacing(owner, draft, selection) {
+    const c = draft.config;
+    domain.ensure(
+      c.openingVideo && draft.segments.length,
+      "当前任务没有开场与后段配音",
+    );
+    if (selection === undefined) return { rate: c.rate, pace: c.pace };
+    if (selection === "auto") {
+      const state = this.store(owner);
+      const clip =
+        state.openingAssets?.[c.openingVideo] ??
+        state.openingVideos?.find((v) => v.id === c.openingVideo);
+      if (c.pace) {
+        const targetCps = resolveTargetCps(
+          c.openingCaptions,
+          clip?.speechTiming,
+          clip?.timedPhrases,
+        );
+        return {
+          rate: nativeRate(targetCps, c.pace.baseCps),
+          pace: { ...c.pace, targetCps },
+        };
+      }
+      const matched =
+        c.language === "zh-CN" ? openingRate(c.openingCaptions) : undefined;
+      return {
+        rate: matched ?? draft.templateSnapshot?.production?.config?.rate ?? 1,
+      };
+    }
+    domain.ensure(
+      Number.isFinite(selection) && selection >= 0.5 && selection <= 2,
+      "后段配音语速超出范围",
+    );
+    return {
+      rate: selection,
+      ...(c.pace && {
+        pace: { ...c.pace, targetCps: c.pace.baseCps * selection },
+      }),
+    };
   }
   jobView(owner, job) {
     return this.view(owner, { drafts: [], jobs: [job], imageTasks: [] })
@@ -867,7 +924,8 @@ class PanoramaWorkflow {
         );
       return {
         ...(s.cubeFaces ? { cubeFaces: s.cubeFaces } : {}),
-        ...(s.framing ? { framing: s.framing, pitch: s.pitch ?? 0 } : {}),
+        ...(s.framing ? { framing: s.framing } : {}),
+        ...(s.pitch !== undefined || s.framing ? { pitch: s.pitch ?? 0 } : {}),
         ...(s.viewAsset ? { viewAsset: s.viewAsset } : {}),
         kind,
         id: s.id,
@@ -1237,11 +1295,17 @@ class PanoramaWorkflow {
     }
     if (method === "capabilities") return this.capabilities();
     if (method === "preview-opening-transition") {
+      const draft =
+        input.draftId === undefined
+          ? undefined
+          : this.draft(owner, input.draftId, input.revision);
+      if (draft) this.queue.assertEditable(owner, draft.id);
+      const openingId = draft ? draft.config.openingVideo : input.id;
       const clip =
-        state.openingAssets?.[input.id] ??
-        state.openingVideos?.find((v) => v.id === input.id);
+        state.openingAssets?.[openingId] ??
+        state.openingVideos?.find((v) => v.id === openingId);
       domain.ensure(
-        clip && /^[a-f0-9]{64}$/.test(input.id),
+        (draft || clip) && /^[a-f0-9]{64}$/.test(openingId),
         "请重新选择开场视频",
       );
       domain.ensure(
@@ -1258,53 +1322,78 @@ class PanoramaWorkflow {
         AbortSignal.timeout(90000),
       ]);
       try {
-        const voices = await this.remote("voice-list", {}, signal);
-        const personal =
-          voices.cloneEnabled &&
-          voices.voices?.find(
-            (v) => v.id === input.voiceId && v.status === "ready",
+        let config, segment;
+        if (draft) {
+          config = {
+            ...draft.config,
+            ...this.reviewPacing(owner, draft, input.reviewRate),
+          };
+          const text = domain.text(input.text, "衔接试听文案", 4001);
+          segment = {
+            kind: draft.segments[0].kind,
+            text: domain.sentences(text, true).slice(0, 2).join("\n"),
+          };
+        } else {
+          const voices = await this.remote("voice-list", {}, signal);
+          const personal =
+            voices.cloneEnabled &&
+            voices.voices?.find(
+              (v) => v.id === input.voiceId && v.status === "ready",
+            );
+          const voice =
+            personal ||
+            voices.publicVoices?.find((v) => v.id === input.voiceId);
+          domain.ensure(voice?.language === "zh-CN", "请选择可用的中文音色");
+          const pace = await this.openingPace(
+            owner,
+            clip.id,
+            clip.captions,
+            voice,
+            !!personal,
+            input.preset,
+            input.manualRate,
+            signal,
           );
-        const voice =
-          personal || voices.publicVoices?.find((v) => v.id === input.voiceId);
-        domain.ensure(voice?.language === "zh-CN", "请选择可用的中文音色");
-        const pace = await this.openingPace(
-          owner,
-          clip.id,
-          clip.captions,
-          voice,
-          !!personal,
-          input.preset,
-          input.manualRate,
-          signal,
-        );
-        const cache = path.join(this.directory(owner), "cache"),
-          preview = path.join(this.directory(owner), "preview");
-        await fsp.mkdir(preview, { recursive: true });
-        await fsp.mkdir(cache, { recursive: true });
-        const opening = await media.openingAudio(
-          await this.readyOpeningFile(owner, clip.id),
-          clip.id,
-          cache,
-          signal,
-        );
-        const narration = await media.synthesize(
-          { kind: "narration", text: "我们先来看看这套房子的客厅。" },
-          {
+          config = {
             ...pace,
             language: "zh-CN",
             voice: voice.id,
             ttsProvider: personal ? "personal" : "bailian",
-          },
-          cache,
-          signal,
-          this.remote,
-        );
+          };
+          segment = {
+            kind: "narration",
+            text: "我们先来看看这套房子的客厅。再往前走两步，就是和客厅相连的阳台。",
+          };
+        }
+        const cache = path.join(this.directory(owner), "cache"),
+          preview = path.join(this.directory(owner), "preview");
+        await fsp.mkdir(preview, { recursive: true });
+        await fsp.mkdir(cache, { recursive: true });
         const name =
           "segment-" +
-          domain.hash(["transition-v2", clip.id, narration.audioKey]) +
+          domain.hash([
+            "transition-full-opening-two-sentences-v1",
+            openingId,
+            domain.audioKey(segment, config),
+          ]) +
           ".wav";
         const file = path.join(preview, name);
-        if (!(await media.exists(file))) {
+        const makePreview = async () => {
+          if (await media.exists(file)) return;
+          const opening = await media.openingAudio(
+            await this.readyOpeningFile(owner, openingId),
+            openingId,
+            cache,
+            signal,
+          );
+          const narration = await media.synthesize(
+            segment,
+            config,
+            cache,
+            signal,
+            (_method, payload, previewSignal) =>
+              this.remote("preview-tts", payload, previewSignal),
+          );
           const tmp = path.join(preview, crypto.randomUUID() + ".wav");
           try {
             await media.joinTransition(opening, narration, tmp, cache, signal);
@@ -1312,9 +1401,17 @@ class PanoramaWorkflow {
           } finally {
             await fsp.rm(tmp, { force: true });
           }
+        };
+        let pending = this.transitionFlights.get(file);
+        if (!pending) {
+          pending = makePreview().finally(() =>
+            this.transitionFlights.delete(file),
+          );
+          this.transitionFlights.set(file, pending);
         }
+        await pending;
         assertCurrent();
-        return { url: this.url(owner, "preview/" + name), rate: pace.rate };
+        return { url: this.url(owner, "preview/" + name), rate: config.rate };
       } finally {
         this.previews.delete(controller);
       }
@@ -1424,7 +1521,14 @@ class PanoramaWorkflow {
       const draft = this.draft(owner, input.id, input.revision);
       this.queue.assertEditable(owner, draft.id);
       const c = domain.config(input.config, [{ id: draft.config.templateId }]);
-      if (
+      if (input.reviewRate !== undefined) {
+        domain.ensure(
+          c.voice === draft.config.voice &&
+            c.ttsProvider === draft.config.ttsProvider,
+          "请使用当前任务的音色核对语速",
+        );
+        Object.assign(c, this.reviewPacing(owner, draft, input.reviewRate));
+      } else if (
         draft.config.pace &&
         c.voice === draft.config.voice &&
         c.ttsProvider === draft.config.ttsProvider
@@ -1550,6 +1654,7 @@ class PanoramaWorkflow {
           draft.scenes.map((scene, index) => ({
             ...scene,
             yaw: input.scenes[index].yaw,
+            pitch: input.scenes[index].pitch ?? scene.pitch,
             direction:
               input.scenes[index].direction === undefined
                 ? scene.direction
@@ -1735,8 +1840,8 @@ class PanoramaWorkflow {
     item,
     preparationSignal,
     refreshedTemplate,
+    previousReview,
   ) {
-    let mayHaveProduceHold = false;
     const storedItem = item;
     if (refreshedTemplate) item = { ...item, ...refreshedTemplate };
     const state = this.store(owner);
@@ -1785,6 +1890,7 @@ class PanoramaWorkflow {
         ...input.config,
         ...(templateSnapshot?.production.config || {}),
         ...overrides,
+        ...(previousReview && { coverTitle: "" }),
       };
       // Omitted cameraMode in a published snapshot still means panorama.
       if (
@@ -1836,7 +1942,7 @@ class PanoramaWorkflow {
         owner,
         preparing
           ? item
-            ? item.scenes
+            ? (previousReview?.scenes ?? item.scenes)
             : await stationViews.selectViews(
                 this,
                 owner,
@@ -1859,10 +1965,10 @@ class PanoramaWorkflow {
       );
       if (preparing) {
         c.materialMode = "panorama";
-        c.leadSceneId = "";
-        c.coverSceneId = "";
+        c.leadSceneId = previousReview?.config.leadSceneId ?? "";
+        c.coverSceneId = previousReview?.config.coverSceneId ?? "";
         c.coverTitle = "";
-        if (c.cameraMode !== "spatial") {
+        if (!previousReview && c.cameraMode !== "spatial") {
           for (const scene of scenes) {
             scene.direction = 1;
           }
@@ -1885,123 +1991,123 @@ class PanoramaWorkflow {
       const expected = wholeNarration
         ? [{ id: "narration", kind: "narration", sceneId: scenes[0].id }]
         : domain.segments(property, scenes, c);
-      mayHaveProduceHold = preparing && !property.sample;
-      const segments = mayHaveProduceHold
-        ? domain.validateSegments(
-            await this.remote(
-              wholeNarration ? "script-narration" : "script-vision",
-              {
-                billingContext,
-                ...(wholeNarration
-                  ? {
-                      narrationRate: c.rate,
-                      ...(c.pace
-                        ? {
-                            narrationAim: Math.round(
-                              scenes.length *
-                                panDuration(c.speed) *
-                                c.pace.targetCps,
-                            ),
-                          }
-                        : {}),
-                      shotCount: scenes.length,
-                    }
-                  : {}),
-                property: {
-                  ...Object.fromEntries(
-                    [
-                      "title",
-                      "propertyNumber",
-                      "city",
-                      "district",
-                      "community",
-                      "layout",
-                      "areaSqm",
-                      "priceCents",
-                      "description",
-                      "sellingPoints",
-                      "lastVerifiedAt",
-                      ...(!wholeNarration ? ["details", "source"] : []),
-                    ].map((key) => [key, property[key]]),
-                  ),
-                  ...(wholeNarration && property.details
-                    ? {
-                        details: Object.fromEntries(
-                          [
-                            "floor",
-                            "orientation",
-                            "elevator",
-                            "buildingAge",
-                            "transactionAttributes",
-                            "listingStatus",
-                          ].map((key) => [key, property.details[key]]),
-                        ),
-                      }
-                    : {}),
-                },
-                templateId: templateSnapshot.id,
-                templateVersion: templateSnapshot.version,
-                openingRecipe:
-                  !!c.openingVideo || !!templateSnapshot.production.opening,
-                ...(c.openingVideo
-                  ? {
-                      omitOpening: true,
-                      openingText: Array.from(
-                        (c.openingCaptions || [])
-                          .map((cue) => cue.text)
-                          .join(" "),
-                      )
-                        .slice(0, 300)
-                        .join(""),
-                    }
-                  : {}),
-                ...(wholeNarration
-                  ? {}
-                  : {
-                      images: await factory.scriptImages(
-                        this,
-                        owner,
-                        scenes,
-                        state.imports[property.id]?.references || [],
-                        signal,
-                        c,
-                      ),
-                    }),
-              },
-              AbortSignal.any([signal, AbortSignal.timeout(65000)]),
-            ),
-            expected,
-            c.language,
-          )
-        : c.scriptProvider === "ai"
+      const segments =
+        preparing && !property.sample
           ? domain.validateSegments(
               await this.remote(
-                "script",
+                wholeNarration ? "script-narration" : "script-vision",
                 {
                   billingContext,
-                  property,
-                  scenes: scenes.map(({ room, description }) => ({
-                    room,
-                    description,
-                  })),
-                  template: Object.fromEntries(
-                    Object.entries(c).filter(
-                      ([key]) =>
-                        key !== "backgroundMusic" &&
-                        (!c.openingVideo ||
-                          (key !== "openingVideo" &&
-                            key !== "openingCaptions" &&
-                            key !== "openingTemplate")),
+                  ...(wholeNarration
+                    ? {
+                        narrationRate: c.rate,
+                        ...(c.pace
+                          ? {
+                              narrationAim: Math.round(
+                                scenes.length *
+                                  panDuration(c.speed) *
+                                  c.pace.targetCps,
+                              ),
+                            }
+                          : {}),
+                        shotCount: scenes.length,
+                      }
+                    : {}),
+                  property: {
+                    ...Object.fromEntries(
+                      [
+                        "title",
+                        "propertyNumber",
+                        "city",
+                        "district",
+                        "community",
+                        "layout",
+                        "areaSqm",
+                        "priceCents",
+                        "description",
+                        "sellingPoints",
+                        "lastVerifiedAt",
+                        ...(!wholeNarration ? ["details", "source"] : []),
+                      ].map((key) => [key, property[key]]),
                     ),
-                  ),
-                  language: c.language,
-                  segments: expected,
+                    ...(wholeNarration && property.details
+                      ? {
+                          details: Object.fromEntries(
+                            [
+                              "floor",
+                              "orientation",
+                              "elevator",
+                              "buildingAge",
+                              "transactionAttributes",
+                              "listingStatus",
+                            ].map((key) => [key, property.details[key]]),
+                          ),
+                        }
+                      : {}),
+                  },
+                  templateId: templateSnapshot.id,
+                  templateVersion: templateSnapshot.version,
+                  openingRecipe:
+                    !!c.openingVideo || !!templateSnapshot.production.opening,
+                  ...(c.openingVideo
+                    ? {
+                        omitOpening: true,
+                        openingText: Array.from(
+                          (c.openingCaptions || [])
+                            .map((cue) => cue.text)
+                            .join(" "),
+                        )
+                          .slice(0, 300)
+                          .join(""),
+                      }
+                    : {}),
+                  ...(wholeNarration
+                    ? {}
+                    : {
+                        images: await factory.scriptImages(
+                          this,
+                          owner,
+                          scenes,
+                          state.imports[property.id]?.references || [],
+                          signal,
+                          c,
+                        ),
+                      }),
                 },
                 AbortSignal.any([signal, AbortSignal.timeout(65000)]),
               ),
               expected,
+              c.language,
             )
-          : domain.validateSegments(expected, expected);
+          : c.scriptProvider === "ai"
+            ? domain.validateSegments(
+                await this.remote(
+                  "script",
+                  {
+                    billingContext,
+                    property,
+                    scenes: scenes.map(({ room, description }) => ({
+                      room,
+                      description,
+                    })),
+                    template: Object.fromEntries(
+                      Object.entries(c).filter(
+                        ([key]) =>
+                          key !== "backgroundMusic" &&
+                          (!c.openingVideo ||
+                            (key !== "openingVideo" &&
+                              key !== "openingCaptions" &&
+                              key !== "openingTemplate")),
+                      ),
+                    ),
+                    language: c.language,
+                    segments: expected,
+                  },
+                  AbortSignal.any([signal, AbortSignal.timeout(65000)]),
+                ),
+                expected,
+              )
+            : domain.validateSegments(expected, expected);
       assertCurrent();
       const draft = {
         id: draftId,
@@ -2028,12 +2134,18 @@ class PanoramaWorkflow {
         segments,
         createdAt: new Date().toISOString(),
       };
+      if (previousReview) {
+        const cover = reviewCover(previousReview, draft, {});
+        draft.config.coverTitle = cover.title;
+        draft.coverReason = cover.reason;
+      }
       state.drafts.unshift(draft);
       try {
         if (item)
           this.queue.update(owner, storedItem, {
             ...refreshedTemplate,
             draftId: draft.id,
+            coverReason: draft.coverReason,
             config: c,
             phase: "review",
           });
@@ -2043,10 +2155,6 @@ class PanoramaWorkflow {
         throw error;
       }
       return this.draftView(owner, draft);
-    } catch (error) {
-      if (!item && mayHaveProduceHold)
-        await this.releaseVideoHold(owner, billingContext.taskId);
-      throw error;
     } finally {
       this.previews.delete(controller);
     }
@@ -2430,6 +2538,7 @@ class PanoramaWorkflow {
       return music.file(this.root, this.directory(owner), relative.slice(6));
     domain.ensure(
       /^assets\/[a-f0-9]{64}\.(jpg|png)$/.test(relative) ||
+        /^cache\/spatial-[a-f0-9]{64}\.mp4$/.test(relative) ||
         /^cache\/frame-[a-f0-9]{64}\.jpg$/.test(relative) ||
         /^opening\/[a-f0-9]{64}\.mp4$/.test(relative) ||
         /^preview\/segment-[a-f0-9]{64}\.wav$/.test(relative) ||

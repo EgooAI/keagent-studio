@@ -110,7 +110,7 @@ it("cycles centered sweeps independently of the narration and cuts the last shot
   ).toEqual([
     ["living", 3, 154, 178],
     ["living", 1, 178, 186],
-    ["bedroom", 4, 24, 56],
+    ["bedroom", 4, 56, 24],
     ["living", 3, 154, 178],
   ]);
   expect(shots[2].captions).toEqual([{ text: "跨镜头", start: 0, end: 1 }]);

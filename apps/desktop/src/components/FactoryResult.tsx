@@ -22,6 +22,7 @@ import {
   Download,
   FileText,
   Film,
+  Play,
   RefreshCw,
   Send,
   Type,
@@ -36,7 +37,9 @@ import {
   type FactoryPhase,
   type FactoryRow,
 } from "./factoryClient";
+import { ReviewShotDialog } from "./ReviewShotDialog";
 import { OpeningPreview } from "./OpeningCaptions";
+import { TransitionPreview } from "./studio/TransitionPreview";
 import { request, stageNames } from "./panoramaClient";
 import { CoverRenderStage } from "./CoverRenderStage";
 import {
@@ -94,6 +97,88 @@ function CharMeter({ check, extra }: { check: CharCheck; extra?: string }) {
         />
       </div>
     </div>
+  );
+}
+
+function NarrationRateSlider({
+  rate,
+  automatic,
+  disabled,
+  onChange,
+}: {
+  rate: number;
+  automatic: number;
+  disabled: boolean;
+  onChange: (rate: number | "auto") => void;
+}) {
+  const min = 0.5,
+    max = 2;
+  // Each half of the track spans from the recommendation to one synthesis limit.
+  const center =
+    automatic > min && automatic < max ? automatic : (min + max) / 2;
+  const position =
+    (100 * (rate - center)) / (rate < center ? center - min : max - center);
+  function select(value: number) {
+    const rounded = Math.max(min, Math.min(max, Math.round(value * 100) / 100));
+    onChange(rounded === automatic ? "auto" : rounded);
+  }
+  return (
+    <>
+      <label>
+        <strong>后段配音语速</strong>
+        <output>{rate.toFixed(2)}×</output>
+        <input
+          type="range"
+          aria-label="后段配音语速"
+          min={-100}
+          max={100}
+          step="any"
+          aria-valuemin={min}
+          aria-valuemax={max}
+          aria-valuenow={rate}
+          aria-valuetext={`${rate.toFixed(2)} 倍`}
+          value={position}
+          disabled={disabled}
+          onChange={(e) => {
+            const offset = e.currentTarget.valueAsNumber / 100;
+            select(
+              center + offset * (offset < 0 ? center - min : max - center),
+            );
+          }}
+          onKeyDown={(e) => {
+            const steps: Record<string, number> = {
+              ArrowLeft: -0.01,
+              ArrowDown: -0.01,
+              ArrowRight: 0.01,
+              ArrowUp: 0.01,
+              PageDown: -0.1,
+              PageUp: 0.1,
+            };
+            if (
+              e.key === "Home" ||
+              e.key === "End" ||
+              Object.hasOwn(steps, e.key)
+            ) {
+              e.preventDefault();
+              select(
+                e.key === "Home"
+                  ? min
+                  : e.key === "End"
+                    ? max
+                    : rate + steps[e.key],
+              );
+            }
+          }}
+        />
+      </label>
+      <div className="precheck-field-meta review-rate-marks">
+        <span>慢 · 0.50×</span>
+        <span>
+          {center === automatic ? "自动推荐" : "中间档"} {center.toFixed(2)}×
+        </span>
+        <span>快 · 2.00×</span>
+      </div>
+    </>
   );
 }
 
@@ -176,9 +261,15 @@ export function FactoryTaskDetail({
   onEdit,
   onCamera,
   onEditCover,
+  reviewRate,
+  onReviewRate,
   onRegenerateScript,
   onSave,
   onConfirm,
+  reviewCost,
+  reviewPriceLoading,
+  onBack,
+  onRefreshPrice,
   onAct,
   onExport,
 }: {
@@ -200,17 +291,35 @@ export function FactoryTaskDetail({
   onEdit: (id: string, text: string) => void;
   onCamera: (
     id: string,
-    camera: Partial<Pick<PanoramaScene, "yaw" | "direction" | "spatial">>,
+    camera: Partial<
+      Pick<PanoramaScene, "yaw" | "pitch" | "direction" | "spatial">
+    >,
   ) => void;
   onEditCover: (changes: { coverTitle?: string; coverReason?: string }) => void;
+  reviewRate?: number | "auto";
+  onReviewRate: (rate: number | "auto") => void;
   onRegenerateScript?: () => void;
   onSave: () => void;
   onConfirm: () => void;
+  reviewCost?: number;
+  reviewPriceLoading?: boolean;
+  onBack: () => void;
+  onRefreshPrice: () => void;
   onAct: (action: FactoryAction) => void;
   onExport: (action: () => Promise<unknown>) => void;
 }) {
   const [screenTab, setScreenTab] = useState<"video" | "cover">("video");
+  const [shot, setShot] = useState<{ draftId: string; sceneId: string }>();
   const { draft, job, config } = row;
+  const shotIndex =
+    shot?.draftId === draft?.id
+      ? scenes.findIndex((s) => s.id === shot?.sceneId)
+      : -1;
+  const transitionText = segments
+    .map((segment) => segment.text.trim())
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("\n");
   const effectiveConfig = job?.config || draft?.config || config;
   const spatial = effectiveConfig?.cameraMode === "spatial";
   const coverTemplate = draft?.templateSnapshot?.cover;
@@ -304,7 +413,10 @@ export function FactoryTaskDetail({
     (sum, segment) => sum + charCount(segment.text),
     0,
   );
-  const estRate = Number(effectiveConfig?.rate ?? 1);
+  const estRate =
+    (reviewRate === "auto" ? draft?.automaticNarration?.rate : reviewRate) ??
+    effectiveConfig?.rate ??
+    1;
   const totalEstSeconds = estimateSpeechSeconds(
     segments.map((s) => s.text).join(""),
     effectiveConfig?.language,
@@ -396,6 +508,19 @@ export function FactoryTaskDetail({
         aria-label="视频生成前统一核对"
       >
         {renderHeader}
+        {shotIndex >= 0 && (
+          <ReviewShotDialog
+            key={draft.id + ":" + draft.revision + ":" + scenes[shotIndex].id}
+            draft={draft}
+            scenes={scenes}
+            index={shotIndex}
+            onIndex={(index) =>
+              setShot({ draftId: draft.id, sceneId: scenes[index].id })
+            }
+            onClose={() => setShot(undefined)}
+            onApply={onCamera}
+          />
+        )}
         {batchStrip}
         {row.error && <Alert showIcon type="error" title={row.error} />}
 
@@ -761,6 +886,17 @@ export function FactoryTaskDetail({
                             extra={`约 ${segSec} 秒`}
                           />
                         </label>
+                        {scene && segment.kind === "scene" && (
+                          <Button
+                            size="small"
+                            disabled={busy || regenerating}
+                            onClick={() =>
+                              setShot({ draftId: draft.id, sceneId: scene.id })
+                            }
+                          >
+                            预览第 {index + 1} 镜
+                          </Button>
+                        )}
                         {spatial && scene && segment.kind === "scene" && (
                           <Space wrap style={{ marginTop: 8 }}>
                             <label>
@@ -855,6 +991,52 @@ export function FactoryTaskDetail({
                       : undefined
                   }
                 />
+                {editable &&
+                  draft.config.openingVideo &&
+                  segments.length > 0 && (
+                    <div className="review-narration-pace">
+                      <NarrationRateSlider
+                        rate={estRate}
+                        automatic={
+                          draft.automaticNarration?.rate ?? draft.config.rate
+                        }
+                        disabled={busy || !!regenerating}
+                        onChange={onReviewRate}
+                      />
+                      <p>
+                        先听完整真人开场，再听当前文案的前两句。1.00×
+                        是所选音色的默认语速，调节会应用到本条视频的全部后段配音。
+                      </p>
+                      <Space wrap align="start">
+                        <TransitionPreview
+                          key={JSON.stringify([
+                            draft.id,
+                            draft.revision,
+                            transitionText,
+                            reviewRate,
+                          ])}
+                          draftId={draft.id}
+                          revision={draft.revision}
+                          text={transitionText}
+                          reviewRate={reviewRate}
+                          disabled={busy || !!regenerating || !transitionText}
+                        />
+                        <Button
+                          type="text"
+                          disabled={
+                            busy ||
+                            regenerating ||
+                            reviewRate === "auto" ||
+                            (reviewRate === undefined &&
+                              draft.automaticNarration?.matched)
+                          }
+                          onClick={() => onReviewRate("auto")}
+                        >
+                          恢复自动
+                        </Button>
+                      </Space>
+                    </div>
+                  )}
               </div>
             )}
           </div>
@@ -892,19 +1074,31 @@ export function FactoryTaskDetail({
                   style={{ marginBottom: 8 }}
                 >
                   <strong>已选实景镜头序列（{scenes.length} 镜）</strong>
-                  <span>按成片播放顺序</span>
+                  <span>点击分镜预览或调整运镜</span>
                 </div>
                 <div className="shot-filmstrip">
-                  {scenes.slice(0, 6).map((scene, idx) => (
-                    <div className="shot-filmstrip-item" key={scene.id}>
+                  {scenes.map((scene, idx) => (
+                    <button
+                      type="button"
+                      className="shot-filmstrip-item"
+                      key={scene.id}
+                      disabled={busy || regenerating}
+                      aria-label={`预览第 ${idx + 1} 镜 · ${scene.room}`}
+                      onClick={() =>
+                        setShot({ draftId: draft.id, sceneId: scene.id })
+                      }
+                    >
                       {(scene.originalUrl || scene.url) && (
                         <img
                           src={scene.originalUrl || scene.url}
                           alt={scene.room}
                         />
                       )}
-                      <span>#{idx + 1}</span>
-                    </div>
+                      <Play aria-hidden="true" size={19} />
+                      <span>
+                        {idx + 1} · {scene.room}
+                      </span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -954,7 +1148,9 @@ export function FactoryTaskDetail({
             ) : (
               <span className="precheck-ready-note">
                 <CheckCircle2 size={15} aria-hidden="true" />
-                封面样式、标题与口播字数全部核对无误，可立即进入渲染
+                {row.sample || draft.sample
+                  ? "核对完成，可开始渲染本机示例"
+                  : "确认渲染后预留积分，成片成功入库时扣除"}
               </span>
             )}
           </div>
@@ -970,10 +1166,25 @@ export function FactoryTaskDetail({
             <Button disabled={!dirty || !reviewable || busy} onClick={onSave}>
               保存草稿
             </Button>
+            <Button disabled={busy || regenerating} onClick={onBack}>
+              上一步
+            </Button>
+            {reviewCost === undefined ? (
+              <Button loading={reviewPriceLoading} onClick={onRefreshPrice}>
+                {reviewPriceLoading ? "正在获取制作价格" : "重新获取制作价格"}
+              </Button>
+            ) : (
+              <span
+                className="review-credit-total"
+                aria-label={`本条预计消耗 ${reviewCost} 积分`}
+              >
+                本条预计消耗 <strong>{reviewCost}</strong> 积分
+              </span>
+            )}
             <Button
               type="primary"
               icon={<Clapperboard size={16} />}
-              disabled={!reviewable || busy}
+              disabled={!reviewable || busy || reviewCost === undefined}
               onClick={onConfirm}
             >
               {hasNextReview

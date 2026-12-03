@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { authRequest } from "@keagent/api-client";
+import { factoryRequest, type FactoryDetail } from "./factoryClient";
 
 interface CreditActivityItem {
   id: string;
@@ -94,6 +95,21 @@ function ActivityList({
     retry: false,
   });
   const data = activity.data;
+  // A remake can reuse all audio and reach archiving without an AI usage entry.
+  const localTask = useQuery({
+    queryKey: ["factory-detail", taskId],
+    queryFn: () => factoryRequest<FactoryDetail>("detail", { id: taskId }),
+    enabled:
+      !!window.desktop && !!taskId && activity.isSuccess && !data?.estimate,
+    retry: false,
+  });
+  const localEstimate = taskId ? localTask.data?.billingEstimate : undefined;
+  const estimate =
+    data?.estimate ??
+    (localEstimate && {
+      credits: localEstimate.estimatedCredits,
+      version: localEstimate.estimateVersion,
+    });
   return (
     <section aria-label="任务账单" className="settings-credit-usage">
       <header className="settings-section-head">
@@ -127,11 +143,11 @@ function ActivityList({
       {data?.totalSpent !== undefined && (
         <p>
           当前已结算 {formatNumber(data.totalSpent)} 积分
-          {data.estimate && (
+          {estimate && (
             <>
               {" "}
-              · 建批时预估 {formatNumber(data.estimate.credits)} 积分（
-              {formatVersion(data.estimate.version)}）
+              · 制作预估 {formatNumber(estimate.credits)} 积分（
+              {formatVersion(estimate.version)}）
             </>
           )}
         </p>

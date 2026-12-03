@@ -29,6 +29,304 @@ afterAll(async () => {
   vi.unstubAllEnvs();
   if (root) await rm(root, { recursive: true, force: true });
 });
+it("exports the reviewed left and right pans in opposite directions around the framing center", async () => {
+  const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg",
+    signal = AbortSignal.timeout(60000);
+  const dir = path.join(root, "pan-check"),
+    cache = path.join(dir, "cache"),
+    jobDir = path.join(dir, "job");
+  for (const folder of [cache, jobDir, path.join(dir, "assets")])
+    await mkdir(folder, { recursive: true });
+  const asset = "a".repeat(64) + ".png";
+  await media.run(
+    ffmpeg,
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "nullsrc=s=720x360,geq=lum='clip(128+3*(X-W/2),16,235)':cb=128:cr=128",
+      "-frames:v",
+      "1",
+      path.join(dir, "assets", asset),
+    ],
+    dir,
+    signal,
+  );
+  await media.run(
+    ffmpeg,
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=r=24000:cl=mono",
+      "-t",
+      "8",
+      "voice.wav",
+    ],
+    cache,
+    signal,
+  );
+  const scenes = [-1, 1].map((direction, index) => ({
+    id: "scene" + index,
+    asset,
+    yaw: 0,
+    pitch: 7,
+    direction,
+    room: "客厅",
+    kind: "panorama",
+  }));
+  const job = {
+    property: { title: "本机分镜验收" },
+    scenes,
+    config: {
+      ...require("./domain.cjs").defaultConfig,
+      aspectRatio: "9:16",
+      speed: 25,
+      subtitles: false,
+      resolution: "720p",
+    },
+  };
+  await media.render(
+    job,
+    [
+      {
+        id: "speech",
+        kind: "narration",
+        sceneId: scenes[0].id,
+        duration: 8,
+        audio: "voice.wav",
+        text: "",
+        captions: [],
+      },
+    ],
+    dir,
+    jobDir,
+    signal,
+    () => {},
+  );
+  async function center(time: number) {
+    const bytes: Buffer = await media.run(
+      ffmpeg,
+      [
+        "-v",
+        "error",
+        "-ss",
+        String(time),
+        "-i",
+        "final.mp4",
+        "-frames:v",
+        "1",
+        "-vf",
+        "crop=8:8:(iw-8)/2:(ih-8)/2,scale=1:1,format=gray",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      ],
+      jobDir,
+      signal,
+      undefined,
+      "buffer",
+    );
+    return bytes[0];
+  }
+  const [leftStart, leftEnd, rightStart, rightEnd] = await Promise.all(
+    [0.2, 3.8, 4.2, 7.8].map(center),
+  );
+  expect(leftStart - leftEnd).toBeGreaterThan(100);
+  expect(rightEnd - rightStart).toBeGreaterThan(100);
+}, 60000);
+
+it("joins the full opening to two complete edited sentences and saves the same reviewed pace for rendering", async () => {
+  const signal = AbortSignal.timeout(30000);
+  const source = path.join(root, "review-opening.mp4");
+  await media.run(
+    process.env.FFMPEG_PATH || "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=size=96x144:rate=12",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=f=520",
+      "-t",
+      "5",
+      "-c:v",
+      "libx264",
+      "-c:a",
+      "aac",
+      source,
+    ],
+    root,
+    signal,
+  );
+  const pcm = Buffer.alloc(24000 * 2 * 5);
+  for (let i = 0; i < pcm.length / 2; i++)
+    pcm.writeInt16LE(Math.round(8000 * Math.sin(i / 12)), i * 2);
+  const tts = vi.fn(async () => ({ pcm: pcm.toString("base64") }));
+  const workflow = new PanoramaWorkflow(root, "", {}, tts);
+  const owner = workflow.owner("pace-review"),
+    state = workflow.store(owner);
+  const clip = await workflow.importOpeningClip(
+    owner,
+    state,
+    () => {},
+    false,
+    undefined,
+    source,
+  );
+  const domain = require("./domain.cjs");
+  const config = domain.config({
+    ...domain.defaultConfig,
+    videoMode: "avatar",
+    openingVideo: clip.id,
+    ttsProvider: "bailian",
+    voice: "local-voice",
+    rate: 1.43,
+    pace: { baseCps: 3.08, targetCps: 4.4, speaker: "local" },
+  });
+  const draft = {
+    id: "pace-draft",
+    revision: 1,
+    scenes: [],
+    config,
+    property: { id: "fixture", title: "本机房源" },
+    segments: [
+      {
+        id: "scene",
+        sceneId: "scene",
+        kind: "scene",
+        text: "客厅开窗就能看见中庭花园。",
+      },
+    ],
+  };
+  state.drafts.push(draft);
+  const first = "从朝南的阳台往外看，就能看见小区的花园。";
+  const second = "接着看卧室。";
+  const excerpt = first + "\n" + second;
+  const preview = (text: string, reviewRate: number) =>
+    workflow.handle("pace-review", "preview-opening-transition", {
+      draftId: draft.id,
+      revision: draft.revision,
+      text,
+      reviewRate,
+    });
+  const [a, b] = await Promise.all([
+    preview(first + second + "第三句不参与试听。", 1.8),
+    preview(excerpt + "换个第三句。", 1.8),
+  ]);
+  expect(a).toEqual(b);
+  expect(tts).toHaveBeenCalledTimes(2);
+  expect(tts).toHaveBeenNthCalledWith(
+    2,
+    "preview-tts",
+    expect.objectContaining({ text: second, rate: 1.8 }),
+    expect.anything(),
+  );
+  expect(tts).toHaveBeenCalledWith(
+    "preview-tts",
+    expect.objectContaining({ text: first, rate: 1.8, voice: "local-voice" }),
+    expect.anything(),
+  );
+  const cache = path.join(workflow.directory(owner), "cache");
+  const configAtPreview = {
+    ...config,
+    rate: 1.8,
+    pace: { ...config.pace, targetCps: 3.08 * 1.8 },
+  };
+  const key = domain.audioKey(
+    { kind: "scene", text: excerpt },
+    configAtPreview,
+  );
+  const narration = JSON.parse(
+    await readFile(path.join(cache, `segment-${key}.json`), "utf8"),
+  );
+  expect(narration.duration).toBeGreaterThan(7);
+  const joined = await media.probe(
+    workflow.mediaFile("pace-review", new URL(a.url)),
+    root,
+    signal,
+  );
+  expect(Number(joined.format.duration)).toBeCloseTo(5 + narration.duration, 1);
+  expect(await preview(excerpt, 1.8)).toEqual(a);
+  expect(tts).toHaveBeenCalledTimes(2);
+  const single = await preview(first, 1.8);
+  expect(single.url).not.toBe(a.url);
+  const singleInfo = await media.probe(
+    workflow.mediaFile("pace-review", new URL(single.url)),
+    root,
+    signal,
+  );
+  expect(Number(singleInfo.format.duration)).toBeLessThan(
+    Number(joined.format.duration) - 3.5,
+  );
+  const save = (reviewRate: number | "auto") =>
+    workflow.handle("pace-review", "save", {
+      id: draft.id,
+      revision: draft.revision,
+      config: draft.config,
+      segments: draft.segments,
+      reviewRate,
+    });
+  const saved = await save(1.8);
+  expect(saved.config).toMatchObject(configAtPreview);
+  expect(saved.automaticNarration).toEqual({ matched: false, rate: 1.43 });
+  const restarted = new PanoramaWorkflow(root, "", {});
+  vi.spyOn(restarted, "preflight").mockResolvedValue(undefined);
+  vi.spyOn(restarted, "execute").mockImplementation(() => {});
+  const job = await restarted.handle("pace-review", "start", {
+    id: draft.id,
+    revision: saved.revision,
+    confirmed: true,
+  });
+  expect(job.config).toEqual(saved.config);
+  const reset = await save("auto");
+  expect(reset.config).toEqual(config);
+  expect(reset.automaticNarration.matched).toBe(true);
+  await expect(save(3)).rejects.toThrow("超出范围");
+  workflow.remote = vi.fn(async (method: string) => {
+    if (method === "voice-list")
+      return { publicVoices: [{ id: config.voice, language: "zh-CN" }] };
+    expect(method).toBe("preview-tts");
+    return { pcm: pcm.toString("base64") };
+  });
+  vi.spyOn(workflow, "openingPace").mockResolvedValue({
+    rate: config.rate,
+    pace: config.pace,
+  });
+  const director = await workflow.handle(
+    "pace-review",
+    "preview-opening-transition",
+    {
+      id: clip.id,
+      voiceId: config.voice,
+      preset: "match",
+    },
+  );
+  const sampleCalls = workflow.remote.mock.calls.filter(
+    ([method]: [string]) => method === "preview-tts",
+  );
+  expect(
+    sampleCalls.map(([, input]: [string, { text: string }]) => input.text),
+  ).toEqual([
+    "我们先来看看这套房子的客厅。",
+    "再往前走两步，就是和客厅相连的阳台。",
+  ]);
+  const directorInfo = await media.probe(
+    workflow.mediaFile("pace-review", new URL(director.url)),
+    root,
+    signal,
+  );
+  expect(Number(directorInfo.format.duration)).toBeGreaterThan(13);
+}, 30000);
+
 it("previews and decodes the same HEVC phone video imported whole, trimmed, and restored from an older library", async () => {
   const file = path.join(root, "手机开场.mp4");
   const signal = AbortSignal.timeout(30000);

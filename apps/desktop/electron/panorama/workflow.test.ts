@@ -631,6 +631,15 @@ describe("persistent local workflow", () => {
       id: draft.id,
       revision: 1,
     });
+    const source = await workflow.handle("user-a", "factory-review-shot", {
+      draftId: draft.id,
+      revision: 1,
+      sceneId: draft.scenes[0].id,
+    });
+    expect(source.pano).toEqual({
+      kind: "equirect",
+      url: workflow.url(owner, "assets/" + draft.scenes[0].asset),
+    });
     const updated = await workflow.handle("user-a", "save", {
       id: draft.id,
       revision: 1,
@@ -639,6 +648,7 @@ describe("persistent local workflow", () => {
       scenes: draft.scenes.map((scene: { id: string }) => ({
         id: scene.id,
         yaw: 150,
+        pitch: -7,
         direction: -1,
       })),
     });
@@ -646,6 +656,7 @@ describe("persistent local workflow", () => {
       asset: scenes[0].asset,
       room: "客厅",
       yaw: 150,
+      pitch: -7,
       direction: -1,
     });
     expect(job.scenes[0].yaw).toBe(-30);
@@ -905,7 +916,7 @@ describe("production queue", () => {
           language: "zh-CN",
           videoMode: "voiceover",
           openingTemplate: "开场介绍",
-          sceneTemplate: "空间介绍",
+          sceneTemplate: i === 1 ? "换个角度介绍空间" : "空间介绍",
           closingTemplate: "结束介绍",
         },
       },
@@ -925,6 +936,9 @@ describe("production queue", () => {
     });
     let scriptCalls = 0;
     workflow.remote = vi.fn(async (method: string, input: any) => {
+      if (method === "reserve-video-hold")
+        return { estimatedCredits: 180, estimateVersion: "v1" };
+      if (method === "release-video-hold") return {};
       if (method === "template")
         return templates.find((t) => t.id === input.id);
       if (method === "voice-list")
@@ -983,6 +997,206 @@ describe("production queue", () => {
       scriptCalls: () => scriptCalls,
     };
   }
+
+  it("returns to the same review with the edited script, checks changed shots and reserves only on approval", async () => {
+    const {
+      workflow,
+      owner,
+      call,
+      pairs,
+      scenes,
+      scriptCalls,
+      releaseScripts,
+    } = batchFixture();
+    const input = { pairs: [pairs[0]], pacePreset: "match" };
+    await call("create", { ...input, requestId: "draft-initial" });
+    releaseScripts();
+    const state = workflow.store(owner);
+    const item = state.production.items[0];
+    await vi.waitFor(() => expect(item.phase).toBe("review"));
+    await call("pause");
+    const draft = state.drafts[0];
+    const reviewed = await workflow.handle("user-a", "save", {
+      id: draft.id,
+      revision: draft.revision,
+      config: { ...draft.config, coverTitle: "已修改的标题" },
+      segments: draft.segments,
+    });
+    const update = {
+      ...input,
+      backgroundMusic: { id: "warm-v1", volume: 19, ducking: true },
+      requestId: "draft-options",
+      editReview: { id: item.id, revision: reviewed.revision },
+    };
+    const result = await call("create", update);
+    expect(result).toMatchObject({
+      taskId: item.id,
+      batchId: "draft-initial",
+      issues: [],
+    });
+    expect(await call("create", update)).toEqual(result);
+    expect(draft.config.coverTitle).toBe("已修改的标题");
+    expect(draft.config.backgroundMusic).toEqual(update.backgroundMusic);
+    expect(item.draftId).toBe(draft.id);
+    expect(scriptCalls()).toBe(1);
+    expect(state.production.items).toHaveLength(1);
+    delete item.setup;
+    expect((await call("detail", { id: item.id })).setup.sceneIds).toEqual(
+      sixViews(scenes),
+    );
+    const different = {
+      ...input,
+      requestId: "draft-change",
+      pairs: [pairs[1]],
+      editReview: { id: item.id, revision: draft.revision },
+    };
+    expect(await call("create", different)).toMatchObject({
+      requiresRegeneration: true,
+    });
+    expect(item.phase).toBe("review");
+    expect(
+      workflow.remote.mock.calls.some(
+        ([op]: [string]) => op === "reserve-video-hold",
+      ),
+    ).toBe(false);
+    vi.spyOn(workflow, "preflight").mockResolvedValue(undefined);
+    const confirm = () =>
+      call("act", {
+        action: "confirm",
+        rows: [{ id: item.id, revision: draft.revision }],
+        billingEstimate: { estimatedCredits: 180, estimateVersion: "v1" },
+      });
+    workflow.remote.mockRejectedValueOnce(new Error("积分不足"));
+    expect(await confirm()).toMatchObject([{ ok: false, error: "积分不足" }]);
+    expect(item.phase).toBe("review");
+    const approvals = await Promise.all([confirm(), confirm()]);
+    for (const response of approvals)
+      expect(response).toMatchObject([{ ok: true }]);
+    expect(
+      workflow.remote.mock.calls.filter(
+        ([op]: [string]) => op === "reserve-video-hold",
+      ),
+    ).toHaveLength(2);
+    expect(item.phase).toBe("queued");
+  });
+
+  it("compares only the versioned script part when the edit or cover part changes", () => {
+    const { scriptChanged } = require("../production/review-copy.cjs");
+    const mix = (id: string, scriptVersion: string) => ({
+      config: { templateId: id },
+      templateSnapshot: {
+        parts: {
+          cover: { id: id + "-cover", version: "1" },
+          edit: { id: id + "-edit", version: "1" },
+          script: { id: "shared-script", version: scriptVersion },
+        },
+      },
+    });
+    expect(scriptChanged(mix("a", "1"), mix("b", "1"))).toBe(false);
+    expect(scriptChanged(mix("a", "1"), mix("a", "2"))).toBe(true);
+  });
+
+  it("reuses review copy across property, shot and cover changes and rewrites only on consent", async () => {
+    const {
+      workflow,
+      owner,
+      call,
+      scenes,
+      pairs,
+      templates,
+      releaseScripts,
+      scriptCalls,
+    } = batchFixture();
+    const state = workflow.store(owner);
+    const request = (
+      requestId: string,
+      pair: (typeof pairs)[number],
+      extra = {},
+    ) => call("create", { requestId, pairs: [pair], ...extra });
+    await request("first-review", pairs[0]);
+    releaseScripts();
+    const item = state.production.items[0];
+    await vi.waitFor(() => expect(item.phase).toBe("review"));
+    const draft = state.drafts[0];
+    const texts = draft.segments.map(
+      (_: unknown, i: number) => "这是我手动修改的第" + i + "段口播",
+    );
+    const headline = "这里可以直接看花园";
+    const sellingPoint = "南向大客厅";
+    const edits = { texts, coverTitle: headline + "\n" + sellingPoint };
+    const setup = () => ({ id: item.id, revision: draft.revision });
+    const otherProperty = pairs[5];
+    const selected = sixViews(scenes).reverse();
+    Object.assign(templates[2], { cover: { imageSource: "listing-frame" } });
+    state.imports[otherProperty.propertyId].property.community = "新小区";
+    const result = await request("change-shots-and-cover", otherProperty, {
+      sceneIdsByProperty: { [otherProperty.propertyId]: selected },
+      editReview: { ...setup(), edits },
+    });
+    expect(result).toMatchObject({ taskId: item.id, issues: [] });
+    expect(draft.property.id).toBe(otherProperty.propertyId);
+    expect(draft.scenes.map((s: any) => s.id)).toEqual(
+      item.scenes.map((s: any) => s.id),
+    );
+    expect(
+      draft.segments
+        .filter((s: any) => s.kind === "scene")
+        .map((s: any) => s.sceneId),
+    ).toEqual(draft.scenes.map((s: any) => s.id));
+    expect(draft.segments.map((s: any) => s.text)).toEqual(texts);
+    expect(draft.config.coverTitle).toBe(headline + "\n");
+    expect(draft.coverReason).toBe(sellingPoint);
+    expect(scriptCalls()).toBe(1);
+    Object.assign(templates[1], { cover: { imageSource: "listing-frame" } });
+    const otherScript = pairs[4];
+    expect(
+      await request("keep-copy", otherScript, { editReview: setup() }),
+    ).toMatchObject({ requiresRegeneration: true });
+    expect(
+      await request("keep-copy", otherScript, {
+        editReview: { ...setup(), replaceScript: false },
+      }),
+    ).toMatchObject({ taskId: item.id });
+    expect(item.config.templateId).toBe(otherScript.templateId);
+    expect(draft.segments.map((s: any) => s.text)).toEqual(texts);
+    expect(
+      await request("round-trip", otherScript, { editReview: setup() }),
+    ).toMatchObject({ taskId: item.id });
+    expect(scriptCalls()).toBe(1);
+    const coverTitle = headline + "\n建面八十平方米";
+    const rewrite = {
+      editReview: {
+        ...setup(),
+        replaceScript: true,
+        edits: { coverTitle, coverReason: "步行可到公园" },
+      },
+    };
+    await request("rewrite-copy", otherProperty, rewrite);
+    await request("rewrite-copy", otherProperty, rewrite);
+    await vi.waitFor(() => expect(item.phase).toBe("review"));
+    expect(scriptCalls()).toBe(2);
+    const replacement = state.drafts.find((d: any) => d.id === item.draftId);
+    expect(replacement.id).not.toBe(draft.id);
+    expect(replacement.config.coverTitle).toBe(coverTitle);
+    expect(replacement.coverReason).toBe("步行可到公园");
+    expect(state.production.items).toHaveLength(1);
+    const provider = workflow.remote.getMockImplementation();
+    workflow.remote.mockImplementation((method: string, input: any) => {
+      if (method === "script-vision") throw new Error("本地模拟生成失败");
+      return provider(method, input);
+    });
+    await request("failed-rewrite", otherScript, {
+      editReview: {
+        id: item.id,
+        revision: replacement.revision,
+        replaceScript: true,
+      },
+    });
+    await vi.waitFor(() => expect(item.error).toContain("本地模拟生成失败"));
+    expect(item.phase).toBe("review");
+    expect(item.draftId).toBe(replacement.id);
+    expect(replacement.config.coverTitle).toBe(coverTitle);
+  });
 
   it("draws a cover suggestion without a property reason and renders the reviewed revision", async () => {
     const {
@@ -1242,6 +1456,51 @@ describe("production queue", () => {
     expect(copy).toMatchObject({ phase: "pending", templateVersion: "3.0.0" });
     expect(copy.draftId).toBeUndefined();
     expect(item.templateVersion).toBe("2.0.0");
+  });
+
+  it("persists the confirmed remake quote once across concurrent requests and retries", async () => {
+    const { workflow, owner, call, pairs, releaseScripts } = batchFixture();
+    releaseScripts();
+    const oldQuote = { estimatedCredits: 120, estimateVersion: "v1" };
+    const quote = { estimatedCredits: 240, estimateVersion: "v2" };
+    await call("create", {
+      requestId: "remake-estimate",
+      pairs: [pairs[0]],
+      billingEstimate: oldQuote,
+    });
+    const state = workflow.store(owner);
+    const original = state.production.items[0];
+    await vi.waitFor(() => expect(original.phase).toBe("review"));
+    await call("pause");
+    const requestId = "599406a1-6c65-4af1-bc76-e12db80f430e";
+    const payload = {
+      action: "copy",
+      rows: [{ id: original.id }],
+      remake: { requestId, billingEstimate: quote },
+    };
+    const [first, retry] = await Promise.all([
+      call("act", payload),
+      call("act", payload),
+    ]);
+    expect(first).toEqual([
+      { id: original.id, ok: true, createdId: requestId },
+    ]);
+    expect(retry).toEqual(first);
+    expect(state.production.items).toHaveLength(2);
+    expect(original.billingEstimate).toEqual(oldQuote);
+    const restarted = new PanoramaWorkflow(workflow.root, "", {});
+    expect(await restarted.handle("user-a", "factory-act", payload)).toEqual(
+      first,
+    );
+    const copy = await restarted.handle("user-a", "factory-detail", {
+      id: requestId,
+    });
+    expect(copy.billingEstimate).toEqual(quote);
+    expect(copy.draft.id).not.toBe(original.draftId);
+    expect(restarted.billingContext(copy.draft.id, copy)).toMatchObject({
+      taskId: requestId,
+      ...quote,
+    });
   });
 
   it("applies a portrait shot speed to its own pair in a mixed batch", async () => {
@@ -1908,6 +2167,8 @@ describe("production queue", () => {
         },
       ];
       workflow.remote = vi.fn(async (method, input) => {
+        if (method === "reserve-video-hold")
+          return { estimatedCredits: 180, estimateVersion: "v1" };
         if (method === "voice-list")
           return { publicVoices: [{ id: "voice-1", language: "zh-CN" }] };
         if (method === "script-narration") {
