@@ -26,6 +26,7 @@ export interface PanoramaConfig {
   rate: number;
   backgroundMusic?: BackgroundMusicSelection;
   openingVideo?: string;
+  openingFit?: "contain" | "cover";
   openingCaptions?: OpeningCaption[];
   openingClip?: string;
   openingPhoto?: string;

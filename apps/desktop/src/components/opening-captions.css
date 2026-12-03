@@ -11,6 +11,19 @@
   width: min(100%, 400px);
   aspect-ratio: 16 / 9;
 }
+.opening-framing {
+  border: 0;
+  margin: 12px 0;
+  padding: 0;
+}
+.opening-framing legend {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.opening-framing .muted {
+  display: inline-block;
+  margin-inline-start: 10px;
+}
 .opening-preview video {
   width: 100%;
   height: 100%;

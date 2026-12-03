@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 import { createInitialWorkspace } from "../../packages/api-client/src/fixtures";
 import type {
   BeikeDetailResult,
@@ -421,6 +423,8 @@ async function fixture(
               state.spatialImports.add(input.propertyId);
               return { count: 1 };
             }
+            if (method === "panorama.opening-clip-layout")
+              return { landscape: false };
             if (method === "panorama.opening-clip-get")
               return (
                 state.openingVideos.find(
@@ -806,6 +810,7 @@ async function fixture(
                   voice:
                     input.voiceId || state.workspace.profile.defaults.voiceId,
                   openingVideo: input.openingVideo,
+                  openingFit: input.openingFit,
                 };
                 const draft = {
                   id,
@@ -1577,6 +1582,67 @@ test("背景音乐库和新建视频共用本机曲目，默认不配乐", async
   await page.getByRole("button", { name: "新建下一批视频" }).click();
   await openConfig(page);
   await expect(page.getByText("不使用背景音乐", { exact: true })).toBeVisible();
+});
+
+test("横屏开场在竖屏导演配置中预览完整显示与裁切铺满，选择随任务提交", async ({
+  page,
+}) => {
+  await fixture(page, false, true);
+  const bundled = path.resolve(
+    "output/desktop-media-tools",
+    process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg",
+  );
+  const movie = execFileSync(
+    process.env.FFMPEG_PATH || (existsSync(bundled) ? bundled : "ffmpeg"),
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=s=320x180:r=15:d=3",
+      "-c:v",
+      "libx264",
+      "-movflags",
+      "empty_moov+frag_keyframe",
+      "-f",
+      "mp4",
+      "pipe:1",
+    ],
+    { windowsHide: true },
+  );
+  await page.route("**/media/test-opening.mp4", (route) =>
+    route.fulfill({ contentType: "video/mp4", body: movie }),
+  );
+  await openConfig(page);
+  await selectTemplates(page, ["经纪人开场测试模板 · 1.0.0"]);
+  await page.evaluate(() => {
+    const bridge = window.desktop!,
+      original = bridge.request.bind(bridge);
+    bridge.request = async (method, args) =>
+      method === "panorama.opening-clip-layout"
+        ? { landscape: true }
+        : original(method, args);
+  });
+  await page.getByRole("button", { name: "临时上传视频" }).click();
+  const video = page.getByLabel("临时开场.mp4", { exact: true });
+  await expect
+    .poll(() => video.evaluate((v) => (v as HTMLVideoElement).videoWidth))
+    .toBe(320);
+  await expect(createButton(page)).toBeDisabled();
+  await page.getByText("完整显示", { exact: true }).click();
+  await expect(page.getByRole("radio", { name: "完整显示" })).toBeChecked();
+  await expect(video).toHaveCSS("object-fit", "contain");
+  await expect(createButton(page)).toBeEnabled();
+  await page.getByText("裁切铺满", { exact: true }).click();
+  await expect(page.getByRole("radio", { name: "裁切铺满" })).toBeChecked();
+  await expect(video).toHaveCSS("object-fit", "cover");
+  await submitReview(page);
+  expect((await submission(page)).openingFit).toBe("cover");
+  await expect(page.getByLabel("开场视频", { exact: true })).toHaveCSS(
+    "object-fit",
+    "cover",
+  );
 });
 
 test("经纪人开场每批必选，可选择本机视频库或临时上传，审核只显示带看文案", async ({

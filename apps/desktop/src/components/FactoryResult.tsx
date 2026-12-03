@@ -961,6 +961,7 @@ export function FactoryTaskDetail({
                   url={row.openingVideoUrl}
                   name="开场视频"
                   captions={effectiveConfig?.openingCaptions}
+                  fit={effectiveConfig?.openingFit ?? (isShortTour ? "cover" : "contain")}
                   landscape={effectiveConfig?.aspectRatio === "16:9"}
                   coverRows={
                     listingCover

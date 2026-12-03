@@ -518,6 +518,267 @@ it("previews and decodes the same HEVC phone video imported whole, trimmed, and 
     true,
   );
 }, 40000);
+it("preserves every compatible opening frame at the cut to the next shot and encodes only edited openings at CRF 17", async () => {
+  const workflow = new PanoramaWorkflow(root, "", {});
+  const user = "opening-quality",
+    owner = workflow.owner(user),
+    dir = workflow.directory(owner);
+  const cache = path.join(dir, "cache"),
+    jobDir = path.join(dir, "test-export");
+  for (const folder of [cache, jobDir, path.join(dir, "assets")])
+    await mkdir(folder, { recursive: true });
+  const signal = AbortSignal.timeout(85000);
+  const ff = (args: string[]) =>
+    media.run(
+      process.env.FFMPEG_PATH,
+      ["-v", "error", "-y", ...args],
+      dir,
+      signal,
+    );
+  const frames = async (file: string, count: number) => {
+    const report: string = await ff([
+      "-i",
+      file,
+      "-map",
+      "0:V:0",
+      "-frames:v",
+      String(count),
+      "-f",
+      "framemd5",
+      "-",
+    ]);
+    return report
+      .split(/\r?\n/)
+      .filter((line) => /^0,/.test(line))
+      .map((line) => line.split(",").at(-1)?.trim());
+  };
+  const importClip = (file: string, seconds?: number) =>
+    workflow.importOpeningClip(
+      owner,
+      workflow.store(owner),
+      () => {},
+      true,
+      seconds,
+      file,
+    );
+  const portrait = path.join(dir, "portrait.mp4");
+  await ff([
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=720x1280:r=30:d=2",
+    "-c:v",
+    "libx264",
+    "-bf",
+    "0",
+    "-crf",
+    "26",
+    "-video_track_timescale",
+    "90000",
+    portrait,
+  ]);
+  const room = await readFile(
+    new URL("../../public/media/panoramas/hotel_room.jpg", import.meta.url),
+  );
+  const asset = createHash("sha256").update(room).digest("hex") + ".jpg";
+  await writeFile(path.join(dir, "assets", asset), room);
+  const job = {
+    property: { title: "开场画质" },
+    scenes: [{ id: "r", room: "客厅", yaw: 0, kind: "panorama", asset }],
+    templateSnapshot: { cover: { imageSource: "frame" } },
+    config: {
+      ...require("./domain.cjs").defaultConfig,
+      design: "short-tour",
+      subtitles: false,
+    },
+  };
+  async function render(
+    id: string,
+    {
+      fit,
+      overlay,
+      resolution = "720p",
+    }: {
+      fit?: "contain" | "cover";
+      overlay?: "title" | "captions";
+      resolution?: "720p" | "1080p";
+    } = {},
+  ) {
+    const opening = await media.openingAudio(
+      await workflow.readyOpeningFile(owner, id),
+      id,
+      cache,
+      signal,
+    );
+    const captions =
+      overlay === "captions"
+        ? [{ start: 0.1, end: 1.8, text: "开场字幕" }]
+        : [];
+    const segments = [
+      { ...opening, captions, id: "opening", kind: "opening", sceneId: "r" },
+      {
+        ...opening,
+        duration: 1,
+        captions: [],
+        id: "closing",
+        kind: "closing",
+        sceneId: "r",
+      },
+    ];
+    await media.render(
+      {
+        ...job,
+        templateSnapshot: {
+          cover: { imageSource: overlay === "title" ? "first" : "frame" },
+        },
+        config: {
+          ...job.config,
+          resolution,
+          subtitles: !!captions.length,
+          openingVideo: id,
+          openingFit: fit,
+        },
+      },
+      segments,
+      dir,
+      jobDir,
+      signal,
+      () => {},
+    );
+    const list = await readFile(path.join(jobDir, "clips.ffconcat"), "utf8");
+    return list.split(/\r?\n/).map((line) => line.slice(6, -1));
+  }
+  const clip = await importClip(portrait);
+  const original = await frames(portrait, 60);
+  let [opening, body] = await render(clip.id);
+  const final = path.join(jobDir, "final.mp4");
+  const joined = await frames(final, 90);
+  expect(joined).toEqual([...original, ...(await frames(body, 30))]);
+  expect((await readFile(opening)).includes(Buffer.from("crf=26.0"))).toBe(
+    true,
+  );
+  const packetTimes = JSON.parse(
+    await media.run(
+      process.env.FFPROBE_PATH,
+      [
+        "-v",
+        "error",
+        "-select_streams",
+        "V:0",
+        "-show_packets",
+        "-show_entries",
+        "packet=pts_time",
+        "-of",
+        "json",
+        final,
+      ],
+      dir,
+      signal,
+    ),
+  )
+    .packets.map((p: { pts_time: string }) => Number(p.pts_time))
+    .sort((a: number, b: number) => a - b);
+  expect(packetTimes).toHaveLength(90);
+  expect(
+    packetTimes.every((t: number, i: number) => Math.abs(t - i / 30) < 0.001),
+  ).toBe(true);
+  [opening] = await render(clip.id, { resolution: "1080p" });
+  expect((await media.probe(opening, dir)).streams[0]).toMatchObject({
+    width: 1080,
+    height: 1920,
+  });
+  expect((await readFile(opening)).includes(Buffer.from("crf=17.0"))).toBe(
+    true,
+  );
+  const sameSizeCut = await importClip(portrait, 2);
+  [opening] = await render(sameSizeCut.id);
+  expect((await readFile(opening)).includes(Buffer.from("crf=17.0"))).toBe(
+    true,
+  );
+  for (const overlay of ["title", "captions"] as const) {
+    [opening] = await render(clip.id, { overlay });
+    expect((await readFile(opening)).includes(Buffer.from("crf=17.0"))).toBe(
+      true,
+    );
+    expect(await frames(opening, 60)).not.toEqual(original);
+  }
+
+  const wide = path.join(dir, "wide.mp4");
+  await ff([
+    "-f",
+    "lavfi",
+    "-i",
+    "color=red:s=320x180:r=30:d=5,drawbox=x=0:y=0:w=70:h=ih:color=blue:t=fill[base];testsrc2=s=64x48:r=30:d=5[moving];[base][moving]overlay=220:100",
+    "-c:v",
+    "libx264",
+    wide,
+  ]);
+  const cut = await importClip(wide, 2);
+  const master = workflow.openingVideoFile(owner, cut.id);
+  expect(await frames(master, 60)).toEqual(await frames(wide, 60));
+  expect(Number((await media.probe(master, dir)).format.duration)).toBeLessThan(
+    2.2,
+  );
+  expect(
+    await workflow.handle(user, "opening-clip-layout", { id: cut.id }),
+  ).toEqual({ landscape: true });
+  const preview = await workflow.readyOpeningFile(owner, cut.id);
+  expect(preview).not.toBe(master);
+  // A fresh device has only the library master. Rebuild its preview, then use
+  // a different valid preview picture to detect any accidental render from it.
+  await rm(preview);
+  expect(await workflow.readyOpeningFile(owner, cut.id)).toBe(preview);
+  await ff([
+    "-f",
+    "lavfi",
+    "-i",
+    "color=green:s=320x180:r=30:d=2",
+    "-c:v",
+    "libx264",
+    preview,
+  ]);
+  const pixel = async (
+    file: string,
+    x: number,
+    y: number,
+  ): Promise<number[]> => {
+    const out: Buffer = await media.run(
+      process.env.FFMPEG_PATH,
+      [
+        "-v",
+        "error",
+        "-i",
+        file,
+        "-map",
+        "0:V:0",
+        "-vf",
+        `crop=2:2:${x}:${y},format=rgb24`,
+        "-frames:v",
+        "1",
+        "-f",
+        "rawvideo",
+        "-",
+      ],
+      dir,
+      signal,
+      undefined,
+      "buffer",
+    );
+    return [...out.subarray(0, 3)];
+  };
+  for (const fit of ["contain", "cover"] as const) {
+    [opening] = await render(cut.id, { fit });
+    expect((await readFile(opening)).includes(Buffer.from("crf=17.0"))).toBe(
+      true,
+    );
+    const [r, g] = await pixel(final, 360, 640);
+    expect(r).toBeGreaterThan(210);
+    expect(g).toBeLessThan(35);
+    expect((await pixel(final, 360, 40))[0] > 200).toBe(fit === "cover");
+    expect((await pixel(final, 20, 640))[2] > 200).toBe(fit === "contain");
+  }
+}, 90000);
+
 it("imports FLAC to a playable library track and a mono voice sample, enforcing voice duration", async () => {
   const file = path.join(root, "声音.flac"),
     dir = path.join(root, "audio-owner"),

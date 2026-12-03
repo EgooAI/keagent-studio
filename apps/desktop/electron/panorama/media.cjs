@@ -5,6 +5,11 @@ const {
   panYaw,
 } = require("../production/shot-framing.mjs");
 const { run } = require("./media-command.cjs");
+const {
+  openingFormat,
+  sourceRecipe,
+  copyOpening,
+} = require("./opening-source.cjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { ensure, hash, sentences, motion, audioKey } = require("./domain.cjs");
@@ -278,6 +283,8 @@ async function cropIntro(file, seconds, cwd, signal, format = "mov") {
       "0:V:0",
       "-map",
       "0:a:0?",
+      "-map_metadata",
+      "-1",
       "-vf",
       "pad=ceil(iw/2)*2:ceil(ih/2)*2",
       "-pix_fmt",
@@ -300,31 +307,52 @@ async function cropIntro(file, seconds, cwd, signal, format = "mov") {
     signal,
   );
 }
+// A cloud restore or external replacement at the same path invalidates the old verdict.
+const inspectedIntros = new Map();
+async function storedOpening(file) {
+  const stat = await fs.stat(file);
+  const stamp = [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join("/");
+  const cached = inspectedIntros.get(file);
+  if (cached?.stamp === stamp) return cached.check;
+  const check = (async () => {
+    const signal = AbortSignal.timeout(120000);
+    const format = await openingFormat(file);
+    const info = await probe(file, path.dirname(file), signal, format);
+    const master = await sourceRecipe(file, info);
+    return { info, format, master };
+  })();
+  inspectedIntros.set(file, { stamp, check });
+  try {
+    return await check;
+  } catch (e) {
+    if (inspectedIntros.get(file)?.check === check)
+      inspectedIntros.delete(file);
+    throw e;
+  }
+}
+
 // Content-addressed cloud files keep their original bytes. Derivatives are local.
 const pendingIntros = new Map();
-const checkedIntros = new Set();
 async function playableIntro(file) {
-  if (checkedIntros.has(file)) return file;
   if (pendingIntros.has(file)) return pendingIntros.get(file);
   const operation = (async () => {
     const folder = path.join(
       path.dirname(path.dirname(file)),
       "cache",
-      "opening-video",
+      "opening-video-v2",
     );
     const target = path.join(folder, path.basename(file));
     if (await exists(target)) return target;
     const signal = AbortSignal.timeout(120000);
-    const info = await probe(file, path.dirname(file), signal, "mov");
-    if (compatibleIntro(info)) {
+    const { info, format, master } = await storedOpening(file);
+    if (!master && compatibleIntro(info)) {
       await verifyIntroFrame(file, path.dirname(file), signal);
-      checkedIntros.add(file);
       return file;
     }
     await fs.mkdir(folder, { recursive: true });
     const scratch = await fs.mkdtemp(path.join(folder, "convert-"));
     try {
-      await cropIntro(file, undefined, scratch, signal);
+      await cropIntro(file, master?.duration, scratch, signal, format);
       const converted = path.join(scratch, "intro.mp4");
       await verifyIntroFrame(converted, scratch, signal);
       await fs.rename(converted, target);
@@ -1059,10 +1087,11 @@ async function render(
     const localOpening =
       uploadedOpening || (segment.kind === "opening" && c.openingClip);
     const openingVideo =
-      localOpening &&
-      (await playableIntro(
-        path.join(ownerDir, "opening", `${localOpening}.mp4`),
-      ));
+      localOpening && path.join(ownerDir, "opening", `${localOpening}.mp4`);
+    const original = openingVideo && (await storedOpening(openingVideo));
+    const openingFit =
+      (uploadedOpening && c.aspectRatio === "9:16" && c.openingFit) ||
+      (shortTour ? "cover" : "contain");
     const spatialClip =
       !openingVideo && spatial ? spatialClips?.[index] : undefined;
     ensure(
@@ -1102,7 +1131,7 @@ async function render(
       c.subtitles,
       label,
       localOpening || null,
-      ...(uploadedOpening ? ["uploaded-opening-semantic-lines-v4"] : []),
+      ...(openingVideo ? ["original-opening-crf17-v1", openingFit, fps, shortTour] : []),
 
       presentation.card(job, segment.kind),
       camera,
@@ -1165,62 +1194,90 @@ async function render(
               c.resolution === "720p" ? 1024 : 1536,
               signal,
             );
+      const openingScale =
+        openingFit === "cover"
+          ? `increase:force_divisible_by=2:reset_sar=1,crop=${width}:${height}`
+          : `decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
       const base = spatialClip
         ? `trim=start_frame=${spatialClip.offsetFrames}:end_frame=${spatialClip.offsetFrames + frames},setpts=PTS-STARTPTS,scale=${width}:${height},setsar=1`
         : openingVideo
-          ? `scale=${width}:${height}:force_original_aspect_ratio=${shortTour ? `increase,crop=${width}:${height}` : `decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`},setsar=1,tpad=stop_mode=clone:stop=-1`
-          : `loop=loop=-1:size=1:start=0,settb=AVTB,setpts=N/(${fps}*TB),sendcmd=f=${cmd},${projection(src.input, width, height, hFov, start, scene.pitch ?? 0, "v360@camera")},setsar=1`;
-      const temp = `clip-${key}.part.mp4`;
-      await run(
-        ffmpeg(),
-        [
-          "-v",
-          "error",
-          "-y",
-          ...(localOpening ? ["-f", "mov"] : []),
-          "-i",
-          openingVideo || spatialClip?.file || src.file,
-          ...(localOpening ? ["-map", "0:V:0"] : []),
-          "-vf",
-          base +
-            (spatialClip && tail
-              ? ",tpad=stop_mode=clone:stop_duration=0.5"
+          ? (original.master
+              ? `trim=duration=${original.master.videoEnd},`
               : "") +
-            ((
-              uploadedOpening
-                ? coverCard || (c.subtitles && segment.captions.length > 0)
-                : coverCard ||
-                  c.subtitles ||
-                  job.sample ||
-                  c.design === "standard" ||
-                  shortTour
-            )
-              ? `,ass=${ass}`
-              : ""),
-          "-an",
-          "-frames:v",
-          String(frames),
-          "-r",
-          String(fps),
-          "-c:v",
-          "libx264",
-          "-preset",
-          shortTour ? "fast" : "veryfast",
-          "-crf",
-          shortTour ? "19" : "21",
-          "-pix_fmt",
-          "yuv420p",
-          "-progress",
-          "pipe:1",
-          temp,
-        ],
-        cache,
-        signal,
-        (time) =>
-          onProgress(index, Math.min(time / segment.duration, 1), shots.length),
-      );
-      signal.throwIfAborted();
-      await fs.rename(path.join(cache, temp), path.join(cache, name));
+            `scale=${width}:${height}:force_original_aspect_ratio=${openingScale},setsar=1,tpad=stop_mode=clone:stop=-1`
+          : `loop=loop=-1:size=1:start=0,settb=AVTB,setpts=N/(${fps}*TB),sendcmd=f=${cmd},${projection(src.input, width, height, hFov, start, scene.pitch ?? 0, "v360@camera")},setsar=1`;
+      const overlayRequired = uploadedOpening
+        ? coverCard || (c.subtitles && segment.captions.length > 0)
+        : coverCard ||
+          c.subtitles ||
+          job.sample ||
+          c.design === "standard" ||
+          shortTour;
+      const temp = `clip-${key}-${require("node:crypto").randomUUID()}.part.mp4`;
+      try {
+        const copied =
+          uploadedOpening &&
+          !overlayRequired &&
+          !tail &&
+          (await copyOpening(
+            openingVideo,
+            original,
+            width,
+            height,
+            fps,
+            frames,
+            path.join(cache, temp),
+            signal,
+          ));
+        if (!copied)
+          await run(
+            ffmpeg(),
+            [
+              "-v",
+              "error",
+              "-y",
+              ...(localOpening ? ["-f", original.format] : []),
+              "-i",
+              openingVideo || spatialClip?.file || src.file,
+              ...(localOpening ? ["-map", "0:V:0"] : []),
+              "-vf",
+              base +
+                (spatialClip && tail
+                  ? ",tpad=stop_mode=clone:stop_duration=0.5"
+                  : "") +
+                (overlayRequired ? `,ass=${ass}` : ""),
+              ...(openingVideo ? ["-map_metadata", "-1"] : []),
+              "-an",
+              "-frames:v",
+              String(frames),
+              "-r",
+              String(fps),
+              "-c:v",
+              "libx264",
+              "-preset",
+              shortTour ? "fast" : "veryfast",
+              "-crf",
+              openingVideo ? "17" : shortTour ? "19" : "21",
+              "-pix_fmt",
+              "yuv420p",
+              "-progress",
+              "pipe:1",
+              temp,
+            ],
+            cache,
+            signal,
+            (time) =>
+              onProgress(
+                index,
+                Math.min(time / segment.duration, 1),
+                shots.length,
+              ),
+          );
+        signal.throwIfAborted();
+        await fs.rename(path.join(cache, temp), path.join(cache, name));
+      } finally {
+        await fs.rm(path.join(cache, temp), { force: true });
+      }
     }
     clips.push(name);
     timeline.push({
@@ -1521,6 +1578,7 @@ module.exports = {
   trimBreaths,
   joinTransition,
   openingDuration,
+  storedOpening,
   cropIntro,
   compatibleIntro,
   playableIntro,

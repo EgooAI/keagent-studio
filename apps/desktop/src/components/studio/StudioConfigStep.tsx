@@ -6,6 +6,7 @@ import {
   Button,
   Input,
   Modal,
+  Radio,
   Segmented,
   Select,
   Space,
@@ -117,6 +118,11 @@ export interface StudioConfigStepProps {
   onImportOpening: (files?: File[]) => void;
   onStoreTemporaryOpening?: () => Promise<void>;
   landscapeAvatar: boolean;
+  framingRequired: boolean;
+  openingFit?: "contain" | "cover";
+  previewFit: "contain" | "cover";
+  onOpeningFit: (fit: "contain" | "cover") => void;
+  onRetryLayout?: () => void;
   equationText: string;
 }
 
@@ -155,6 +161,11 @@ export function StudioConfigStep({
   onImportOpening,
   onStoreTemporaryOpening,
   landscapeAvatar,
+  framingRequired,
+  openingFit,
+  previewFit,
+  onOpeningFit,
+  onRetryLayout,
   equationText,
 }: StudioConfigStepProps) {
   const [bundleTab, setBundleTab] = useState<"recommended" | "personal">(
@@ -597,6 +608,27 @@ export function StudioConfigStep({
               {openingClip && (
                 <div style={{ marginTop: 12 }}>
                   {rateControl}
+                  {framingRequired && (
+                    <fieldset className="opening-framing">
+                      <legend>横屏开场在竖屏成片中的显示方式</legend>
+                      <Radio.Group
+                        value={openingFit}
+                        disabled={disabled}
+                        onChange={(event) => onOpeningFit(event.target.value)}
+                      >
+                        <Radio.Button value="contain">完整显示</Radio.Button>
+                        <Radio.Button value="cover">裁切铺满</Radio.Button>
+                      </Radio.Group>
+                      <span className="muted">
+                        {previewFit === "contain"
+                          ? "保留完整画面，上下留黑边"
+                          : "填满竖屏画面，裁掉左右两侧"}
+                      </span>
+                    </fieldset>
+                  )}
+                  {onRetryLayout && (
+                    <Button onClick={onRetryLayout}>重新读取开场画幅</Button>
+                  )}
                   <OpeningCaptions
                     key={openingClip.id}
                     onDirtyChange={onOpeningDirtyChange}
@@ -604,6 +636,7 @@ export function StudioConfigStep({
                     auto
                     disabled={disabled}
                     landscape={landscapeAvatar}
+                    fit={previewFit}
                     onStore={onStoreTemporaryOpening}
                   />
                 </div>

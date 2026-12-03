@@ -13,6 +13,7 @@ export interface StudioDraft {
   musicDucking?: boolean;
   savedOpeningId?: string;
   temporaryOpeningId?: string;
+  openingFraming?: { id: string; fit: "contain" | "cover" };
   manualRate?: number;
   pacePreset?: "calm" | "match" | "brisk";
   excluded: string[];

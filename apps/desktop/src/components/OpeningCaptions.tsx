@@ -24,6 +24,7 @@ export function OpeningPreview({
   name,
   captions = [],
   landscape = false,
+  fit = "contain",
   coverRows,
   coverOverlay,
   player,
@@ -33,6 +34,7 @@ export function OpeningPreview({
   name: string;
   captions?: OpeningCaption[];
   landscape?: boolean;
+  fit?: "contain" | "cover";
   coverRows?: [string, string, string];
   coverOverlay?: {
     design: "short-tour" | "standard" | "classic";
@@ -69,6 +71,7 @@ export function OpeningPreview({
   return (
     <div className={"opening-preview" + (landscape ? " is-landscape" : "")}>
       <video
+        style={{ objectFit: fit }}
         src={url}
         aria-label={name}
         ref={ref}
@@ -133,6 +136,7 @@ export function OpeningCaptions({
   clip,
   auto = false,
   landscape = false,
+  fit,
   disabled = false,
   onStore,
   onDirtyChange,
@@ -140,6 +144,7 @@ export function OpeningCaptions({
   clip: FactoryOpeningClip;
   auto?: boolean;
   landscape?: boolean;
+  fit?: "contain" | "cover";
   disabled?: boolean;
   onStore?: () => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
@@ -196,6 +201,7 @@ export function OpeningCaptions({
           captions={rows}
           landscape={landscape}
           player={player}
+          fit={fit}
           onActive={setActive}
         />
         <div className="opening-transcript">

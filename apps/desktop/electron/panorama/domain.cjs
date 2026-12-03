@@ -217,6 +217,13 @@ function config(input, personalTemplates = []) {
       "开场视频引用无效",
     );
     c.openingVideo = input.openingVideo;
+    if (input.openingFit !== undefined && c.aspectRatio === "9:16") {
+      ensure(
+        ["contain", "cover"].includes(input.openingFit),
+        "开场画幅选择无效",
+      );
+      c.openingFit = input.openingFit;
+    }
     if (input.pace && c.language === "zh-CN" && c.ttsProvider !== "system") {
       const { targetCps, baseCps, speaker } = input.pace;
       ensure(

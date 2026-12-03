@@ -11,6 +11,7 @@ const {
   openingRate,
 } = require("../production/opening-rate.mjs");
 const media = require("./media.cjs");
+const { packOpening } = require("./opening-source.cjs");
 const previewImages = require("./preview-images.cjs");
 const {
   openingCaptionText,
@@ -397,11 +398,16 @@ class PanoramaWorkflow {
     const scratch = await fsp.mkdtemp(
       path.join(require("node:os").tmpdir(), "keagent-intro-"),
     );
-    let bytes;
     try {
       const signal = AbortSignal.timeout(120000);
+      const snapshot = path.join(scratch, "source" + ext);
+      await fsp.copyFile(file, snapshot);
+      domain.ensure(
+        (await fsp.stat(snapshot)).size <= maxBytes,
+        "视频文件超过 50 MB",
+      );
       const info = await media
-        .probe(file, scratch, signal, format)
+        .probe(snapshot, scratch, signal, format)
         .catch(() => null);
       const sourceDuration = media.openingDuration(info);
       domain.ensure(
@@ -421,25 +427,83 @@ class PanoramaWorkflow {
           sourceDuration >= 2 && sourceDuration <= maxSeconds,
           "开场需为 2–30 秒，较长的视频请使用「从视频截取开头」",
         );
-      let prepared = file;
+      let prepared = snapshot;
       if (
         seconds !== undefined ||
         ext !== ".mp4" ||
         !media.compatibleIntro(info)
       ) {
-        await media.cropIntro(file, seconds, scratch, signal, format);
+        await media.cropIntro(snapshot, seconds, scratch, signal, format);
         prepared = path.join(scratch, "intro.mp4");
       }
       await media.verifyIntroFrame(prepared, scratch, signal);
+      const duration =
+        prepared === snapshot
+          ? sourceDuration
+          : media.openingDuration(
+              await media.probe(prepared, scratch, signal, "mov"),
+            );
       domain.ensure(
-        (await fsp.stat(prepared)).size <= maxBytes,
-        "转换后的开场视频超过 50 MB，请缩短片段",
+        duration >= 2 && duration <= maxSeconds,
+        "开场需为 2–30 秒",
       );
-      bytes = await fsp.readFile(prepared);
+      const name =
+        seconds === undefined
+          ? path.basename(file)
+          : path.basename(file, ext) + `-前${seconds}秒.mp4`;
+      return await this.storePreparedOpening(
+        state,
+        {
+          owner,
+          file: prepared,
+          original: snapshot,
+          videoEnd: Math.min(seconds ?? sourceDuration, sourceDuration),
+          edited: seconds !== undefined,
+          scratch,
+          name,
+          duration,
+          saveToLibrary,
+        },
+        assertCurrent,
+      );
     } finally {
       await fsp.rm(scratch, { recursive: true, force: true });
     }
-    domain.ensure(bytes.length <= maxBytes, `视频文件超过 ${maxMB} MB`);
+  }
+  async storePreparedOpening(
+    state,
+    {
+      owner,
+      file,
+      original,
+      videoEnd,
+      edited,
+      scratch,
+      name,
+      duration,
+      saveToLibrary,
+    },
+    assertCurrent,
+  ) {
+    // Keep original video packets as the durable asset. The reviewed H.264
+    // version is a local playback cache and never feeds the final encoder.
+    const master =
+      original === file
+        ? file
+        : await packOpening(
+            original,
+            file,
+            duration,
+            videoEnd,
+            edited,
+            scratch,
+            AbortSignal.timeout(120000),
+          );
+    domain.ensure(
+      (await fsp.stat(master)).size <= 50 * 1024 * 1024,
+      "转换后的开场视频超过 50 MB，请缩短片段",
+    );
+    const bytes = await fsp.readFile(master);
     const directory = path.join(this.directory(owner), "opening");
     await fsp.mkdir(directory, { recursive: true });
     const id = domain.hash(bytes);
@@ -447,35 +511,50 @@ class PanoramaWorkflow {
     const target = path.join(directory, `${id}.mp4`);
     try {
       await fsp.writeFile(temp, bytes, { flag: "wx" });
-      const info = await media
-        .probe(temp, directory, AbortSignal.timeout(12000), "mov")
-        .catch(() => null);
-      const duration = media.openingDuration(info);
-      domain.ensure(
-        info?.format?.format_name?.split(",").includes("mp4") &&
-          info.streams.some(
-            (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
-          ) &&
-          duration >= 2 &&
-          duration <= maxSeconds,
-        `请选择 2–${maxSeconds} 秒、含有效画面的 MP4 视频`,
-      );
+      const existing = await fsp.readFile(target).catch((e) => {
+        if (e.code !== "ENOENT") throw e;
+      });
       assertCurrent();
-      if (!(await media.exists(target))) await fsp.rename(temp, target);
+      if (!existing?.equals(bytes)) await fsp.rename(temp, target);
+      if (master !== file) {
+        const cache = path.join(
+          this.directory(owner),
+          "cache",
+          "opening-video-v2",
+        );
+        await fsp.mkdir(cache, { recursive: true });
+        const pending = path.join(cache, crypto.randomUUID() + ".part.mp4");
+        try {
+          await fsp.copyFile(file, pending);
+          await fsp.rename(pending, path.join(cache, id + ".mp4"));
+        } finally {
+          await fsp.rm(pending, { force: true });
+        }
+      }
       assertCurrent();
-      const name =
-        seconds === undefined
-          ? path.basename(file)
-          : path.basename(file, path.extname(file)) + `-前${seconds}秒.mp4`;
+      const assets = state.openingAssets;
+      const videos = state.openingVideos;
       const clip = { id, name: name.slice(-120), duration };
-      const known = state.openingAssets?.[id];
-      this.saveOpeningAsset(owner, state, { ...known, ...clip });
+      state.openingAssets = {
+        ...assets,
+        [id]: {
+          ...assets?.[id],
+          ...clip,
+          captionLayout: 3,
+        },
+      };
       if (saveToLibrary) {
-        const previous = state.openingVideos ?? [];
-        this.saveOpeningVideos(owner, state, [
-          ...previous.filter((video) => video.id !== id),
+        state.openingVideos = [
+          ...(videos ?? []).filter((video) => video.id !== id),
           clip,
-        ]);
+        ];
+      }
+      try {
+        this.persist(owner);
+      } catch (e) {
+        state.openingAssets = assets;
+        state.openingVideos = videos;
+        throw e;
       }
       return this.openingView(owner, state, clip);
     } finally {
@@ -1220,6 +1299,23 @@ class PanoramaWorkflow {
             ),
       );
       return null;
+    }
+    if (method === "opening-clip-layout") {
+      const file = this.openingVideoFile(owner, input.id);
+      await this.ensureCloudFile?.(owner, "opening", input.id);
+      const { info } = await media.storedOpening(file);
+      const video = info.streams.find(
+        (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
+      );
+      domain.ensure(video, "开场视频缺少画面轨");
+      const [w, h] = (video.display_aspect_ratio || "").split(":").map(Number);
+      const ratio = w > 0 && h > 0 ? w / h : video.width / video.height;
+      const rotation =
+        video.side_data_list?.find((side) => side.rotation !== undefined)
+          ?.rotation || 0;
+      return {
+        landscape: (Math.abs(rotation) % 180 === 90 ? 1 / ratio : ratio) > 1,
+      };
     }
     if (method === "opening-clip-import")
       return this.importOpeningClip(
@@ -2111,6 +2207,7 @@ class PanoramaWorkflow {
                       Object.entries(c).filter(
                         ([key]) =>
                           key !== "backgroundMusic" &&
+                          key !== "openingFit" &&
                           (!c.openingVideo ||
                             (key !== "openingVideo" &&
                               key !== "openingCaptions" &&

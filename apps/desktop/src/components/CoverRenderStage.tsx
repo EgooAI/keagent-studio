@@ -62,6 +62,8 @@ export function CoverRenderStage({
   const [backdropMode, setBackdropMode] = useState<"real" | "contrast">("real");
 
   const landscape = config.aspectRatio === "16:9";
+  const openingFit =
+    config.openingFit ?? (config.design === "short-tour" ? "cover" : "contain");
   const isListingFrame = coverTemplate?.imageSource === "listing-frame";
   const isFrameOnly = coverTemplate?.imageSource === "frame";
   const design =
@@ -133,7 +135,8 @@ export function CoverRenderStage({
             customRows={customRows}
             landscape={landscape}
             backgroundImage={bgImage}
-            backgroundVideo={!bgImage ? bgVideo : undefined}
+            backgroundVideo={bgVideo}
+            videoFit={openingFit}
             showSafeZone={showSafeZone}
           />
         )
@@ -149,7 +152,13 @@ export function CoverRenderStage({
               }}
             />
           ) : bgVideo ? (
-            <video src={bgVideo} muted playsInline preload="auto" />
+            <video
+              src={bgVideo}
+              muted
+              playsInline
+              preload="auto"
+              style={{ objectFit: openingFit, background: "black" }}
+            />
           ) : bgImage ? (
             <img src={bgImage} alt="封面渲染底图" />
           ) : (

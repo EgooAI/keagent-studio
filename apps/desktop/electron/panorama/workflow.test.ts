@@ -1935,6 +1935,7 @@ describe("production queue", () => {
       await call("create", {
         ...input,
         openingVideo: first.id,
+        openingFit: "contain",
         openingCaptions: fastOpening,
         pairs: [{ ...pairs[0], renderOverrides: { rate: 0.95 } }],
       }),
@@ -1947,6 +1948,7 @@ describe("production queue", () => {
         ...input,
         requestId: "temporary-batch",
         openingVideo: temporary.id,
+        openingFit: "cover",
         openingCaptions: fastOpening,
       }),
     ).toEqual({
@@ -1979,8 +1981,14 @@ describe("production queue", () => {
     expect(
       workflow
         .store(owner)
-        .production.items.map((item: any) => item.config.openingVideo),
-    ).toEqual([temporary.id, first.id]);
+        .production.items.map((item: any) => [
+          item.config.openingVideo,
+          item.config.openingFit,
+        ]),
+    ).toEqual([
+      [temporary.id, "cover"],
+      [first.id, "contain"],
+    ]);
     expect(
       fs.readFileSync(workflow.openingVideoFile(owner, first.id), "utf8"),
     ).toBe("first clip".repeat(10));

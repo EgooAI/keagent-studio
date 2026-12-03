@@ -275,6 +275,7 @@ function StudioWizard({ owner }: { owner: string }) {
   const [savedOpeningId, setSavedOpeningId] = useState<string | undefined>(
     draft?.savedOpeningId,
   );
+  const [openingFraming, setOpeningFraming] = useState(draft?.openingFraming);
   const [temporaryOpeningId, setTemporaryOpeningId] = useState<
     string | undefined
   >(draft?.temporaryOpeningId);
@@ -738,6 +739,25 @@ function StudioWizard({ owner }: { owner: string }) {
     openingVideos.data?.find(
       (clip) => clip.id === (savedOpeningId ?? temporaryOpeningId),
     );
+  const portraitOpeningTemplate = selectedTemplates.find(
+    (t) => t.config.videoMode === "avatar" && t.config.aspectRatio === "9:16",
+  );
+  const openingLayout = useQuery({
+    queryKey: ["opening-layout", owner, openingClip?.id],
+    queryFn: () =>
+      request<{ landscape: boolean }>("opening-clip-layout", {
+        id: openingClip!.id,
+      }),
+    enabled: desktop && !!portraitOpeningTemplate && !!openingClip,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const chooseOpeningFit =
+    !!portraitOpeningTemplate && openingLayout.data?.landscape === true;
+  const openingFit =
+    chooseOpeningFit && openingFraming?.id === openingClip?.id
+      ? openingFraming?.fit
+      : undefined;
   const openingCues = useQuery({
     queryKey: ["opening-captions", openingClip?.id],
     enabled: false,
@@ -802,6 +822,7 @@ function StudioWizard({ owner }: { owner: string }) {
             musicDucking,
             savedOpeningId,
             temporaryOpeningId,
+            openingFraming,
             manualRate,
             pacePreset,
             excluded: [...excluded],
@@ -826,6 +847,7 @@ function StudioWizard({ owner }: { owner: string }) {
     manualRate,
     pacePreset,
     temporaryOpeningId,
+    openingFraming,
     excluded,
   ]);
   const selectedMusic = musicTracks.data?.find((track) => track.id === musicId);
@@ -977,6 +999,7 @@ function StudioWizard({ owner }: { owner: string }) {
       setMusicDucking(true);
       setSavedOpeningId(undefined);
       setTemporaryOpening(undefined);
+      setOpeningFraming(undefined);
       setExcluded(new Set());
       setBatchId(undefined);
       setManualRate(undefined);
@@ -1055,6 +1078,16 @@ function StudioWizard({ owner }: { owner: string }) {
     );
     setSavedOpeningId(savedClip?.id);
     setTemporaryOpeningId(savedClip ? undefined : config.openingVideo);
+    setOpeningFraming(
+      config.openingVideo
+        ? {
+            id: config.openingVideo,
+            fit:
+              config.openingFit ??
+              (config.design === "short-tour" ? "cover" : "contain"),
+          }
+        : undefined,
+    );
     setOpeningDirty(false);
     setWizardStep(step);
   }
@@ -1129,6 +1162,7 @@ function StudioWizard({ owner }: { owner: string }) {
       voiceId,
       openingClipId,
       openingCaptions,
+      openingFit,
       backgroundMusic,
       mixes,
       editingSetup,
@@ -1154,6 +1188,7 @@ function StudioWizard({ owner }: { owner: string }) {
         voiceId,
         openingVideo: openingClipId,
         openingCaptions,
+        openingFit,
         ...(backgroundMusic ? { backgroundMusic } : {}),
       });
     let result = await submit();
@@ -1539,6 +1574,12 @@ function StudioWizard({ owner }: { owner: string }) {
   if (musicId && !selectedMusic) step3Blockers.push("所选背景音乐不可用");
   if (needsOpeningForBatch && (!openingClip || openingDirty))
     step3Blockers.push("当前为真人开场模式，请先选择或上传开场视频并确认字幕");
+  if (portraitOpeningTemplate && openingClip && desktop) {
+    if (openingLayout.isPending) step3Blockers.push("正在读取开场画幅");
+    else if (openingLayout.isError) step3Blockers.push("请重新读取开场画幅");
+    else if (chooseOpeningFit && !openingFit)
+      step3Blockers.push("请预览并选择横屏开场的显示方式");
+  }
 
   const batchRowsForCanvas =
     row?.batchId && currentRows.length
@@ -1918,9 +1959,27 @@ function StudioWizard({ owner }: { owner: string }) {
                       : undefined
                   }
                   landscapeAvatar={
-                    selectedTemplates.find(
-                      (t) => t.config.videoMode === "avatar",
-                    )?.config.aspectRatio === "16:9"
+                    !portraitOpeningTemplate &&
+                    avatarTemplate?.config.aspectRatio === "16:9"
+                  }
+                  framingRequired={chooseOpeningFit}
+                  openingFit={openingFit}
+                  previewFit={
+                    chooseOpeningFit
+                      ? (openingFit ?? "contain")
+                      : (portraitOpeningTemplate ?? avatarTemplate)?.config
+                            .design === "short-tour"
+                        ? "cover"
+                        : "contain"
+                  }
+                  onOpeningFit={(fit) =>
+                    openingClip &&
+                    setOpeningFraming({ id: openingClip.id, fit })
+                  }
+                  onRetryLayout={
+                    portraitOpeningTemplate && openingLayout.isError
+                      ? () => void openingLayout.refetch()
+                      : undefined
                   }
                   equationText={`${propertyIds.length} 套房源 × ${templateIds.length} 搭配 = ${pairs.length} 条视频`}
                 />

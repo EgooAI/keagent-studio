@@ -890,6 +890,9 @@ class ProductionQueue {
       input.sceneIdsByProperty,
       input.voiceId,
       input.openingVideo,
+      ...(input.openingFit !== undefined
+        ? [{ openingFit: input.openingFit }]
+        : []),
       ...(input.pacePreset && input.pacePreset !== "match"
         ? [input.pacePreset]
         : []),
@@ -1143,6 +1146,7 @@ class ProductionQueue {
               : (personal || publicVoice).id,
           openingVideo:
             recipe.videoMode === "avatar" ? openingVideo : undefined,
+          openingFit: input.openingFit,
           openingCaptions: captions,
           pace,
           backgroundMusic: music,
@@ -1371,6 +1375,7 @@ class ProductionQueue {
         backgroundMusic: item.config.backgroundMusic,
         openingVideo:
           recipe.videoMode === "avatar" ? item.config.openingVideo : undefined,
+        openingFit: item.config.openingFit,
         pace: item.config.pace,
         openingCaptions:
           recipe.videoMode === "avatar"

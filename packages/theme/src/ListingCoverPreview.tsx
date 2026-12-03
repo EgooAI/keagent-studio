@@ -16,6 +16,7 @@ export function ListingCoverPreview({
   landscape = false,
   backgroundImage,
   backgroundVideo,
+  videoFit,
   overlayOnly = false,
   customRows,
   showSafeZone = false,
@@ -25,6 +26,7 @@ export function ListingCoverPreview({
   landscape?: boolean;
   backgroundImage?: string;
   backgroundVideo?: string;
+  videoFit?: "contain" | "cover";
   overlayOnly?: boolean;
   customRows?: [string, string, string];
   showSafeZone?: boolean;
@@ -71,6 +73,9 @@ export function ListingCoverPreview({
         <video
           aria-label="开场成片封面底图"
           src={backgroundVideo}
+          style={
+            videoFit ? { objectFit: videoFit, background: "black" } : undefined
+          }
           muted
           playsInline
           preload="auto"
