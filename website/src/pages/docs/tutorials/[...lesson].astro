@@ -3,13 +3,13 @@ import BaseLayout from "../../../layouts/BaseLayout.astro";
 
 export function getStaticPaths() {
   const lessons = [
-    ["60 秒看懂 AI来客", "1:23"],
-    ["登录与认识工作台", "2:02"],
-    ["绑定视频号、抖音与贝壳", "2:31"],
-    ["导入房源与下载 VR 素材", "2:54"],
-    ["5 步做出带看视频", "4:14"],
-    ["成片验收与一键发布双平台", "3:01"],
-    ["声音复刻、开场库与积分进阶", "2:52"],
+    ["60 秒看懂 AI来客", "1:26"],
+    ["登录与认识工作台", "2:14"],
+    ["绑定视频号、抖音与贝壳", "2:38"],
+    ["导入房源与下载 VR 素材", "3:13"],
+    ["5 步做出带看视频", "4:36"],
+    ["成片验收与一键发布双平台", "3:09"],
+    ["声音复刻、开场库与积分进阶", "3:12"],
   ].map(([title, duration], index) => {
     const id = String(index).padStart(2, "0");
     return { id, title, duration, href: index === 0 ? "/docs/tutorials/" : `/docs/tutorials/${id}/` };
@@ -40,7 +40,7 @@ const videoUrl = `https://update.laike.zhaihealth.com/tutorials/getting-started/
       <nav aria-label="分集目录" class="glass-panel rounded-2xl p-4">
         <div class="mb-3 flex items-baseline justify-between gap-2 px-2">
           <h2 class="text-lg font-bold text-white">分集目录</h2>
-          <span class="text-xs text-ink-muted">共 7 集 · 约 19 分钟</span>
+          <span class="text-xs text-ink-muted">共 7 集 · 约 20 分钟</span>
         </div>
         <ol class="space-y-1">
           {lessons.map((item) => (
