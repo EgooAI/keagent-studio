@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const adminBase = "http://127.0.0.1:5174";
+const adminBase = process.env.KEAGENT_ADMIN_TEST_URL || "http://127.0.0.1:5174";
 
 test("管理后台门店与企业用户表格在常见桌面分辨率下一屏完整展示且不横向溢出", async ({
   page,
