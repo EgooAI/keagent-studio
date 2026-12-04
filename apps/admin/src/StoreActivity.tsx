@@ -1,4 +1,4 @@
-import { Progress, Space, Tag } from "antd";
+import { Progress, Space, Tag, Tooltip } from "antd";
 import type { PortalStore } from "@keagent/shared-types";
 
 export const storeStatusMeta: Record<
@@ -16,39 +16,83 @@ export function StoreStatusTag({ status }: { status: PortalStore["status"] }) {
   return <Tag color={meta.color}>{meta.label}</Tag>;
 }
 
+export function StoreActivityTag({
+  row,
+  compact = false,
+}: {
+  row: PortalStore;
+  compact?: boolean;
+}) {
+  if (row.produced30 === 0) {
+    return (
+      <Tooltip title="近 30 日零产出">
+        <Tag color="red">{compact ? "30日零产" : "近 30 日零产出"}</Tag>
+      </Tooltip>
+    );
+  }
+  if (row.produced7 === 0) {
+    return (
+      <Tooltip title="近 7 日零产出">
+        <Tag color="orange">{compact ? "7日零产" : "近 7 日零产出"}</Tag>
+      </Tooltip>
+    );
+  }
+  return <Tag color="green">活跃正常</Tag>;
+}
+
 export function ExpiryBadge({ expiresAt }: { expiresAt?: string | null }) {
   if (!expiresAt) return <span className="admin-empty-val">—</span>;
   const dateText = expiresAt.slice(0, 10);
   const remaining = Date.parse(expiresAt) - Date.now();
   return (
-    <Space size={6} wrap>
+    <div className="admin-expiry-cell">
       <span className="admin-num">{dateText}</span>
       {remaining <= 0 ? (
         <Tag color="red">已到期</Tag>
       ) : remaining <= 30 * 24 * 60 * 60 * 1000 ? (
         <Tag color="orange">30 天内到期</Tag>
       ) : null}
-    </Space>
+    </div>
   );
 }
+
+export const storeActivityCompactColumn = {
+  title: "本月出片 / 活跃",
+  width: 152,
+  render: (_: unknown, row: PortalStore) => {
+    const count = row.producedThisMonth ?? 0;
+    const pct = Math.floor((count * 100) / 600);
+    return (
+      <div className="admin-progress-cell admin-progress-cell-compact">
+        <div className="admin-progress-meta">
+          <span className="admin-progress-numbers">
+            <strong className="admin-num">{count}</strong>
+            <span className="admin-muted">/600 ({pct}%)</span>
+          </span>
+          <StoreActivityTag row={row} compact />
+        </div>
+        <Progress
+          percent={Math.min(100, pct)}
+          size="small"
+          showInfo={false}
+          strokeColor={
+            pct >= 100 ? "#16a34a" : pct >= 50 ? "#2563eb" : "#f59e0b"
+          }
+        />
+      </div>
+    );
+  },
+};
 
 export const storeActivityColumns = [
   {
     title: "活跃预警",
     width: 150,
-    render: (_: unknown, row: PortalStore) => {
-      if (row.produced30 === 0) {
-        return (
-          <Space size={4} wrap>
-            <Tag color="red">近 30 日零产出</Tag>
-          </Space>
-        );
-      }
-      if (row.produced7 === 0) {
-        return <Tag color="orange">近 7 日零产出</Tag>;
-      }
-      return <Tag color="green">活跃正常</Tag>;
-    },
+    render: (_: unknown, row: PortalStore) => (
+      <Space size={4} wrap>
+        <StoreActivityTag row={row} />
+      </Space>
+    ),
   },
   {
     title: "本月出片 / 600 条目标",

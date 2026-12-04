@@ -1431,18 +1431,34 @@ function StudioWizard({ owner }: { owner: string }) {
         for (let i = 0; i < selected.length; i += 200)
           await act(action, selected.slice(i, i + 200));
       });
-    if (action === "confirm" || action === "cancel")
+    if (action === "confirm" || action === "cancel") {
+      const allFailed =
+        action === "cancel" &&
+        selected.every(
+          (item) => item.phase === "failed" || item.phase === "archiveFailed",
+        );
+      const hasArchiveFailed =
+        allFailed && selected.some((item) => item.phase === "archiveFailed");
       modal.confirm({
-        title: label + "（" + selected.length + " 条）",
+        title: allFailed
+          ? selected.length === 1
+            ? "放弃这条失败任务？"
+            : `放弃这 ${selected.length} 条失败任务？`
+          : label + "（" + selected.length + " 条）",
         content:
           action === "confirm"
             ? "确认后将按顺序自动渲染视频。"
-            : "取消所选任务，同批其他任务继续执行。",
-        okText: label,
+            : allFailed
+              ? hasArchiveFailed
+                ? "其中包含本地已出片但归档失败的任务。放弃后将移入「已取消」历史并清除失败提醒，原报错记录会保留，后续仍可在历史中重试。"
+                : "放弃后将移入「已取消」历史并清除失败提醒，原报错记录会保留，后续仍可在历史中重试。"
+              : "取消所选任务，同批其他任务继续执行。",
+        okText: allFailed ? "确认放弃" : label,
         cancelText: "返回",
+        okButtonProps: allFailed ? { danger: true } : undefined,
         onOk: submit,
       });
-    else void submit();
+    } else void submit();
   }
 
   async function confirmNext() {

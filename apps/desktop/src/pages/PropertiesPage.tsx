@@ -2,10 +2,11 @@ import { recordAction } from "../lib/operationLog";
 import { thumbnailURL } from "../components/MediaPreview";
 import { useBeikeListing } from "../lib/useBeikeListing";
 import { vrStatusQuery, type VrImportStatus } from "../lib/propertyVr";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Link,
+  useLocation,
   useNavigate,
   useParams,
   useSearchParams,
@@ -17,6 +18,7 @@ import {
   Empty,
   Form,
   Input,
+  InputNumber,
   Modal,
   Pagination,
   Segmented,
@@ -29,6 +31,7 @@ import {
 } from "antd";
 import {
   ArrowLeft,
+  ArrowUpDown,
   ArrowUpRight,
   Building2,
   FileUp,
@@ -37,7 +40,11 @@ import {
   Pencil,
   Play,
   Plus,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
   Upload as UploadIcon,
+  X,
 } from "lucide-react";
 import { demoApi, isLive } from "@keagent/api-client";
 import type { ImportResult, Property } from "@keagent/shared-types";
@@ -61,13 +68,45 @@ import {
   emptyActivity,
   loadPropertyActivity,
 } from "../lib/propertyActivity";
+import {
+  countActiveConditionFilters,
+  initialPropertyLibraryQuery,
+  invalidPropertyRange,
+  matchesProperty,
+  parsePropertyLibraryQuery,
+  propertySortOptions,
+  roomType,
+  sortProperties,
+  writePropertyLibraryQuery,
+  type PropertyLibraryQuery,
+  type PropertyPublishFilter,
+  type PropertySortKey,
+} from "../lib/propertyFilters";
 import "./property-library.css";
 import "./property-cards.css";
 import "./property-detail.css";
 
+function uniqueFacetOptions(values: string[]) {
+  return [...new Set(values.filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }))
+    .map((value) => ({ label: value, value }));
+}
+
+function formatRangeLabel(
+  label: string,
+  unit: string,
+  min?: number,
+  max?: number,
+) {
+  if (min != null && max != null) return `${label}：${min}–${max} ${unit}`;
+  if (min != null) return `${label}：≥ ${min} ${unit}`;
+  return `${label}：≤ ${max} ${unit}`;
+}
+
 export default function PropertiesPage() {
   const { data } = useWorkspace();
   const navigate = useNavigate();
+  const location = useLocation();
   const activity = useQuery({
     queryKey: ["douyin", "property-activity"],
     queryFn: loadPropertyActivity,
@@ -75,14 +114,47 @@ export default function PropertiesPage() {
     refetchInterval: 30000,
     retry: false,
   });
-  const [filter, setFilter] = useState("all");
-  const [page, setPage] = useState(1);
-  const [view, setView] = useState("grid");
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const query = useMemo(
+    () => parsePropertyLibraryQuery(searchParams),
+    [searchParams],
+  );
+  const latestQueryRef = useRef(query);
+  latestQueryRef.current = query;
+  const [searchInput, setSearchInput] = useState(query.search);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(
     searchParams.get("import") === "1",
   );
   const [manualOpen, setManualOpen] = useState(false);
+  useEffect(() => {
+    setSearchInput((current) =>
+      current.trim() === query.search ? current : query.search,
+    );
+  }, [query.search]);
+  const updateQuery = (
+    patch: Partial<PropertyLibraryQuery>,
+    options: { resetPage?: boolean } = {},
+  ) => {
+    const next: PropertyLibraryQuery = {
+      ...latestQueryRef.current,
+      ...patch,
+      ...(options.resetPage ? { page: 1 } : {}),
+    };
+    latestQueryRef.current = next;
+    setSearchParams((prev) => writePropertyLibraryQuery(next, prev), {
+      replace: true,
+    });
+  };
+  const inventory = data?.properties ?? [];
+  const districtOptions = useMemo(
+    () => uniqueFacetOptions(inventory.map((p) => p.district)),
+    [inventory],
+  );
+  const roomOptions = useMemo(
+    () => uniqueFacetOptions(inventory.map((p) => roomType(p.layout))),
+    [inventory],
+  );
   if (!data) return null;
   const stats = isLive ? activity.data : demoPropertyActivity(data);
   const pendingLabel = activity.isError ? "统计暂时无法获取" : "统计加载中";
@@ -96,32 +168,136 @@ export default function PropertiesPage() {
     stats ? statusLabels[statFor(id).status] : pendingLabel;
   const videoLabel = (id: string) =>
     stats ? `已生成 ${statFor(id).videos} 条视频` : pendingLabel;
+  const criteria = {
+    mode: "conditions" as const,
+    search: query.search || undefined,
+    material: query.material,
+    district: query.district,
+    rooms: query.rooms.length ? query.rooms : undefined,
+    minPrice: query.minPrice,
+    maxPrice: query.maxPrice,
+    minArea: query.minArea,
+    maxArea: query.maxArea,
+  };
+  const rangeError = invalidPropertyRange(criteria);
+  const conditionMatched = rangeError
+    ? []
+    : data.properties.filter((p) => matchesProperty(p, criteria));
   const counts = {
-    all: data.properties.length,
+    all: conditionMatched.length,
     published: 0,
     unpublished: 0,
     scheduled: 0,
   };
-  if (stats) for (const p of data.properties) counts[statFor(p.id).status]++;
+  if (stats) for (const p of conditionMatched) counts[statFor(p.id).status]++;
   const filtered =
-    filter === "all"
-      ? data.properties
-      : data.properties.filter((p) => stats && statFor(p.id).status === filter);
-  const waitingForFilter = !stats && filter !== "all";
+    query.status === "all"
+      ? conditionMatched
+      : conditionMatched.filter(
+          (p) => stats && statFor(p.id).status === query.status,
+        );
+  const sorted = sortProperties(filtered, query.sort, (p) =>
+    stats ? statFor(p.id).videos : p.videoCount,
+  );
+  const waitingForFilter = !stats && query.status !== "all";
   const pageSize = 8;
   const currentPage = Math.min(
-    page,
-    Math.max(1, Math.ceil(filtered.length / pageSize)),
+    query.page,
+    Math.max(1, Math.ceil(sorted.length / pageSize)),
   );
-  const pageRows = filtered.slice(
+  const pageRows = sorted.slice(
     (currentPage - 1) * pageSize,
     currentPage * pageSize,
   );
+  const activeConditionCount = countActiveConditionFilters(query);
+  const hasAnyFilter =
+    Boolean(query.search.trim()) ||
+    activeConditionCount > 0 ||
+    query.status !== "all";
+  const detailLinkState = { returnSearch: location.search };
+  const resetConditions = () =>
+    updateQuery(
+      {
+        material: undefined,
+        district: undefined,
+        rooms: [],
+        minPrice: undefined,
+        maxPrice: undefined,
+        minArea: undefined,
+        maxArea: undefined,
+      },
+      { resetPage: true },
+    );
+  const clearAllFilters = () => {
+    setSearchInput("");
+    updateQuery(
+      {
+        ...initialPropertyLibraryQuery,
+        sort: query.sort,
+        view: query.view,
+      },
+      { resetPage: true },
+    );
+  };
+  const activeChips: { key: string; label: string; onClear: () => void }[] = [];
+  if (query.search.trim()) {
+    activeChips.push({
+      key: "search",
+      label: `关键词：${query.search.trim()}`,
+      onClear: () => {
+        setSearchInput("");
+        updateQuery({ search: "" }, { resetPage: true });
+      },
+    });
+  }
+  if (query.material) {
+    activeChips.push({
+      key: "material",
+      label: `素材：${query.material === "ready" ? "素材已就绪" : "待补充素材"}`,
+      onClear: () => updateQuery({ material: undefined }, { resetPage: true }),
+    });
+  }
+  if (query.district) {
+    activeChips.push({
+      key: "district",
+      label: `区域：${query.district}`,
+      onClear: () => updateQuery({ district: undefined }, { resetPage: true }),
+    });
+  }
+  if (query.rooms.length) {
+    activeChips.push({
+      key: "rooms",
+      label: `户型：${query.rooms.join("、")}`,
+      onClear: () => updateQuery({ rooms: [] }, { resetPage: true }),
+    });
+  }
+  if (query.minPrice != null || query.maxPrice != null) {
+    activeChips.push({
+      key: "price",
+      label: formatRangeLabel("总价", "万", query.minPrice, query.maxPrice),
+      onClear: () =>
+        updateQuery(
+          { minPrice: undefined, maxPrice: undefined },
+          { resetPage: true },
+        ),
+    });
+  }
+  if (query.minArea != null || query.maxArea != null) {
+    activeChips.push({
+      key: "area",
+      label: formatRangeLabel("面积", "㎡", query.minArea, query.maxArea),
+      onClear: () =>
+        updateQuery(
+          { minArea: undefined, maxArea: undefined },
+          { resetPage: true },
+        ),
+    });
+  }
   const pagination = {
     current: currentPage,
     pageSize,
-    total: filtered.length,
-    onChange: setPage,
+    total: sorted.length,
+    onChange: (nextPage: number) => updateQuery({ page: nextPage }),
     showSizeChanger: false,
     hideOnSinglePage: true,
   };
@@ -151,70 +327,252 @@ export default function PropertiesPage() {
         }
       />
       <div className="panel library-toolbar">
-        <div className="library-filters" role="group" aria-label="房源发布分类">
-          {[
-            ["all", "全部房源"],
-            ["unpublished", "未发布过"],
-            ["published", "已发布过"],
-            ...(counts.scheduled || filter === "scheduled"
-              ? [["scheduled", "已排期"]]
-              : []),
-          ].map(([key, label]) => (
-            <button
-              type="button"
-              disabled={key !== "all" && !stats && !!counts.all}
-              aria-pressed={filter === key}
-              key={key}
-              onClick={() => {
-                recordAction(
-                  "property_filter",
-                  counts[key as keyof typeof counts],
-                );
-                setFilter(key);
-                setPage(1);
+        <div className="library-toolbar-main">
+          <div
+            className="library-filters"
+            role="group"
+            aria-label="房源发布分类"
+          >
+            {(
+              [
+                ["all", "全部房源"],
+                ["unpublished", "未发布过"],
+                ["published", "已发布过"],
+                ...(counts.scheduled || query.status === "scheduled"
+                  ? ([["scheduled", "已排期"]] as const)
+                  : []),
+              ] as [PropertyPublishFilter, string][]
+            ).map(([key, label]) => (
+              <button
+                type="button"
+                disabled={key !== "all" && !stats && !!counts.all}
+                aria-pressed={query.status === key}
+                key={key}
+                onClick={() => {
+                  recordAction("property_filter", counts[key]);
+                  updateQuery({ status: key }, { resetPage: true });
+                }}
+              >
+                {label}
+                <span>
+                  {key === "all" || stats || !counts.all ? counts[key] : "—"}
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="library-tools">
+            <Input
+              aria-label="搜索房源"
+              className="library-search-input"
+              placeholder="搜小区、房源号、标题或卖点"
+              prefix={<Search size={15} aria-hidden="true" />}
+              allowClear
+              value={searchInput}
+              onChange={(event) => {
+                const nextValue = event.target.value;
+                setSearchInput(nextValue);
+                updateQuery({ search: nextValue }, { resetPage: true });
               }}
+            />
+            <Button
+              type="default"
+              className={`library-filter-toggle${filtersOpen || activeConditionCount > 0 ? " is-active" : ""}`}
+              icon={<SlidersHorizontal size={15} aria-hidden="true" />}
+              aria-expanded={filtersOpen}
+              aria-controls="property-condition-drawer"
+              onClick={() => setFiltersOpen((open) => !open)}
             >
-              {label}
-              <span>
-                {key === "all" || stats || !counts.all
-                  ? counts[key as keyof typeof counts]
-                  : "—"}
-              </span>
-            </button>
-          ))}
+              筛选
+              {activeConditionCount > 0 && (
+                <span className="library-filter-badge">
+                  {activeConditionCount}
+                </span>
+              )}
+            </Button>
+            <Select<PropertySortKey>
+              aria-label="房源排序"
+              className="library-sort-select"
+              popupMatchSelectWidth={false}
+              prefix={<ArrowUpDown size={14} aria-hidden="true" />}
+              value={query.sort}
+              options={propertySortOptions}
+              onChange={(sort) => updateQuery({ sort }, { resetPage: true })}
+            />
+            <Segmented
+              aria-label="房源显示方式"
+              value={query.view}
+              onChange={(v) => {
+                recordAction(v === "grid" ? "property_grid" : "property_list");
+                updateQuery({ view: v === "table" ? "table" : "grid" });
+              }}
+              options={[
+                {
+                  value: "grid",
+                  title: "卡片视图",
+                  label: (
+                    <>
+                      <LayoutGrid size={18} aria-hidden="true" />
+                      <span className="sr-only">卡片视图</span>
+                    </>
+                  ),
+                },
+                {
+                  value: "table",
+                  title: "表格视图",
+                  label: (
+                    <>
+                      <List size={18} aria-hidden="true" />
+                      <span className="sr-only">表格视图</span>
+                    </>
+                  ),
+                },
+              ]}
+            />
+          </div>
         </div>
-        <div className="library-tools">
-          <Segmented
-            aria-label="房源显示方式"
-            value={view}
-            onChange={(v) => {
-              recordAction(v === "grid" ? "property_grid" : "property_list");
-              setView(String(v));
-            }}
-            options={[
-              {
-                value: "grid",
-                title: "卡片视图",
-                label: (
-                  <>
-                    <LayoutGrid size={18} aria-hidden="true" />
-                    <span className="sr-only">卡片视图</span>
-                  </>
-                ),
-              },
-              {
-                value: "table",
-                title: "表格视图",
-                label: (
-                  <>
-                    <List size={18} aria-hidden="true" />
-                    <span className="sr-only">表格视图</span>
-                  </>
-                ),
-              },
-            ]}
-          />
-        </div>
+        {(filtersOpen || Boolean(rangeError)) && (
+          <div
+            id="property-condition-drawer"
+            className="library-filter-drawer"
+            aria-label="房源条件筛选"
+          >
+            <div className="library-condition-grid">
+              <label className="library-condition-field">
+                <span>素材状态</span>
+                <Select
+                  aria-label="素材状态"
+                  placeholder="全部素材状态"
+                  allowClear
+                  value={query.material}
+                  options={[
+                    { value: "ready", label: "素材已就绪" },
+                    { value: "incomplete", label: "待补充素材" },
+                  ]}
+                  onChange={(material) =>
+                    updateQuery({ material }, { resetPage: true })
+                  }
+                />
+              </label>
+              <label className="library-condition-field">
+                <span>区域</span>
+                <Select
+                  aria-label="区域"
+                  placeholder="全部区域"
+                  allowClear
+                  showSearch
+                  value={query.district}
+                  options={districtOptions}
+                  onChange={(district) =>
+                    updateQuery({ district }, { resetPage: true })
+                  }
+                />
+              </label>
+              <label className="library-condition-field">
+                <span>户型</span>
+                <Select
+                  aria-label="户型"
+                  mode="multiple"
+                  maxTagCount="responsive"
+                  placeholder="全部户型"
+                  allowClear
+                  value={query.rooms}
+                  options={roomOptions}
+                  onChange={(rooms) =>
+                    updateQuery({ rooms }, { resetPage: true })
+                  }
+                />
+              </label>
+              <div
+                role="group"
+                aria-label="总价（万元）"
+                className="library-condition-field"
+              >
+                <span>总价（万元）</span>
+                <div className="library-condition-range">
+                  <InputNumber
+                    aria-label="最低总价"
+                    placeholder="最低"
+                    min={0}
+                    value={query.minPrice ?? null}
+                    onChange={(value) =>
+                      updateQuery(
+                        { minPrice: value ?? undefined },
+                        { resetPage: true },
+                      )
+                    }
+                  />
+                  <span>至</span>
+                  <InputNumber
+                    aria-label="最高总价"
+                    placeholder="最高"
+                    min={0}
+                    value={query.maxPrice ?? null}
+                    onChange={(value) =>
+                      updateQuery(
+                        { maxPrice: value ?? undefined },
+                        { resetPage: true },
+                      )
+                    }
+                  />
+                </div>
+              </div>
+              <div
+                role="group"
+                aria-label="面积（㎡）"
+                className="library-condition-field"
+              >
+                <span>面积（㎡）</span>
+                <div className="library-condition-range">
+                  <InputNumber
+                    aria-label="最小面积"
+                    placeholder="最小"
+                    min={0}
+                    value={query.minArea ?? null}
+                    onChange={(value) =>
+                      updateQuery(
+                        { minArea: value ?? undefined },
+                        { resetPage: true },
+                      )
+                    }
+                  />
+                  <span>至</span>
+                  <InputNumber
+                    aria-label="最大面积"
+                    placeholder="最大"
+                    min={0}
+                    value={query.maxArea ?? null}
+                    onChange={(value) =>
+                      updateQuery(
+                        { maxArea: value ?? undefined },
+                        { resetPage: true },
+                      )
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="library-filter-drawer-footer">
+              {rangeError ? (
+                <small className="library-filter-error" role="alert">
+                  {rangeError}
+                </small>
+              ) : (
+                <span className="library-filter-hint">
+                  按价格或面积区间筛选时自动跳过内置测试样例
+                </span>
+              )}
+              <Button
+                type="text"
+                size="small"
+                icon={<RotateCcw size={13} aria-hidden="true" />}
+                disabled={activeConditionCount === 0}
+                onClick={resetConditions}
+              >
+                重置条件
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
       {activity.isError && (
         <Alert
@@ -233,21 +591,64 @@ export default function PropertiesPage() {
       )}
       <div className="library-results">
         <strong role="status">
-          {waitingForFilter ? pendingLabel : `共 ${filtered.length} 套房源`}
+          {waitingForFilter ? pendingLabel : `共 ${sorted.length} 套房源`}
         </strong>
+        {activeChips.length > 0 && (
+          <div className="library-active-chips" aria-label="当前已选条件">
+            {activeChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                className="library-chip"
+                onClick={chip.onClear}
+                aria-label={`移除条件：${chip.label}`}
+              >
+                <span>{chip.label}</span>
+                <X size={12} aria-hidden="true" />
+              </button>
+            ))}
+            <button
+              type="button"
+              className="library-chip-clear"
+              onClick={clearAllFilters}
+            >
+              清空筛选
+            </button>
+          </div>
+        )}
         {!isLive && <span>房源资料为演示内容，不构成真实交易信息</span>}
       </div>
-      {waitingForFilter ? null : !filtered.length ? (
+      {waitingForFilter ? null : !sorted.length ? (
         <div className="panel empty-panel">
           <Empty
-            description={filter === "all" ? "暂无房源" : "该分类下暂无房源"}
-          />
+            description={
+              !data.properties.length
+                ? "暂无房源"
+                : rangeError
+                  ? rangeError
+                  : hasAnyFilter
+                    ? "没有符合条件的房源"
+                    : "该分类下暂无房源"
+            }
+          >
+            {!data.properties.length ? (
+              <Button type="primary" onClick={() => setImportOpen(true)}>
+                导入房源
+              </Button>
+            ) : hasAnyFilter ? (
+              <Button onClick={clearAllFilters}>清空筛选条件</Button>
+            ) : null}
+          </Empty>
         </div>
-      ) : view === "grid" ? (
+      ) : query.view === "grid" ? (
         <div className="property-grid">
           {pageRows.map((property) => (
             <article className="property-card" key={property.id}>
-              <Link to={`/properties/${property.id}`} className="card-cover">
+              <Link
+                to={`/properties/${property.id}`}
+                state={detailLinkState}
+                className="card-cover"
+              >
                 <span className="sr-only">{property.community}房源详情</span>
                 <span className="card-cover-placeholder" aria-hidden="true">
                   <Building2 size={28} strokeWidth={1.5} />
@@ -275,7 +676,10 @@ export default function PropertiesPage() {
               <div className="card-property-info">
                 <div className="card-property-title">
                   <h2>
-                    <Link to={`/properties/${property.id}`}>
+                    <Link
+                      to={`/properties/${property.id}`}
+                      state={detailLinkState}
+                    >
                       {property.community}
                     </Link>
                   </h2>
@@ -334,14 +738,48 @@ export default function PropertiesPage() {
         <div className="panel library-table">
           <Table
             rowKey="id"
-            dataSource={filtered}
+            dataSource={sorted}
             scroll={{ x: 720 }}
             pagination={pagination}
+            onChange={(_pagination, _filters, sorter) => {
+              if (Array.isArray(sorter)) return;
+              const columnKey = sorter.columnKey;
+              let nextSort: PropertySortKey = query.sort;
+              if (!sorter.order) {
+                if (
+                  (columnKey === "area" &&
+                    (query.sort === "area_asc" ||
+                      query.sort === "area_desc")) ||
+                  (columnKey === "price" &&
+                    (query.sort === "price_asc" ||
+                      query.sort === "price_desc")) ||
+                  (columnKey === "videos" &&
+                    (query.sort === "videos_asc" ||
+                      query.sort === "videos_desc"))
+                ) {
+                  nextSort = "default";
+                }
+              } else if (columnKey === "area") {
+                nextSort = sorter.order === "ascend" ? "area_asc" : "area_desc";
+              } else if (columnKey === "price") {
+                nextSort =
+                  sorter.order === "ascend" ? "price_asc" : "price_desc";
+              } else if (columnKey === "videos") {
+                nextSort =
+                  sorter.order === "ascend" ? "videos_asc" : "videos_desc";
+              }
+              if (nextSort !== query.sort)
+                updateQuery({ sort: nextSort }, { resetPage: true });
+            }}
             columns={[
               {
                 title: "房源",
                 render: (_, p: Property) => (
-                  <Link to={`/properties/${p.id}`} className="table-property">
+                  <Link
+                    to={`/properties/${p.id}`}
+                    state={detailLinkState}
+                    className="table-property"
+                  >
                     <PropertyPhoto property={p} />
                     <span>
                       {p.community}
@@ -357,18 +795,45 @@ export default function PropertiesPage() {
               },
               { title: "户型", dataIndex: "layout" },
               {
+                key: "area",
                 title: "面积",
+                sorter: true,
+                sortDirections: ["descend", "ascend"],
+                sortOrder:
+                  query.sort === "area_asc"
+                    ? "ascend"
+                    : query.sort === "area_desc"
+                      ? "descend"
+                      : null,
                 render: (_, p: Property) =>
                   p.sample ? "未提供" : `${p.areaSqm} m²`,
               },
               {
+                key: "price",
                 title: "总价",
+                sorter: true,
+                sortDirections: ["ascend", "descend"],
+                sortOrder:
+                  query.sort === "price_asc"
+                    ? "ascend"
+                    : query.sort === "price_desc"
+                      ? "descend"
+                      : null,
                 className: "library-table-price",
                 render: (_, p: Property) =>
                   p.sample ? "测试样例" : formatPrice(p.priceCents),
               },
               {
+                key: "videos",
                 title: "成片",
+                sorter: true,
+                sortDirections: ["descend", "ascend"],
+                sortOrder:
+                  query.sort === "videos_asc"
+                    ? "ascend"
+                    : query.sort === "videos_desc"
+                      ? "descend"
+                      : null,
                 render: (_, p: Property) => videoLabel(p.id),
               },
               {
@@ -391,7 +856,7 @@ export default function PropertiesPage() {
           />
         </div>
       )}
-      {view === "grid" && (
+      {query.view === "grid" && (
         <Pagination
           className="library-grid-pagination"
           align="end"
@@ -571,9 +1036,16 @@ export function PropertyDetailPage() {
 
 function PropertyDetail({ propertyId }: { propertyId: string }) {
   const [detailParams] = useSearchParams();
+  const location = useLocation();
   const { data } = useWorkspace();
   const { message } = App.useApp();
   const navigate = useNavigate();
+  const returnSearch =
+    typeof (location.state as { returnSearch?: unknown } | null)
+      ?.returnSearch === "string"
+      ? (location.state as { returnSearch: string }).returnSearch
+      : "";
+  const listHref = returnSearch ? `/properties${returnSearch}` : "/properties";
   const queryClient = useQueryClient();
   const readBeike = useBeikeListing();
   const [editing, setEditing] = useState(false);
@@ -889,7 +1361,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
   }
   return (
     <div className="studio-index-page property-detail-page">
-      <Link className="back-link" to="/properties">
+      <Link className="back-link" to={listHref}>
         <ArrowLeft size={18} aria-hidden="true" /> 房源中心
       </Link>
       <PageHeader
@@ -899,7 +1371,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
           <>
             <DeletePropertyButton
               property={property}
-              onDeleted={() => navigate("/properties", { replace: true })}
+              onDeleted={() => navigate(listHref, { replace: true })}
             />
             <Button
               disabled={property.sample || activeImport !== null || vrBusy}

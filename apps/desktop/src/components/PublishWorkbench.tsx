@@ -674,6 +674,7 @@ export function PublishWorkbench({
       | "repair"
       | "return-to-todo"
       | "defer-review"
+      | "defer-all-review"
       | "resume"
       | "cancel"
       | "clear-interrupted"
@@ -688,6 +689,8 @@ export function PublishWorkbench({
       if (queueView === "review" && !updated.rows.some(needsResultReview))
         setQueueView("active");
       if (action === "return-to-todo") void message.success("已放回待处理成片");
+      if (action === "defer-all-review")
+        void message.success("已暂时跳过全部待核对提醒");
       void client.invalidateQueries({ queryKey: ["douyin", "queue-history"] });
       client.setQueryData(["douyin", "desktop"], {
         ...desktop.data,
@@ -699,9 +702,45 @@ export function PublishWorkbench({
       setBusy(false);
     }
   }
+  async function returnAllFailedToTodo(rows: DouyinQueueRow[]) {
+    if (busy || !rows.length) return;
+    setBusy(true);
+    let updated: DouyinQueue | undefined;
+    let succeeded = 0;
+    let firstError: unknown;
+    try {
+      for (const row of rows) {
+        try {
+          updated = await douyinApi.queue("return-to-todo", row.id);
+          succeeded++;
+        } catch (error) {
+          firstError ??= error;
+        }
+      }
+      if (updated) {
+        client.setQueryData(["douyin", "desktop"], {
+          ...desktop.data,
+          queue: updated,
+        });
+      }
+      void client.invalidateQueries({ queryKey: ["douyin", "queue-history"] });
+      if (firstError) {
+        void message.warning(
+          succeeded > 0
+            ? `已放回 ${succeeded} 条，其余失败：${publishingMessage(firstError)}`
+            : publishingMessage(firstError),
+        );
+      } else {
+        void message.success(`已将 ${succeeded} 条失败成片放回待处理`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
   const inlineDetail = mode !== "production" && wide && !!selectedId;
   const layout = `publish-bench-split${inlineDetail ? " with-detail" : ""}`;
   const reviewRows = queue.rows.filter(needsResultReview);
+  const videoReviewRows = reviewRows.filter((row) => row.kind !== "message");
   const messageHold =
     queue.paused &&
     !queue.pauseReason &&
@@ -1031,57 +1070,102 @@ export function PublishWorkbench({
               />
             )}
             {mode === "queue" && (
-              <div
-                className="publish-bench-status is-grouped"
-                style={{ borderBottom: 0, paddingBottom: 0 }}
-                role="group"
-                aria-label="按队列活跃与历史筛选"
-              >
-                <div className="status-filter-group">
-                  <button
-                    data-diag="ui.PublishWorkbench.当前队列"
-                    type="button"
-                    aria-pressed={queueView === "active"}
-                    onClick={() => setQueueView("active")}
-                  >
-                    当前队列
-                    <span>{activeQueueRows.length}</span>
-                  </button>
-                  <button
-                    data-diag="ui.PublishWorkbench.全部执行历史"
-                    type="button"
-                    aria-pressed={queueView === "history"}
-                    onClick={() => {
-                      setHistoryPage(1);
-                      setQueueView("history");
-                    }}
-                  >
-                    全部执行历史
-                    <span>{queue.historyCount ?? queue.rows.length}</span>
-                  </button>
-                  <button
-                    data-diag="ui.PublishWorkbench.发布失败"
-                    type="button"
-                    aria-pressed={queueView === "failed"}
-                    onClick={() => {
-                      setHistoryPage(1);
-                      setQueueView("failed");
-                    }}
-                  >
-                    发布失败
-                  </button>
-                  {reviewRows.length > 0 && (
+              <>
+                <div
+                  className="publish-bench-status is-grouped"
+                  style={{ borderBottom: 0, paddingBottom: 0 }}
+                  role="group"
+                  aria-label="按队列活跃与历史筛选"
+                >
+                  <div className="status-filter-group">
                     <button
-                      data-diag="ui.PublishWorkbench.待核对"
+                      data-diag="ui.PublishWorkbench.当前队列"
                       type="button"
-                      aria-pressed={queueView === "review"}
-                      onClick={() => setQueueView("review")}
+                      aria-pressed={queueView === "active"}
+                      onClick={() => setQueueView("active")}
                     >
-                      待核对 {reviewRows.length}
+                      当前队列
+                      <span>{activeQueueRows.length}</span>
                     </button>
-                  )}
+                    <button
+                      data-diag="ui.PublishWorkbench.全部执行历史"
+                      type="button"
+                      aria-pressed={queueView === "history"}
+                      onClick={() => {
+                        setHistoryPage(1);
+                        setQueueView("history");
+                      }}
+                    >
+                      全部执行历史
+                      <span>{queue.historyCount ?? queue.rows.length}</span>
+                    </button>
+                    <button
+                      data-diag="ui.PublishWorkbench.发布失败"
+                      type="button"
+                      aria-pressed={queueView === "failed"}
+                      onClick={() => {
+                        setHistoryPage(1);
+                        setQueueView("failed");
+                      }}
+                    >
+                      发布失败
+                    </button>
+                    {reviewRows.length > 0 && (
+                      <button
+                        data-diag="ui.PublishWorkbench.待核对"
+                        type="button"
+                        aria-pressed={queueView === "review"}
+                        onClick={() => setQueueView("review")}
+                      >
+                        待核对 {reviewRows.length}
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+                {videoReviewRows.length > 0 && (
+                  <Button
+                    size="small"
+                    disabled={busy}
+                    onClick={() =>
+                      modal.confirm({
+                        title: `暂时跳过这 ${videoReviewRows.length} 条待核对提醒？`,
+                        content:
+                          "跳过后将清除待核对红标与提醒，记录仍保留在「全部执行历史」中，后续可随时核对。",
+                        okText: "全部跳过",
+                        cancelText: "返回",
+                        onOk: () => queueAction("defer-all-review"),
+                      })
+                    }
+                  >
+                    全部跳过待核对 ({videoReviewRows.length})
+                  </Button>
+                )}
+                {queueView === "failed" &&
+                  (() => {
+                    const returnable = displayedQueueRows.filter(
+                      (row) => row.canReturnToTodo,
+                    );
+                    if (returnable.length < 2) return null;
+                    return (
+                      <Button
+                        size="small"
+                        disabled={busy}
+                        onClick={() =>
+                          modal.confirm({
+                            title: `将这 ${returnable.length} 条失败成片放回待处理？`,
+                            content:
+                              "放回后可在「02 · 成片与分发」重新编辑并提交发布。",
+                            okText: "全部放回",
+                            cancelText: "返回",
+                            onOk: () => returnAllFailedToTodo(returnable),
+                          })
+                        }
+                      >
+                        全部放回待处理 ({returnable.length})
+                      </Button>
+                    );
+                  })()}
+              </>
             )}
           </Space>
         </section>

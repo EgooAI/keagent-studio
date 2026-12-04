@@ -19,9 +19,11 @@ import {
   Popconfirm,
   Skeleton,
 } from "antd";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Building2,
+  ChevronRight,
+  Coins,
   House,
   Moon,
   Send,
@@ -95,6 +97,11 @@ import diagnosticCatalog from "../../../services/cloud/diagnostic_catalog.json";
 export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
   const { data, error, isPending } = useWorkspace();
   const queryClient = useQueryClient();
+  const creditSummary = useQuery({
+    ...creditSummaryQuery,
+    enabled: isLive,
+    refetchInterval: 30_000,
+  });
   const location = useLocation();
   useEffect(() => {
     const [section, id] = location.pathname.split("/").filter(Boolean);
@@ -228,6 +235,15 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
     : demoActiveTasks;
   const profileName =
     data?.profile.name.trim() || (isLive ? "用户" : "演示经纪人");
+  const balance = creditSummary.data;
+  const availableCredits =
+    (balance?.purchased?.available ?? 0) + (balance?.granted?.available ?? 0);
+  const formattedCredits = balance
+    ? availableCredits.toLocaleString("zh-CN")
+    : creditSummary.isError
+      ? "暂不可用"
+      : "—";
+  const lowCredits = balance !== undefined && availableCredits < 200;
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
@@ -326,13 +342,54 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
               {updateBadge && <span className="nav-count">{updateBadge}</span>}
             </NavLink>
             <div className="sidebar-credit-card personal-summary">
+              {isLive && (
+                <>
+                  <NavLink
+                    to={creditsPath}
+                    end
+                    aria-label={
+                      balance
+                        ? `可用积分 ${formattedCredits}，积分兑换`
+                        : "积分兑换"
+                    }
+                    title={
+                      balance
+                        ? `可用积分 ${formattedCredits}，点击前往积分与兑换`
+                        : "查看积分与兑换"
+                    }
+                    className={({ isActive }) =>
+                      `sidebar-credit-row${isActive ? " active" : ""}${lowCredits ? " is-low" : ""}`
+                    }
+                  >
+                    <span
+                      id="sidebar-credit-balance"
+                      className="sidebar-credit-amount"
+                    >
+                      <Coins size={14} strokeWidth={2} aria-hidden="true" />
+                      <strong>{formattedCredits}</strong>
+                      {balance && (
+                        <span className="sidebar-credit-unit">积分</span>
+                      )}
+                    </span>
+                    <span className="sidebar-credit-action">
+                      兑换
+                      <ChevronRight
+                        size={13}
+                        strokeWidth={2.1}
+                        aria-hidden="true"
+                      />
+                    </span>
+                  </NavLink>
+                  <div className="sidebar-credit-divider" aria-hidden="true" />
+                </>
+              )}
               <button
                 className="sidebar-profile"
                 type="button"
                 aria-label="个人面板"
                 onClick={() => navigate("/settings/account")}
               >
-                <Avatar size={36} src={data?.profile.avatar} alt="个人头像">
+                <Avatar size={32} src={data?.profile.avatar} alt="个人头像">
                   {Array.from(profileName)[0]}
                 </Avatar>
                 <span>

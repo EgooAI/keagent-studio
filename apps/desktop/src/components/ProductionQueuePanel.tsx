@@ -93,28 +93,44 @@ function normalizeInitialView(raw?: string): ProductionViewKey {
   return "actionable";
 }
 
+const isFailedPhase = (phase: FactoryPhase) =>
+  phase === "failed" || phase === "archiveFailed";
+
 const bulkActions: {
+  key: string;
   action: FactoryAction;
   label: string;
+  danger?: boolean;
   matches: (row: FactoryRow) => boolean;
 }[] = [
   {
+    key: "confirm",
     action: "confirm",
     label: "确认文案并入队",
     matches: (row) => row.phase === "review",
   },
   {
+    key: "withdraw",
     action: "withdraw",
     label: "撤回",
     matches: (row) => row.phase === "queued" && !row.started,
   },
   {
+    key: "retry",
     action: "retry",
     label: "重试",
     matches: (row) =>
       ["failed", "archiveFailed", "canceled"].includes(row.phase),
   },
   {
+    key: "abandon",
+    action: "cancel",
+    label: "放弃任务",
+    danger: true,
+    matches: (row) => isFailedPhase(row.phase),
+  },
+  {
+    key: "cancel",
     action: "cancel",
     label: "取消任务",
     matches: (row) =>
@@ -404,6 +420,26 @@ export function ProductionQueuePanel({
       return;
     }
     if (action === "cancel") {
+      const allFailed = rows.every((item) => isFailedPhase(item.phase));
+      const hasArchiveFailed = rows.some(
+        (item) => item.phase === "archiveFailed",
+      );
+      if (allFailed) {
+        modal.confirm({
+          title:
+            rows.length === 1
+              ? "放弃这条失败任务？"
+              : `放弃这 ${rows.length} 条失败任务？`,
+          content: hasArchiveFailed
+            ? "其中包含本地已出片但归档失败的任务。放弃后将移入「已取消」历史并清除失败提醒，原报错记录会保留，后续仍可在历史中重试。"
+            : "放弃后将移入「已取消」历史并清除失败提醒，原报错记录会保留，后续仍可在历史中重试。",
+          okText: "确认放弃",
+          cancelText: "返回",
+          okButtonProps: { danger: true },
+          onOk: () => run(() => executeAct(action, refs)),
+        });
+        return;
+      }
       modal.confirm({
         title: `取消这 ${rows.length} 条视频任务？`,
         content: "取消后可稍后复制重试，已完成的结果会保留。",
@@ -576,20 +612,21 @@ export function ProductionQueuePanel({
         </Space>
 
         <Space wrap>
-          {!!selection.length && (
+          {selection.length > 0 ? (
             <>
               <span className="muted" style={{ fontSize: 13 }}>
                 已选 {selection.length} 条
               </span>
-              {bulkActions.map(({ action, label, matches }) => {
+              {bulkActions.map(({ key, action, label, danger, matches }) => {
                 const eligible = selectedRows.filter(matches);
                 return (
                   eligible.length > 0 && (
                     <Button
                       data-diag="ui.ProductionQueuePanel.条"
-                      key={action}
+                      key={key}
                       size="small"
                       type={action === "confirm" ? "primary" : "default"}
+                      danger={danger}
                       disabled={busy}
                       onClick={() => triggerBulk(action, eligible, label)}
                     >
@@ -607,6 +644,29 @@ export function ProductionQueuePanel({
                 清空
               </Button>
             </>
+          ) : (
+            (view === "failed" || view === "actionable") &&
+            (() => {
+              const visibleFailed = currentRows.filter((item) =>
+                isFailedPhase(item.phase),
+              );
+              if (!visibleFailed.length) return null;
+              const totalFailed = counts.failed || visibleFailed.length;
+              return (
+                <Button
+                  size="small"
+                  danger
+                  disabled={busy}
+                  onClick={() =>
+                    triggerBulk("cancel", visibleFailed, "放弃任务")
+                  }
+                >
+                  {totalFailed > visibleFailed.length
+                    ? `放弃本页失败 (${visibleFailed.length})`
+                    : `放弃全部失败 (${visibleFailed.length})`}
+                </Button>
+              );
+            })()
           )}
         </Space>
       </div>
@@ -724,40 +784,54 @@ export function ProductionQueuePanel({
           },
           {
             title: "操作",
-            width: 146,
+            width: 196,
             render: (_, value) => {
               const goArtifact =
                 !!value.artifactId &&
                 value.phase === "archived" &&
                 !!onOpenArtifact;
+              if (isFailedPhase(value.phase)) {
+                return (
+                  <Space size={4}>
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => openRow(value)}
+                    >
+                      查看/重试
+                      <ArrowUpRight size={13} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      type="link"
+                      danger
+                      size="small"
+                      disabled={busy}
+                      onClick={() => triggerBulk("cancel", [value], "放弃任务")}
+                    >
+                      放弃
+                    </Button>
+                  </Space>
+                );
+              }
               return (
                 <Button
                   type={
-                    value.phase === "review" ||
-                    value.phase === "failed" ||
-                    value.phase === "archiveFailed" ||
-                    goArtifact
-                      ? "link"
-                      : "text"
+                    value.phase === "review" || goArtifact ? "link" : "text"
                   }
                   size="small"
                   onClick={() => openRow(value)}
                 >
                   {value.phase === "review"
                     ? "去核对并渲染"
-                    : value.phase === "failed" ||
-                        value.phase === "archiveFailed"
-                      ? "查看原因/重试"
-                      : goArtifact
-                        ? "去发布成片"
-                        : value.phase === "running" ||
-                            value.phase === "preparing" ||
-                            value.phase === "queued"
-                          ? "查看渲染剧场"
-                          : value.phase === "done" ||
-                              value.phase === "archiving"
-                            ? "成片放映"
-                            : "查看详情"}
+                    : goArtifact
+                      ? "去发布成片"
+                      : value.phase === "running" ||
+                          value.phase === "preparing" ||
+                          value.phase === "queued"
+                        ? "查看渲染剧场"
+                        : value.phase === "done" || value.phase === "archiving"
+                          ? "成片放映"
+                          : "查看详情"}
                   <ArrowUpRight size={13} aria-hidden="true" />
                 </Button>
               );

@@ -350,9 +350,9 @@ a {
 /* ==================== Main Content & Page Header ==================== */
 
 .admin-content {
-  width: min(100%, 1520px);
+  width: min(100%, 1680px);
   margin-inline: auto;
-  padding: 28px 32px 48px;
+  padding: 24px 28px 44px;
   min-width: 0;
 }
 
@@ -637,17 +637,63 @@ a {
   min-width: 0;
 }
 
+.admin-user-cell .admin-secondary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-ellipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
 .admin-user-cell-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
+  min-width: 0;
 }
 
 .admin-user-cell-head .ant-tag {
   margin: 0;
   font-size: 11px;
   line-height: 18px;
+  padding-inline: 5px;
+  flex-shrink: 0;
+}
+
+.admin-compact-tag {
+  margin: 0;
+  padding-inline: 6px;
+}
+
+.admin-expiry-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.admin-expiry-cell .ant-tag {
+  margin: 0;
+  font-size: 11px;
+  line-height: 18px;
+  padding-inline: 5px;
+}
+
+.admin-stores-table .ant-table-thead > tr > th,
+.admin-stores-table .ant-table-tbody > tr > td {
+  padding: 9px 8px !important;
+}
+
+.admin-stores-table .admin-row-actions .ant-btn-link {
+  padding-inline: 3px;
 }
 
 .admin-row-actions {
@@ -1971,15 +2017,36 @@ a.admin-kpi-card:hover .admin-kpi-arrow {
 .admin-progress-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 156px;
+}
+
+.admin-progress-cell-compact {
+  min-width: 0;
 }
 
 .admin-progress-meta {
   display: flex;
-  align-items: baseline;
-  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   font-size: 12px;
+  min-width: 0;
+}
+
+.admin-progress-numbers {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.admin-progress-cell-compact .ant-tag {
+  margin: 0;
+  font-size: 11px;
+  line-height: 17px;
+  padding-inline: 5px;
+  flex-shrink: 0;
 }
 
 .admin-progress-cell .ant-progress {

@@ -1638,6 +1638,11 @@ export function FactoryTaskDetail({
             {row.phase === "archiveFailed" ? "重试归档" : "重试任务"}
           </Button>
         )}
+        {["failed", "archiveFailed"].includes(row.phase) && (
+          <Button danger disabled={busy} onClick={() => onAct("cancel")}>
+            放弃任务
+          </Button>
+        )}
         {["review", "failed"].includes(row.phase) &&
           !config?.openingVideo &&
           (config?.openingPhoto ||

@@ -1477,9 +1477,15 @@ class ProductionQueue {
       await this.workflow.releaseVideoHold(owner, item.id);
     } else if (action === "cancel") {
       ensure(
-        ["pending", "preparing", "review", "queued", "running"].includes(
-          item.phase,
-        ),
+        [
+          "pending",
+          "preparing",
+          "review",
+          "queued",
+          "running",
+          "failed",
+          "archiveFailed",
+        ].includes(item.phase),
         "当前任务不可取消",
       );
       const job = state.jobs.find((value) => value.id === item.jobId);
@@ -1493,7 +1499,12 @@ class ProductionQueue {
           item,
         );
       else {
-        patch({ phase: "canceled", error: undefined });
+        const preserveError =
+          item.phase === "failed" || item.phase === "archiveFailed";
+        patch({
+          phase: "canceled",
+          ...(preserveError ? {} : { error: undefined }),
+        });
         this.preparing.get(item.id)?.controller.abort();
         await this.workflow.releaseVideoHold(owner, item.id);
       }

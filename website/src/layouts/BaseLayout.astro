@@ -41,13 +41,13 @@ const showContact = hasContactConfigured();
       <div class="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <!-- Brand lockup -->
         <a href="/" class="group flex items-center gap-3">
-          <div class="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500/30 to-indigo-500/20 p-[1px] shadow-[0_0_24px_-4px_rgba(139,92,246,0.65)] transition-transform duration-300 group-hover:scale-105">
+          <div class="relative flex h-9 w-9 items-center justify-center rounded-xl drop-shadow-[0_0_16px_rgba(139,92,246,0.45)] transition-transform duration-300 group-hover:scale-105">
             <img
               src="/brand/logo.png"
               alt={siteConfig.name}
               width="36"
               height="36"
-              class="h-full w-full rounded-[11px] object-cover"
+              class="h-full w-full object-contain"
             />
           </div>
           <div class="flex flex-col leading-none">
@@ -184,7 +184,7 @@ const showContact = hasContactConfigured();
                 alt={siteConfig.name}
                 width="32"
                 height="32"
-                class="h-8 w-8 rounded-lg border border-white/10 object-cover"
+                class="h-8 w-8 object-contain"
               />
               <span class="text-base font-bold tracking-tight text-white">
                 {siteConfig.name}

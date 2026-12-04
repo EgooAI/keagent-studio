@@ -905,4 +905,53 @@ describe("simple video factory", () => {
     );
     expect(reviewItem.draftId).toBe(regenerated.draft.id);
   });
+  it("allows canceling failed and archiveFailed tasks to clear alerts while preserving errors", async () => {
+    const { workflow, owner, property, config } = await fixture();
+    const data = workflow.queue.data(owner);
+    data.items.unshift(
+      {
+        id: "failed-task-1",
+        property,
+        config,
+        templateName: "测试模板",
+        createdAt: new Date().toISOString(),
+        phase: "failed",
+        error: "配音合成超时",
+      },
+      {
+        id: "archive-failed-task-1",
+        property,
+        config,
+        templateName: "测试模板",
+        createdAt: new Date().toISOString(),
+        phase: "archiveFailed",
+        error: "上传云库失败",
+      },
+    );
+    workflow.persist(owner);
+    const before = await workflow.handle("a", "factory-list", { page: 1 });
+    expect(before.counts.failed).toBe(2);
+
+    const results = await workflow.handle("a", "factory-act", {
+      action: "cancel",
+      rows: [{ id: "failed-task-1" }, { id: "archive-failed-task-1" }],
+    });
+    expect(results).toEqual([
+      { id: "failed-task-1", ok: true },
+      { id: "archive-failed-task-1", ok: true },
+    ]);
+
+    const after = await workflow.handle("a", "factory-list", {
+      status: "canceled",
+      page: 1,
+    });
+    expect(after.counts.failed || 0).toBe(0);
+    expect(after.counts.canceled).toBe(2);
+    expect(after.rows.find((r: any) => r.id === "failed-task-1")?.error).toBe(
+      "配音合成超时",
+    );
+    expect(
+      after.rows.find((r: any) => r.id === "archive-failed-task-1")?.error,
+    ).toBe("上传云库失败");
+  });
 });

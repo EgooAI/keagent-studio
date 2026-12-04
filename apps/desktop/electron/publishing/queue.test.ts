@@ -927,3 +927,27 @@ it("resumes untouched queued entries after startup but preserves an identifiable
   await vi.waitFor(() => expect(resumed.busy).toBe(false));
   expect(ports.execute).toHaveBeenCalledTimes(2);
 });
+
+it("defers all uncertain video review rows at once via defer-all-review", async () => {
+  const { input, ports, record } = setup();
+  ports.execute.mockImplementation(async (entry, _, check, started) => {
+    await check();
+    started(record(entry.artifactId, "running"));
+    return record(entry.artifactId, "unknown");
+  });
+  const queue = new PublishQueue(ports);
+  queue.add(identity, input);
+  await vi.waitFor(() => expect(queue.busy).toBe(false));
+  expect(
+    queue
+      .view(identity)
+      .rows.filter((r) => !r.reviewDeferred && r.state === "unknown"),
+  ).toHaveLength(2);
+  await queue.control(identity, "defer-all-review", undefined);
+  expect(
+    queue
+      .view(identity)
+      .rows.filter((r) => !r.reviewDeferred && r.state === "unknown"),
+  ).toHaveLength(0);
+  expect(queue.view(identity).rows.every((r) => r.reviewDeferred)).toBe(true);
+});

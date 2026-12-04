@@ -124,6 +124,7 @@ export const douyinApi = {
       | "repair"
       | "return-to-todo"
       | "defer-review"
+      | "defer-all-review"
       | "clear-interrupted"
       | "confirm-sent"
       | "confirm-failed",

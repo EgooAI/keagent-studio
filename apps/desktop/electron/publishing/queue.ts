@@ -988,6 +988,17 @@ export class PublishQueue {
         entry.reviewDeferred = true;
       });
       this.kick(identity);
+    } else if (action === "defer-all-review") {
+      const targets = data.entries.filter(
+        (row) =>
+          row.kind !== "message" && uncertain(row) && !row.reviewDeferred,
+      );
+      if (targets.length) {
+        this.save(identity, data, () => {
+          for (const entry of targets) entry.reviewDeferred = true;
+        });
+        this.kick(identity);
+      }
     } else if (action === "pause") {
       this.save(identity, data, () => {
         delete data.pausedForMessage;

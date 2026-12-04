@@ -157,14 +157,10 @@
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--accent) 85%, #ffffff) 0%,
-    var(--accent) 55%,
-    #2563eb 100%
+  background: transparent;
+  filter: drop-shadow(
+    0 6px 14px color-mix(in srgb, var(--accent) 28%, transparent)
   );
-  box-shadow: 0 8px 22px var(--accent-glow);
-  overflow: hidden;
   flex-shrink: 0;
 }
 .brand-logo-wrap img {
@@ -316,6 +312,9 @@
     margin-bottom: 10px;
   }
   .sidebar .sidebar-profile {
+    padding-block: 4px;
+  }
+  .sidebar .sidebar-credit-row {
     padding-block: 5px;
   }
 }
@@ -341,77 +340,148 @@
   margin-bottom: 0;
 }
 .sidebar-credit-card {
-  margin: 0 2px;
-  padding: 10px 12px;
+  margin: 4px 2px 0;
+  padding: 4px;
   border-radius: 12px;
   background: linear-gradient(
-    135deg,
-    var(--accent-soft) 0%,
-    color-mix(in srgb, var(--cyan) 10%, var(--surface-subtle)) 100%
+    180deg,
+    var(--surface-subtle) 0%,
+    color-mix(in srgb, var(--accent) 5%, var(--surface-subtle)) 100%
   );
-  border: 1px solid var(--accent-border);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.sidebar-credit-card .sidebar-profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  min-width: 0;
+  transition: background 0.16s ease;
+}
+.sidebar-credit-card .sidebar-profile:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.sidebar-credit-card .sidebar-profile .ant-avatar {
+  font-size: 16px;
+}
+.sidebar-credit-card .sidebar-profile strong {
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.sidebar-credit-divider {
+  height: 1px;
+  margin: 2px 6px;
+  background: var(--line);
+}
+.sidebar-credit-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--ink);
+  text-decoration: none;
   min-width: 0;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
 }
-.sidebar-credit-card > div {
+.sidebar-credit-row:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.sidebar-credit-row.active {
+  background: var(--accent-soft);
+}
+.sidebar-credit-row.is-low {
+  background: color-mix(in srgb, var(--amber) 10%, transparent);
+}
+.sidebar-credit-row.is-low:hover {
+  background: color-mix(in srgb, var(--amber) 16%, transparent);
+}
+.sidebar-credit-amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   min-width: 0;
-}
-.sidebar-credit-card small {
-  display: block;
-  font-size: 11px;
-  color: var(--muted);
   white-space: nowrap;
 }
-.sidebar-credit-card strong {
-  display: block;
-  font-size: 16px;
+.sidebar-credit-amount svg {
+  color: var(--accent-bright);
+  flex-shrink: 0;
+}
+:root[data-theme="light"] .sidebar-credit-amount svg {
+  color: var(--accent);
+}
+.sidebar-credit-amount strong {
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
-  line-height: 1.3;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.sidebar-credit-card a {
+.sidebar-credit-unit {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.sidebar-credit-action {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: #fff;
+  gap: 1px;
   font-size: 12px;
   font-weight: 600;
+  color: var(--accent-bright);
   white-space: nowrap;
   flex-shrink: 0;
-  transition: filter 0.16s ease;
 }
-.sidebar-credit-card a:hover {
-  color: #fff;
-  filter: brightness(1.12);
+:root[data-theme="light"] .sidebar-credit-action {
+  color: var(--accent);
+}
+.sidebar-credit-row.is-low .sidebar-credit-amount svg,
+.sidebar-credit-row.is-low .sidebar-credit-amount strong,
+.sidebar-credit-row.is-low .sidebar-credit-action {
+  color: var(--amber);
 }
 @media (max-width: 760px) {
   .sidebar-credit-card {
-    flex-direction: column;
-    align-items: center;
-    padding: 6px 4px;
-    gap: 4px;
-    margin: 0;
+    padding: 4px 3px;
+    margin: 4px 0 0;
   }
-  .sidebar-credit-card small,
-  .sidebar-credit-card a svg {
+  .sidebar-credit-card .sidebar-profile {
+    justify-content: center;
+    padding: 4px 0;
+  }
+  .sidebar-credit-divider {
+    margin: 3px 4px;
+  }
+  .sidebar-credit-row {
+    justify-content: center;
+    padding: 4px 2px;
+  }
+  .sidebar-credit-amount {
+    justify-content: center;
+    gap: 0;
+  }
+  .sidebar-credit-amount svg,
+  .sidebar-credit-unit,
+  .sidebar-credit-action {
     display: none;
   }
-  .sidebar-credit-card strong {
-    font-size: 12px;
-    text-align: center;
-  }
-  .sidebar-credit-card a {
-    width: 100%;
-    justify-content: center;
-    padding: 3px 4px;
+  .sidebar-credit-amount strong {
     font-size: 11px;
+    text-align: center;
   }
 }
 
@@ -2133,36 +2203,6 @@
   }
 }
 
-.personal-summary.sidebar-credit-card {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px;
-}
-.personal-summary .sidebar-profile {
-  flex: 1;
-  min-width: 0;
-}
-.personal-summary .sidebar-profile strong {
-  font: inherit;
-  font-weight: 650;
-  line-height: 1.4;
-}
-.personal-summary .sidebar-profile .sidebar-credit-balance {
-  font-size: 11px;
-  line-height: 1.4;
-}
-@media (max-width: 760px) {
-  .personal-summary.sidebar-credit-card {
-    flex-direction: column;
-  }
-  .personal-summary .sidebar-profile {
-    justify-content: center;
-  }
-  .personal-summary .sidebar-profile .sidebar-credit-balance {
-    display: block;
-  }
-}
 .media-preview-feedback {
   display: flex;
   flex-direction: column;

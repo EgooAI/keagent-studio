@@ -63,7 +63,7 @@ import { CreditReports } from "./CreditReports";
 import { auditActionLabels } from "./AdminAudit";
 import {
   ExpiryBadge,
-  storeActivityColumns,
+  storeActivityCompactColumn,
   StoreStatusTag,
 } from "./StoreActivity";
 
@@ -518,7 +518,7 @@ function StoreMembersSubtable({
         rowKey="userId"
         dataSource={members}
         pagination={false}
-        scroll={{ x: "max-content" }}
+        scroll={{ x: 760 }}
         locale={{
           emptyText: (
             <Empty
@@ -530,7 +530,6 @@ function StoreMembersSubtable({
         columns={[
           {
             title: "成员",
-            width: 240,
             render: (_, m) => (
               <div className="admin-user-cell">
                 <div className="admin-user-cell-head">
@@ -546,14 +545,16 @@ function StoreMembersSubtable({
                   )}
                   {!m.openGrantDone && <Tag color="orange">待补档</Tag>}
                 </div>
-                <span className="admin-secondary">{m.email}</span>
+                <span className="admin-secondary" title={m.email}>
+                  {m.email}
+                </span>
               </div>
             ),
           },
           {
             title: "充值 / 赠送积分",
             align: "right",
-            width: 150,
+            width: 136,
             render: (_, m) => (
               <span className="admin-num">
                 <strong>{(m.purchased ?? 0).toLocaleString("zh-CN")}</strong> /{" "}
@@ -563,14 +564,14 @@ function StoreMembersSubtable({
           },
           {
             title: "到期时间",
-            width: 185,
+            width: 112,
             render: (_, m) => (
               <ExpiryBadge expiresAt={m.expiresAt || store.expiresAt} />
             ),
           },
           {
             title: "状态",
-            width: 84,
+            width: 72,
             render: (_, m) => (
               <Tag color={m.banned ? "default" : "green"}>
                 {m.banned ? "已停用" : "正常"}
@@ -580,7 +581,7 @@ function StoreMembersSubtable({
           {
             title: "操作",
             align: "right",
-            width: 290,
+            width: 264,
             render: (_, m) => {
               const row = toAdminUser(m);
               const isSelf = m.userId === ops.currentUser.userId;
@@ -762,14 +763,17 @@ function StoresAndEnterpriseTab({ ops }: { ops: AccountOps }) {
       )}
 
       <Table<StoreRow>
+        className="admin-stores-table"
         size="small"
         rowKey="id"
+        tableLayout="fixed"
         loading={storesQuery.isLoading}
         dataSource={filteredStores}
-        scroll={{ x: "max-content" }}
+        scroll={{ x: 880 }}
         locale={{ emptyText: <Empty description="暂无符合条件的门店" /> }}
         pagination={{ pageSize: 15, hideOnSinglePage: true }}
         expandable={{
+          columnWidth: 34,
           expandedRowRender: (store) => (
             <StoreMembersSubtable
               store={store}
@@ -782,21 +786,23 @@ function StoresAndEnterpriseTab({ ops }: { ops: AccountOps }) {
         columns={[
           {
             title: "门店",
-            width: 190,
             render: (_, row) => (
               <div className="admin-user-cell">
-                <strong style={{ fontWeight: 550 }}>{row.name}</strong>
+                <div className="admin-user-cell-head">
+                  <strong
+                    className="admin-ellipsis"
+                    style={{ fontWeight: 550 }}
+                    title={row.name}
+                  >
+                    {row.name}
+                  </strong>
+                  <StoreStatusTag status={row.status} />
+                </div>
                 <span className="admin-secondary">
                   {row.cityName || row.cityCode || "未填城市"}
                 </span>
               </div>
             ),
-          },
-          {
-            title: "状态",
-            dataIndex: "status",
-            width: 88,
-            render: (v: StoreRow["status"]) => <StoreStatusTag status={v} />,
           },
           {
             title: "店东",
@@ -805,57 +811,66 @@ function StoresAndEnterpriseTab({ ops }: { ops: AccountOps }) {
               if (!owner) return <span className="admin-empty-val">—</span>;
               return (
                 <div className="admin-user-cell">
-                  <strong style={{ fontWeight: 550 }}>
+                  <strong
+                    className="admin-ellipsis"
+                    style={{ fontWeight: 550 }}
+                    title={owner.name || "未命名"}
+                  >
                     {owner.name || "未命名"}
                   </strong>
-                  <span className="admin-secondary">{owner.email}</span>
+                  <span className="admin-secondary" title={owner.email}>
+                    {owner.email}
+                  </span>
                 </div>
               );
             },
           },
           {
             title: "代理 / 招商",
-            width: 170,
-            render: (_, row) => (
-              <div className="admin-user-cell">
-                <span>代理：{label(dir.agents, row.agentId)}</span>
-                <span className="admin-secondary">
-                  招商：{label(dir.managers, row.bdId)}
-                </span>
-              </div>
-            ),
+            width: 100,
+            render: (_, row) => {
+              const agentText = label(dir.agents, row.agentId);
+              const bdText = label(dir.managers, row.bdId);
+              return (
+                <div className="admin-user-cell">
+                  <span className="admin-ellipsis">代理：{agentText}</span>
+                  <span className="admin-secondary">招商：{bdText}</span>
+                </div>
+              );
+            },
           },
           {
-            title: "企业席位",
-            width: 96,
+            title: "席位",
+            width: 58,
+            align: "center",
             render: (_, row) => (
               <Tag
                 color={row.seatsUsed >= row.seatLimit ? "red" : "blue"}
-                className="admin-num"
+                className="admin-num admin-compact-tag"
               >
-                {row.seatsUsed} / {row.seatLimit}
+                {row.seatsUsed}/{row.seatLimit}
               </Tag>
             ),
           },
           {
             title: "本月充值",
             align: "right",
-            width: 118,
+            width: 78,
             render: (_, row) => (
               <span className="admin-num">
                 {money(row.monthTopupFen ?? "0", true)}
               </span>
             ),
           },
-          ...storeActivityColumns,
+          storeActivityCompactColumn,
           {
             title: "到期时间",
-            width: 185,
+            width: 90,
             render: (_, row) => <ExpiryBadge expiresAt={row.expiresAt} />,
           },
           {
             title: "操作",
-            width: 148,
+            width: 132,
             align: "right",
             render: (_, row) => (
               <Space className="admin-row-actions" size={2}>

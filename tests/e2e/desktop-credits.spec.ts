@@ -3,7 +3,7 @@ import { createInitialWorkspace } from "../../packages/api-client/src/fixtures";
 
 test.use({ timezoneId: "America/Los_Angeles" });
 
-test("个人面板和侧栏隐藏积分，积分与兑换可查看余额和实际消耗", async ({
+test("侧栏账号卡片展示可用积分和兑换入口，积分与兑换可查看余额和实际消耗", async ({
   page,
 }) => {
   const base = "http://127.0.0.1:5183";
@@ -114,8 +114,18 @@ test("个人面板和侧栏隐藏积分，积分与兑换可查看余额和实�
   await page.goto(base + "/#/dashboard");
   const sidebar = page.locator("aside.sidebar");
   const userMenu = sidebar.getByRole("button", { name: "个人面板" });
+  const creditLink = sidebar.getByRole("link", { name: /积分兑换/ });
   await expect(userMenu).toBeVisible();
-  await expect(sidebar.getByRole("link", { name: "积分兑换" })).toHaveCount(0);
+  await expect(creditLink).toBeVisible();
+  await expect(creditLink).toContainText("150");
+  await expect(creditLink).toContainText("兑换");
+  await expect(creditLink).toHaveClass(/is-low/);
+  const creditBox = await creditLink.boundingBox();
+  const profileBox = await userMenu.boundingBox();
+  expect(creditBox && profileBox).toBeTruthy();
+  expect(creditBox!.y + creditBox!.height).toBeLessThanOrEqual(
+    profileBox!.y + 1,
+  );
   for (const mode of ["dark", "light"]) {
     if ((await page.locator("html").getAttribute("data-theme")) !== mode)
       await page.locator(".theme-toggle-btn").click();
@@ -135,12 +145,14 @@ test("个人面板和侧栏隐藏积分，积分与兑换可查看余额和实�
     }
   }
   await page.setViewportSize({ width: 600, height: 900 });
-  await expect(sidebar.getByText("150", { exact: true })).toHaveCount(0);
+  await expect(creditLink).toBeVisible();
+  await expect(creditLink.getByText("150", { exact: true })).toBeVisible();
   await userMenu.click();
   await expect(page.getByRole("button", { name: "更换头像" })).toBeVisible();
   await expect(page.locator(".personal-panel")).not.toContainText("积分");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("tab", { name: "积分与兑换" }).click();
+  await creditLink.click();
+  await expect(page).toHaveURL(/#\/settings\/credits$/);
   await expect(
     page.getByRole("row").filter({ hasText: "版本更新补偿" }),
   ).toContainText("+50");
@@ -158,6 +170,7 @@ test("个人面板和侧栏隐藏积分，积分与兑换可查看余额和实�
   await expect(
     page.locator(".settings-credit-balances").getByText("120", { exact: true }),
   ).toBeVisible();
+  await expect(creditLink).toContainText("170");
 
   const usage = page.getByRole("region", { name: "服务消耗", exact: true });
   await expect(usage.getByLabel("开始日期")).toHaveValue("2026-10-15");

@@ -5,11 +5,16 @@
 
 .library-toolbar {
   display: flex;
+  flex-direction: column;
+  padding: 12px 14px;
+}
+
+.library-toolbar-main {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px 20px;
-  padding: 12px 14px;
+  gap: 10px 16px;
 }
 
 .library-filters,
@@ -29,42 +34,100 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 8px 14px;
+  padding: 8px 13px;
   min-height: 38px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   color: var(--ink);
   background: transparent;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
 }
 
-.library-filters button:hover {
-  background: var(--canvas);
+.library-filters button:hover:not(:disabled) {
+  background: var(--surface-hover);
 }
 
 .library-filters button[aria-pressed="true"] {
-  color: var(--accent);
+  color: var(--accent-bright);
   background: var(--accent-tint);
+}
+
+:root[data-theme="light"] .library-filters button[aria-pressed="true"] {
+  color: var(--accent);
 }
 
 .library-tools {
   margin-inline-start: auto;
-  max-width: 520px;
-  gap: 12px;
+  flex: 1 1 420px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.library-tools .ant-input-affix-wrapper {
-  flex: 1;
-  min-width: 0;
-  min-height: 40px;
+.library-search-input {
+  flex: 1 1 200px;
+  min-width: 170px;
+  max-width: 280px;
+  height: 38px;
 }
 
 .library-tools .ant-input-prefix {
-  margin-inline-end: 8px;
+  margin-inline-end: 7px;
   color: var(--muted);
+}
+
+.library-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding-inline: 12px;
+  flex-shrink: 0;
+}
+
+.library-filter-toggle.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+
+:root[data-theme="light"] .library-filter-toggle.is-active {
+  color: var(--accent);
+}
+
+.library-filter-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.library-sort-select {
+  width: 152px;
+  height: 38px;
+  flex-shrink: 0;
+}
+
+.library-sort-select .ant-select-prefix {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  margin-inline-end: 4px;
 }
 
 .library-tools .ant-segmented {
@@ -77,22 +140,96 @@
 .library-tools .ant-segmented-item-label {
   display: grid;
   place-items: center;
-  min-height: 34px;
+  min-height: 32px;
   padding-inline: 10px;
 }
 
 .library-tools .ant-segmented-item-selected {
-  color: var(--accent);
+  color: var(--accent-bright);
   background: var(--accent-tint);
   box-shadow: none;
 }
 
+:root[data-theme="light"] .library-tools .ant-segmented-item-selected {
+  color: var(--accent);
+}
+
+.library-filter-drawer {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.library-condition-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 10px 12px;
+  align-items: end;
+}
+
+.library-condition-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.library-condition-field > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.library-condition-field .ant-select,
+.library-condition-field .ant-input-number {
+  width: 100%;
+  min-width: 0;
+}
+
+.library-condition-range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.library-condition-range .ant-input-number {
+  flex: 1;
+}
+
+.library-condition-range > span {
+  font-size: 12px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.library-filter-drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.library-filter-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.library-filter-error {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--rose, #dc2626);
+}
+
 .library-results {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 4px 20px;
-  margin-block: 18px;
+  gap: 8px 14px;
+  margin-block: 16px;
   color: var(--muted);
   font-size: 14px;
   line-height: 1.6;
@@ -101,6 +238,64 @@
 .library-results strong {
   color: var(--ink);
   font-size: 17px;
+  flex-shrink: 0;
+}
+
+.library-active-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.library-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.library-chip:hover {
+  background: var(--accent-tint);
+}
+
+.library-chip svg {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.library-chip-clear {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    background 0.16s ease;
+}
+
+.library-chip-clear:hover {
+  color: var(--accent-bright);
+  background: var(--surface-hover);
+}
+
+:root[data-theme="light"] .library-chip-clear:hover {
+  color: var(--accent);
 }
 
 .library-table {
@@ -111,6 +306,10 @@
   color: #aa4c2b;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="dark"] .library-table td.library-table-price {
+  color: var(--amber);
 }
 
 .library-table-actions {
@@ -139,6 +338,11 @@
 
 @media (max-width: 1000px) {
   .library-tools {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+
+  .library-search-input {
     max-width: none;
   }
 }
@@ -151,6 +355,11 @@
   .library-tools {
     flex-basis: 100%;
     gap: 6px;
+  }
+
+  .library-sort-select {
+    flex: 1 1 130px;
+    width: auto;
   }
 
   .library-filters {
