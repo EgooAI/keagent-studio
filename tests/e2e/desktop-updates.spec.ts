@@ -10,6 +10,7 @@ test("检查更新前可读本版归档，检查后显示目标版本和更新�
     let ready = false;
     Object.assign(window, {
       desktop: {
+        request: async () => undefined,
         updates: {
           request: async (action: string) => {
             if (action === "check") ready = true;
@@ -52,6 +53,7 @@ test("全局更新提醒支持后台下载、任务结束提醒和按版本稍�
     const listeners = new Set<() => void>();
     Object.assign(window, {
       desktop: {
+        request: async () => undefined,
         updates: {
           request: async (action: string) => {
             if (action === "install") {

@@ -59,7 +59,7 @@ test("删除房源可取消，卡片、表格和详情均可删除且刷新后�
   await expect(page.getByRole("button", { name: "编辑房源" })).toBeVisible();
   await page.getByRole("button", { name: "删除房源" }).click();
   await dialog.getByRole("button", { name: "确认删除" }).click();
-  await expect(page).toHaveURL(/#\/properties$/);
+  await expect(page).toHaveURL(/#\/properties\?view=table$/);
   await expect(page.getByText("共 5 套房源")).toBeVisible();
 });
 
