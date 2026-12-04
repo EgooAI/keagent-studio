@@ -25,34 +25,47 @@ const videoUrl = `https://update.laike.zhaihealth.com/tutorials/getting-started/
 ---
 
 <BaseLayout title={`${lesson.title} · 新手视频教程`} description="从登录工作台到制作和发布第一条带看视频，按集观看 AI来客操作演示。">
-  <section class="mx-auto w-full max-w-7xl px-4 py-9 sm:px-6 sm:py-14 lg:px-8">
-    <a href="/docs/" class="text-sm text-violet-300 hover:underline">← 使用帮助</a>
-    <h1 class="mt-4 text-3xl font-black text-white sm:text-5xl">新手视频教程</h1>
-    <div class="mt-7 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
-      <div class="min-w-0">
-        <video controls playsinline preload="none" src={videoUrl} poster={`/media/tutorials/${lesson.id}.webp`}
-          aria-labelledby="lesson-title" class="aspect-video w-full rounded-xl border border-white/10 bg-black">
-          <a href={videoUrl}>打开本集视频</a>
-        </video>
-        <p class="mt-4 font-mono text-sm text-violet-300">第 {lesson.id} 集 · {lesson.duration}</p>
-        <h2 id="lesson-title" class="mt-1 text-2xl font-bold text-white">{lesson.title}</h2>
-      </div>
-      <nav aria-label="分集目录" class="glass-panel rounded-2xl p-4">
-        <div class="mb-3 flex items-baseline justify-between gap-2 px-2">
-          <h2 class="text-lg font-bold text-white">分集目录</h2>
-          <span class="text-xs text-ink-muted">共 7 集 · 约 20 分钟</span>
+  <section class="relative overflow-hidden py-9 sm:py-14">
+    <div aria-hidden="true" class="pointer-events-none absolute inset-0 -z-10">
+      <div class="bg-cinema-grid absolute inset-0 opacity-55 [mask-image:radial-gradient(ellipse_75%_55%_at_50%_0%,#000_35%,transparent_100%)]" />
+    </div>
+    <div class="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
+      <a href="/docs/" class="inline-flex items-center gap-1 text-sm font-medium text-violet-700 hover:underline">← 返回使用帮助</a>
+      <h1 class="mt-4 text-3xl font-black tracking-tight text-slate-900 sm:text-5xl">新手视频教程</h1>
+      <p class="mt-2.5 text-sm text-slate-600 sm:text-base">全套 7 集实机操作演示，从登录工作台、导入贝壳房源到 5 步出片与双平台发布。</p>
+      <div class="mt-7 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div class="min-w-0">
+          <div class="overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-950 shadow-[0_20px_50px_-24px_rgba(15,23,42,0.28)]">
+            <video controls playsinline preload="none" src={videoUrl} poster={`/media/tutorials/${lesson.id}.webp`}
+              aria-labelledby="lesson-title" class="aspect-video w-full bg-black">
+              <a href={videoUrl}>打开本集视频</a>
+            </video>
+          </div>
+          <div class="mt-4 flex flex-wrap items-center gap-2.5">
+            <span class="rounded-full border border-violet-200 bg-violet-50 px-3 py-0.5 font-mono text-xs font-semibold text-violet-700">
+              第 {lesson.id} 集
+            </span>
+            <span class="font-mono text-xs text-slate-500">时长 {lesson.duration}</span>
+          </div>
+          <h2 id="lesson-title" class="mt-2 text-2xl font-bold text-slate-900">{lesson.title}</h2>
         </div>
-        <ol class="space-y-1">
-          {lessons.map((item) => (
-            <li><a href={item.href} aria-current={item.id === lesson.id ? "page" : undefined}
-              class="grid min-h-12 grid-cols-[2ch_1fr_auto] items-center gap-3 rounded-lg px-2.5 py-2 text-sm text-ink-body hover:bg-white/5 focus-visible:outline-violet-300 aria-[current=page]:bg-violet-500/20 aria-[current=page]:text-violet-200">
-              <span class="font-mono text-violet-300">{item.id}</span>
-              <span>{item.title}</span>
-              <span class="font-mono text-xs">{item.duration}</span>
-            </a></li>
-          ))}
-        </ol>
-      </nav>
+        <nav aria-label="分集目录" class="glass-panel rounded-2xl p-4">
+          <div class="mb-3 flex items-baseline justify-between gap-2 border-b border-slate-200/80 px-2 pb-3">
+            <h2 class="text-base font-bold text-slate-900">分集目录</h2>
+            <span class="text-xs font-medium text-slate-500">共 7 集 · 约 20 分钟</span>
+          </div>
+          <ol class="space-y-1">
+            {lessons.map((item) => (
+              <li><a href={item.href} aria-current={item.id === lesson.id ? "page" : undefined}
+                class="grid min-h-12 grid-cols-[2ch_1fr_auto] items-center gap-3 rounded-xl px-2.5 py-2 text-sm text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-violet-600 aria-[current=page]:bg-violet-50 aria-[current=page]:font-semibold aria-[current=page]:text-violet-700 aria-[current=page]:ring-1 aria-[current=page]:ring-violet-200">
+                <span class="font-mono font-semibold text-violet-600">{item.id}</span>
+                <span>{item.title}</span>
+                <span class="font-mono text-xs text-slate-500">{item.duration}</span>
+              </a></li>
+            ))}
+          </ol>
+        </nav>
+      </div>
     </div>
   </section>
 </BaseLayout>

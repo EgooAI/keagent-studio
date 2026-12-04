@@ -52,41 +52,41 @@ const MARQUEE_TAGS = [
 ---
 
 <BaseLayout>
-  <!-- ACT 1: FULL-BLEED CINEMA HERO + LIVE WEBGL 360° STUDIO -->
-  <section class="relative overflow-hidden border-b border-white/[0.07] pt-12 pb-20 sm:pt-18 sm:pb-28">
-    <!-- Atmospheric volumetric lighting & perspective floor grid -->
+  <!-- ACT 1: AIRY LUMINOUS HERO + LIVE WEBGL 360° STUDIO -->
+  <section class="relative overflow-hidden border-b border-slate-200/80 pt-12 pb-20 sm:pt-18 sm:pb-28">
+    <!-- Soft daylight volumetric atmosphere -->
     <div aria-hidden="true" class="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-      <div class="bg-cinema-grid absolute inset-0 opacity-65 [mask-image:radial-gradient(ellipse_75%_60%_at_50%_15%,#000_40%,transparent_100%)]" />
+      <div class="bg-cinema-grid absolute inset-0 opacity-85 [mask-image:radial-gradient(ellipse_78%_62%_at_50%_12%,#000_38%,transparent_100%)]" />
       <div
-        class="animate-pulse-glow absolute -top-44 left-1/2 h-[540px] w-[960px] -translate-x-1/2 rounded-full blur-[120px]"
-        style="background: radial-gradient(circle, rgba(124,58,237,0.34) 0%, rgba(99,102,241,0.16) 42%, rgba(245,194,107,0.08) 68%, transparent 80%);"
+        class="animate-pulse-glow absolute -top-40 left-1/2 h-[540px] w-[980px] -translate-x-1/2 rounded-full blur-[110px]"
+        style="background: radial-gradient(circle, rgba(139,92,246,0.18) 0%, rgba(99,102,241,0.11) 42%, rgba(251,191,36,0.09) 68%, transparent 82%);"
       />
       <div
-        class="bg-perspective-grid absolute top-[340px] left-1/2 h-[420px] w-[1400px] -translate-x-1/2 opacity-30 [mask-image:linear-gradient(to_bottom,transparent,rgba(0,0,0,0.9)_35%,transparent)]"
+        class="bg-perspective-grid absolute top-[340px] left-1/2 h-[420px] w-[1400px] -translate-x-1/2 opacity-40 [mask-image:linear-gradient(to_bottom,transparent,rgba(0,0,0,0.85)_35%,transparent)]"
       />
     </div>
 
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-      <!-- Centered Monumental Hero Typography -->
+      <!-- Centered Hero Typography -->
       <div class="mx-auto max-w-4xl text-center">
         <a
           href="/changelog"
-          class="group inline-flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-4 py-1.5 text-xs font-medium text-slate-200 backdrop-blur-md transition-all hover:border-violet-400/45 hover:bg-white/[0.07]"
+          class="group inline-flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-violet-200/90 bg-white/90 px-4 py-1.5 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-md transition-all hover:border-violet-300 hover:bg-violet-50/70"
         >
-          <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]" />
-          <span class="font-mono text-violet-300">v{releaseDownloads.version} {releaseDownloads.channel}</span>
-          <span class="text-white/20">|</span>
+          <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" />
+          <span class="font-mono font-semibold text-violet-700">v{releaseDownloads.version} {releaseDownloads.channel}</span>
+          <span class="text-slate-300">|</span>
           <span>6 镜 VR 导播台 · 真人开场逐词测速上线</span>
-          <span aria-hidden="true" class="text-gold-core transition-transform group-hover:translate-x-0.5">→</span>
+          <span aria-hidden="true" class="text-amber-600 transition-transform group-hover:translate-x-0.5">→</span>
         </a>
 
-        <h1 class="mt-7 text-4xl font-black tracking-[-0.035em] text-white sm:text-6xl sm:leading-[1.09] lg:text-[68px]">
+        <h1 class="mt-7 text-4xl font-black tracking-[-0.035em] text-slate-900 sm:text-6xl sm:leading-[1.09] lg:text-[68px]">
           让每一套房源，
           <br />
           <span class="text-gradient-prism">像大片一样</span> 自动开拍。
         </h1>
 
-        <p class="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-ink-body sm:text-lg">
+        <p class="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
           面向房产经纪人与门店的新一代桌面级 AI 创作引擎。一键采集贝壳房源与 VR 全景，AI 导播 6 镜构图、三行实景封面预演、真人原声逐词测速衔接，本机 1080p 渲染并直发微信视频号与抖音。
         </p>
 
@@ -100,27 +100,27 @@ const MARQUEE_TAGS = [
           </a>
           <a
             href="#director-stage"
-            class="btn-cinema-glass inline-flex h-12 items-center justify-center gap-2 rounded-full px-6 text-sm font-semibold text-slate-100"
+            class="btn-cinema-glass inline-flex h-12 items-center justify-center gap-2 rounded-full px-6 text-sm font-semibold"
           >
             <span>试玩 360° 实时导播台</span>
           </a>
           <a
-            href="/docs/getting-started"
-            class="inline-flex h-12 items-center justify-center rounded-full px-4 text-sm font-medium text-ink-muted transition-colors hover:text-white"
+            href="/docs/tutorials/"
+            class="inline-flex h-12 items-center justify-center rounded-full px-4 text-sm font-semibold text-violet-700 transition-colors hover:bg-violet-50 hover:text-violet-900"
           >
-            5 分钟快速上手
+            观看 7 集新手视频教程
           </a>
         </div>
 
-        <div class="mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-ink-muted">
+        <div class="mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-slate-500">
           <span class="inline-flex items-center gap-1.5">
-            <span class="text-emerald-400">✓</span> 内置 FFmpeg，开箱即用免配环境
+            <span class="font-bold text-emerald-600">✓</span> 内置 FFmpeg，开箱即用免配环境
           </span>
           <span class="inline-flex items-center gap-1.5">
-            <span class="text-emerald-400">✓</span> Windows & macOS 双端本机渲染
+            <span class="font-bold text-emerald-600">✓</span> Windows & macOS 双端本机渲染
           </span>
           <span class="inline-flex items-center gap-1.5">
-            <span class="text-emerald-400">✓</span> 个人工作台与门店 Web 后台协同
+            <span class="font-bold text-emerald-600">✓</span> 个人工作台与门店 Web 后台协同
           </span>
         </div>
       </div>
@@ -133,17 +133,17 @@ const MARQUEE_TAGS = [
   </section>
 
   <!-- ACT 2: PRECISION ENGINEERING SPECS + INFINITE FILMSTRIP MARQUEE -->
-  <section class="relative overflow-x-clip border-b border-white/[0.07] bg-[#070912]">
+  <section class="relative overflow-x-clip border-b border-slate-200/80 bg-white">
     <div class="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
       <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {
           SPECS.map((spec) => (
-            <div class="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-5 py-5 transition-colors hover:border-white/[0.14]">
+            <div class="rounded-2xl border border-slate-200/85 bg-[#fafbff] px-5 py-5 shadow-xs transition-all hover:-translate-y-0.5 hover:border-violet-200 hover:shadow-md">
               <div class="tabular-nums font-mono text-3xl font-black tracking-tight text-gradient-silver">
                 {spec.value}
               </div>
-              <div class="mt-2 text-sm font-bold text-white">{spec.label}</div>
-              <p class="mt-1 text-xs leading-relaxed text-ink-muted">{spec.sub}</p>
+              <div class="mt-2 text-sm font-bold text-slate-900">{spec.label}</div>
+              <p class="mt-1 text-xs leading-relaxed text-slate-500">{spec.sub}</p>
             </div>
           ))
         }
@@ -151,12 +151,12 @@ const MARQUEE_TAGS = [
     </div>
 
     <!-- Subtle Infinite Marquee Strip -->
-    <div class="overflow-hidden border-t border-white/[0.06] bg-black/35 py-3.5 [mask-image:linear-gradient(to_right,transparent,black_10%,black_90%,transparent)]">
+    <div class="overflow-hidden border-t border-slate-200/75 bg-slate-50/85 py-3.5 [mask-image:linear-gradient(to_right,transparent,black_10%,black_90%,transparent)]">
       <div class="animate-marquee gap-3">
         {
           [...MARQUEE_TAGS, ...MARQUEE_TAGS].map((tag) => (
-            <span class="inline-flex shrink-0 items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3.5 py-1 text-xs font-medium text-slate-300">
-              <span class="h-1 w-1 rounded-full bg-violet-400" />
+            <span class="inline-flex shrink-0 items-center gap-2 rounded-full border border-slate-200/90 bg-white px-3.5 py-1 text-xs font-medium text-slate-700 shadow-2xs">
+              <span class="h-1.5 w-1.5 rounded-full bg-violet-500" />
               {tag}
             </span>
           ))
@@ -166,23 +166,23 @@ const MARQUEE_TAGS = [
   </section>
 
   <!-- ACT 3: INTERACTIVE 5-STEP DIRECTOR PIPELINE -->
-  <section id="pipeline" class="relative scroll-mt-20 overflow-x-clip border-b border-white/[0.07] py-20 sm:py-28">
+  <section id="pipeline" class="relative scroll-mt-20 overflow-x-clip border-b border-slate-200/80 bg-[#f6f7fd] py-20 sm:py-28">
     <div
       aria-hidden="true"
-      class="pointer-events-none absolute top-0 left-1/2 -z-10 h-72 w-[720px] -translate-x-1/2 rounded-full bg-violet-600/12 blur-[120px]"
+      class="pointer-events-none absolute top-0 left-1/2 -z-10 h-72 w-[720px] -translate-x-1/2 rounded-full bg-violet-500/10 blur-[110px]"
     />
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div class="max-w-3xl">
-        <div class="inline-flex items-center gap-2 font-mono text-xs font-semibold tracking-widest text-violet-300 uppercase">
-          <span class="h-px w-6 bg-violet-400" />
+        <div class="inline-flex items-center gap-2 font-mono text-xs font-semibold tracking-widest text-violet-700 uppercase">
+          <span class="h-px w-6 bg-violet-500" />
           <span>END-TO-END DIRECTOR PIPELINE</span>
         </div>
-        <h2 class="mt-3 text-3xl font-black tracking-tight text-white sm:text-4xl lg:text-[42px] lg:leading-[1.18]">
+        <h2 class="mt-3 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl lg:text-[42px] lg:leading-[1.18]">
           从房源号入库到成片分发，
           <br class="hidden sm:inline" />
           <span class="text-gradient-silver">五步全在导播台完成</span>
         </h2>
-        <p class="mt-4 text-sm leading-relaxed text-ink-muted sm:text-base">
+        <p class="mt-4 text-sm leading-relaxed text-slate-600 sm:text-base">
           围绕房产带看短视频的真实作业动线重构——无需在剪辑软件、配音工具、表格和多个浏览器之间来回切换。点击下方每个环节，体验真实的 AI来客 工作流。
         </p>
       </div>
@@ -194,10 +194,10 @@ const MARQUEE_TAGS = [
   </section>
 
   <!-- ACT 4: SIGNATURE TECH SPOTLIGHT - REAL OPENING × AI WORD-LEVEL PACE ENGINE -->
-  <section id="voice-pace" class="relative scroll-mt-20 overflow-x-clip border-b border-white/[0.07] bg-[#060811] py-20 sm:py-28">
+  <section id="voice-pace" class="relative scroll-mt-20 overflow-x-clip border-b border-slate-200/80 bg-white py-20 sm:py-28">
     <div
       aria-hidden="true"
-      class="pointer-events-none absolute right-0 bottom-0 -z-10 h-96 w-96 rounded-full bg-gold-core/10 blur-[130px]"
+      class="pointer-events-none absolute right-0 bottom-0 -z-10 h-96 w-96 rounded-full bg-amber-300/15 blur-[120px]"
     />
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <VoicePaceStudio client:visible />
@@ -205,18 +205,18 @@ const MARQUEE_TAGS = [
   </section>
 
   <!-- ACT 5: PRECISION SPOTLIGHT BENTO CAPABILITY MATRIX -->
-  <section id="capabilities" class="relative scroll-mt-20 overflow-x-clip border-b border-white/[0.07] py-20 sm:py-28">
+  <section id="capabilities" class="relative scroll-mt-20 overflow-x-clip border-b border-slate-200/80 bg-[#f6f7fd] py-20 sm:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div class="mx-auto max-w-3xl text-center">
-        <div class="inline-flex items-center gap-2 font-mono text-xs font-semibold tracking-widest text-gold-core uppercase">
+        <div class="inline-flex items-center gap-2 font-mono text-xs font-semibold tracking-widest text-amber-700 uppercase">
           <span>STUDIO ARCHITECTURE</span>
         </div>
-        <h2 class="mt-3 text-3xl font-black tracking-tight text-white sm:text-4xl lg:text-[42px] lg:leading-[1.18]">
+        <h2 class="mt-3 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl lg:text-[42px] lg:leading-[1.18]">
           不止能批量出片，
           <br class="hidden sm:inline" />
           更是一套 <span class="text-gradient-prism">专业级生产底座</span>
         </h2>
-        <p class="mt-4 text-sm leading-relaxed text-ink-muted sm:text-base">
+        <p class="mt-4 text-sm leading-relaxed text-slate-600 sm:text-base">
           将重算力渲染留在你的电脑本机，把云端智能、模板分发与个人云素材库无缝编织在一起。
         </p>
       </div>
@@ -228,17 +228,18 @@ const MARQUEE_TAGS = [
   </section>
 
   <!-- ACT 6: DUAL PLANS & TRANSPARENT CREDIT ARCHITECTURE -->
-  <section id="solutions" class="relative scroll-mt-20 border-b border-white/[0.07] bg-[#070912] py-20 sm:py-28">
+  <section id="solutions" class="relative scroll-mt-20 border-b border-slate-200/80 bg-white py-20 sm:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div class="mx-auto max-w-3xl text-center">
-        <div class="inline-flex items-center gap-2 font-mono text-xs font-semibold tracking-widest text-violet-300 uppercase">
+        <div class="inline-flex items-center gap-2 font-mono text-xs font-semibold tracking-widest text-violet-700 uppercase">
           <span>PERSONAL & ENTERPRISE</span>
         </div>
-        <h2 class="mt-3 text-3xl font-black tracking-tight text-white sm:text-4xl lg:text-[42px]">
+        <h2 class="mt-3 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl lg:text-[42px] lg:leading-[1.18]">
           个人经纪人提效利器，
+          <br class="hidden sm:inline" />
           <span class="text-gradient-silver">也是门店标准化引擎</span>
         </h2>
-        <p class="mt-4 text-sm leading-relaxed text-ink-muted sm:text-base">
+        <p class="mt-4 text-sm leading-relaxed text-slate-600 sm:text-base">
           桌面创作工作台与独立 Web 管理后台各司其职；按条清晰计费，不搞复杂套路，每一笔消耗都透明可核对。
         </p>
       </div>
@@ -250,30 +251,30 @@ const MARQUEE_TAGS = [
   </section>
 
   <!-- ACT 7: GRAND FINALE PORTAL CTA -->
-  <section class="relative overflow-hidden py-24 sm:py-32">
+  <section class="relative overflow-hidden bg-gradient-to-b from-[#f5f3ff]/70 via-[#f9fafe] to-white py-24 sm:py-32">
     <div aria-hidden="true" class="pointer-events-none absolute inset-0 -z-10">
-      <div class="bg-cinema-grid absolute inset-0 opacity-45 [mask-image:radial-gradient(ellipse_65%_65%_at_50%_50%,#000_25%,transparent_100%)]" />
+      <div class="bg-cinema-grid absolute inset-0 opacity-65 [mask-image:radial-gradient(ellipse_65%_65%_at_50%_50%,#000_25%,transparent_100%)]" />
       <div
         class="absolute bottom-0 left-1/2 h-[420px] w-[880px] -translate-x-1/2 translate-y-1/3 rounded-full blur-[120px]"
-        style="background: radial-gradient(circle, rgba(139,92,246,0.38) 0%, rgba(245,194,107,0.16) 50%, transparent 75%);"
+        style="background: radial-gradient(circle, rgba(139,92,246,0.18) 0%, rgba(251,191,36,0.12) 50%, transparent 75%);"
       />
     </div>
 
     <div class="mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8">
-      <div class="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.04] px-3.5 py-1 font-mono text-xs text-violet-200">
+      <div class="inline-flex items-center gap-2 rounded-full border border-violet-200 bg-white px-3.5 py-1 font-mono text-xs font-semibold text-violet-700 shadow-2xs">
         <span>AI来客 v{releaseDownloads.version}</span>
-        <span class="text-white/25">·</span>
+        <span class="text-slate-300">·</span>
         <span>Windows & macOS</span>
       </div>
 
-      <h2 class="mt-6 text-3xl font-black tracking-tight text-white sm:text-5xl sm:leading-[1.15]">
+      <h2 class="mt-6 text-3xl font-black tracking-tight text-slate-900 sm:text-5xl sm:leading-[1.15]">
         下一条爆款房产带看视频，
         <br />
         <span class="text-gradient-prism">从打开 AI来客 开始。</span>
       </h2>
 
-      <p class="mx-auto mt-5 max-w-xl text-sm leading-relaxed text-ink-body sm:text-base">
-        前往下载中心获取桌面客户端，或先花 5 分钟浏览操作指南，直观掌握从贝壳查房到视频号发布的全流程。
+      <p class="mx-auto mt-5 max-w-xl text-sm leading-relaxed text-slate-600 sm:text-base">
+        前往下载中心获取桌面客户端，或先花几分钟观看视频教程，直观掌握从贝壳查房到视频号与抖音发布的全流程。
       </p>
 
       <div class="mt-9 flex flex-wrap items-center justify-center gap-3.5">
@@ -286,19 +287,19 @@ const MARQUEE_TAGS = [
         </a>
         <a
           href="/docs/tutorials/"
-          class="btn-cinema-glass inline-flex h-12 items-center justify-center rounded-full px-6 text-sm font-semibold text-white"
+          class="btn-cinema-glass inline-flex h-12 items-center justify-center rounded-full px-6 text-sm font-semibold"
         >
           观看 7 集新手视频教程
         </a>
         <a
           href="/docs/getting-started"
-          class="inline-flex h-12 items-center justify-center rounded-full px-4 text-sm font-medium text-ink-muted transition-colors hover:text-white"
+          class="inline-flex h-12 items-center justify-center rounded-full px-4 text-sm font-medium text-slate-600 transition-colors hover:text-violet-700"
         >
           阅读快速上手指南
         </a>
         <a
           href="/changelog"
-          class="inline-flex h-12 items-center justify-center rounded-full px-4 text-sm font-medium text-ink-muted transition-colors hover:text-white"
+          class="inline-flex h-12 items-center justify-center rounded-full px-4 text-sm font-medium text-slate-600 transition-colors hover:text-violet-700"
         >
           查看 v{releaseDownloads.version} 更新日志
         </a>

@@ -94,7 +94,7 @@ export default function PlansAndCredits({ consultUrl }: PlansAndCreditsProps) {
               accent={plan.accent}
               className={`p-6 sm:p-8 ${
                 plan.featured
-                  ? "border-violet-400/35 shadow-[0_0_60px_-20px_rgba(124,58,237,0.5)]"
+                  ? "border-violet-300/90 ring-1 ring-violet-200/70 shadow-[0_24px_60px_-24px_rgba(124,58,237,0.22)]"
                   : ""
               }`}
             >
@@ -105,21 +105,21 @@ export default function PlansAndCredits({ consultUrl }: PlansAndCreditsProps) {
                       <span
                         className={`flex h-10 w-10 items-center justify-center rounded-xl border ${
                           plan.featured
-                            ? "border-gold-core/35 bg-gold-core/15 text-gold-core"
-                            : "border-violet-400/30 bg-violet-500/15 text-violet-300"
+                            ? "border-amber-200 bg-amber-50 text-amber-600"
+                            : "border-violet-200 bg-violet-50 text-violet-600"
                         }`}
                       >
                         <Icon className="h-5 w-5" />
                       </span>
                       <div>
-                        <h3 className="text-xl font-bold text-white">{plan.name}</h3>
+                        <h3 className="text-xl font-bold text-slate-900">{plan.name}</h3>
                         <p className="text-xs text-ink-muted">{plan.badge}</p>
                       </div>
                     </div>
 
                     {plan.featured && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-gold-core/35 bg-gold-core/15 px-3 py-1 text-[11px] font-semibold text-gold-core">
-                        <Sparkles className="h-3 w-3" />
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-800">
+                        <Sparkles className="h-3 w-3 text-amber-600" />
                         团队推荐
                       </span>
                     )}
@@ -130,10 +130,10 @@ export default function PlansAndCredits({ consultUrl }: PlansAndCreditsProps) {
                   </p>
 
                   {/* Pricing stance notice (honest, no public prices) */}
-                  <div className="mt-5 rounded-xl border border-white/[0.08] bg-black/35 px-4 py-3 text-xs">
+                  <div className="mt-5 rounded-xl border border-slate-200/85 bg-slate-50/90 px-4 py-3 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-ink-muted">开通与计费方式</span>
-                      <span className="font-semibold text-white">
+                      <span className="font-semibold text-slate-900">
                         按账号开通 · 按条透明扣减创作积分
                       </span>
                     </div>
@@ -141,12 +141,12 @@ export default function PlansAndCredits({ consultUrl }: PlansAndCreditsProps) {
 
                   <ul className="mt-6 space-y-3">
                     {plan.highlights.map((item) => (
-                      <li key={item} className="flex items-start gap-2.5 text-sm text-slate-200">
+                      <li key={item} className="flex items-start gap-2.5 text-sm text-slate-700">
                         <span
                           className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
                             plan.featured
-                              ? "bg-gold-core/15 text-gold-core"
-                              : "bg-violet-500/20 text-violet-300"
+                              ? "bg-amber-100 text-amber-700"
+                              : "bg-violet-100 text-violet-700"
                           }`}
                         >
                           <Check className="h-3 w-3" strokeWidth={3} />
@@ -157,7 +157,7 @@ export default function PlansAndCredits({ consultUrl }: PlansAndCreditsProps) {
                   </ul>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.08] pt-6">
+                <div className="flex flex-wrap items-center gap-3 border-t border-slate-200/80 pt-6">
                   <a
                     href={primaryHref}
                     target={isExternal ? "_blank" : undefined}
@@ -165,7 +165,7 @@ export default function PlansAndCredits({ consultUrl }: PlansAndCreditsProps) {
                     className={
                       plan.featured
                         ? "btn-cinema-primary inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-semibold text-white"
-                        : "btn-cinema-glass inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-semibold text-white"
+                        : "btn-cinema-glass inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-semibold text-slate-800"
                     }
                   >
                     <span>
@@ -175,7 +175,7 @@ export default function PlansAndCredits({ consultUrl }: PlansAndCreditsProps) {
                   </a>
                   <a
                     href={plan.secondaryHref}
-                    className="inline-flex items-center rounded-full px-3.5 py-2.5 text-xs font-medium text-ink-muted transition-colors hover:text-white"
+                    className="inline-flex items-center rounded-full px-3.5 py-2.5 text-xs font-medium text-ink-muted transition-colors hover:text-violet-700"
                   >
                     {plan.secondaryLabel} →
                   </a>
@@ -188,18 +188,18 @@ export default function PlansAndCredits({ consultUrl }: PlansAndCreditsProps) {
 
       {/* Transparent Credit Ledger Guarantee Strip */}
       <div className="glass-panel rounded-3xl p-6 sm:p-7">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-5">
           <div>
-            <div className="text-xs font-semibold tracking-wider text-violet-300 uppercase">
+            <div className="text-xs font-semibold tracking-wider text-violet-700 uppercase">
               透明按条积分体系
             </div>
-            <h3 className="mt-1 text-lg font-bold text-white">
+            <h3 className="mt-1 text-lg font-bold text-slate-900">
               不捆绑复杂会员套路，每一分创作预算都清晰可对账
             </h3>
           </div>
           <a
             href="/docs/credits-billing"
-            className="text-xs font-semibold text-gold-core transition-colors hover:text-white"
+            className="text-xs font-semibold text-amber-700 transition-colors hover:text-violet-700"
           >
             查看完整积分规则说明 →
           </a>
@@ -211,13 +211,13 @@ export default function PlansAndCredits({ consultUrl }: PlansAndCreditsProps) {
             return (
               <div
                 key={pillar.title}
-                className="rounded-2xl border border-white/[0.07] bg-black/30 p-4"
+                className="rounded-2xl border border-slate-200/85 bg-slate-50/85 p-4"
               >
                 <div className="flex items-center gap-2.5">
-                  <Icon className="h-4 w-4 text-violet-400" />
-                  <h4 className="text-sm font-bold text-white">{pillar.title}</h4>
+                  <Icon className="h-4 w-4 text-violet-600" />
+                  <h4 className="text-sm font-bold text-slate-900">{pillar.title}</h4>
                 </div>
-                <p className="mt-2 text-xs leading-relaxed text-ink-muted">
+                <p className="mt-2 text-xs leading-relaxed text-ink-body">
                   {pillar.desc}
                 </p>
               </div>

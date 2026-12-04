@@ -28,14 +28,14 @@ const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
 
 <BaseLayout title={`${doc.data.title} - 使用帮助`} description={doc.data.description}>
   <!-- Breadcrumb Bar -->
-  <div class="border-b border-white/[0.07] bg-[#080a13]">
-    <div class="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 text-xs text-ink-muted sm:px-6 lg:px-8">
+  <div class="border-b border-slate-200/80 bg-white/80">
+    <div class="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 text-xs text-slate-500 sm:px-6 lg:px-8">
       <div class="flex items-center gap-2">
-        <a href="/docs" class="transition-colors hover:text-white">使用帮助</a>
-        <span class="text-white/25">/</span>
+        <a href="/docs" class="transition-colors hover:text-violet-700">使用帮助</a>
+        <span class="text-slate-300">/</span>
         <span>{doc.data.category}</span>
-        <span class="text-white/25">/</span>
-        <span class="font-medium text-white">{doc.data.title}</span>
+        <span class="text-slate-300">/</span>
+        <span class="font-semibold text-slate-900">{doc.data.title}</span>
       </div>
       {doc.data.updatedAt && (
         <span class="hidden font-mono text-[11px] sm:inline">更新于 {doc.data.updatedAt}</span>
@@ -47,16 +47,16 @@ const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
     <div class="grid gap-10 lg:grid-cols-[236px_minmax(0,1fr)_210px]">
       <!-- Left Sidebar Navigation -->
       <aside class="lg:sticky lg:top-24 lg:self-start">
-        <div class="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 lg:border-none lg:bg-transparent lg:p-0">
+        <div class="rounded-2xl border border-slate-200/85 bg-white p-4 shadow-sm lg:border-none lg:bg-transparent lg:p-0 lg:shadow-none">
           <div class="mb-4 flex items-center justify-between lg:hidden">
-            <span class="text-xs font-semibold text-white">文档目录</span>
-            <a href="/docs" class="text-xs text-violet-300">全部文档</a>
+            <span class="text-xs font-bold text-slate-900">文档目录</span>
+            <a href="/docs" class="text-xs font-medium text-violet-700">全部文档</a>
           </div>
           <nav aria-label="帮助文档导航" class="space-y-6">
             {
               grouped.map((group) => (
                 <div>
-                  <h2 class="px-2.5 font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+                  <h2 class="px-2.5 font-mono text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
                     {group.category}
                   </h2>
                   <ul class="mt-2 space-y-1">
@@ -70,8 +70,8 @@ const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
                             class:list={[
                               "block rounded-xl px-3 py-2 text-sm transition-colors",
                               active
-                                ? "border border-violet-400/30 bg-violet-500/16 font-semibold text-white"
-                                : "text-ink-muted hover:bg-white/[0.05] hover:text-white",
+                                ? "border border-violet-200 bg-violet-50 font-semibold text-violet-700"
+                                : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900",
                             ]}
                           >
                             {item.data.title}
@@ -88,15 +88,15 @@ const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
       </aside>
 
       <!-- Main Article Content -->
-      <article class="min-w-0">
-        <header class="border-b border-white/[0.08] pb-7">
-          <div class="inline-flex items-center rounded-full border border-violet-400/30 bg-violet-500/12 px-3 py-0.5 text-xs font-medium text-violet-200">
+      <article class="min-w-0 rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-9">
+        <header class="border-b border-slate-200/80 pb-7">
+          <div class="inline-flex items-center rounded-full border border-violet-200 bg-violet-50 px-3 py-0.5 text-xs font-semibold text-violet-700">
             {doc.data.category}
           </div>
-          <h1 class="mt-4 text-3xl font-black tracking-tight text-white sm:text-4xl">
+          <h1 class="mt-4 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
             {doc.data.title}
           </h1>
-          <p class="mt-3 text-base leading-relaxed text-ink-muted">
+          <p class="mt-3 text-base leading-relaxed text-slate-600">
             {doc.data.description}
           </p>
         </header>
@@ -107,16 +107,16 @@ const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
 
         <nav
           aria-label="上下篇文档"
-          class="mt-14 grid gap-4 border-t border-white/[0.08] pt-7 sm:grid-cols-2"
+          class="mt-14 grid gap-4 border-t border-slate-200/80 pt-7 sm:grid-cols-2"
         >
           {
             prevDoc ? (
               <a
                 href={`/docs/${prevDoc.id}`}
-                class="glass-panel group rounded-2xl p-4 transition-colors hover:border-violet-400/45"
+                class="glass-panel group rounded-2xl p-4 transition-all hover:border-violet-300"
               >
-                <div class="text-xs text-ink-muted">上一篇</div>
-                <div class="mt-1 font-semibold text-white transition-colors group-hover:text-violet-300">
+                <div class="text-xs text-slate-500">上一篇</div>
+                <div class="mt-1 font-semibold text-slate-900 transition-colors group-hover:text-violet-700">
                   ← {prevDoc.data.title}
                 </div>
               </a>
@@ -128,10 +128,10 @@ const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
             nextDoc && (
               <a
                 href={`/docs/${nextDoc.id}`}
-                class="glass-panel group rounded-2xl p-4 text-right transition-colors hover:border-violet-400/45"
+                class="glass-panel group rounded-2xl p-4 text-right transition-all hover:border-violet-300"
               >
-                <div class="text-xs text-ink-muted">下一篇</div>
-                <div class="mt-1 font-semibold text-white transition-colors group-hover:text-violet-300">
+                <div class="text-xs text-slate-500">下一篇</div>
+                <div class="mt-1 font-semibold text-slate-900 transition-colors group-hover:text-violet-700">
                   {nextDoc.data.title} →
                 </div>
               </a>
@@ -143,17 +143,17 @@ const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
       <!-- Right Table of Contents -->
       <aside class="hidden lg:block">
         <div class="sticky top-24">
-          <div class="font-mono text-[11px] font-semibold tracking-wider text-white uppercase">
+          <div class="font-mono text-[11px] font-bold tracking-wider text-slate-900 uppercase">
             本页目录
           </div>
           {
             tocHeadings.length > 0 ? (
-              <ul class="mt-3.5 space-y-2 border-l border-white/[0.1] pl-3.5 text-xs leading-relaxed">
+              <ul class="mt-3.5 space-y-2 border-l border-slate-200 pl-3.5 text-xs leading-relaxed">
                 {tocHeadings.map((h) => (
                   <li class:list={[h.depth === 3 && "pl-2.5"]}>
                     <a
                       href={`#${h.slug}`}
-                      class="block text-ink-muted transition-colors hover:text-violet-300"
+                      class="block text-slate-500 transition-colors hover:text-violet-700"
                     >
                       {h.text}
                     </a>
@@ -161,18 +161,18 @@ const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
                 ))}
               </ul>
             ) : (
-              <p class="mt-3 text-xs text-ink-muted">本页为单节内容</p>
+              <p class="mt-3 text-xs text-slate-500">本页为单节内容</p>
             )
           }
 
           <div class="glass-panel mt-8 rounded-2xl p-4">
-            <div class="text-xs font-bold text-white">还没安装桌面客户端？</div>
-            <p class="mt-1.5 text-xs leading-relaxed text-ink-muted">
+            <div class="text-xs font-bold text-slate-900">还没安装桌面客户端？</div>
+            <p class="mt-1.5 text-xs leading-relaxed text-slate-600">
               内置本机渲染引擎，查看 Windows 与 macOS 最新版本。
             </p>
             <a
               href="/download"
-              class="mt-3 inline-flex items-center text-xs font-semibold text-gold-core hover:text-white"
+              class="mt-3 inline-flex items-center text-xs font-semibold text-violet-700 hover:text-violet-900"
             >
               前往下载中心 →
             </a>

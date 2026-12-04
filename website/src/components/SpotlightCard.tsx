@@ -7,10 +7,10 @@ interface SpotlightCardProps {
 }
 
 const ACCENT_RGBA: Record<NonNullable<SpotlightCardProps["accent"]>, string> = {
-  violet: "168, 85, 247",
-  gold: "245, 194, 107",
-  emerald: "16, 185, 129",
-  cyan: "34, 211, 238",
+  violet: "124, 58, 237",
+  gold: "217, 119, 6",
+  emerald: "5, 150, 105",
+  cyan: "2, 132, 199",
 };
 
 export default function SpotlightCard({
@@ -41,7 +41,7 @@ export default function SpotlightCard({
       ref={cardRef}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
-      className={`group relative overflow-hidden rounded-2xl border border-white/[0.085] bg-gradient-to-b from-[#131829]/90 to-[#0a0d17]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-colors duration-300 hover:border-white/[0.16] ${className}`}
+      className={`group relative overflow-hidden rounded-2xl border border-slate-200/85 bg-white shadow-[0_14px_38px_-22px_rgba(15,23,42,0.12),0_2px_8px_-2px_rgba(15,23,42,0.04)] transition-all duration-300 hover:border-violet-300/80 hover:shadow-[0_20px_48px_-22px_rgba(124,58,237,0.16)] ${className}`}
       style={
         {
           "--spot-x": "50%",
@@ -56,13 +56,13 @@ export default function SpotlightCard({
         className="pointer-events-none absolute inset-0 transition-opacity duration-300"
         style={{
           opacity: "var(--spot-opacity)",
-          background: `radial-gradient(460px circle at var(--spot-x) var(--spot-y), rgba(${rgb}, 0.14), transparent 65%)`,
+          background: `radial-gradient(460px circle at var(--spot-x) var(--spot-y), rgba(${rgb}, 0.085), transparent 65%)`,
         }}
       />
       {/* Top specular highlight */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/15 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-violet-400/30 to-transparent"
       />
       <div className="relative z-10 h-full">{children}</div>
     </div>

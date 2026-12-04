@@ -317,9 +317,9 @@ export default function PanoramaViewer({
   }
 
   return (
-    <div className={`relative overflow-hidden bg-[#070912] ${className}`}>
+    <div className={`relative overflow-hidden bg-slate-900 ${className}`}>
       {!isLoaded && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#070912] text-xs text-slate-400">
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-900 text-xs text-slate-300">
           正在初始化 360° 全景透视镜头…
         </div>
       )}

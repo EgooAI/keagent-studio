@@ -118,7 +118,7 @@ export default function DirectorPipeline() {
       <div
         role="tablist"
         aria-label="五步视频创作流水线"
-        className="grid grid-cols-2 gap-2 rounded-2xl border border-white/[0.08] bg-[#0b0e18]/90 p-2 sm:grid-cols-5"
+        className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200/90 bg-white/95 p-2 shadow-[0_10px_28px_-16px_rgba(15,23,42,0.1)] sm:grid-cols-5"
       >
         {STEPS.map((step, idx) => {
           const isActive = step.id === activeId;
@@ -131,23 +131,23 @@ export default function DirectorPipeline() {
               aria-selected={isActive}
               onClick={() => setActiveId(step.id)}
               className={`relative flex items-center gap-2.5 rounded-xl px-3.5 py-3 text-left transition-colors ${
-                isActive ? "text-white" : "text-ink-muted hover:text-slate-200"
+                isActive ? "text-violet-950" : "text-slate-600 hover:text-slate-900"
               }`}
             >
               {isActive && (
                 <motion.span
                   layoutId="pipeline-active-pill"
                   transition={{ type: "spring", stiffness: 380, damping: 32 }}
-                  className="absolute inset-0 rounded-xl border border-violet-400/35 bg-gradient-to-br from-violet-600/28 to-indigo-600/18 shadow-[0_0_24px_-6px_rgba(139,92,246,0.55)]"
+                  className="absolute inset-0 rounded-xl border border-violet-300/90 bg-gradient-to-br from-violet-50 to-indigo-50/80 shadow-[0_6px_18px_-8px_rgba(124,58,237,0.35)]"
                 />
               )}
               <span
                 className={`relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold ${
                   isActive
-                    ? "bg-violet-500 text-white"
+                    ? "bg-violet-600 text-white"
                     : isPassed
-                      ? "bg-emerald-500/20 text-emerald-300"
-                      : "bg-white/[0.06] text-ink-muted"
+                      ? "bg-emerald-100 text-emerald-700"
+                      : "bg-slate-100 text-slate-500"
                 }`}
               >
                 {step.num}
@@ -178,17 +178,17 @@ export default function DirectorPipeline() {
           >
             {/* Left Copy & Highlights (5 cols) */}
             <div className="space-y-5 lg:col-span-5">
-              <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/12 px-3 py-1 font-mono text-xs font-medium text-violet-300">
+              <div className="inline-flex items-center gap-2 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 font-mono text-xs font-medium text-violet-700">
                 <span>STEP {activeStep.num} / 05</span>
-                <span className="text-violet-400/40">·</span>
+                <span className="text-violet-400">·</span>
                 <span>{activeStep.short}</span>
               </div>
 
               <div>
-                <h3 className="text-2xl font-bold tracking-tight text-white sm:text-[26px] sm:leading-snug">
+                <h3 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-[26px] sm:leading-snug">
                   {activeStep.title}
                 </h3>
-                <p className="mt-2 text-xs font-medium text-gold-core/90">
+                <p className="mt-2 text-xs font-medium text-amber-700">
                   {activeStep.tagline}
                 </p>
               </div>
@@ -197,10 +197,10 @@ export default function DirectorPipeline() {
                 {activeStep.desc}
               </p>
 
-              <ul className="space-y-2.5 border-t border-white/[0.08] pt-5">
+              <ul className="space-y-2.5 border-t border-slate-200/80 pt-5">
                 {activeStep.bullets.map((b) => (
-                  <li key={b} className="flex items-start gap-2.5 text-sm text-slate-200">
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-violet-400" />
+                  <li key={b} className="flex items-start gap-2.5 text-sm text-slate-700">
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" />
                     <span>{b}</span>
                   </li>
                 ))}
@@ -210,23 +210,23 @@ export default function DirectorPipeline() {
             {/* Right Interactive Studio Module (7 cols) */}
             <div className="lg:col-span-7">
               {activeId === "import" && (
-                <div className="rounded-2xl border border-white/[0.09] bg-[#070a13] p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                      <Search className="h-4 w-4 text-violet-400" />
+                <div className="rounded-2xl border border-slate-200/90 bg-slate-50/90 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                      <Search className="h-4 w-4 text-violet-600" />
                       <span>贝壳房源与 VR 全景采集器</span>
                     </div>
-                    <span className="rounded-full border border-emerald-400/25 bg-emerald-500/12 px-2.5 py-0.5 text-[11px] text-emerald-300">
+                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
                       贝壳账号已就绪
                     </span>
                   </div>
 
                   {/* Mock search input bar */}
-                  <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <span className="rounded-lg bg-white/[0.07] px-2.5 py-1 text-xs font-medium text-slate-200">
+                  <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-xs">
+                    <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
                       成都市 · 高新南
                     </span>
-                    <span className="font-mono text-xs text-white">
+                    <span className="font-mono text-xs font-semibold text-slate-900">
                       101140928371
                     </span>
                     <span className="ml-auto rounded-lg bg-violet-600 px-3 py-1 text-xs font-semibold text-white">
@@ -235,16 +235,16 @@ export default function DirectorPipeline() {
                   </div>
 
                   {/* Extracted property card */}
-                  <div className="mt-4 rounded-xl border border-violet-400/25 bg-gradient-to-r from-violet-500/[0.09] to-transparent p-4">
+                  <div className="mt-4 rounded-xl border border-violet-200/90 bg-gradient-to-r from-violet-50/90 to-white p-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="flex items-center gap-3">
                         <img
                           src="/media/interior-1.jpg"
                           alt="房源缩略图"
-                          className="h-14 w-14 rounded-xl object-cover ring-1 ring-white/15"
+                          className="h-14 w-14 rounded-xl object-cover ring-1 ring-slate-200"
                         />
                         <div>
-                          <div className="text-sm font-bold text-white">
+                          <div className="text-sm font-bold text-slate-900">
                             融科橄榄城 · 南北通透精装三居
                           </div>
                           <div className="mt-0.5 text-xs text-ink-muted">
@@ -252,7 +252,7 @@ export default function DirectorPipeline() {
                           </div>
                         </div>
                       </div>
-                      <span className="rounded-md bg-gold-core/15 px-2.5 py-1 font-mono text-xs font-semibold text-gold-core">
+                      <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 font-mono text-xs font-semibold text-amber-800">
                         VR 6 机位就绪
                       </span>
                     </div>
@@ -261,12 +261,12 @@ export default function DirectorPipeline() {
                       {["客厅", "餐厅", "主卧", "次卧", "阳台", "玄关"].map((room, i) => (
                         <div
                           key={room}
-                          className="rounded-lg border border-white/[0.08] bg-black/40 px-2 py-2 text-center"
+                          className="rounded-lg border border-slate-200/85 bg-white px-2 py-2 text-center shadow-xs"
                         >
-                          <div className="font-mono text-[10px] text-emerald-400">
+                          <div className="font-mono text-[10px] font-semibold text-emerald-600">
                             0{i + 1} ✓
                           </div>
-                          <div className="mt-0.5 text-[11px] font-medium text-slate-200">
+                          <div className="mt-0.5 text-[11px] font-medium text-slate-700">
                             {room}
                           </div>
                         </div>
@@ -274,14 +274,14 @@ export default function DirectorPipeline() {
                     </div>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap gap-2 text-[11px] text-ink-muted">
-                    <span className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1">
+                  <div className="mt-4 flex flex-wrap gap-2 text-[11px] text-slate-600">
+                    <span className="rounded-md border border-slate-200 bg-white px-2.5 py-1">
                       支持 Excel / CSV 批量导入
                     </span>
-                    <span className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1">
+                    <span className="rounded-md border border-slate-200 bg-white px-2.5 py-1">
                       重复入库自动检测拦截
                     </span>
-                    <span className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1">
+                    <span className="rounded-md border border-slate-200 bg-white px-2.5 py-1">
                       VR 原图后台转换断点续传
                     </span>
                   </div>
@@ -289,13 +289,13 @@ export default function DirectorPipeline() {
               )}
 
               {activeId === "shots" && (
-                <div className="rounded-2xl border border-white/[0.09] bg-[#070a13] p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                      <Camera className="h-4 w-4 text-violet-400" />
+                <div className="rounded-2xl border border-slate-200/90 bg-slate-50/90 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                      <Camera className="h-4 w-4 text-violet-600" />
                       <span>机位 01 四向高清取景（点击选入下方胶片轨）</span>
                     </div>
-                    <span className="tabular-nums rounded-full bg-violet-500/20 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-violet-200">
+                    <span className="tabular-nums rounded-full bg-violet-100 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-violet-700">
                       已选 {selectedAngles.length} / 4 示例视角
                     </span>
                   </div>
@@ -312,8 +312,8 @@ export default function DirectorPipeline() {
                           aria-pressed={picked}
                           className={`group overflow-hidden rounded-xl border text-left transition-all ${
                             picked
-                              ? "border-violet-400 shadow-[0_0_0_1px_#a78bfa]"
-                              : "border-white/[0.09] opacity-75 hover:opacity-100"
+                              ? "border-violet-500 shadow-[0_0_0_1px_#7c3aed,0_8px_20px_-10px_rgba(124,58,237,0.35)]"
+                              : "border-slate-200 opacity-85 hover:opacity-100"
                           }`}
                         >
                           <div className="relative aspect-[4/3] overflow-hidden bg-slate-900">
@@ -326,14 +326,14 @@ export default function DirectorPipeline() {
                               className={`absolute right-1.5 bottom-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
                                 picked
                                   ? "bg-violet-600 text-white"
-                                  : "bg-black/70 text-slate-200"
+                                  : "bg-slate-900/75 text-white"
                               }`}
                             >
                               {picked ? `✓ 第${orderNum}镜` : "+ 选入"}
                             </span>
                           </div>
-                          <div className="bg-[#0c101d] p-2">
-                            <div className="text-[11px] font-semibold text-white">
+                          <div className="bg-white p-2">
+                            <div className="text-[11px] font-semibold text-slate-900">
                               {angle.room}
                             </div>
                             <div className="font-mono text-[10px] text-ink-muted">
@@ -346,12 +346,12 @@ export default function DirectorPipeline() {
                   </div>
 
                   {/* Mini filmstrip bar */}
-                  <div className="mt-4 rounded-xl border border-white/[0.08] bg-white/[0.025] p-3">
+                  <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3">
                     <div className="flex items-center justify-between text-[11px] text-ink-muted">
-                      <span className="font-medium text-slate-200">
+                      <span className="font-medium text-slate-800">
                         胶片排布轨（第 1 镜默认作为封面底图）
                       </span>
-                      <span className="font-mono text-gold-core">
+                      <span className="font-mono font-medium text-amber-700">
                         支持导出 3:4 / 9:16 / 16:9 静图
                       </span>
                     </div>
@@ -359,9 +359,9 @@ export default function DirectorPipeline() {
                       {selectedAngles.map((aIdx, order) => (
                         <div
                           key={aIdx}
-                          className="inline-flex items-center gap-2 rounded-lg border border-white/12 bg-black/50 px-2.5 py-1.5 text-xs text-white"
+                          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800"
                         >
-                          <span className="rounded bg-violet-600 px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                          <span className="rounded bg-violet-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
                             {order === 0 ? "#1 封面" : `#${order + 1}`}
                           </span>
                           <span>{DIRECTION_ANGLES[aIdx].room}</span>
@@ -373,13 +373,13 @@ export default function DirectorPipeline() {
               )}
 
               {activeId === "director" && (
-                <div className="rounded-2xl border border-white/[0.09] bg-[#070a13] p-5">
-                  <div className="flex items-center justify-between border-b border-white/[0.07] pb-3.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                      <Sliders className="h-4 w-4 text-violet-400" />
+                <div className="rounded-2xl border border-slate-200/90 bg-slate-50/90 p-5">
+                  <div className="flex items-center justify-between border-b border-slate-200/80 pb-3.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                      <Sliders className="h-4 w-4 text-violet-600" />
                       <span>模块化导演配置台（部件自由拼装）</span>
                     </div>
-                    <span className="inline-flex items-center gap-1 text-[11px] text-violet-300">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-violet-700">
                       <RefreshCw className="h-3 w-3" />
                       同步云端模板库
                     </span>
@@ -402,8 +402,8 @@ export default function DirectorPipeline() {
                             onClick={() => setStyleChoice(i)}
                             className={`rounded-xl border p-3 text-left transition-all ${
                               styleChoice === i
-                                ? "border-violet-400 bg-violet-500/16 text-white"
-                                : "border-white/[0.08] bg-white/[0.025] text-slate-300 hover:border-white/20"
+                                ? "border-violet-500 bg-violet-50 text-violet-950 shadow-xs"
+                                : "border-slate-200 bg-white text-slate-700 hover:border-violet-200"
                             }`}
                           >
                             <div className="text-xs font-bold">{style.name}</div>
@@ -416,29 +416,29 @@ export default function DirectorPipeline() {
                     </div>
 
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3.5">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                          <Sparkles className="h-3.5 w-3.5 text-gold-core" />
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                          <Sparkles className="h-3.5 w-3.5 text-amber-600" />
                           <span>封面样式</span>
                         </div>
                         <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-                          <span className="rounded-md border border-violet-400/40 bg-violet-500/20 px-2 py-1 text-violet-200">
+                          <span className="rounded-md border border-violet-200 bg-violet-50 px-2 py-1 font-medium text-violet-700">
                             三行实景大字（视频号推荐）
                           </span>
-                          <span className="rounded-md border border-white/10 bg-black/40 px-2 py-1 text-ink-muted">
+                          <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-slate-500">
                             品牌信息栏封面
                           </span>
                         </div>
                       </div>
 
-                      <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3.5">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                          <Music className="h-3.5 w-3.5 text-cyan-signal" />
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                          <Music className="h-3.5 w-3.5 text-sky-600" />
                           <span>音色与背景音乐合集</span>
                         </div>
-                        <div className="mt-2 flex items-center justify-between rounded-lg bg-black/45 px-2.5 py-1.5 text-xs">
-                          <span className="text-slate-200">本人复刻音色 · 已就绪</span>
-                          <span className="font-mono text-[10px] text-emerald-300">
+                        <div className="mt-2 flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1.5 text-xs">
+                          <span className="font-medium text-slate-800">本人复刻音色 · 已就绪</span>
+                          <span className="font-mono text-[10px] font-semibold text-emerald-700">
                             BGM 14%
                           </span>
                         </div>
@@ -449,22 +449,22 @@ export default function DirectorPipeline() {
               )}
 
               {activeId === "review" && (
-                <div className="rounded-2xl border border-white/[0.09] bg-[#070a13] p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                      <FileCheck2 className="h-4 w-4 text-violet-400" />
+                <div className="rounded-2xl border border-slate-200/90 bg-slate-50/90 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                      <FileCheck2 className="h-4 w-4 text-violet-600" />
                       <span>封面与口播统一限字核对台</span>
                     </div>
-                    <span className="rounded-full border border-gold-core/35 bg-gold-core/12 px-2.5 py-0.5 text-[11px] font-medium text-gold-core">
+                    <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-800">
                       待审核 · 修订 v2
                     </span>
                   </div>
 
                   {/* Interactive second-line cover headline switcher */}
-                  <div className="mt-4 rounded-xl border border-white/[0.08] bg-white/[0.025] p-3.5">
+                  <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3.5">
                     <div className="flex items-center justify-between text-[11px] text-ink-muted">
                       <span>三行封面主卖点（点击切换实测效果）</span>
-                      <span className="font-mono text-emerald-300">字数合规 ✓</span>
+                      <span className="font-mono font-semibold text-emerald-700">字数合规 ✓</span>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {[
@@ -478,15 +478,16 @@ export default function DirectorPipeline() {
                           onClick={() => setCoverLine2(line)}
                           className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
                             coverLine2 === line
-                              ? "bg-gold-core text-slate-950"
-                              : "bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]"
+                              ? "bg-amber-500 text-white shadow-xs"
+                              : "bg-slate-100 text-slate-700 hover:bg-slate-200/80"
                           }`}
                         >
                           {line}
                         </button>
                       ))}
                     </div>
-                    <div className="mt-3 rounded-lg bg-black/55 px-3 py-2 text-center">
+                    {/* Dark video-frame preview bar so yellow cover text stays authentic & crisp */}
+                    <div className="mt-3 rounded-lg bg-slate-900 px-3 py-2.5 text-center shadow-inner">
                       <span className="text-xs font-bold text-white">融科橄榄城 · </span>
                       <span className="text-sm font-black text-[#fde047]">{coverLine2}</span>
                       <span className="text-xs text-slate-300"> · 138.6㎡</span>
@@ -494,38 +495,38 @@ export default function DirectorPipeline() {
                   </div>
 
                   {/* Script length meter */}
-                  <div className="mt-3.5 rounded-xl border border-white/[0.08] bg-white/[0.025] p-3.5">
+                  <div className="mt-3.5 rounded-xl border border-slate-200 bg-white p-3.5">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-200">口播正文预览</span>
-                      <span className="tabular-nums font-mono text-emerald-300">
+                      <span className="font-semibold text-slate-900">口播正文预览</span>
+                      <span className="tabular-nums font-mono font-semibold text-emerald-700">
                         108 / 120 字 · 约 24 秒
                       </span>
                     </div>
                     <p className="mt-2 text-xs leading-relaxed text-ink-body">
                       这套融科橄榄城138平南北通透大三居，一进门就是方正大横厅，落地窗全天采光通透。业主自住保养得像新房一样，主卧带独立卫浴和衣帽间，步行几分钟到地铁口。想看实地细节或约看房，评论区留个言我随时安排。
                     </p>
-                    <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                      <div className="h-full w-[86%] rounded-full bg-gradient-to-r from-violet-500 to-emerald-400" />
+                    <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div className="h-full w-[86%] rounded-full bg-gradient-to-r from-violet-600 to-emerald-500" />
                     </div>
                   </div>
                 </div>
               )}
 
               {activeId === "publish" && (
-                <div className="rounded-2xl border border-white/[0.09] bg-[#070a13] p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                      <Send className="h-4 w-4 text-violet-400" />
+                <div className="rounded-2xl border border-slate-200/90 bg-slate-50/90 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                      <Send className="h-4 w-4 text-violet-600" />
                       <span>作品与发布 · 双平台独立分发台</span>
                     </div>
-                    <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] p-0.5 text-[11px]">
+                    <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5 text-[11px]">
                       <button
                         type="button"
                         onClick={() => setPublishPlatform("wechat")}
                         className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
                           publishPlatform === "wechat"
-                            ? "bg-emerald-500/25 text-emerald-200"
-                            : "text-ink-muted hover:text-white"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "text-slate-500 hover:text-slate-900"
                         }`}
                       >
                         微信视频号
@@ -535,8 +536,8 @@ export default function DirectorPipeline() {
                         onClick={() => setPublishPlatform("douyin")}
                         className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
                           publishPlatform === "douyin"
-                            ? "bg-violet-500/25 text-violet-200"
-                            : "text-ink-muted hover:text-white"
+                            ? "bg-violet-100 text-violet-800"
+                            : "text-slate-500 hover:text-slate-900"
                         }`}
                       >
                         抖音
@@ -546,38 +547,38 @@ export default function DirectorPipeline() {
 
                   {/* 3-stage pipeline summary */}
                   <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-2.5">
+                    <div className="rounded-xl border border-slate-200 bg-white p-2.5">
                       <div className="font-mono text-[10px] text-ink-muted">01 · 生产中</div>
-                      <div className="mt-1 text-sm font-bold text-white">本机 1080p</div>
+                      <div className="mt-1 text-sm font-bold text-slate-900">本机 1080p</div>
                     </div>
-                    <div className="rounded-xl border border-violet-400/35 bg-violet-500/12 p-2.5">
-                      <div className="font-mono text-[10px] text-violet-300">02 · 成片验收</div>
-                      <div className="mt-1 text-sm font-bold text-white">预览通过 ✓</div>
+                    <div className="rounded-xl border border-violet-200 bg-violet-50/80 p-2.5">
+                      <div className="font-mono text-[10px] font-semibold text-violet-700">02 · 成片验收</div>
+                      <div className="mt-1 text-sm font-bold text-slate-900">预览通过 ✓</div>
                     </div>
-                    <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-2.5">
-                      <div className="font-mono text-[10px] text-emerald-300">03 · 发布队列</div>
-                      <div className="mt-1 text-sm font-bold text-white">独立核验</div>
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5">
+                      <div className="font-mono text-[10px] font-semibold text-emerald-700">03 · 发布队列</div>
+                      <div className="mt-1 text-sm font-bold text-slate-900">独立核验</div>
                     </div>
                   </div>
 
                   {/* Platform specific publish preview */}
-                  <div className="mt-4 rounded-xl border border-white/[0.09] bg-[#0c101d] p-4">
+                  <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span
                           className={`rounded-md px-2 py-0.5 text-xs font-bold ${
                             publishPlatform === "wechat"
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-slate-100 text-slate-950"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-slate-900 text-white"
                           }`}
                         >
                           {publishPlatform === "wechat" ? "微信视频号" : "抖音"}
                         </span>
-                        <span className="text-xs font-semibold text-white">
+                        <span className="text-xs font-semibold text-slate-900">
                           融科橄榄城138㎡南北通透大三居实景带看
                         </span>
                       </div>
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
                         <CheckCircle2 className="h-3 w-3" />
                         {publishPlatform === "wechat" ? "支持立即 / 定时发布" : "草稿与正式严格区分"}
                       </span>
@@ -587,7 +588,7 @@ export default function DirectorPipeline() {
                       {["#高新好房", "#实拍带看", "#南北通透三居", "#VR看房"].map((tag) => (
                         <span
                           key={tag}
-                          className="inline-flex items-center gap-0.5 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-violet-200"
+                          className="inline-flex items-center gap-0.5 rounded-md border border-violet-200/80 bg-violet-50 px-2 py-0.5 font-medium text-violet-700"
                         >
                           <Hash className="h-2.5 w-2.5 opacity-60" />
                           {tag.slice(1)}
@@ -595,15 +596,15 @@ export default function DirectorPipeline() {
                       ))}
                     </div>
 
-                    <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3 text-[11px] text-ink-muted">
+                    <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-3 text-[11px] text-ink-muted">
                       <span className="inline-flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5 text-gold-core" />
+                        <Clock className="h-3.5 w-3.5 text-amber-600" />
                         {publishPlatform === "wechat"
                           ? "自动保留 AI 内容声明标记 · 3:4 封面不裁字"
                           : "同一成片独立配置账号、标题与封面，互不覆盖"}
                       </span>
-                      <span className="inline-flex items-center gap-1 font-medium text-slate-200">
-                        <Play className="h-3 w-3 text-violet-400" />
+                      <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                        <Play className="h-3 w-3 text-violet-600" />
                         可随时导出 MP4
                       </span>
                     </div>

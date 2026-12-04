@@ -12,38 +12,38 @@ const showContact = hasContactConfigured();
   description="下载 AI来客 Windows 与 macOS 桌面客户端。内置 FFmpeg 与本机渲染引擎，安装即用。"
 >
   <!-- Hero Header -->
-  <section class="relative overflow-hidden border-b border-white/[0.07] pt-14 pb-16 sm:pt-20 sm:pb-20">
+  <section class="relative overflow-hidden border-b border-slate-200/80 pt-14 pb-16 sm:pt-20 sm:pb-20">
     <div aria-hidden="true" class="pointer-events-none absolute inset-0 -z-10">
-      <div class="bg-cinema-grid absolute inset-0 opacity-50 [mask-image:radial-gradient(ellipse_75%_65%_at_50%_0%,#000_35%,transparent_100%)]" />
+      <div class="bg-cinema-grid absolute inset-0 opacity-70 [mask-image:radial-gradient(ellipse_75%_65%_at_50%_0%,#000_35%,transparent_100%)]" />
       <div
         class="absolute -top-36 left-1/2 h-[380px] w-[760px] -translate-x-1/2 rounded-full blur-[110px]"
-        style="background: radial-gradient(circle, rgba(124,58,237,0.3) 0%, rgba(245,194,107,0.1) 55%, transparent 80%);"
+        style="background: radial-gradient(circle, rgba(139,92,246,0.16) 0%, rgba(251,191,36,0.09) 55%, transparent 80%);"
       />
     </div>
 
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div class="max-w-3xl">
-        <div class="inline-flex flex-wrap items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/12 px-3.5 py-1 font-mono text-xs font-medium text-violet-200">
+        <div class="inline-flex flex-wrap items-center gap-2 rounded-full border border-violet-200 bg-violet-50 px-3.5 py-1 font-mono text-xs font-semibold text-violet-700">
           <span>DESKTOP CLIENT</span>
-          <span class="text-white/25">|</span>
+          <span class="text-violet-300">|</span>
           <span class="tabular-nums">v{releaseDownloads.version} {releaseDownloads.channel}</span>
-          <span class="text-white/25">|</span>
+          <span class="text-violet-300">|</span>
           <span class="tabular-nums">{releaseDownloads.releaseDate}</span>
         </div>
 
-        <h1 class="mt-5 text-3xl font-black tracking-tight text-white sm:text-5xl">
+        <h1 class="mt-5 text-3xl font-black tracking-tight text-slate-900 sm:text-5xl">
           获取 <span class="text-gradient-prism">AI来客</span> 桌面客户端
         </h1>
 
-        <p class="mt-4 text-base leading-relaxed text-ink-body">
+        <p class="mt-4 text-base leading-relaxed text-slate-600">
           {releaseDownloads.summary}
         </p>
 
         <div class="mt-6 flex flex-wrap gap-2.5">
           {
             releaseDownloads.bundledRuntimeNotes.map((note) => (
-              <span class="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-3.5 py-1.5 text-xs text-slate-200">
-                <span class="text-emerald-400">✓</span>
+              <span class="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs">
+                <span class="font-bold text-emerald-600">✓</span>
                 {note}
               </span>
             ))
@@ -53,20 +53,20 @@ const showContact = hasContactConfigured();
 
       {
         !anyDownloadReady && (
-          <div class="mt-8 rounded-2xl border border-gold-core/35 bg-gold-core/[0.08] p-5 backdrop-blur-md">
+          <div class="mt-8 rounded-2xl border border-amber-200 bg-amber-50/90 p-5 shadow-xs">
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <div class="flex items-center gap-2 text-sm font-bold text-gold-core">
-                  <span class="h-2 w-2 animate-pulse rounded-full bg-gold-core" />
+                <div class="flex items-center gap-2 text-sm font-bold text-amber-800">
+                  <span class="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
                   <span>公开下载分发通道正在准备中</span>
                 </div>
-                <p class="mt-1.5 text-xs leading-relaxed text-amber-100/80">
+                <p class="mt-1.5 text-xs leading-relaxed text-amber-900/80">
                   Windows 与 macOS（Apple Silicon / Intel）安装包直链即将开放。当前内测阶段账号由管理员统一开通，您可先查阅使用帮助熟悉操作流程，待分发直链配置后此处自动变为可下载状态。
                 </p>
               </div>
               <a
                 href="/docs/getting-started"
-                class="btn-cinema-glass inline-flex shrink-0 items-center justify-center rounded-full border-gold-core/40 px-5 py-2.5 text-xs font-semibold text-gold-core hover:text-white"
+                class="btn-cinema-glass inline-flex shrink-0 items-center justify-center rounded-full border-amber-300 px-5 py-2.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
               >
                 先看 5 分钟快速上手 →
               </a>
@@ -78,17 +78,17 @@ const showContact = hasContactConfigured();
   </section>
 
   <!-- Platform Cards with Client-Side OS Auto-Detection -->
-  <section class="border-b border-white/[0.07] bg-[#070912] py-14 sm:py-20">
+  <section class="border-b border-slate-200/80 bg-[#f4f6fc] py-14 sm:py-20">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-      <div class="mb-6 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+      <div class="mb-6 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
         <span id="os-detect-banner" class="inline-flex items-center gap-2">
-          <span class="h-1.5 w-1.5 rounded-full bg-violet-400" />
+          <span class="h-1.5 w-1.5 rounded-full bg-violet-500" />
           <span>支持 Windows 64 位与 macOS 全系芯片</span>
         </span>
-        <div class="flex flex-wrap gap-4">
-          <a href="/docs/tutorials/" class="text-violet-300 transition-colors hover:text-white">观看新手教程</a>
-          <a href="/changelog" class="text-violet-300 transition-colors hover:text-white">
-          查看 v{releaseDownloads.version} 全部更新项 →
+        <div class="flex flex-wrap gap-4 font-medium">
+          <a href="/docs/tutorials/" class="text-violet-700 transition-colors hover:text-violet-900">观看新手教程</a>
+          <a href="/changelog" class="text-violet-700 transition-colors hover:text-violet-900">
+            查看 v{releaseDownloads.version} 全部更新项 →
           </a>
         </div>
       </div>
@@ -101,18 +101,18 @@ const showContact = hasContactConfigured();
               <div
                 data-platform-card={pkg.id}
                 class:list={[
-                  "glass-panel relative flex flex-col justify-between rounded-3xl p-6 transition-all duration-300 hover:border-white/20",
-                  pkg.recommended && "border-violet-400/40 shadow-[0_0_50px_-20px_rgba(139,92,246,0.5)]",
+                  "glass-panel relative flex flex-col justify-between rounded-3xl p-6 transition-all duration-300 hover:-translate-y-0.5 hover:border-violet-300",
+                  pkg.recommended && "border-violet-300 ring-1 ring-violet-200/70",
                 ]}
               >
                 <div>
                   <div class="flex items-start justify-between gap-3">
                     <div>
-                      <h2 class="text-xl font-bold text-white">{pkg.name}</h2>
-                      <div class="mt-1 flex items-center gap-2 text-xs text-ink-muted">
+                      <h2 class="text-xl font-bold text-slate-900">{pkg.name}</h2>
+                      <div class="mt-1 flex items-center gap-2 text-xs text-slate-500">
                         <span>{pkg.archLabel}</span>
                         <span>·</span>
-                        <span class="font-mono text-slate-300">{pkg.format}</span>
+                        <span class="font-mono text-slate-700">{pkg.format}</span>
                       </div>
                     </div>
                     <span
@@ -120,23 +120,23 @@ const showContact = hasContactConfigured();
                       class:list={[
                         "rounded-full px-2.5 py-1 text-[11px] font-semibold",
                         pkg.recommended
-                          ? "border border-violet-400/35 bg-violet-500/20 text-violet-200"
-                          : "hidden border border-gold-core/40 bg-gold-core/15 text-gold-core",
+                          ? "border border-violet-200 bg-violet-50 text-violet-700"
+                          : "hidden border border-amber-200 bg-amber-50 text-amber-800",
                       ]}
                     >
                       {pkg.recommended ? "常用推荐" : "匹配本机"}
                     </span>
                   </div>
 
-                  <div class="mt-5 space-y-2.5 rounded-2xl border border-white/[0.08] bg-black/40 p-4 text-xs">
+                  <div class="mt-5 space-y-2.5 rounded-2xl border border-slate-200/85 bg-slate-50/90 p-4 text-xs">
                     <div class="flex items-center justify-between gap-2">
-                      <span class="text-ink-muted">系统要求</span>
-                      <span class="font-medium text-slate-200">{pkg.minOs}</span>
+                      <span class="text-slate-500">系统要求</span>
+                      <span class="font-semibold text-slate-800">{pkg.minOs}</span>
                     </div>
                     <div class="flex items-center justify-between gap-2">
-                      <span class="text-ink-muted">安装包名</span>
+                      <span class="text-slate-500">安装包名</span>
                       <span
-                        class="truncate font-mono text-[11px] text-violet-200"
+                        class="truncate font-mono text-[11px] font-medium text-violet-700"
                         title={pkg.filename}
                       >
                         {pkg.filename}
@@ -144,23 +144,23 @@ const showContact = hasContactConfigured();
                     </div>
                     {pkg.size && (
                       <div class="flex items-center justify-between gap-2">
-                        <span class="text-ink-muted">文件大小</span>
-                        <span class="tabular-nums font-medium text-slate-200">{pkg.size}</span>
+                        <span class="text-slate-500">文件大小</span>
+                        <span class="tabular-nums font-semibold text-slate-800">{pkg.size}</span>
                       </div>
                     )}
                   </div>
 
-                  <ul class="mt-5 space-y-2.5 text-xs leading-relaxed text-ink-body">
+                  <ul class="mt-5 space-y-2.5 text-xs leading-relaxed text-slate-600">
                     {pkg.highlights.map((item) => (
                       <li class="flex items-start gap-2">
-                        <span class="mt-0.5 text-violet-400">✦</span>
+                        <span class="mt-0.5 text-violet-600">✦</span>
                         <span>{item}</span>
                       </li>
                     ))}
                   </ul>
                 </div>
 
-                <div class="mt-6 border-t border-white/[0.08] pt-5">
+                <div class="mt-6 border-t border-slate-200/80 pt-5">
                   {hasUrl ? (
                     <a
                       href={pkg.url}
@@ -172,16 +172,16 @@ const showContact = hasContactConfigured();
                     <button
                       type="button"
                       disabled
-                      class="inline-flex h-11 w-full cursor-not-allowed items-center justify-center rounded-full border border-white/[0.09] bg-white/[0.03] px-4 text-sm font-medium text-ink-muted"
+                      class="inline-flex h-11 w-full cursor-not-allowed items-center justify-center rounded-full border border-slate-200 bg-slate-100 px-4 text-sm font-medium text-slate-400"
                     >
                       安装包直链即将开放
                     </button>
                   )}
 
                   {pkg.sha256 && (
-                    <div class="mt-3 rounded-xl border border-white/[0.07] bg-black/40 px-3 py-2 text-[11px] text-ink-muted">
-                      <div class="font-medium text-slate-300">SHA-256 校验值</div>
-                      <code class="mt-1 block break-all font-mono text-[10px] text-ink-muted">
+                    <div class="mt-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
+                      <div class="font-semibold text-slate-700">SHA-256 校验值</div>
+                      <code class="mt-1 block break-all font-mono text-[10px] text-slate-500">
                         {pkg.sha256}
                       </code>
                     </div>
@@ -196,30 +196,30 @@ const showContact = hasContactConfigured();
   </section>
 
   <!-- Installation FAQ & Recommended Specs -->
-  <section class="py-16 sm:py-20">
+  <section class="bg-white py-16 sm:py-20">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div class="grid gap-8 lg:grid-cols-12">
         <div class="lg:col-span-7">
-          <h2 class="text-2xl font-bold text-white">安装与首次使用说明</h2>
+          <h2 class="text-2xl font-bold text-slate-900">安装与首次使用说明</h2>
           <div class="mt-6 space-y-4">
             <div class="glass-panel rounded-2xl p-5">
-              <h3 class="text-sm font-bold text-white">1. 如何区分 macOS Apple Silicon 与 Intel 版本？</h3>
-              <p class="mt-2 text-sm leading-relaxed text-ink-muted">
-                点击 Mac 左上角苹果菜单 →「关于本机」，若「芯片」显示 Apple M1 / M2 / M3 / M4，请选择 <strong class="text-white">macOS Apple Silicon (arm64)</strong>；若「处理器」显示 Intel，请选择 <strong class="text-white">macOS Intel (x64)</strong>。
+              <h3 class="text-sm font-bold text-slate-900">1. 如何区分 macOS Apple Silicon 与 Intel 版本？</h3>
+              <p class="mt-2 text-sm leading-relaxed text-slate-600">
+                点击 Mac 左上角苹果菜单 →「关于本机」，若「芯片」显示 Apple M1 / M2 / M3 / M4，请选择 <strong class="text-slate-900">macOS Apple Silicon (arm64)</strong>；若「处理器」显示 Intel，请选择 <strong class="text-slate-900">macOS Intel (x64)</strong>。
               </p>
             </div>
 
             <div class="glass-panel rounded-2xl p-5">
-              <h3 class="text-sm font-bold text-white">2. 软件更新与旧版数据会保留吗？</h3>
-              <p class="mt-2 text-sm leading-relaxed text-ink-muted">
+              <h3 class="text-sm font-bold text-slate-900">2. 软件更新与旧版数据会保留吗？</h3>
+              <p class="mt-2 text-sm leading-relaxed text-slate-600">
                 发现新版本时，工作台右上角会自动提示后台下载；制作或发布任务进行中会自动延后打扰。覆盖安装新版时，原有登录状态、平台绑定会话与本机缓存均完整保留。
               </p>
             </div>
 
             <div class="glass-panel rounded-2xl p-5">
-              <h3 class="text-sm font-bold text-white">3. 账号、单设备规则与积分如何开通？</h3>
-              <p class="mt-2 text-sm leading-relaxed text-ink-muted">
-                账号由管理员在独立 Web 后台开通，同一账号一次可在一台桌面设备使用（切机确认后原设备自动下线）。支持通过兑换码或后台充值创作积分，详见 <a href="/docs/credits-billing" class="font-medium text-violet-300 underline underline-offset-2 hover:text-gold-core">积分与计费说明</a>。
+              <h3 class="text-sm font-bold text-slate-900">3. 账号、单设备规则与积分如何开通？</h3>
+              <p class="mt-2 text-sm leading-relaxed text-slate-600">
+                账号由管理员在独立 Web 后台开通，支持手机号或邮箱登录及短信验证码登录，同一账号一次可在一台桌面设备使用（切机确认后原设备自动下线）。支持通过兑换码或后台充值创作积分，详见 <a href="/docs/credits-billing" class="font-semibold text-violet-700 underline underline-offset-2 hover:text-violet-900">积分与计费说明</a>。
               </p>
             </div>
           </div>
@@ -227,31 +227,31 @@ const showContact = hasContactConfigured();
 
         <div class="lg:col-span-5">
           <div class="glass-panel beam-border rounded-3xl p-6 sm:p-7">
-            <h2 class="text-lg font-bold text-white">推荐硬件与素材规格</h2>
+            <h2 class="text-lg font-bold text-slate-900">推荐硬件与素材规格</h2>
             <dl class="mt-5 space-y-3.5 text-sm">
-              <div class="flex justify-between gap-4 border-b border-white/[0.08] pb-3">
-                <dt class="text-ink-muted">推荐内存</dt>
-                <dd class="font-semibold text-white">8 GB 及以上（推荐 16 GB）</dd>
+              <div class="flex justify-between gap-4 border-b border-slate-200/80 pb-3">
+                <dt class="text-slate-500">推荐内存</dt>
+                <dd class="font-semibold text-slate-900">8 GB 及以上（推荐 16 GB）</dd>
               </div>
-              <div class="flex justify-between gap-4 border-b border-white/[0.08] pb-3">
-                <dt class="text-ink-muted">可用磁盘空间</dt>
-                <dd class="font-semibold text-white">至少 4 GB（可配云库释放空间）</dd>
+              <div class="flex justify-between gap-4 border-b border-slate-200/80 pb-3">
+                <dt class="text-slate-500">可用磁盘空间</dt>
+                <dd class="font-semibold text-slate-900">至少 4 GB（可配云库释放空间）</dd>
               </div>
-              <div class="flex justify-between gap-4 border-b border-white/[0.08] pb-3">
-                <dt class="text-ink-muted">推荐分辨率</dt>
-                <dd class="font-semibold text-white">1280×800 及以上（自适应窗口）</dd>
+              <div class="flex justify-between gap-4 border-b border-slate-200/80 pb-3">
+                <dt class="text-slate-500">推荐分辨率</dt>
+                <dd class="font-semibold text-slate-900">1280×800 及以上（自适应窗口）</dd>
               </div>
               <div class="flex justify-between gap-4">
-                <dt class="text-ink-muted">真人开场原片</dt>
-                <dd class="font-semibold text-white">MP4 · 2–30 秒 · 支持软件内截取</dd>
+                <dt class="text-slate-500">真人开场原片</dt>
+                <dd class="font-semibold text-slate-900">MP4 / MOV / MKV · 2–30 秒</dd>
               </div>
             </dl>
 
             {
               showContact && (
-                <div class="mt-6 border-t border-white/[0.08] pt-5 text-sm">
-                  <div class="font-semibold text-white">需要开通账号或门店部署协助？</div>
-                  <div class="mt-2 space-y-1 text-xs text-ink-muted">
+                <div class="mt-6 border-t border-slate-200/80 pt-5 text-sm">
+                  <div class="font-semibold text-slate-900">需要开通账号或门店部署协助？</div>
+                  <div class="mt-2 space-y-1 text-xs text-slate-600">
                     {siteConfig.contact.email && <div>邮箱：{siteConfig.contact.email}</div>}
                     {siteConfig.contact.wechatId && <div>微信：{siteConfig.contact.wechatId}</div>}
                     {siteConfig.contact.consultUrl && (
@@ -259,7 +259,7 @@ const showContact = hasContactConfigured();
                         href={siteConfig.contact.consultUrl}
                         target="_blank"
                         rel="noreferrer"
-                        class="inline-block pt-1 font-semibold text-gold-core hover:underline"
+                        class="inline-block pt-1 font-semibold text-violet-700 hover:underline"
                       >
                         在线预约演示与开通 →
                       </a>
@@ -269,16 +269,16 @@ const showContact = hasContactConfigured();
               )
             }
 
-            <div class="mt-6 flex flex-wrap gap-2.5 border-t border-white/[0.08] pt-5">
+            <div class="mt-6 flex flex-wrap gap-2.5 border-t border-slate-200/80 pt-5">
               <a
                 href="/changelog"
-                class="btn-cinema-glass inline-flex items-center rounded-full px-4 py-2 text-xs font-semibold text-slate-200"
+                class="btn-cinema-glass inline-flex items-center rounded-full px-4 py-2 text-xs font-semibold"
               >
                 查看 v{releaseDownloads.version} 更新日志
               </a>
               <a
                 href="/docs"
-                class="btn-cinema-glass inline-flex items-center rounded-full px-4 py-2 text-xs font-semibold text-slate-200"
+                class="btn-cinema-glass inline-flex items-center rounded-full px-4 py-2 text-xs font-semibold"
               >
                 进入使用帮助
               </a>
@@ -307,7 +307,7 @@ const showContact = hasContactConfigured();
       const banner = document.getElementById("os-detect-banner");
       if (banner) {
         banner.innerHTML =
-          '<span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span><span class="text-slate-200">' +
+          '<span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span><span class="font-medium text-slate-800">' +
           label +
           "</span>";
       }
@@ -316,8 +316,8 @@ const showContact = hasContactConfigured();
       const badge = document.querySelector('[data-platform-badge="' + detected + '"]');
       if (card) {
         card.classList.add(
-          "border-gold-core/50",
-          "shadow-[0_0_55px_-18px_rgba(245,194,107,0.4)]",
+          "border-violet-400",
+          "shadow-[0_20px_50px_-20px_rgba(124,58,237,0.28)]",
         );
       }
       if (badge) {

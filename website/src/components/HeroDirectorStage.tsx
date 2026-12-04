@@ -15,10 +15,10 @@ import {
 import PanoramaViewer from "./PanoramaViewer";
 
 const THEMES = [
-  { id: "violet", name: "皇冠紫", primary: "#8b5cf6", glow: "rgba(139,92,246,0.42)" },
-  { id: "blue", name: "经典蓝", primary: "#3b82f6", glow: "rgba(59,130,246,0.42)" },
-  { id: "emerald", name: "松石绿", primary: "#10b981", glow: "rgba(16,185,129,0.42)" },
-  { id: "rose", name: "玫瑰红", primary: "#ec4899", glow: "rgba(236,72,153,0.42)" },
+  { id: "violet", name: "皇冠紫", primary: "#7c3aed", glow: "rgba(124,58,237,0.20)" },
+  { id: "blue", name: "经典蓝", primary: "#2563eb", glow: "rgba(37,99,235,0.20)" },
+  { id: "emerald", name: "松石绿", primary: "#059669", glow: "rgba(5,150,105,0.20)" },
+  { id: "rose", name: "玫瑰红", primary: "#db2777", glow: "rgba(219,39,119,0.20)" },
 ] as const;
 
 interface FilmShot {
@@ -157,25 +157,25 @@ export default function HeroDirectorStage() {
         aria-hidden="true"
         className="pointer-events-none absolute -inset-x-6 -top-10 -bottom-8 -z-10 rounded-[36px] blur-3xl transition-colors duration-700"
         style={{
-          background: `radial-gradient(60% 55% at 50% 18%, ${theme.glow}, rgba(245,194,107,0.12) 55%, transparent 80%)`,
+          background: `radial-gradient(60% 55% at 50% 18%, ${theme.glow}, rgba(245,158,11,0.10) 55%, transparent 80%)`,
         }}
       />
 
-      {/* Main Studio Window Frame */}
-      <div className="beam-border overflow-hidden rounded-3xl border border-white/[0.12] bg-[#090c16]/95 shadow-[0_36px_120px_-24px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-2xl">
+      {/* Main Studio Window Frame (Light 「明净工作台」 Chrome) */}
+      <div className="beam-border overflow-hidden rounded-3xl border border-slate-200/90 bg-white/95 shadow-[0_32px_90px_-24px_rgba(15,23,42,0.16),0_8px_24px_-8px_rgba(124,58,237,0.08)] backdrop-blur-xl">
         {/* macOS / Studio Top Chrome */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0c101d]/95 px-4 py-3 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/85 bg-slate-50/95 px-4 py-3 sm:px-5">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]/85" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]/85" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]/85" />
+              <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />
+              <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
+              <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
             </div>
-            <span className="ml-1.5 text-xs font-semibold tracking-wide text-slate-200">
+            <span className="ml-1.5 text-xs font-semibold tracking-wide text-slate-800">
               AI来客 · 实时 360° VR 导播监视器
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
               本机渲染引擎就绪
             </span>
           </div>
@@ -189,7 +189,7 @@ export default function HeroDirectorStage() {
             <span className="hidden text-[11px] text-ink-muted sm:inline">
               客户端主题色
             </span>
-            <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2 py-1">
+            <div className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2 py-1 shadow-xs">
               {THEMES.map((t, i) => (
                 <button
                   key={t.id}
@@ -202,7 +202,7 @@ export default function HeroDirectorStage() {
                   style={{
                     backgroundColor: t.primary,
                     boxShadow:
-                      themeIdx === i ? `0 0 0 2px #0c101d, 0 0 0 3.5px ${t.primary}` : "none",
+                      themeIdx === i ? `0 0 0 2px #ffffff, 0 0 0 3.5px ${t.primary}` : "none",
                   }}
                 >
                   {themeIdx === i && <Check className="h-2.5 w-2.5 text-white" strokeWidth={3} />}
@@ -216,8 +216,8 @@ export default function HeroDirectorStage() {
         <div className="grid gap-5 p-4 sm:p-5 lg:grid-cols-12">
           {/* LEFT 7 COLS: True WebGL 360° VR Camera Viewport + 6-Shot Filmstrip */}
           <div className="flex flex-col justify-between gap-4 lg:col-span-7">
-            {/* 360° VR Viewport */}
-            <div className="viewfinder-corners relative overflow-hidden rounded-2xl border border-white/[0.1] bg-[#060810]">
+            {/* 360° VR Viewport (dark interior frame for vivid photography contrast) */}
+            <div className="viewfinder-corners relative overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-900 shadow-md">
               <div className="aspect-[16/10] w-full">
                 <PanoramaViewer
                   src={vrInfo.src}
@@ -240,17 +240,17 @@ export default function HeroDirectorStage() {
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0"
               >
-                <div className="absolute inset-x-0 top-1/3 h-px bg-white/[0.06]" />
-                <div className="absolute inset-x-0 top-2/3 h-px bg-white/[0.06]" />
-                <div className="absolute inset-y-0 left-1/3 w-px bg-white/[0.06]" />
-                <div className="absolute inset-y-0 left-2/3 w-px bg-white/[0.06]" />
+                <div className="absolute inset-x-0 top-1/3 h-px bg-white/[0.08]" />
+                <div className="absolute inset-x-0 top-2/3 h-px bg-white/[0.08]" />
+                <div className="absolute inset-y-0 left-1/3 w-px bg-white/[0.08]" />
+                <div className="absolute inset-y-0 left-2/3 w-px bg-white/[0.08]" />
                 {/* Center reticle */}
                 <div className="absolute top-1/2 left-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2">
-                  <span className="absolute top-1/2 left-0 h-px w-full bg-gold-core/45" />
-                  <span className="absolute top-0 left-1/2 h-full w-px bg-gold-core/45" />
+                  <span className="absolute top-1/2 left-0 h-px w-full bg-amber-300/60" />
+                  <span className="absolute top-0 left-1/2 h-full w-px bg-amber-300/60" />
                 </div>
                 {/* Soft edge vignette */}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/45" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/35" />
               </div>
 
               {/* Top HUD telemetry bar */}
@@ -263,7 +263,7 @@ export default function HeroDirectorStage() {
                   <span className="text-white/30">|</span>
                   <span className="tabular-nums text-slate-200">FOV 76°</span>
                   <span className="text-white/30">|</span>
-                  <span className="tabular-nums text-gold-core">
+                  <span className="tabular-nums text-amber-300">
                     YAW {telemetry.yaw >= 0 ? `+${telemetry.yaw}` : telemetry.yaw}°
                   </span>
                   <span className="hidden text-white/30 sm:inline">|</span>
@@ -277,8 +277,8 @@ export default function HeroDirectorStage() {
                     onClick={() => selectRoom("hotel")}
                     className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium backdrop-blur-md transition-all ${
                       activeShot.vrScene === "hotel"
-                        ? "border-white/30 bg-white/20 text-white"
-                        : "border-white/10 bg-black/50 text-slate-300 hover:bg-black/70 hover:text-white"
+                        ? "border-white/35 bg-white/25 text-white"
+                        : "border-white/15 bg-black/50 text-slate-200 hover:bg-black/70 hover:text-white"
                     }`}
                   >
                     主卧 VR
@@ -288,8 +288,8 @@ export default function HeroDirectorStage() {
                     onClick={() => selectRoom("living")}
                     className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium backdrop-blur-md transition-all ${
                       activeShot.vrScene === "living"
-                        ? "border-white/30 bg-white/20 text-white"
-                        : "border-white/10 bg-black/50 text-slate-300 hover:bg-black/70 hover:text-white"
+                        ? "border-white/35 bg-white/25 text-white"
+                        : "border-white/15 bg-black/50 text-slate-200 hover:bg-black/70 hover:text-white"
                     }`}
                   >
                     客厅 VR
@@ -307,20 +307,20 @@ export default function HeroDirectorStage() {
 
               {/* Bottom interactive drag hint */}
               <div className="pointer-events-none absolute right-3 bottom-3 left-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-3 py-1 text-[11px] text-slate-200 backdrop-blur-md">
-                  <Compass className="h-3.5 w-3.5 text-gold-core" />
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-3 py-1 text-[11px] text-slate-100 backdrop-blur-md">
+                  <Compass className="h-3.5 w-3.5 text-amber-300" />
                   <span>按住画面自由拖拽 · 实时体验 360° 自主取景</span>
                 </div>
-                <span className="rounded-md bg-black/60 px-2 py-1 font-mono text-[10px] text-slate-300 backdrop-blur-md">
+                <span className="rounded-md bg-black/60 px-2 py-1 font-mono text-[10px] text-slate-200 backdrop-blur-md">
                   镜头 #{activeShot.id} · {activeShot.label}
                 </span>
               </div>
             </div>
 
             {/* Bottom 6-Shot Filmstrip Rail */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0c101d]/90 p-3.5">
+            <div className="rounded-2xl border border-slate-200/85 bg-slate-50/90 p-3.5">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 font-semibold text-white">
+                <div className="flex items-center gap-2 font-semibold text-slate-900">
                   <Film className="h-3.5 w-3.5" style={{ color: theme.primary }} />
                   <span>6 镜导播胶片轨（点击切换机位与镜头）</span>
                 </div>
@@ -343,9 +343,9 @@ export default function HeroDirectorStage() {
                         isSelected
                           ? {
                               borderColor: theme.primary,
-                              boxShadow: `0 0 0 1px ${theme.primary}, 0 8px 24px -8px ${theme.glow}`,
+                              boxShadow: `0 0 0 1.5px ${theme.primary}, 0 8px 20px -8px ${theme.glow}`,
                             }
-                          : { borderColor: "rgba(255,255,255,0.09)" }
+                          : { borderColor: "rgba(15,23,42,0.12)" }
                       }
                     >
                       <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-900">
@@ -361,12 +361,12 @@ export default function HeroDirectorStage() {
                           style={{
                             backgroundColor: isSelected
                               ? theme.primary
-                              : "rgba(0,0,0,0.65)",
+                              : "rgba(15,23,42,0.72)",
                           }}
                         >
                           {idx === 0 ? "#1 封面" : `#${shot.id}`}
                         </span>
-                        <div className="absolute right-1 bottom-1 left-1 truncate text-[10px] font-medium text-slate-100">
+                        <div className="absolute right-1 bottom-1 left-1 truncate text-[10px] font-medium text-white">
                           {shot.label}
                         </div>
                       </div>
@@ -378,17 +378,17 @@ export default function HeroDirectorStage() {
           </div>
 
           {/* RIGHT 5 COLS: 9:16 Vertical Render & Cover Safe-Zone Simulator */}
-          <div className="flex flex-col justify-between gap-3.5 rounded-2xl border border-white/[0.08] bg-[#0c101d]/90 p-4 lg:col-span-5">
+          <div className="flex flex-col justify-between gap-3.5 rounded-2xl border border-slate-200/85 bg-slate-50/90 p-4 lg:col-span-5">
             {/* Mode Switcher */}
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/[0.07] bg-black/35 p-1">
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200/80 bg-slate-200/60 p-1">
               <button
                 type="button"
                 onClick={() => setMode("panorama")}
                 aria-pressed={mode === "panorama"}
                 className={`rounded-lg px-2.5 py-2 text-left text-xs transition-all ${
                   mode === "panorama"
-                    ? "bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
-                    : "text-ink-muted hover:text-slate-200"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 <div className="font-semibold">短视频带看</div>
@@ -400,8 +400,8 @@ export default function HeroDirectorStage() {
                 aria-pressed={mode === "agent"}
                 className={`rounded-lg px-2.5 py-2 text-left text-xs transition-all ${
                   mode === "agent"
-                    ? "bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
-                    : "text-ink-muted hover:text-slate-200"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 <div className="font-semibold">经纪人真人开场</div>
@@ -411,8 +411,8 @@ export default function HeroDirectorStage() {
 
             {/* Cover safe-zone bar */}
             <div className="flex items-center justify-between text-[11px]">
-              <span className="flex items-center gap-1.5 font-medium text-slate-300">
-                <Eye className="h-3.5 w-3.5 text-gold-core" />
+              <span className="flex items-center gap-1.5 font-medium text-slate-700">
+                <Eye className="h-3.5 w-3.5 text-amber-600" />
                 9:16 成片与封面实时预演
               </span>
               <button
@@ -421,21 +421,21 @@ export default function HeroDirectorStage() {
                 aria-pressed={showSafeZone}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition-colors ${
                   showSafeZone
-                    ? "border-gold-core/45 bg-gold-core/15 text-gold-core"
-                    : "border-white/10 bg-white/[0.04] text-ink-muted hover:text-white"
+                    ? "border-amber-300 bg-amber-50 text-amber-800"
+                    : "border-slate-200 bg-white text-slate-500 hover:text-slate-900"
                 }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    showSafeZone ? "bg-gold-core" : "bg-slate-500"
+                    showSafeZone ? "bg-amber-500" : "bg-slate-400"
                   }`}
                 />
                 视频号 3:4 安全区
               </button>
             </div>
 
-            {/* 9:16 Vertical Stage Preview */}
-            <div className="relative mx-auto aspect-[9/13.2] w-full max-w-[272px] overflow-hidden rounded-2xl border border-white/15 bg-slate-950 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.9)]">
+            {/* 9:16 Vertical Stage Preview (dark photo frame for realistic video cover) */}
+            <div className="relative mx-auto aspect-[9/13.2] w-full max-w-[272px] overflow-hidden rounded-2xl border border-slate-300/80 bg-slate-950 shadow-[0_18px_40px_-14px_rgba(15,23,42,0.35)]">
               <AnimatePresence mode="wait">
                 <motion.img
                   key={mode === "agent" ? "agent" : `shot-${activeShot.id}`}
@@ -449,15 +449,15 @@ export default function HeroDirectorStage() {
                 />
               </AnimatePresence>
 
-              <div className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/18 to-black/52" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/48" />
 
               {/* WeChat Channels 3:4 Safe Zone Overlay */}
               {showSafeZone && (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-[14%] bottom-[16%] border-y border-dashed border-gold-core/75 bg-gold-core/[0.03]"
+                  className="pointer-events-none absolute inset-x-0 top-[14%] bottom-[16%] border-y border-dashed border-amber-300/85 bg-amber-300/[0.04]"
                 >
-                  <span className="absolute -top-4 right-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[9px] text-gold-core">
+                  <span className="absolute -top-4 right-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[9px] text-amber-300">
                     视频号主页 3:4 安全区 · 零裁切
                   </span>
                 </div>
@@ -468,7 +468,7 @@ export default function HeroDirectorStage() {
                 <span className="inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-md">
                   {mode === "agent" ? (
                     <>
-                      <Volume2 className="h-3 w-3 text-gold-core" />
+                      <Volume2 className="h-3 w-3 text-amber-300" />
                       保留实拍原声
                     </>
                   ) : (
@@ -478,7 +478,7 @@ export default function HeroDirectorStage() {
                     </>
                   )}
                 </span>
-                <span className="rounded bg-black/60 px-1.5 py-0.5 font-mono text-[9px] text-slate-300">
+                <span className="rounded bg-black/60 px-1.5 py-0.5 font-mono text-[9px] text-slate-200">
                   1080p
                 </span>
               </div>
@@ -511,9 +511,9 @@ export default function HeroDirectorStage() {
 
               {/* Bottom AI Voice Waveform + Synced Subtitle */}
               <div className="absolute right-2.5 bottom-2.5 left-2.5 space-y-2">
-                <div className="rounded-xl border border-white/10 bg-black/72 px-2.5 py-2 backdrop-blur-md">
+                <div className="rounded-xl border border-white/15 bg-black/72 px-2.5 py-2 backdrop-blur-md">
                   <div className="mb-1.5 flex items-center justify-between text-[10px]">
-                    <span className="inline-flex items-center gap-1 font-medium text-slate-200">
+                    <span className="inline-flex items-center gap-1 font-medium text-slate-100">
                       <Mic className="h-3 w-3" style={{ color: theme.primary }} />
                       {mode === "agent" ? "开场原声 → 个人复刻音色" : "个人复刻音色配音"}
                     </span>
@@ -531,7 +531,7 @@ export default function HeroDirectorStage() {
                           {
                             height: `${Math.round(h * 100)}%`,
                             backgroundColor:
-                              i % 5 === 0 ? "#f5c26b" : theme.primary,
+                              i % 5 === 0 ? "#fbbf24" : theme.primary,
                             "--wave-dur": `${0.75 + (i % 5) * 0.16}s`,
                             "--wave-delay": `${(i % 7) * 0.09}s`,
                           } as React.CSSProperties
@@ -549,10 +549,10 @@ export default function HeroDirectorStage() {
             </div>
 
             {/* Batch Task Multiplier Strip */}
-            <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3">
+            <div className="rounded-xl border border-slate-200/85 bg-white p-3">
               <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="inline-flex items-center gap-1.5 text-ink-muted">
-                  <Layers className="h-3.5 w-3.5 text-slate-300" />
+                <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
+                  <Layers className="h-3.5 w-3.5 text-slate-500" />
                   一次配置批量出片
                 </span>
                 <div className="flex items-center gap-1">
@@ -563,8 +563,8 @@ export default function HeroDirectorStage() {
                       onClick={() => setBatchSize(n)}
                       className={`tabular-nums rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors ${
                         batchSize === n
-                          ? "text-white"
-                          : "bg-white/[0.05] text-ink-muted hover:text-white"
+                          ? "text-white shadow-xs"
+                          : "bg-slate-100 text-slate-600 hover:text-slate-900"
                       }`}
                       style={
                         batchSize === n ? { backgroundColor: theme.primary } : undefined
@@ -576,10 +576,10 @@ export default function HeroDirectorStage() {
                 </div>
               </div>
               <div className="mt-2 flex items-center justify-between text-xs">
-                <span className="tabular-nums text-slate-300">
-                  {batchSize} 套房源 → <strong className="text-white">{batchSize} 条独立成片任务</strong>
+                <span className="tabular-nums text-slate-600">
+                  {batchSize} 套房源 → <strong className="text-slate-900">{batchSize} 条独立成片任务</strong>
                 </span>
-                <span className="text-[11px] text-emerald-300">制作前清晰预估</span>
+                <span className="text-[11px] font-medium text-emerald-700">制作前清晰预估</span>
               </div>
             </div>
           </div>

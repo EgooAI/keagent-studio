@@ -23,7 +23,7 @@ const showContact = hasContactConfigured();
 ---
 
 <!doctype html>
-<html lang="zh-CN" class="dark">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -32,16 +32,16 @@ const showContact = hasContactConfigured();
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
-    <meta name="theme-color" content="#05060b" />
+    <meta name="theme-color" content="#f9fafe" />
     <link rel="icon" type="image/png" href="/brand/logo.png" />
   </head>
   <body class="relative flex min-h-screen flex-col bg-void text-ink-body antialiased">
-    <!-- Top floating ambient glass header -->
-    <header class="sticky top-0 z-50 border-b border-white/[0.07] bg-[#05060b]/78 backdrop-blur-xl supports-[backdrop-filter]:bg-[#05060b]/68">
+    <!-- Top floating frosted daylight header -->
+    <header class="sticky top-0 z-50 border-b border-slate-200/80 bg-white/84 backdrop-blur-xl supports-[backdrop-filter]:bg-white/76">
       <div class="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <!-- Brand lockup -->
         <a href="/" class="group flex items-center gap-3">
-          <div class="relative flex h-9 w-9 items-center justify-center rounded-xl drop-shadow-[0_0_16px_rgba(139,92,246,0.45)] transition-transform duration-300 group-hover:scale-105">
+          <div class="relative flex h-9 w-9 items-center justify-center rounded-xl shadow-[0_4px_14px_-4px_rgba(124,58,237,0.32)] transition-transform duration-300 group-hover:scale-105">
             <img
               src="/brand/logo.png"
               alt={siteConfig.name}
@@ -52,14 +52,14 @@ const showContact = hasContactConfigured();
           </div>
           <div class="flex flex-col leading-none">
             <div class="flex items-center gap-2">
-              <span class="text-[16px] font-bold tracking-tight text-white">
+              <span class="text-[16px] font-bold tracking-tight text-slate-900">
                 {siteConfig.name}
               </span>
-              <span class="hidden rounded-full border border-violet-400/25 bg-violet-500/12 px-2 py-0.5 font-mono text-[10px] font-medium text-violet-300 sm:inline-block">
+              <span class="hidden rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-violet-700 sm:inline-block">
                 v{releaseDownloads.version}
               </span>
             </div>
-            <span class="mt-0.5 hidden text-[11px] tracking-wide text-ink-muted sm:block">
+            <span class="mt-0.5 hidden text-[11px] tracking-wide text-slate-500 sm:block">
               {siteConfig.subtitle}
             </span>
           </div>
@@ -68,7 +68,7 @@ const showContact = hasContactConfigured();
         <!-- Center floating pill nav -->
         <nav
           aria-label="主导航"
-          class="hidden items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] p-1 md:flex"
+          class="hidden items-center gap-1 rounded-full border border-slate-200/85 bg-slate-100/75 p-1 md:flex"
         >
           {
             siteConfig.nav.map((item) => {
@@ -80,8 +80,8 @@ const showContact = hasContactConfigured();
                   class:list={[
                     "relative rounded-full px-4 py-1.5 text-[13px] font-medium transition-all duration-200",
                     active
-                      ? "bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
-                      : "text-ink-muted hover:bg-white/[0.05] hover:text-white",
+                      ? "bg-white text-violet-700 shadow-sm ring-1 ring-slate-200/80"
+                      : "text-slate-600 hover:bg-white/70 hover:text-slate-900",
                   ]}
                 >
                   {item.label}
@@ -94,17 +94,17 @@ const showContact = hasContactConfigured();
         <!-- Right actions -->
         <div class="flex items-center gap-2.5">
           <a
-            href="/docs/getting-started"
-            class="btn-cinema-glass hidden rounded-full px-4 py-2 text-xs font-medium text-slate-200 sm:inline-flex"
+            href="/docs/tutorials/"
+            class="btn-cinema-glass hidden rounded-full px-4 py-2 text-xs font-semibold sm:inline-flex"
           >
-            快速上手
+            视频教程
           </a>
           <a
             href="/download"
             class="btn-cinema-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-white sm:px-5 sm:text-[13px]"
           >
             <span>获取客户端</span>
-            <span aria-hidden="true" class="text-violet-200">→</span>
+            <span aria-hidden="true" class="text-violet-100">→</span>
           </a>
 
           <button
@@ -113,7 +113,7 @@ const showContact = hasContactConfigured();
             aria-label="打开导航菜单"
             aria-expanded="false"
             aria-controls="mobile-nav-drawer"
-            class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] text-slate-200 md:hidden"
+            class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 md:hidden"
           >
             <svg
               width="18"
@@ -133,7 +133,7 @@ const showContact = hasContactConfigured();
       <!-- Mobile drawer -->
       <div
         id="mobile-nav-drawer"
-        class="hidden border-t border-white/[0.08] bg-[#080a13]/95 px-4 py-3 backdrop-blur-xl md:hidden"
+        class="hidden border-t border-slate-200/80 bg-white/95 px-4 py-3 backdrop-blur-xl md:hidden"
       >
         <nav aria-label="移动端导航" class="flex flex-col gap-1">
           {
@@ -146,8 +146,8 @@ const showContact = hasContactConfigured();
                   class:list={[
                     "rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors",
                     active
-                      ? "bg-violet-500/18 text-white"
-                      : "text-ink-muted hover:bg-white/[0.05] hover:text-white",
+                      ? "bg-violet-50 font-semibold text-violet-700"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
                   ]}
                 >
                   {item.label}
@@ -156,10 +156,10 @@ const showContact = hasContactConfigured();
             })
           }
           <a
-            href="/docs/getting-started"
-            class="mt-1 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm font-medium text-slate-200"
+            href="/docs/tutorials/"
+            class="mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-700"
           >
-            快速上手指南
+            新手视频教程
           </a>
         </nav>
       </div>
@@ -169,11 +169,11 @@ const showContact = hasContactConfigured();
       <slot />
     </main>
 
-    <!-- Luxury dark architectural footer -->
-    <footer class="relative overflow-hidden border-t border-white/[0.07] bg-[#04050a]">
+    <!-- Crisp daylight architectural footer -->
+    <footer class="relative overflow-hidden border-t border-slate-200/85 bg-white">
       <div
         aria-hidden="true"
-        class="pointer-events-none absolute top-0 left-1/2 h-px w-2/3 -translate-x-1/2 bg-gradient-to-r from-transparent via-violet-500/45 to-transparent"
+        class="pointer-events-none absolute top-0 left-1/2 h-px w-2/3 -translate-x-1/2 bg-gradient-to-r from-transparent via-violet-400/55 to-transparent"
       />
       <div class="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
         <div class="grid gap-12 md:grid-cols-12">
@@ -186,56 +186,56 @@ const showContact = hasContactConfigured();
                 height="32"
                 class="h-8 w-8 object-contain"
               />
-              <span class="text-base font-bold tracking-tight text-white">
+              <span class="text-base font-bold tracking-tight text-slate-900">
                 {siteConfig.name}
               </span>
-              <span class="rounded-full border border-violet-400/25 bg-violet-500/12 px-2.5 py-0.5 font-mono text-[11px] font-medium text-violet-300">
+              <span class="rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-violet-700">
                 v{releaseDownloads.version} {releaseDownloads.channel}
               </span>
             </a>
-            <p class="mt-4 max-w-sm text-sm leading-relaxed text-ink-muted">
+            <p class="mt-4 max-w-sm text-sm leading-relaxed text-slate-600">
               {siteConfig.tagline}。支持 Windows 与 macOS 双端本机渲染，打通贝壳房源采集、6 镜 VR 导播成片与微信视频号 / 抖音独立分发。
             </p>
-            <div class="mt-5 inline-flex items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/[0.08] px-3 py-1 text-xs text-emerald-300">
-              <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+            <div class="mt-5 inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
+              <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               <span>桌面端 + 独立 Web 门店管理后台双端协同</span>
             </div>
           </div>
 
           <div class="grid grid-cols-2 gap-8 sm:grid-cols-3 md:col-span-7">
             <div>
-              <h3 class="text-xs font-semibold tracking-wider text-white uppercase">
+              <h3 class="text-xs font-bold tracking-wider text-slate-900 uppercase">
                 产品引擎
               </h3>
-              <ul class="mt-3.5 space-y-2.5 text-sm text-ink-muted">
-                <li><a href="/#director-stage" class="transition-colors hover:text-white">360° VR 导播台</a></li>
-                <li><a href="/#pipeline" class="transition-colors hover:text-white">五步出片流水线</a></li>
-                <li><a href="/#voice-pace" class="transition-colors hover:text-white">真人开场逐词测速</a></li>
-                <li><a href="/#solutions" class="transition-colors hover:text-white">个人与门店方案</a></li>
+              <ul class="mt-3.5 space-y-2.5 text-sm text-slate-600">
+                <li><a href="/#director-stage" class="transition-colors hover:text-violet-700">360° VR 导播台</a></li>
+                <li><a href="/#pipeline" class="transition-colors hover:text-violet-700">五步出片流水线</a></li>
+                <li><a href="/#voice-pace" class="transition-colors hover:text-violet-700">真人开场逐词测速</a></li>
+                <li><a href="/#solutions" class="transition-colors hover:text-violet-700">个人与门店方案</a></li>
               </ul>
             </div>
 
             <div>
-              <h3 class="text-xs font-semibold tracking-wider text-white uppercase">
+              <h3 class="text-xs font-bold tracking-wider text-slate-900 uppercase">
                 资源中心
               </h3>
-              <ul class="mt-3.5 space-y-2.5 text-sm text-ink-muted">
-                <li><a href="/download" class="transition-colors hover:text-white">桌面客户端下载</a></li>
-                <li><a href="/docs" class="transition-colors hover:text-white">使用帮助中心</a></li>
-                <li><a href="/docs/getting-started" class="transition-colors hover:text-white">5 分钟快速上手</a></li>
-                <li><a href="/changelog" class="transition-colors hover:text-white">版本更新日志</a></li>
+              <ul class="mt-3.5 space-y-2.5 text-sm text-slate-600">
+                <li><a href="/download" class="transition-colors hover:text-violet-700">桌面客户端下载</a></li>
+                <li><a href="/docs/tutorials/" class="transition-colors hover:text-violet-700">7 集新手视频教程</a></li>
+                <li><a href="/docs" class="transition-colors hover:text-violet-700">使用帮助中心</a></li>
+                <li><a href="/changelog" class="transition-colors hover:text-violet-700">版本更新日志</a></li>
               </ul>
             </div>
 
             <div>
-              <h3 class="text-xs font-semibold tracking-wider text-white uppercase">
+              <h3 class="text-xs font-bold tracking-wider text-slate-900 uppercase">
                 核心指南
               </h3>
-              <ul class="mt-3.5 space-y-2.5 text-sm text-ink-muted">
-                <li><a href="/docs/video-factory" class="transition-colors hover:text-white">AI 视频工厂</a></li>
-                <li><a href="/docs/publishing-center" class="transition-colors hover:text-white">视频号与抖音分发</a></li>
-                <li><a href="/docs/voices" class="transition-colors hover:text-white">本人音色复刻</a></li>
-                <li><a href="/docs/store-admin" class="transition-colors hover:text-white">门店与后台管理</a></li>
+              <ul class="mt-3.5 space-y-2.5 text-sm text-slate-600">
+                <li><a href="/docs/video-factory" class="transition-colors hover:text-violet-700">AI 视频工厂</a></li>
+                <li><a href="/docs/publishing-center" class="transition-colors hover:text-violet-700">作品与双平台发布</a></li>
+                <li><a href="/docs/voices" class="transition-colors hover:text-violet-700">本人音色复刻</a></li>
+                <li><a href="/docs/store-admin" class="transition-colors hover:text-violet-700">门店与后台管理</a></li>
               </ul>
             </div>
           </div>
@@ -243,27 +243,27 @@ const showContact = hasContactConfigured();
 
         {
           showContact && (
-            <div class="mt-10 flex flex-wrap items-center gap-5 border-t border-white/[0.07] pt-6 text-sm text-ink-muted">
+            <div class="mt-10 flex flex-wrap items-center gap-5 border-t border-slate-200/80 pt-6 text-sm text-slate-600">
               {siteConfig.contact.email && (
                 <span>
                   联系邮箱：
                   <a
                     href={`mailto:${siteConfig.contact.email}`}
-                    class="text-white transition-colors hover:text-violet-300"
+                    class="font-medium text-slate-900 transition-colors hover:text-violet-700"
                   >
                     {siteConfig.contact.email}
                   </a>
                 </span>
               )}
               {siteConfig.contact.wechatId && (
-                <span>微信咨询：<strong class="text-slate-200">{siteConfig.contact.wechatId}</strong></span>
+                <span>微信咨询：<strong class="text-slate-900">{siteConfig.contact.wechatId}</strong></span>
               )}
               {siteConfig.contact.consultUrl && (
                 <a
                   href={siteConfig.contact.consultUrl}
                   target="_blank"
                   rel="noreferrer"
-                  class="font-medium text-violet-300 transition-colors hover:text-gold-core"
+                  class="font-semibold text-violet-700 transition-colors hover:text-violet-900"
                 >
                   预约门店演示与开通 →
                 </a>
@@ -272,7 +272,7 @@ const showContact = hasContactConfigured();
           )
         }
 
-        <div class="mt-10 flex flex-col gap-2 border-t border-white/[0.07] pt-6 text-xs text-ink-subtle sm:flex-row sm:items-center sm:justify-between">
+        <div class="mt-10 flex flex-col gap-2 border-t border-slate-200/80 pt-6 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>{siteConfig.name} · {siteConfig.subtitle}</span>
             {siteConfig.companyName && <span>{siteConfig.companyName}</span>}
@@ -285,7 +285,7 @@ const showContact = hasContactConfigured();
                   href={siteConfig.icpUrl}
                   target="_blank"
                   rel="noreferrer"
-                  class="transition-colors hover:text-slate-300"
+                  class="transition-colors hover:text-slate-800"
                 >
                   {siteConfig.icpNumber}
                 </a>
