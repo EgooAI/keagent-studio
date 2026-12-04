@@ -244,3 +244,82 @@ it("keeps a newer unacknowledged transition when an older batch returns", async 
   expect(state.runtimeReports[id].ack).toBe(0);
   for (const timer of monitor.timers.values()) clearTimeout(timer);
 });
+
+it("retains the launch error, successful status write and UI error in the same immutable Beike incident", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "beike-report-")),
+    operationId = randomUUID();
+  const sent: any[] = [];
+  const create = () =>
+    new DesktopObservability(
+      { directory: (s: string) => path.join(root, s), owner: (s: string) => s },
+      () => "a",
+      async (_: string, r: any) => {
+        sent.push(r);
+        if (sent.length === 1) throw Error("offline");
+        return { id: r.id };
+      },
+      () => "0.1.11",
+    );
+  try {
+    const client = create(),
+      start = Date.now() - 5000;
+    for (let i = 0; i < 369; i++)
+      client.log("a", {
+        at: new Date(start + i).toISOString(),
+        kind: "request",
+        stage: "session",
+        code: "ok",
+        status: 200,
+      });
+    const log = (n: number, action: string, code: string, detail?: string) =>
+      client.log("a", {
+        at: new Date(start + n).toISOString(),
+        kind: "desktop",
+        stage: "beike",
+        action,
+        code,
+        detail,
+        operationId,
+      });
+    log(400, "beikeBrowser.login", "running");
+    const id = log(410, "beike_binary", "failed", "ENOENT");
+    log(415, "beike_save", "ok");
+    log(420, "beike_feedback", "failed");
+    await expect(client.upload("a", Date.now(), id)).rejects.toThrow("offline");
+    log(430, "beike_save", "ok");
+    await create().upload("a", Date.now(), id);
+    expect(sent[0]).toEqual(sent[1]);
+    expect(sent[0].entries.map((r: any) => r.action)).toEqual([
+      "beikeBrowser.login",
+      "beike_binary",
+      "beike_save",
+      "beike_feedback",
+    ]);
+    expect(sent[0].triggerAt).toBe(new Date(start + 410).toISOString());
+    const choice = { start, end: Date.now(), operationId };
+    const login = {
+      at: new Date(start - 1000).toISOString(),
+      action: "auth_login",
+      kind: "desktop",
+      stage: "session",
+      code: "running",
+    };
+    const selected = await client.selection("a", Date.now(), choice, [login]);
+    expect(selected.selectedOperationId).toBe(operationId);
+    expect(selected.entries).toContainEqual(login);
+    expect(
+      (await client.selection("a", Date.now(), choice)).entries,
+    ).not.toContainEqual(login);
+    expect(
+      (
+        await client.selection("a", Date.now(), {
+          start,
+          end: Date.now(),
+          operationId,
+        })
+      ).entries.length,
+    ).toBe(5);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

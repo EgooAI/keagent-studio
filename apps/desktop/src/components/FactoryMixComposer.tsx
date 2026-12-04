@@ -151,6 +151,7 @@ function CoverPreview({
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span className="mix-ratio">{ratio}</span>
           <Button
+            data-diag="ui.FactoryMixComposer.单独精看"
             size="small"
             icon={<Expand size={13} />}
             onClick={() => setZoomCover(true)}
@@ -190,7 +191,10 @@ function CoverPreview({
           ) : actual && !preview.data ? (
             <div className="mix-preview-pending">
               {preview.isError ? (
-                <Button onClick={() => void preview.refetch()}>
+                <Button
+                  data-diag="ui.FactoryMixComposer.重试封面预览"
+                  onClick={() => void preview.refetch()}
+                >
                   重试封面预览
                 </Button>
               ) : (
@@ -238,7 +242,11 @@ function CoverPreview({
         title="封面准备渲染样式 · 单独预览"
         onCancel={() => setZoomCover(false)}
         footer={
-          <Button type="primary" onClick={() => setZoomCover(false)}>
+          <Button
+            data-diag="ui.FactoryMixComposer.关闭预览"
+            type="primary"
+            onClick={() => setZoomCover(false)}
+          >
             关闭预览
           </Button>
         }
@@ -471,6 +479,7 @@ export function FactoryMixComposer({
           <header>
             <h2>当前搭配</h2>
             <Button
+              data-diag="ui.FactoryMixComposer.存为我的搭配"
               icon={<Bookmark size={15} />}
               disabled={!current || disabled}
               onClick={() => {

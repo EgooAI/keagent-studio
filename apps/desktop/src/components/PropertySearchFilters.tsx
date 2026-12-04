@@ -89,6 +89,7 @@ export function PropertySearchFilters({
         />
         {value.mode === "conditions" && (
           <Button
+            data-diag="ui.PropertySearchFilters.重置条件"
             type="text"
             size="small"
             disabled={disabled}
@@ -100,6 +101,7 @@ export function PropertySearchFilters({
       </div>
       {value.mode === "number" ? (
         <Input
+          data-diag-change="edit.PropertySearchFilters.完整房源号"
           className="property-number-input"
           aria-label="完整房源号"
           placeholder="输入完整房源号"
@@ -113,6 +115,7 @@ export function PropertySearchFilters({
           <label className="property-filter-field">
             <span>关键词</span>
             <Input
+              data-diag-change="edit.PropertySearchFilters.搜索房源"
               aria-label="搜索房源"
               placeholder="标题、小区、城市或编号"
               allowClear

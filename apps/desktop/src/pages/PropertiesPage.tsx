@@ -1,3 +1,4 @@
+import { recordAction } from "../lib/operationLog";
 import { thumbnailURL } from "../components/MediaPreview";
 import { useBeikeListing } from "../lib/useBeikeListing";
 import { vrStatusQuery, type VrImportStatus } from "../lib/propertyVr";
@@ -132,12 +133,14 @@ export default function PropertiesPage() {
         actions={
           <>
             <Button
+              data-diag="ui.PropertiesPage.手动添加"
               icon={<Plus size={16} />}
               onClick={() => setManualOpen(true)}
             >
               手动添加
             </Button>
             <Button
+              data-diag="ui.PropertiesPage.导入房源"
               type="primary"
               icon={<UploadIcon size={16} />}
               onClick={() => setImportOpen(true)}
@@ -163,6 +166,10 @@ export default function PropertiesPage() {
               aria-pressed={filter === key}
               key={key}
               onClick={() => {
+                recordAction(
+                  "property_filter",
+                  counts[key as keyof typeof counts],
+                );
                 setFilter(key);
                 setPage(1);
               }}
@@ -180,7 +187,10 @@ export default function PropertiesPage() {
           <Segmented
             aria-label="房源显示方式"
             value={view}
-            onChange={(v) => setView(String(v))}
+            onChange={(v) => {
+              recordAction(v === "grid" ? "property_grid" : "property_list");
+              setView(String(v));
+            }}
             options={[
               {
                 value: "grid",
@@ -211,7 +221,14 @@ export default function PropertiesPage() {
           type="warning"
           showIcon
           title="房源统计暂时无法获取"
-          action={<Button onClick={() => void activity.refetch()}>重试</Button>}
+          action={
+            <Button
+              data-diag="ui.PropertiesPage.重试"
+              onClick={() => void activity.refetch()}
+            >
+              重试
+            </Button>
+          }
         />
       )}
       <div className="library-results">
@@ -461,7 +478,9 @@ function ImportModal({
       width={620}
       footer={
         <>
-          <Button onClick={onClose}>关闭</Button>
+          <Button data-diag="ui.PropertiesPage.关闭" onClick={onClose}>
+            关闭
+          </Button>
           <Button type="primary" loading={busy} onClick={() => submit()}>
             开始模拟导入
           </Button>
@@ -474,6 +493,7 @@ function ImportModal({
       <Form layout="vertical">
         <Form.Item label="房源号（每行一个，自动去除空行与重复）">
           <Input.TextArea
+            data-diag-change="edit.PropertiesPage.房源号列表"
             aria-label="房源号列表"
             rows={7}
             placeholder={"例如：\nSH10990312\nSH10990313\nSH10990314"}
@@ -504,7 +524,11 @@ function ImportModal({
           {result.failed.length > 0 && (
             <>
               <p>失败项：{result.failed.join("、")}</p>
-              <Button size="small" onClick={() => submit(result.failed)}>
+              <Button
+                data-diag="ui.PropertiesPage.重试失败项"
+                size="small"
+                onClick={() => submit(result.failed)}
+              >
                 重试失败项
               </Button>
             </>
@@ -635,7 +659,12 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
   if (!property)
     return (
       <Empty description="房源不存在">
-        <Button onClick={() => navigate("/properties")}>返回房源中心</Button>
+        <Button
+          data-diag="ui.PropertiesPage.返回房源中心"
+          onClick={() => navigate("/properties")}
+        >
+          返回房源中心
+        </Button>
       </Empty>
     );
   const tasks = data.tasks.filter((t) => t.propertyId === property.id);
@@ -664,7 +693,11 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
         title="本机素材暂时无法读取"
         description={material.error.message}
         action={
-          <Button size="small" onClick={() => void material.refetch()}>
+          <Button
+            data-diag="ui.PropertiesPage.重新读取"
+            size="small"
+            onClick={() => void material.refetch()}
+          >
             重新读取
           </Button>
         }
@@ -789,6 +822,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
             </Button>
           )}
         <Button
+          data-diag="ui.PropertiesPage.粘贴 VR 链接下载"
           disabled={
             hasPanoramas ||
             material.isPending ||
@@ -804,6 +838,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
           粘贴 VR 链接下载
         </Button>
         <Button
+          data-diag="ui.PropertiesPage.添加 VR 全景图"
           loading={activeImport === "panorama"}
           disabled={activeImport !== null || vrBusy}
           onClick={() => void addMaterial("panorama")}
@@ -811,6 +846,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
           添加 VR 全景图
         </Button>
         <Button
+          data-diag="ui.PropertiesPage.添加户型图／参考图"
           loading={activeImport === "reference"}
           disabled={activeImport !== null || vrBusy}
           onClick={() => void addMaterial("reference")}
@@ -818,6 +854,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
           添加户型图／参考图
         </Button>
         <Button
+          data-diag="ui.PropertiesPage.制作视频"
           type="primary"
           onClick={() => navigate(`/studio?propertyId=${property.id}`)}
         >
@@ -872,6 +909,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
               {property.sample ? "内置测试资料" : "编辑房源"}
             </Button>
             <Button
+              data-diag="ui.PropertiesPage.创建视频任务"
               type="primary"
               onClick={() =>
                 navigate(`/studio/create?propertyId=${property.id}`)

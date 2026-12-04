@@ -1,3 +1,4 @@
+import { recordAction } from "../lib/operationLog";
 import { HashtagInput } from "./HashtagInput";
 import { rememberHashtags } from "../lib/hashtagHistory";
 import { OwnerContext } from "../lib/owner";
@@ -827,6 +828,7 @@ export function PublishWorkbench({
         actions={
           <Space>
             <Button
+              data-diag="ui.PublishWorkbench.新建 AI 视频"
               type="primary"
               icon={<Plus size={15} />}
               onClick={() => navigate("/studio")}
@@ -837,6 +839,7 @@ export function PublishWorkbench({
               <Users size={16} aria-hidden="true" /> 管理平台账号
             </Link>
             <Button
+              data-diag="ui.PublishWorkbench.刷新"
               icon={<RefreshCw size={15} />}
               onClick={() => {
                 void query.refetch();
@@ -1036,6 +1039,7 @@ export function PublishWorkbench({
               >
                 <div className="status-filter-group">
                   <button
+                    data-diag="ui.PublishWorkbench.当前队列"
                     type="button"
                     aria-pressed={queueView === "active"}
                     onClick={() => setQueueView("active")}
@@ -1044,6 +1048,7 @@ export function PublishWorkbench({
                     <span>{activeQueueRows.length}</span>
                   </button>
                   <button
+                    data-diag="ui.PublishWorkbench.全部执行历史"
                     type="button"
                     aria-pressed={queueView === "history"}
                     onClick={() => {
@@ -1055,6 +1060,7 @@ export function PublishWorkbench({
                     <span>{queue.historyCount ?? queue.rows.length}</span>
                   </button>
                   <button
+                    data-diag="ui.PublishWorkbench.发布失败"
                     type="button"
                     aria-pressed={queueView === "failed"}
                     onClick={() => {
@@ -1066,6 +1072,7 @@ export function PublishWorkbench({
                   </button>
                   {reviewRows.length > 0 && (
                     <button
+                      data-diag="ui.PublishWorkbench.待核对"
                       type="button"
                       aria-pressed={queueView === "review"}
                       onClick={() => setQueueView("review")}
@@ -1198,6 +1205,7 @@ export function PublishWorkbench({
                 <div className="publish-bench-toolbar">
                   <Space wrap>
                     <Input
+                      data-diag-change="edit.PublishWorkbench.搜索成片"
                       aria-label="搜索成片"
                       placeholder="搜索成片标题或房源"
                       allowClear
@@ -1244,6 +1252,7 @@ export function PublishWorkbench({
                     <Space>
                       {!!selected.length && (
                         <Button
+                          data-diag="ui.PublishWorkbench.清空已选"
                           type="text"
                           size="small"
                           onClick={() => setSelected([])}
@@ -1252,6 +1261,7 @@ export function PublishWorkbench({
                         </Button>
                       )}
                       <Button
+                        data-diag="ui.PublishWorkbench.配置批量发布"
                         type="primary"
                         icon={<ListChecks size={15} />}
                         disabled={
@@ -1340,6 +1350,7 @@ export function PublishWorkbench({
                           <Space wrap>
                             {onlyLocalReady && hiddenRemoteCount > 0 ? (
                               <Button
+                                data-diag="ui.PublishWorkbench.显示全部设备成片"
                                 type="primary"
                                 onClick={() => setOnlyLocalReady(false)}
                               >
@@ -1347,6 +1358,7 @@ export function PublishWorkbench({
                               </Button>
                             ) : (
                               <Button
+                                data-diag="ui.PublishWorkbench.新建 AI 视频"
                                 type="primary"
                                 icon={<Plus size={15} />}
                                 onClick={() => navigate("/studio")}
@@ -1506,6 +1518,7 @@ export function PublishWorkbench({
                           <p>当前没有排队或执行中的发布任务。</p>
                           <Space wrap>
                             <Button
+                              data-diag="ui.PublishWorkbench.去挑成片发布"
                               type="primary"
                               onClick={() =>
                                 switchMode("artifacts", {
@@ -1609,6 +1622,7 @@ export function PublishWorkbench({
                             needsPublishVerification(row) &&
                             row.platform !== "channels" && (
                               <Button
+                                data-diag="ui.PublishWorkbench.输入验证码"
                                 size="small"
                                 type="link"
                                 aria-label={`完成验证，打开${socialPlatformLabel(row.platform)}账号浏览器`}
@@ -1647,6 +1661,7 @@ export function PublishWorkbench({
                           )}
                           {row.canReturnToTodo && (
                             <Button
+                              data-diag="ui.PublishWorkbench.放回待处理"
                               size="small"
                               type="link"
                               disabled={busy}
@@ -1659,6 +1674,7 @@ export function PublishWorkbench({
                           )}
                           {row.kind !== "message" && needsResultReview(row) && (
                             <Button
+                              data-diag="ui.PublishWorkbench.暂时跳过"
                               size="small"
                               type="link"
                               disabled={busy}
@@ -1726,6 +1742,7 @@ export function PublishWorkbench({
                             )}
                           {row.state === "queued" && (
                             <Button
+                              data-diag="ui.PublishWorkbench.取消"
                               size="small"
                               type="link"
                               danger
@@ -1739,6 +1756,7 @@ export function PublishWorkbench({
                             row.state === "interrupted" &&
                             !row.recordId && (
                               <Button
+                                data-diag="ui.PublishWorkbench.清除"
                                 size="small"
                                 type="link"
                                 disabled={busy}
@@ -1937,13 +1955,16 @@ function PublishBatch({
         accountId,
         entries,
       };
+      recordAction("publish_batch_confirm", entries.length);
       const queue = await douyinApi.batch(input);
+      recordAction("publish_batch_queued", entries.length);
       rememberHashtags(
         owner,
         entries.flatMap((entry) => entry.hashtags ?? []),
       );
       onQueued(queue);
     } catch (error) {
+      recordAction("publish_batch_failed");
       setError(publishingMessage(error));
     } finally {
       submitting.current = false;
@@ -2016,7 +2037,12 @@ function PublishBatch({
           title={error || publishingMessage(query.error)}
           action={
             query.error && (
-              <Button onClick={() => void query.refetch()}>重试</Button>
+              <Button
+                data-diag="ui.PublishWorkbench.重试"
+                onClick={() => void query.refetch()}
+              >
+                重试
+              </Button>
             )
           }
         />

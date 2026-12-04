@@ -130,6 +130,7 @@ function NarrationRateSlider({
         <strong>后段配音语速</strong>
         <output>{rate.toFixed(2)}×</output>
         <input
+          data-diag-change="edit.FactoryResult.后段配音语速"
           type="range"
           aria-label="后段配音语速"
           min={-100}
@@ -596,6 +597,7 @@ export function FactoryTaskDetail({
                         <span>限制 2–14 字</span>
                       </div>
                       <Input
+                        data-diag-change="edit.FactoryResult.封面第一行主标题"
                         aria-label="封面第一行主标题"
                         value={listingLine1}
                         maxLength={24}
@@ -630,6 +632,7 @@ export function FactoryTaskDetail({
                           第 2 行 · 封面吸睛卖点短句（支持自动换）
                         </strong>
                         <Button
+                          data-diag="ui.FactoryResult.换一句推荐卖点"
                           size="small"
                           icon={<RefreshCw size={12} />}
                           disabled={busy}
@@ -649,6 +652,7 @@ export function FactoryTaskDetail({
                         </Button>
                       </div>
                       <Input
+                        data-diag-change="edit.FactoryResult.封面第二行卖点短句"
                         aria-label="封面第二行卖点短句"
                         value={coverReason}
                         maxLength={24}
@@ -678,6 +682,7 @@ export function FactoryTaskDetail({
                         <span>限制 4–20 字</span>
                       </div>
                       <Input
+                        data-diag-change="edit.FactoryResult.封面第三行房屋规格"
                         aria-label="封面第三行房屋规格"
                         value={listingLine3}
                         maxLength={32}
@@ -715,6 +720,7 @@ export function FactoryTaskDetail({
                         <span>右侧实时渲染描边大字</span>
                       </div>
                       <Input
+                        data-diag-change="edit.FactoryResult.封面第一行主标题"
                         aria-label="封面第一行主标题"
                         value={shortLine1}
                         maxLength={20}
@@ -749,6 +755,7 @@ export function FactoryTaskDetail({
                         <span>留空则只显示单行主标题</span>
                       </div>
                       <Input
+                        data-diag-change="edit.FactoryResult.封面第二行卖点副标题"
                         aria-label="封面第二行卖点副标题"
                         value={shortLine2}
                         maxLength={20}
@@ -789,6 +796,7 @@ export function FactoryTaskDetail({
                       <span>限制 2–18 字</span>
                     </div>
                     <Input
+                      data-diag-change="edit.FactoryResult.封面主标题"
                       aria-label="封面主标题"
                       value={coverTitle}
                       maxLength={24}
@@ -897,6 +905,7 @@ export function FactoryTaskDetail({
                         </label>
                         {scene && segment.kind === "scene" && (
                           <Button
+                            data-diag="ui.FactoryResult.预览第 镜"
                             size="small"
                             disabled={busy || regenerating}
                             onClick={() =>
@@ -969,6 +978,7 @@ export function FactoryTaskDetail({
                   url={row.openingVideoUrl}
                   errorAction={
                     <Button
+                      data-diag="ui.FactoryResult.返回导演配置检查开场"
                       size="small"
                       disabled={busy || regenerating}
                       onClick={onBack}
@@ -1044,6 +1054,7 @@ export function FactoryTaskDetail({
                           disabled={busy || !!regenerating || !transitionText}
                         />
                         <Button
+                          data-diag="ui.FactoryResult.恢复自动"
                           type="text"
                           disabled={
                             busy ||
@@ -1178,6 +1189,7 @@ export function FactoryTaskDetail({
           </div>
           <Space wrap>
             <Button
+              data-diag="ui.FactoryResult.取消任务"
               type="text"
               danger
               disabled={busy}
@@ -1185,10 +1197,18 @@ export function FactoryTaskDetail({
             >
               取消任务
             </Button>
-            <Button disabled={!dirty || !reviewable || busy} onClick={onSave}>
+            <Button
+              data-diag="ui.FactoryResult.保存草稿"
+              disabled={!dirty || !reviewable || busy}
+              onClick={onSave}
+            >
               保存草稿
             </Button>
-            <Button disabled={busy || regenerating} onClick={onBack}>
+            <Button
+              data-diag="ui.FactoryResult.上一步"
+              disabled={busy || regenerating}
+              onClick={onBack}
+            >
               上一步
             </Button>
             {reviewCost === undefined ? (
@@ -1388,11 +1408,16 @@ export function FactoryTaskDetail({
 
         <div className="factory-detail-actions">
           {row.phase === "queued" && !job && (
-            <Button disabled={busy} onClick={() => onAct("withdraw")}>
+            <Button
+              data-diag="ui.FactoryResult.撤回并重新核对文案"
+              disabled={busy}
+              onClick={() => onAct("withdraw")}
+            >
               撤回并重新核对文案
             </Button>
           )}
           <Button
+            data-diag="ui.FactoryResult.取消本次制作"
             type="text"
             danger
             disabled={busy}
@@ -1401,7 +1426,12 @@ export function FactoryTaskDetail({
             取消本次制作
           </Button>
           {row.phase === "running" && (
-            <Button type="text" disabled={busy} onClick={() => onAct("copy")}>
+            <Button
+              data-diag="ui.FactoryResult.复制为新任务"
+              type="text"
+              disabled={busy}
+              onClick={() => onAct("copy")}
+            >
               复制为新任务
             </Button>
           )}
@@ -1520,6 +1550,7 @@ export function FactoryTaskDetail({
                 </Link>
               ) : row.legacy && !job.sample && row.phase === "done" ? (
                 <Button
+                  data-diag="ui.FactoryResult.保存到作品与发布"
                   type="primary"
                   size="large"
                   block
@@ -1532,6 +1563,7 @@ export function FactoryTaskDetail({
 
               <Space wrap>
                 <Button
+                  data-diag="ui.FactoryResult.下载成片 MP4"
                   icon={<Download size={15} />}
                   disabled={busy}
                   onClick={() =>
@@ -1540,7 +1572,11 @@ export function FactoryTaskDetail({
                 >
                   下载成片 MP4
                 </Button>
-                <Button disabled={busy} onClick={() => onAct("copy")}>
+                <Button
+                  data-diag="ui.FactoryResult.二次编辑 / 复制重做"
+                  disabled={busy}
+                  onClick={() => onAct("copy")}
+                >
                   二次编辑 / 复制重做
                 </Button>
               </Space>
@@ -1606,11 +1642,20 @@ export function FactoryTaskDetail({
           !config?.openingVideo &&
           (config?.openingPhoto ||
             (config?.videoMode === "avatar" && !config.roomOpening)) && (
-            <Button disabled={busy} onClick={() => onAct("room-opening")}>
+            <Button
+              data-diag="ui.FactoryResult.改用房源开场"
+              disabled={busy}
+              onClick={() => onAct("room-opening")}
+            >
               改用房源开场
             </Button>
           )}
-        <Button type="text" disabled={busy} onClick={() => onAct("copy")}>
+        <Button
+          data-diag="ui.FactoryResult.复制为新任务"
+          type="text"
+          disabled={busy}
+          onClick={() => onAct("copy")}
+        >
           复制为新任务
         </Button>
       </div>

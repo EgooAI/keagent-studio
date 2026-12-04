@@ -131,7 +131,20 @@ export default function LoginGate() {
           <p>一站式 VR 选镜、封面预演、AI 剪辑与多平台分发工作台。</p>
         </header>
         {error && (
-          <Alert type="error" title={error} style={{ marginBottom: 16 }} />
+          <>
+            <Alert type="error" title={error} style={{ marginBottom: 16 }} />
+            {window.desktop && (
+              <Button
+                onClick={() =>
+                  void window
+                    .desktop!.request("diagnostics.login-export", [])
+                    .catch(() => setError("登录诊断导出失败，请重试"))
+                }
+              >
+                导出本次登录诊断
+              </Button>
+            )}
+          </>
         )}
         <Segmented
           block

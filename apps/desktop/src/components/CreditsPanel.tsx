@@ -76,6 +76,7 @@ function CreditWallet() {
       <header className="settings-section-head">
         <h2>我的积分</h2>
         <Button
+          data-diag="ui.CreditsPanel.刷新"
           aria-label="刷新积分余额"
           icon={<RefreshCw size={16} />}
           onClick={() => void summary.refetch()}
@@ -148,6 +149,7 @@ function CreditWallet() {
           allowClear
         />
         <Button
+          data-diag="ui.CreditsPanel.兑换"
           type="primary"
           loading={redeeming}
           onClick={() => void redeem()}

@@ -11,9 +11,12 @@ import {
 } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { serviceRequest } from "@keagent/api-client";
+import { useState } from "react";
 import catalog from "../../../services/cloud/diagnostic_catalog.json";
 
 type Event = {
+  eventId?: string;
+  count?: number;
   at: string;
   kind: string;
   stage: string;
@@ -24,6 +27,7 @@ type Event = {
   requestId?: string;
   assetId?: string;
   operationId?: string;
+  retryOf?: string;
   status?: number;
   durationMs?: number;
   exitCode?: number;
@@ -44,7 +48,11 @@ type Call = {
 type Timeline = {
   snapshot: {
     entries: Event[];
+    selectedOperationId?: string;
     incident?: boolean;
+    omitted?: number;
+    triggerAt?: string;
+    triggerEventId?: string;
     version: string;
     windowEnd: string;
   };
@@ -71,6 +79,9 @@ const stages: Record<string, string> = {
   catalog: "资源目录",
 };
 const results: Record<string, string> = {
+  blocked: "已被校验拦截",
+  observed: "已记录",
+  partial: "部分完成",
   ok: "成功",
   retrying: "刷新登录后重试",
   succeeded: "成功",
@@ -93,6 +104,13 @@ const results: Record<string, string> = {
   unknown: "结果未知",
 };
 const detailLabels: Record<string, string> = {
+  MODULE_NOT_FOUND: "运行组件加载失败",
+  cause_unknown: "未取得明确原因",
+  browser_exited: "浏览器进程在启动时已退出",
+  profile_busy: "浏览器报告资料目录被占用",
+  operation_busy: "已有贝壳操作正在运行",
+  EACCES: "系统拒绝访问",
+  EPERM: "系统禁止该操作",
   no_video_frame: "播放时间已前进，仍未显示首帧",
   unsupported_source: "播放器不支持该视频源",
   codec_error: "解码失败",
@@ -126,6 +144,7 @@ function details(e: Event) {
       (detailLabels[e.detail]
         ? detailLabels[e.detail] + " (" + e.detail + ")"
         : e.detail),
+    e.count !== undefined && e.kind === "desktop" && "数量 " + e.count,
     e.status ? "HTTP " + e.status : undefined,
     e.durationMs !== undefined && e.durationMs + " ms",
     e.videoCodec && "视频轨 " + (e.videoCodec === "none" ? "无" : e.videoCodec),
@@ -140,10 +159,18 @@ function summarize(data: Timeline) {
     (a, b) => Date.parse(a.at) - Date.parse(b.at),
   );
   const trigger = data.snapshot.incident
-    ? data.snapshot.entries.at(-1)
+    ? data.snapshot.triggerEventId
+      ? events.find((e) => e.eventId === data.snapshot.triggerEventId)
+      : data.snapshot.triggerAt
+        ? events.find((e) => failed(e) && e.at === data.snapshot.triggerAt)
+        : data.snapshot.entries.at(-1)
     : undefined;
   const first = events.find(
-    (e) => failed(e) && (!trigger || e === trigger || related(e, trigger)),
+    (e) =>
+      failed(e) &&
+      (!data.snapshot.selectedOperationId ||
+        e.operationId === data.snapshot.selectedOperationId) &&
+      (!trigger || e === trigger || related(e, trigger)),
   );
   const previous =
     first &&
@@ -159,29 +186,70 @@ function summarize(data: Timeline) {
               !first.assetId &&
               first.stage === e.stage)),
       );
-  const rows = events.map((e, i) => ({ ...e, key: i, count: 1, lastAt: e.at }));
+  const rows = events.map((e, i) => ({
+    ...e,
+    key: i,
+    repeats: e.action === "poll_summary" ? e.count || 1 : 1,
+    lastAt: e.at,
+  }));
   const sessions = rows.filter(
-    (e) => e.kind === "request" && e.stage === "session" && e.code === "ok",
+    (e) =>
+      e.kind === "request" &&
+      !e.operationId &&
+      !e.taskId &&
+      e.stage === "session" &&
+      e.code === "ok",
   );
   if (sessions.length > 1) {
-    sessions[0].count = sessions.length;
+    sessions[0].repeats = sessions.reduce((sum, e) => sum + (e.count || 1), 0);
     sessions[0].lastAt = sessions[sessions.length - 1].at;
   }
   const grouped = rows.filter(
     (e) =>
-      !(e.kind === "request" && e.stage === "session" && e.code === "ok") ||
-      e === sessions[0],
+      !(
+        e.kind === "request" &&
+        !e.operationId &&
+        !e.taskId &&
+        e.stage === "session" &&
+        e.code === "ok"
+      ) || e === sessions[0],
   );
   return { first, previous, grouped };
 }
+function eventsForOperation(data: Timeline, id: string) {
+  return data.snapshot.entries.filter(
+    (e) => e.kind === "desktop" && e.operationId === id,
+  );
+}
 function Contents({ data }: { data: Timeline }) {
   const { first, previous, grouped } = summarize(data);
+  const [showPolls, setShowPolls] = useState(false);
+  const background = (e: Event) =>
+    e.kind === "request" && e.code === "ok" && !e.operationId && !e.taskId;
+  const [scope, setScope] = useState(data.snapshot.selectedOperationId || "");
+  const operationRows = scope
+    ? grouped.filter((e) => e.operationId === scope)
+    : grouped;
+  const polls = data.snapshot.entries
+    .filter(background)
+    .reduce((sum, e) => sum + (e.count || 1), 0);
   return (
     <Space orientation="vertical" style={{ width: "100%" }} size="middle">
       <span>
         客户端 {data.snapshot.version} · 截止 {stamp(data.snapshot.windowEnd)} ·{" "}
         {data.snapshot.entries.length} 条原始事件
       </span>
+      {!!data.snapshot.omitted && (
+        <Alert
+          type="warning"
+          title={`容量限制，省略了 ${data.snapshot.omitted} 条中间事件`}
+        />
+      )}
+      {first?.operationId && (
+        <strong>
+          {name(eventsForOperation(data, first.operationId)[0] || first)}
+        </strong>
+      )}
       {first ? (
         <Alert
           showIcon
@@ -205,23 +273,44 @@ function Contents({ data }: { data: Timeline }) {
           }
         />
       ) : (
-        <Alert type="info" showIcon title="这段日志里没有记录到失败事件" />
+        <Alert
+          type="info"
+          showIcon
+          title={
+            data.snapshot.entries.every(background)
+              ? "此报告仅有后台请求，缺少用户操作证据"
+              : data.snapshot.selectedOperationId
+                ? "所选操作没有记录到失败事件"
+                : "这段日志里没有记录到失败事件"
+          }
+        />
+      )}
+      {scope && <Button onClick={() => setScope("")}>返回全部操作</Button>}
+      {polls > 0 && (
+        <Button onClick={() => setShowPolls(!showPolls)}>
+          {showPolls ? "收起" : "展开"}后台成功请求（{polls} 条）
+        </Button>
       )}
       <Table
         rowKey="key"
         size="small"
         pagination={{ pageSize: 12, hideOnSinglePage: true }}
-        dataSource={grouped}
+        dataSource={
+          showPolls
+            ? operationRows
+            : operationRows.filter((e) => !background(e))
+        }
         scroll={{ x: 630 }}
         expandable={{
           rowExpandable: (e) =>
-            e.count === 1 &&
+            e.repeats === 1 &&
             !!(e.taskId || e.operationId || e.assetId || e.requestId),
           expandedRowRender: (e) => (
             <Space orientation="vertical">
               {Object.entries({
                 任务编号: e.taskId,
                 操作编号: e.operationId,
+                重试来源: e.retryOf,
                 素材编号: e.assetId,
                 请求编号: e.requestId,
               })
@@ -239,24 +328,38 @@ function Contents({ data }: { data: Timeline }) {
             title: "时间",
             dataIndex: "at",
             render: (_, e) =>
-              e.count > 1
+              e.repeats > 1
                 ? stamp(e.at) + " 至 " + stamp(e.lastAt)
                 : stamp(e.at),
           },
-          { title: "步骤", render: (_, e) => name(e) },
+          {
+            title: "步骤",
+            render: (_, e) =>
+              e.operationId && !scope ? (
+                <Button
+                  size="small"
+                  type="link"
+                  onClick={() => setScope(e.operationId!)}
+                >
+                  {name(e)}
+                </Button>
+              ) : (
+                name(e)
+              ),
+          },
           {
             title: "结果",
             render: (_, e) => (
               <Tag color={failed(e) ? "red" : undefined}>
                 {results[e.code] || e.code}
-                {e.count > 1 && " × " + e.count}
+                {e.repeats > 1 && " × " + e.repeats}
               </Tag>
             ),
           },
           {
             title: "技术详情",
             render: (_, e) =>
-              e.count > 1 ? "重复的成功会话请求" : details(e) || "—",
+              e.repeats > 1 ? "后台成功请求汇总" : details(e) || "—",
           },
         ]}
       />

@@ -109,6 +109,7 @@ export function StudioPropertyStep({
 
       <div className="wizard-filter-bar">
         <Input
+          data-diag-change="edit.StudioPropertyStep.搜索房源"
           aria-label="搜索房源"
           placeholder="搜索小区名、房源标题或房源号"
           prefix={<Search size={15} />}

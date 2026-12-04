@@ -161,7 +161,9 @@ export function ThemeProvider({
     </ThemeDefault.Provider>
   );
 }
-export function ThemeSettings() {
+export function ThemeSettings({
+  onSaved,
+}: { onSaved?: (ok: boolean) => void } = {}) {
   const { palette: defaultPalette } = useContext(ThemeDefault);
   const palette = usePalette(defaultPalette);
   const { mode, setMode } = useThemeMode();
@@ -180,7 +182,9 @@ export function ThemeSettings() {
           onChange={(event) => {
             try {
               setMode(event.target.value as ThemeMode);
+              onSaved?.(true);
             } catch {
+              onSaved?.(false);
               message.error("主题模式未保存，请检查本地存储权限后重试。");
             }
           }}
@@ -196,7 +200,9 @@ export function ThemeSettings() {
           onChange={(event) => {
             try {
               selectPalette(event.target.value);
+              onSaved?.(true);
             } catch {
+              onSaved?.(false);
               message.error("配色未保存，请检查本地存储权限后重试。");
             }
           }}

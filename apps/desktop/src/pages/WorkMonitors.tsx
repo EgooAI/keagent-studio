@@ -235,6 +235,7 @@ export function WorkMonitors({
           <blockquote>{replyComment.comment_text}</blockquote>
         )}
         <Input.TextArea
+          data-diag-change="edit.WorkMonitors.私信内容"
           aria-label="私信内容"
           placeholder="请输入要发送的私信内容"
           autoSize={{ minRows: 4, maxRows: 8 }}

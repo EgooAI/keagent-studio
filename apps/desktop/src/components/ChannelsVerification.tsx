@@ -62,14 +62,28 @@ function VerificationTask({
             ? `请管理员为《${title}》扫码。验证通过后将继续发布。`
             : "请管理员扫码，验证通过后将继续发布。"
         }
-        action={<Button onClick={() => void showCode()}>查看验证二维码</Button>}
+        action={
+          <Button
+            data-diag="ui.ChannelsVerification.查看验证二维码"
+            onClick={() => void showCode()}
+          >
+            查看验证二维码
+          </Button>
+        }
       />
       <Modal
         title="微信视频号实名验证"
         centered
         open={open}
         onCancel={close}
-        footer={<Button onClick={close}>返回工作台</Button>}
+        footer={
+          <Button
+            data-diag="ui.ChannelsVerification.返回工作台"
+            onClick={close}
+          >
+            返回工作台
+          </Button>
+        }
         destroyOnHidden
       >
         {error ? (
@@ -78,7 +92,11 @@ function VerificationTask({
             showIcon
             title="暂时无法读取验证二维码"
             action={
-              <Button size="small" onClick={() => void showCode()}>
+              <Button
+                data-diag="ui.ChannelsVerification.重新获取"
+                size="small"
+                onClick={() => void showCode()}
+              >
                 重新获取
               </Button>
             }
@@ -87,7 +105,11 @@ function VerificationTask({
           <div className="channels-verification-code">
             <img src={image} alt="当前发布任务的视频号实名验证二维码" />
             <p>请管理员使用微信扫码并按手机提示完成验证。</p>
-            <Button type="link" onClick={() => void showCode()}>
+            <Button
+              data-diag="ui.ChannelsVerification.刷新二维码"
+              type="link"
+              onClick={() => void showCode()}
+            >
               刷新二维码
             </Button>
           </div>

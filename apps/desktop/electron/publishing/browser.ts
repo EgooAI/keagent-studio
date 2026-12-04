@@ -879,6 +879,12 @@ export class DouyinBrowser {
                 externalId = id;
               },
               verification: (file) => {
+                if (file || this.qr)
+                  steps.record(
+                    "completed",
+                    file ? "verify_shown" : "verify_closed",
+                    "更新实名验证提示",
+                  );
                 this.qr = file
                   ? { accountId, file, identity, requestKey: input.requestKey }
                   : undefined;

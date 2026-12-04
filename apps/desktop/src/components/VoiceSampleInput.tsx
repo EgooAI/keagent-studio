@@ -1,3 +1,4 @@
+import { recordAction } from "../lib/operationLog";
 import { useEffect, useRef, useState } from "react";
 import { App, Button, Space } from "antd";
 import { Mic, UploadCloud } from "lucide-react";
@@ -56,19 +57,25 @@ export function VoiceSampleInput({
     onWorking(true);
     try {
       const sample = await localVoiceSample(source, mic);
-      if (id === generation.current) onChange(sample);
+      if (id === generation.current) {
+        recordAction("sample_ready");
+        onChange(sample);
+      }
       finish(id);
     } catch (error) {
+      recordAction("sample_failed");
       finish(id, error);
     }
   }
   function select(files: File[]) {
     if (files.length !== 1) return;
+    recordAction("sample_file");
     onChange();
     void prepare(files[0], ++generation.current);
   }
   async function record() {
     const id = ++generation.current;
+    recordAction("mic_start");
     setPhase("waiting");
     onWorking(true);
     onChange();
@@ -105,6 +112,7 @@ export function VoiceSampleInput({
       };
       recorder.onstop = () => {
         if (id !== generation.current) return;
+        recordAction("mic_stop");
         dispose.current();
         dispose.current = () => {};
         void prepare(
@@ -119,6 +127,7 @@ export function VoiceSampleInput({
         if (recorder.state !== "inactive") recorder.stop();
       };
       recorder.start(250);
+      recordAction("mic_ready");
       setPhase("recording");
       const begin = performance.now();
       timer = setInterval(() => {
@@ -133,6 +142,7 @@ export function VoiceSampleInput({
     } catch (error) {
       const denied =
         error instanceof DOMException && error.name === "NotAllowedError";
+      recordAction(denied ? "blocked_mic" : "mic_failed");
       finish(
         id,
         denied
@@ -162,6 +172,7 @@ export function VoiceSampleInput({
           }}
         />
         <Button
+          data-diag="ui.VoiceSampleInput.选择录音文件"
           icon={<UploadCloud size={16} />}
           disabled={disabled || phase !== "idle"}
           onClick={() => picker.current?.click()}

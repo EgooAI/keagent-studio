@@ -94,16 +94,21 @@ export default function CollectionPage() {
           <Space wrap>
             {isLive && desktopPublishingAvailable() && (
               <Button
+                data-diag="ui.CollectionPage.从视频获取评论"
                 type="primary"
                 onClick={() => navigate("/leads/collection?newVideo=1")}
               >
                 从视频获取评论
               </Button>
             )}
-            <Button onClick={() => navigate("/leads/comment-observation")}>
+            <Button
+              data-diag="ui.CollectionPage.评论观察"
+              onClick={() => navigate("/leads/comment-observation")}
+            >
               评论观察
             </Button>
             <Button
+              data-diag="ui.CollectionPage.评论获客"
               onClick={() =>
                 navigate(isLive ? "/leads/works" : "/leads/comment-lead")
               }
@@ -482,6 +487,7 @@ function CollectionWorkspace() {
                         <Space wrap size={[6, 4]}>
                           {t.kind === "video" ? (
                             <Button
+                              data-diag="ui.CollectionPage.手动观察"
                               size="small"
                               disabled={busy || !local || t.state !== "active"}
                               onClick={() => start(t)}
@@ -492,6 +498,7 @@ function CollectionWorkspace() {
                             <span className="muted">仅保存目标</span>
                           )}
                           <Button
+                            data-diag="ui.CollectionPage.历史"
                             type="link"
                             size="small"
                             onClick={() => showHistory(t)}
@@ -501,6 +508,7 @@ function CollectionWorkspace() {
                           {local ? (
                             <>
                               <Button
+                                data-diag="ui.CollectionPage.编辑"
                                 type="link"
                                 size="small"
                                 disabled={busy}
@@ -530,6 +538,7 @@ function CollectionWorkspace() {
                                 {t.state === "active" ? "暂停" : "恢复"}
                               </Button>
                               <Button
+                                data-diag="ui.CollectionPage.删除"
                                 type="link"
                                 size="small"
                                 danger
@@ -559,6 +568,7 @@ function CollectionWorkspace() {
                   <p>
                     目标：{filter.name}{" "}
                     <Button
+                      data-diag="ui.CollectionPage.查看全部历史"
                       type="link"
                       size="small"
                       onClick={() => setFilter(undefined)}
@@ -671,6 +681,7 @@ function CollectionWorkspace() {
                         activeRun(r) &&
                         r.deviceId === desktop.data?.deviceId ? (
                           <Button
+                            data-diag="ui.CollectionPage.取消运行"
                             size="small"
                             disabled={busy}
                             onClick={() =>
@@ -683,6 +694,7 @@ function CollectionWorkspace() {
                           </Button>
                         ) : r.verifiedWorkId && r.author ? (
                           <Button
+                            data-diag="ui.CollectionPage.评论明细"
                             size="small"
                             onClick={() =>
                               openComments(r.verifiedWorkId, r.accountId)
@@ -743,6 +755,7 @@ function CollectionWorkspace() {
                     title: "操作",
                     render: (_, v) => (
                       <Button
+                        data-diag="ui.CollectionPage.评论明细"
                         size="small"
                         onClick={() => openComments(v.id, v.accountId)}
                       >
@@ -758,6 +771,7 @@ function CollectionWorkspace() {
         tabBarExtraContent={
           <Space>
             <Button
+              data-diag="ui.CollectionPage.刷新"
               aria-label="刷新"
               loading={shown.isFetching}
               onClick={refresh}
@@ -766,6 +780,7 @@ function CollectionWorkspace() {
             </Button>
             {tab === "targets" && (
               <Button
+                data-diag="ui.CollectionPage.新建目标"
                 type="primary"
                 disabled={busy}
                 onClick={() => openEditor("new")}
@@ -778,6 +793,7 @@ function CollectionWorkspace() {
       />
       {shown.hasNextPage && (
         <Button
+          data-diag="ui.CollectionPage.加载更多"
           className="collection-more"
           loading={shown.isFetchingNextPage}
           onClick={() => void shown.fetchNextPage()}
@@ -846,7 +862,10 @@ function CollectionWorkspace() {
                   },
                 ]}
               >
-                <Input maxLength={80} />
+                <Input
+                  data-diag-change="edit.CollectionPage.目标名称"
+                  maxLength={80}
+                />
               </Form.Item>
               <Form.Item
                 label="目标类型"
@@ -901,7 +920,11 @@ function CollectionWorkspace() {
                 type="info"
                 title="请先在发布中心添加本机抖音账号"
                 action={
-                  <Button type="link" onClick={() => navigate("/publish")}>
+                  <Button
+                    data-diag="ui.CollectionPage.发布中心"
+                    type="link"
+                    onClick={() => navigate("/publish")}
+                  >
                     发布中心
                   </Button>
                 }

@@ -114,6 +114,7 @@ export default function Todo(
           description={error.message}
           action={
             <Button
+              data-diag="ui.Todo.重试"
               onClick={() =>
                 void Promise.all([
                   counts.refetch(),

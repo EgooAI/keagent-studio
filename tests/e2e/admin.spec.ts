@@ -773,6 +773,7 @@ test("诊断时间线标出同一故障的前一步、逐条失败、会话次�
   await expect(
     drawer.getByText(/上一个成功步骤 · 读取开场音视频轨/),
   ).toBeVisible();
+  await drawer.getByRole("button", { name: /展开后台成功请求/ }).click();
   await expect(drawer.getByText("成功 × 2")).toBeVisible();
   await expect(drawer.getByRole("cell", { name: "退出码 17" })).toBeVisible();
   await expect(drawer.getByText(/tts · test · speech-model/)).toBeVisible();
@@ -2262,4 +2263,82 @@ test("分润政策以元填写金额，积分保持原单位", async ({ page }) 
   await page.reload();
   await expect(fee).toHaveValue("3499.29");
   await expect(reward).toHaveValue("0.00");
+});
+
+test("贝壳正常返回的启动失败优先于后台轮询，并保留用户所见结果", async ({
+  page,
+}) => {
+  await fixture(page);
+  const id = "ce03447c-f617-4d8c-ae11-40e40053c90a",
+    at = "2026-12-04T06:07:44.000Z",
+    later = "2026-12-04T06:07:44.020Z";
+  const row = (action: string, code: string, extra = {}) => ({
+    at,
+    action,
+    code,
+    kind: "desktop",
+    stage: "beike",
+    operationId: id,
+    ...extra,
+  });
+  await page.route("**/v1/admin/diagnostics**", (route) => {
+    const timeline = route.request().url().includes("/timeline");
+    const data = timeline
+      ? {
+          snapshot: {
+            id,
+            version: "0.1.11",
+            incident: true,
+            triggerAt: at,
+            windowEnd: later,
+            entries: [
+              ...Array.from({ length: 369 }, () => ({
+                at,
+                kind: "request",
+                stage: "session",
+                code: "ok",
+                status: 200,
+              })),
+              row("beikeBrowser.login", "running"),
+              row("beike_runtime", "ok"),
+              row("beike_binary", "failed", { detail: "ENOENT" }),
+              row("beike_feedback", "failed", { at: later }),
+            ],
+          },
+          calls: [],
+        }
+      : {
+          items: [
+            {
+              id,
+              version: "0.1.11",
+              createdAt: at,
+              windowEnd: later,
+              expiresAt: later,
+              entries: 373,
+            },
+          ],
+          total: 1,
+        };
+    return route.fulfill({
+      headers: {
+        "access-control-allow-origin": adminBase,
+        "access-control-allow-headers": "authorization,content-type",
+      },
+      json: data,
+    });
+  });
+  await page.goto(adminBase + "/#/admin/ai?tab=diagnostics");
+  await page.getByRole("button", { name: "查看时间线" }).click();
+  const drawer = page.getByRole("dialog", { name: "故障时间线" });
+  await expect(drawer.getByText("首次失败 · 定位内置浏览器程序")).toBeVisible();
+  await expect(
+    drawer.getByText(/上一个成功步骤 · 加载浏览器运行组件/),
+  ).toBeVisible();
+  await expect(
+    drawer.getByRole("button", { name: "界面显示贝壳检查失败" }),
+  ).toBeVisible();
+  await expect(
+    drawer.getByRole("button", { name: /展开后台成功请求.*369/ }),
+  ).toBeVisible();
 });

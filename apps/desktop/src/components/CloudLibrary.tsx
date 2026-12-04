@@ -89,6 +89,7 @@ export function CloudLibrary() {
           {trash ? "返回素材库" : "回收站"}
         </Button>
         <Button
+          data-diag="ui.CloudLibrary.立即同步"
           loading={busy === "sync"}
           disabled={!list.data?.configured || !!busy}
           onClick={() => action("sync")}
@@ -96,6 +97,7 @@ export function CloudLibrary() {
           立即同步
         </Button>
         <Button
+          data-diag="ui.CloudLibrary.释放本机空间"
           disabled={!list.data?.configured || !!busy}
           onClick={() => action("estimate")}
         >
@@ -148,7 +150,11 @@ export function CloudLibrary() {
             title: "操作",
             render: (_, i) =>
               i.deleted ? (
-                <Button disabled={!!busy} onClick={() => action("restore", i)}>
+                <Button
+                  data-diag="ui.CloudLibrary.恢复"
+                  disabled={!!busy}
+                  onClick={() => action("restore", i)}
+                >
                   恢复
                 </Button>
               ) : i.revision > 0 ? (
@@ -162,6 +168,7 @@ export function CloudLibrary() {
                   </Button>
                   {i.kind === "film" && (
                     <Button
+                      data-diag="ui.CloudLibrary.导出"
                       size="small"
                       disabled={!!busy}
                       onClick={() => action("export", i)}

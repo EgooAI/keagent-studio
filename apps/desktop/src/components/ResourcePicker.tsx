@@ -139,6 +139,7 @@ export function ResourcePicker({
       }
     >
       <Input
+        data-diag-change="edit.ResourcePicker.搜索模板"
         placeholder="搜索模板名称或风格"
         aria-label="搜索模板"
         prefix={<Search size={16} />}

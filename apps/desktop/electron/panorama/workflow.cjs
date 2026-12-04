@@ -56,6 +56,8 @@ function cleanOpeningCaptions(cues) {
 }
 const {
   projectTasks,
+  operationContext,
+  errorDetail,
   taskContext,
   failureKind,
 } = require("../observability.cjs");
@@ -2689,6 +2691,7 @@ class PanoramaWorkflow {
       status: { phase: "downloading", completed: 0, total: 0 },
     };
     this.vrImports.set(key, job);
+    const record = operationContext.getStore()?.record;
     job.pending = spatialSource
       .importProperty(
         this,
@@ -2697,10 +2700,16 @@ class PanoramaWorkflow {
         input,
         assertCurrent,
         (phase, completed, total) => {
+          if (phase !== job.status.phase)
+            record?.(
+              phase === "downloading" ? "vr_download" : "vr_save",
+              "running",
+            );
           job.status = { phase, completed, total };
         },
       )
       .then((result) => {
+        record?.("vr_finish", result.notice ? "partial" : "ok");
         job.status = {
           phase: "succeeded",
           completed: result.count,
@@ -2710,6 +2719,11 @@ class PanoramaWorkflow {
         return result;
       })
       .catch((error) => {
+        record?.(
+          job.status.phase === "downloading" ? "vr_download" : "vr_save",
+          "failed",
+          errorDetail(error.cause || error),
+        );
         job.status = {
           ...job.status,
           phase: "failed",

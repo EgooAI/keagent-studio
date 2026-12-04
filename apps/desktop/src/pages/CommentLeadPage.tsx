@@ -803,6 +803,7 @@ function CommentLeadWorkspace() {
             )}
           {outreachRefreshable(task.status) && (
             <Button
+              data-diag="ui.CommentLeadPage.刷新状态"
               size="small"
               disabled={actionsDisabled}
               loading={
@@ -854,6 +855,7 @@ function CommentLeadWorkspace() {
           )}
           {task.status === "approved" && task.requestKey && (
             <Button
+              data-diag="ui.CommentLeadPage.继续发送"
               size="small"
               type="primary"
               loading={submit.isPending && submit.variables?.row.id === row.id}
@@ -872,6 +874,7 @@ function CommentLeadWorkspace() {
           )}
           {(task.status === "failed" || task.status === "canceled") && (
             <Button
+              data-diag="ui.CommentLeadPage.重新提交"
               size="small"
               type="primary"
               loading={submit.isPending && submit.variables?.row.id === row.id}
@@ -890,6 +893,7 @@ function CommentLeadWorkspace() {
     return (
       <Space orientation="vertical" size={4}>
         <Button
+          data-diag="ui.CommentLeadPage.确认加入发送队列"
           type="primary"
           disabled={actionsDisabled || noProfile || !draft}
           loading={submit.isPending && submit.variables?.row.id === row.id}
@@ -914,7 +918,12 @@ function CommentLeadWorkspace() {
         }
         actions={
           <Space>
-            <Button onClick={() => setMonitorsOpen(true)}>作品评论监控</Button>
+            <Button
+              data-diag="ui.CommentLeadPage.作品评论监控"
+              onClick={() => setMonitorsOpen(true)}
+            >
+              作品评论监控
+            </Button>
             {step > 0 && (
               <Popconfirm
                 title="开始新的任务？"
@@ -950,7 +959,14 @@ function CommentLeadWorkspace() {
           type="error"
           showIcon
           title={status.error.message}
-          action={<Button onClick={() => void status.refetch()}>重试</Button>}
+          action={
+            <Button
+              data-diag="ui.CommentLeadPage.重试"
+              onClick={() => void status.refetch()}
+            >
+              重试
+            </Button>
+          }
           style={{ marginBottom: 16 }}
         />
       )}
@@ -959,7 +975,14 @@ function CommentLeadWorkspace() {
           type="error"
           showIcon
           title={settings.error.message}
-          action={<Button onClick={() => void settings.refetch()}>重试</Button>}
+          action={
+            <Button
+              data-diag="ui.CommentLeadPage.重试"
+              onClick={() => void settings.refetch()}
+            >
+              重试
+            </Button>
+          }
           style={{ marginBottom: 16 }}
         />
       )}
@@ -1032,6 +1055,7 @@ function CommentLeadWorkspace() {
                   </Button>
                 ))}
                 <Button
+                  data-diag="ui.CommentLeadPage.自定义条件"
                   aria-pressed={customCriteria}
                   disabled={!lead.settingsHydrated}
                   onClick={() => {
@@ -1044,6 +1068,7 @@ function CommentLeadWorkspace() {
               </div>
               {customCriteria && (
                 <Input.TextArea
+                  data-diag-change="edit.CommentLeadPage.自定义筛选条件"
                   id="lead-criteria"
                   aria-label="自定义筛选条件"
                   value={criteria}
@@ -1113,7 +1138,10 @@ function CommentLeadWorkspace() {
                 showIcon
                 title="无法读取本机平台账号"
                 action={
-                  <Button onClick={() => void status.refetch()}>
+                  <Button
+                    data-diag="ui.CommentLeadPage.刷新状态"
+                    onClick={() => void status.refetch()}
+                  >
                     刷新状态
                   </Button>
                 }
@@ -1122,7 +1150,10 @@ function CommentLeadWorkspace() {
             {step === 0 &&
               status.data?.health === "ready" &&
               !accounts.length && (
-                <Button onClick={() => navigate("/settings/platforms")}>
+                <Button
+                  data-diag="ui.CommentLeadPage.登录并保存平台账号"
+                  onClick={() => navigate("/settings/platforms")}
+                >
                   登录并保存平台账号
                 </Button>
               )}
@@ -1169,6 +1200,7 @@ function CommentLeadWorkspace() {
             </div>
             {step === 0 && (
               <Button
+                data-diag="ui.CommentLeadPage.只读取评论"
                 disabled={
                   !accountId || !url.trim() || !accepted || start.isPending
                 }
@@ -1289,7 +1321,10 @@ function CommentLeadWorkspace() {
               showIcon
               title={consent.error.message}
               action={
-                <Button onClick={() => void consent.refetch()}>
+                <Button
+                  data-diag="ui.CommentLeadPage.重新读取授权"
+                  onClick={() => void consent.refetch()}
+                >
                   重新读取授权
                 </Button>
               }
@@ -1320,7 +1355,12 @@ function CommentLeadWorkspace() {
                 showIcon
                 title={job.error.message}
                 action={
-                  <Button onClick={() => void job.refetch()}>重试</Button>
+                  <Button
+                    data-diag="ui.CommentLeadPage.重试"
+                    onClick={() => void job.refetch()}
+                  >
+                    重试
+                  </Button>
                 }
               />
             )}
@@ -1345,6 +1385,7 @@ function CommentLeadWorkspace() {
             )}
             {job.data && ["queued", "running"].includes(job.data.status) && (
               <Button
+                data-diag="ui.CommentLeadPage.取消分析"
                 loading={cancel.isPending}
                 onClick={() => cancel.mutate()}
               >
@@ -1356,6 +1397,7 @@ function CommentLeadWorkspace() {
             )}
             {job.data && ["partial", "failed"].includes(job.data.status) && (
               <Button
+                data-diag="ui.CommentLeadPage.重试分析"
                 loading={retry.isPending}
                 disabled={!consentActive}
                 onClick={() => retry.mutate()}
@@ -1372,7 +1414,10 @@ function CommentLeadWorkspace() {
                 showIcon
                 title={failedItems.error.message}
                 action={
-                  <Button onClick={() => void failedItems.refetch()}>
+                  <Button
+                    data-diag="ui.CommentLeadPage.重试"
+                    onClick={() => void failedItems.refetch()}
+                  >
                     重试
                   </Button>
                 }
@@ -1419,6 +1464,7 @@ function CommentLeadWorkspace() {
                         width: 90,
                         render: (_: unknown, row) => (
                           <Button
+                            data-diag="ui.CommentLeadPage.重试"
                             size="small"
                             loading={
                               retryItem.isPending &&
@@ -1439,7 +1485,11 @@ function CommentLeadWorkspace() {
               <Alert type="error" showIcon title={retryItem.error.message} />
             )}
             {job.data && ["done", "partial"].includes(job.data.status) && (
-              <Button type="primary" onClick={() => update({ step: 3 })}>
+              <Button
+                data-diag="ui.CommentLeadPage.查看达标评论"
+                type="primary"
+                onClick={() => update({ step: 3 })}
+              >
                 查看达标评论
               </Button>
             )}
@@ -1447,7 +1497,10 @@ function CommentLeadWorkspace() {
               ["done", "partial", "failed", "canceled"].includes(
                 job.data.status,
               ) && (
-                <Button onClick={() => update({ step: 1, jobId: "" })}>
+                <Button
+                  data-diag="ui.CommentLeadPage.重新分析"
+                  onClick={() => update({ step: 1, jobId: "" })}
+                >
                   重新分析
                 </Button>
               )}
@@ -1467,11 +1520,15 @@ function CommentLeadWorkspace() {
             </div>
             <Space wrap>
               {job.data?.status === "partial" && (
-                <Button onClick={() => update({ step: 2 })}>
+                <Button
+                  data-diag="ui.CommentLeadPage.查看失败条目"
+                  onClick={() => update({ step: 2 })}
+                >
                   查看失败条目
                 </Button>
               )}
               <Button
+                data-diag="ui.CommentLeadPage.调整筛选条件"
                 disabled={batchRunning}
                 onClick={() => {
                   switchFilter("all");
@@ -1489,7 +1546,12 @@ function CommentLeadWorkspace() {
               showIcon
               title={job.error.message}
               action={
-                <Button onClick={() => void job.refetch()}>重新读取任务</Button>
+                <Button
+                  data-diag="ui.CommentLeadPage.重新读取任务"
+                  onClick={() => void job.refetch()}
+                >
+                  重新读取任务
+                </Button>
               }
             />
           )}
@@ -1500,7 +1562,12 @@ function CommentLeadWorkspace() {
               showIcon
               title={results.error.message}
               action={
-                <Button onClick={() => void results.refetch()}>重试</Button>
+                <Button
+                  data-diag="ui.CommentLeadPage.重试"
+                  onClick={() => void results.refetch()}
+                >
+                  重试
+                </Button>
               }
             />
           )}
@@ -1510,7 +1577,12 @@ function CommentLeadWorkspace() {
               showIcon
               title={outreach.error.message}
               action={
-                <Button onClick={() => void outreach.refetch()}>重试</Button>
+                <Button
+                  data-diag="ui.CommentLeadPage.重试"
+                  onClick={() => void outreach.refetch()}
+                >
+                  重试
+                </Button>
               }
             />
           )}
@@ -1693,6 +1765,7 @@ function CommentLeadWorkspace() {
                             }
                             action={
                               <Button
+                                data-diag="ui.CommentLeadPage.重试 AI 草稿"
                                 size="small"
                                 disabled={
                                   actionsDisabled || retryDraft.isPending

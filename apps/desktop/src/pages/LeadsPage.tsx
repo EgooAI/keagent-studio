@@ -146,6 +146,7 @@ export default function LeadsPage() {
       <div className="leads-workspace">
         <section className="panel lead-demo-list">
           <Input
+            data-diag-change="edit.LeadsPage.搜索线索"
             prefix={<Search size={16} />}
             placeholder="搜索评论、区域或客户"
             aria-label="搜索线索"
@@ -497,7 +498,10 @@ export default function LeadsPage() {
               { max: 80, message: "任务名称最多 80 字" },
             ]}
           >
-            <Input placeholder="例如：浦东两居购房需求" />
+            <Input
+              data-diag-change="edit.LeadsPage.任务名称"
+              placeholder="例如：浦东两居购房需求"
+            />
           </Form.Item>
           <Form.Item
             name="platform"
@@ -514,7 +518,10 @@ export default function LeadsPage() {
               { type: "url", message: "请输入包含 https:// 的有效链接" },
             ]}
           >
-            <Input placeholder="https://…" />
+            <Input
+              data-diag-change="edit.LeadsPage.目标视频链接"
+              placeholder="https://…"
+            />
           </Form.Item>
         </Form>
       </Modal>

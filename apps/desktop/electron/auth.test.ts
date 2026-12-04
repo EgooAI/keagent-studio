@@ -1,9 +1,12 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 
-function desktopIdentity() {
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+function desktopIdentity(beikeRoot?: string) {
   const require = createRequire(import.meta.url);
   const handle = vi.fn();
   const fetch = vi.fn();
@@ -45,6 +48,17 @@ function desktopIdentity() {
             writeFileSync: vi.fn(),
             unlinkSync,
           };
+        if (beikeRoot && name === "./beike/browser.cjs") {
+          const { beikeBrowser } = require(name);
+          return {
+            beikeBrowser: () =>
+              beikeBrowser(beikeRoot, beikeRoot, async () => {
+                throw Object.assign(new Error("private-user-directory"), {
+                  code: "EACCES",
+                });
+              }),
+          };
+        }
         if (name === "./observability.cjs") {
           const original = require(name);
           return {
@@ -395,3 +409,49 @@ it("forwards authenticated credit usage and property deletion through Electron",
   ).resolves.toMatchObject({ ok: false });
   expect(targetStopped).toHaveBeenCalledTimes(2);
 });
+
+it.each(["login", "check"])(
+  "links a fulfilled Beike %s failure to its actual launch evidence despite successful requests",
+  async (action) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "beike-check-"));
+    try {
+      const { handler, event, identity, fetch, logs } = desktopIdentity(dir);
+      fetch.mockImplementation(async (url: string) =>
+        Response.json(
+          url.includes("/api/auth/token")
+            ? { token: "token" }
+            : { userId: "user" },
+        ),
+      );
+      await identity.previewIdentity();
+      const operationId = "ae7fd422-940e-4eeb-bc8b-28bf54bd2e11";
+      const method = "beikeBrowser." + action;
+      const result = await handler(event, method, [{ operationId }]);
+      expect(result).toMatchObject({
+        loggedIn: null,
+        error: expect.stringContaining("启动失败"),
+      });
+      const events = logs.mock.calls
+        .map((call) => call[1])
+        .filter((e) => e.operationId === operationId);
+      expect(events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ action: method, code: "running" }),
+          expect.objectContaining({ kind: "request", code: "ok", status: 200 }),
+          expect.objectContaining({
+            action: "beike_launch",
+            code: "failed",
+            detail: "EACCES",
+          }),
+          expect.objectContaining({ action: method, code: "failed" }),
+        ]),
+      );
+      expect(events).not.toContainEqual(
+        expect.objectContaining({ action: method, code: "ok" }),
+      );
+      expect(JSON.stringify(events)).not.toContain("private-user-directory");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

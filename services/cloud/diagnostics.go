@@ -18,6 +18,9 @@ import (
 )
 
 type diagnosticEvent struct {
+	EventID     string    `json:"eventId,omitempty"`
+	RetryOf     string    `json:"retryOf,omitempty"`
+	Count       *int      `json:"count,omitempty"`
 	Action      string    `json:"action,omitempty"`
 	OperationID string    `json:"operationId,omitempty"`
 	AssetID     string    `json:"assetId,omitempty"`
@@ -35,11 +38,18 @@ type diagnosticEvent struct {
 	Duration    int64     `json:"durationMs,omitempty"`
 }
 type diagnosticSnapshot struct {
-	Incident  bool              `json:"incident,omitempty"`
-	ID        string            `json:"id"`
-	Version   string            `json:"version"`
-	WindowEnd time.Time         `json:"windowEnd"`
-	Entries   []diagnosticEvent `json:"entries"`
+	SelectedOperationID string            `json:"selectedOperationId,omitempty"`
+	TriggerEventID      string            `json:"triggerEventId,omitempty"`
+	Part                int               `json:"part,omitempty"`
+	Parts               int               `json:"parts,omitempty"`
+	TriggerAt           *time.Time        `json:"triggerAt,omitempty"`
+	WindowStart         *time.Time        `json:"windowStart,omitempty"`
+	Omitted             int               `json:"omitted,omitempty"`
+	Incident            bool              `json:"incident,omitempty"`
+	ID                  string            `json:"id"`
+	Version             string            `json:"version"`
+	WindowEnd           time.Time         `json:"windowEnd"`
+	Entries             []diagnosticEvent `json:"entries"`
 }
 
 //go:embed diagnostic_catalog.json
@@ -55,7 +65,7 @@ func init() {
 	}
 }
 func validDiagnosticEvent(entry diagnosticEvent) bool {
-	for _, ref := range []string{entry.TaskID, entry.RequestID, entry.OperationID, entry.AssetID} {
+	for _, ref := range []string{entry.EventID, entry.TaskID, entry.RequestID, entry.OperationID, entry.RetryOf, entry.AssetID} {
 		if ref != "" && !traceID.MatchString(ref) {
 			return false
 		}
@@ -69,14 +79,15 @@ func validDiagnosticEvent(entry diagnosticEvent) bool {
 		(entry.Action == "" || diagnosticCatalog.Actions[entry.Action] != "") &&
 		(entry.Detail == "" || diagnosticDetails[entry.Detail] || (entry.Stage == "publish" && slices.Contains(diagnosticCatalog.PublishErrors, entry.Detail))) &&
 		diagnosticStages[entry.Stage] && diagnosticCodes[entry.Code] &&
+		(entry.Count == nil || (*entry.Count >= 0 && *entry.Count <= 100000)) &&
 		entry.Status >= 0 && entry.Status <= 599 && entry.Duration >= 0 && entry.Duration <= 86400000 &&
 		(entry.ExitCode == nil || (*entry.ExitCode >= -2147483648 && *entry.ExitCode <= 4294967295))
 }
 
 var appVersionPattern = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}(?:-[a-zA-Z0-9.-]{1,24})?$`)
-var diagnosticDetails = words("CREDITS_INSUFFICIENT ACCOUNT_EXPIRED DEVICE_REPLACED ACCOUNT_DISABLED ACCOUNT_ARCHIVED PASSWORD_CHANGED PROVIDER_TIMEOUT ENOSPC EACCES EPERM ENOENT ECONNRESET ECONNREFUSED ETIMEDOUT invalid_container missing_video codec_error probe_failed encoder_failed no_video_frame unsupported_source")
+var diagnosticDetails = words("CREDITS_INSUFFICIENT ACCOUNT_EXPIRED DEVICE_REPLACED ACCOUNT_DISABLED ACCOUNT_ARCHIVED PASSWORD_CHANGED PROVIDER_TIMEOUT ENOSPC EACCES EPERM ENOENT ECONNRESET ECONNREFUSED ETIMEDOUT invalid_container missing_video codec_error probe_failed encoder_failed no_video_frame unsupported_source MODULE_NOT_FOUND cause_unknown browser_exited profile_busy operation_busy")
 var diagnosticStages = words("session account credits catalog assets script tts voice opening render archive queue review production beike service pending queued preparing running finished canceled publish")
-var diagnosticCodes = words("ok retrying http_error network timeout canceled queued running review succeeded failed media_format transcode ai_timeout ai_service asset_source archive interrupted unknown pending")
+var diagnosticCodes = words("blocked partial observed ok retrying http_error network timeout canceled queued running review succeeded failed media_format transcode ai_timeout ai_service asset_source archive interrupted unknown pending")
 
 func diagnosticKey(owner, id string) string {
 	return "diagnostics/v1/" + digestBytes([]byte(owner)) + "/" + id + ".jsonl.gz"
@@ -86,12 +97,42 @@ func packDiagnostic(in diagnosticSnapshot) ([]byte, error) {
 	w := gzip.NewWriter(&buffer)
 	encoder := json.NewEncoder(w)
 	header := object{"feedbackId": in.ID, "version": in.Version, "windowStart": in.WindowEnd.Add(-5 * time.Minute), "windowEnd": in.WindowEnd}
+	start := in.WindowEnd.Add(-5 * time.Minute)
+	if in.WindowStart != nil {
+		start = *in.WindowStart
+		if start.After(in.WindowEnd) || in.WindowEnd.Sub(start) > 7*24*time.Hour || in.Omitted < 0 {
+			return nil, fail(422, "操作日志时间范围无效")
+		}
+		header["schemaVersion"] = 2
+		header["windowStart"] = start
+		header["omitted"] = in.Omitted
+	}
+	if in.SelectedOperationID != "" {
+		if !traceID.MatchString(in.SelectedOperationID) {
+			return nil, fail(422, "操作编号无效")
+		}
+		header["selectedOperationId"] = in.SelectedOperationID
+	}
 	if in.Incident {
 		if len(in.Entries) == 0 {
 			return nil, fail(422, "故障现场缺少触发事件")
 		}
 		trigger := in.Entries[len(in.Entries)-1]
-		if !trigger.At.Equal(in.WindowEnd) || !slices.Contains(diagnosticCatalog.Failures, trigger.Code) {
+		triggerTime := in.WindowEnd
+		if in.TriggerEventID != "" {
+			header["triggerEventId"] = in.TriggerEventID
+		}
+		if in.TriggerAt != nil {
+			triggerTime = *in.TriggerAt
+			header["triggerAt"] = triggerTime
+			for _, event := range in.Entries {
+				if (in.TriggerEventID == "" || in.TriggerEventID == event.EventID) && event.At.Equal(triggerTime) && slices.Contains(diagnosticCatalog.Failures, event.Code) {
+					trigger = event
+					break
+				}
+			}
+		}
+		if (in.TriggerEventID != "" && trigger.EventID != in.TriggerEventID) || !trigger.At.Equal(triggerTime) || !slices.Contains(diagnosticCatalog.Failures, trigger.Code) {
 			return nil, fail(422, "故障现场的触发事件无效")
 		}
 		header["incident"] = true
@@ -100,7 +141,7 @@ func packDiagnostic(in diagnosticSnapshot) ([]byte, error) {
 		return nil, err
 	}
 	for _, entry := range in.Entries {
-		if entry.At.Before(in.WindowEnd.Add(-5*time.Minute)) || entry.At.After(in.WindowEnd) || !validDiagnosticEvent(entry) {
+		if entry.At.Before(start) || entry.At.After(in.WindowEnd) || !validDiagnosticEvent(entry) {
 			return nil, fail(422, "日志包含无效字段")
 		}
 		if err := encoder.Encode(entry); err != nil {
@@ -121,12 +162,16 @@ func readDiagnosticTimeline(body io.Reader, id string) (diagnosticSnapshot, erro
 		return snapshot, err
 	}
 	defer z.Close()
-	limited := &io.LimitedReader{R: z, N: 2 << 20}
+	limited := &io.LimitedReader{R: z, N: 32 << 20}
 	dec := json.NewDecoder(limited)
 	var header struct {
-		FeedbackID, Version string
-		WindowEnd           time.Time
-		Incident            bool
+		FeedbackID, Version, SelectedOperationID string
+		TriggerEventID                           string
+		TriggerAt                                *time.Time
+		WindowStart                              *time.Time
+		Omitted                                  int
+		WindowEnd                                time.Time
+		Incident                                 bool
 	}
 	if err := dec.Decode(&header); err != nil {
 		return snapshot, err
@@ -134,14 +179,14 @@ func readDiagnosticTimeline(body io.Reader, id string) (diagnosticSnapshot, erro
 	if header.FeedbackID != id {
 		return snapshot, errors.New("invalid diagnostic header")
 	}
-	snapshot = diagnosticSnapshot{ID: id, Version: header.Version, WindowEnd: header.WindowEnd, Incident: header.Incident, Entries: []diagnosticEvent{}}
+	snapshot = diagnosticSnapshot{SelectedOperationID: header.SelectedOperationID, TriggerEventID: header.TriggerEventID, TriggerAt: header.TriggerAt, WindowStart: header.WindowStart, Omitted: header.Omitted, ID: id, Version: header.Version, WindowEnd: header.WindowEnd, Incident: header.Incident, Entries: []diagnosticEvent{}}
 	for {
 		var event diagnosticEvent
 		err := dec.Decode(&event)
 		if err == io.EOF && limited.N > 0 {
 			return snapshot, nil
 		}
-		if err != nil || len(snapshot.Entries) >= 1500 || !validDiagnosticEvent(event) {
+		if err != nil || len(snapshot.Entries) >= 48000 || !validDiagnosticEvent(event) {
 			return snapshot, errors.New("invalid diagnostic event")
 		}
 		snapshot.Entries = append(snapshot.Entries, event)
@@ -190,8 +235,12 @@ func (s *server) diagnosticTimeline(ctx context.Context, a actor, id string) (an
 		return nil, err
 	}
 	defer tx.Rollback()
+	start := snapshot.WindowEnd.Add(-5 * time.Minute)
+	if snapshot.WindowStart != nil {
+		start = *snapshot.WindowStart
+	}
 	calls, err := monitorJSON(ctx, tx, `SELECT id,request_id AS "requestId",task_id AS "taskId",service,provider,model,outcome,duration_ms AS "durationMs",created_at AS "createdAt" FROM keagent_service_call
-		WHERE owner_id=$1 AND (request_id=ANY($2::text[]) OR (task_id=ANY($3::text[]) AND created_at BETWEEN $4 AND $5)) ORDER BY created_at,id`, owner, requests, tasks, snapshot.WindowEnd.Add(-5*time.Minute), snapshot.WindowEnd)
+		WHERE owner_id=$1 AND (request_id=ANY($2::text[]) OR (task_id=ANY($3::text[]) AND created_at BETWEEN $4 AND $5)) ORDER BY created_at,id`, owner, requests, tasks, start, snapshot.WindowEnd)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +258,18 @@ func (s *server) uploadDiagnostic(ctx context.Context, a actor, body []byte) (an
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&in) != nil || decoder.Decode(&struct{}{}) != io.EOF || !traceID.MatchString(in.ID) || !appVersionPattern.MatchString(in.Version) || in.Entries == nil || len(in.Entries) > 1500 || in.WindowEnd.Before(time.Now().Add(-30*24*time.Hour)) || in.WindowEnd.After(time.Now().Add(5*time.Minute)) {
 		return nil, fail(422, "诊断日志格式或时间范围无效")
+	}
+	if in.Part != 0 || in.Parts != 0 {
+		if s.mediaStore == nil {
+			return nil, fail(503, "诊断日志存储尚未配置")
+		}
+		done, err := s.collectDiagnosticPart(ctx, a.UserID, &in)
+		if err != nil {
+			return nil, err
+		}
+		if !done {
+			return object{"id": in.ID, "part": in.Part}, nil
+		}
 	}
 	packed, e := packDiagnostic(in)
 	if e != nil {
@@ -249,9 +310,95 @@ func (s *server) uploadDiagnostic(ctx context.Context, a actor, body []byte) (an
 			return nil, e
 		}
 	}
+	var action, outcome string
+	for _, e := range in.Entries {
+		if e.Kind == "request" || e.Action == "" {
+			continue
+		}
+		if action == "" {
+			action = e.Action
+		}
+		outcome = e.Code
+		if slices.Contains(diagnosticCatalog.Failures, e.Code) {
+			break
+		}
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE keagent_diagnostic_report SET action=$2,outcome=$3 WHERE id=$1`, in.ID, action, outcome); e != nil {
+		return nil, e
+	}
+	if in.Parts > 0 {
+		if _, e = tx.ExecContext(ctx, `DELETE FROM keagent_diagnostic_part WHERE owner_id=$1 AND report_id=$2`, a.UserID, in.ID); e != nil {
+			return nil, e
+		}
+	}
 	return object{"id": in.ID, "entries": len(in.Entries), "windowEnd": in.WindowEnd}, tx.Commit()
 }
 
+// Stage validated parts privately. Only the final request may publish a complete report.
+func (s *server) collectDiagnosticPart(ctx context.Context, owner string, in *diagnosticSnapshot) (bool, error) {
+	if in.Part < 1 || in.Parts < 2 || in.Part > in.Parts || in.Parts > 64 || len(in.Entries) == 0 || len(in.Entries) > 750 || in.WindowStart == nil {
+		return false, fail(422, "诊断分段无效")
+	}
+	check := *in
+	check.Incident = false
+	if _, err := packDiagnostic(check); err != nil {
+		return false, err
+	}
+	header := *in
+	header.Part = 0
+	header.Entries = nil
+	raw, _ := json.Marshal(header)
+	hash := digestBytes(raw)
+	payload, _ := json.Marshal(in.Entries)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO keagent_diagnostic_part(owner_id,report_id,ordinal,header_digest,content) VALUES($1,$2,$3,$4,$5)
+    ON CONFLICT(owner_id,report_id,ordinal) DO UPDATE SET expires_at=now()+interval '1 day'
+    WHERE keagent_diagnostic_part.header_digest=excluded.header_digest AND keagent_diagnostic_part.content=excluded.content`, owner, in.ID, in.Part, hash, payload)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return false, fail(409, "分段内容不一致")
+	}
+	if in.Part < in.Parts {
+		return false, tx.Commit()
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT ordinal,content FROM keagent_diagnostic_part WHERE owner_id=$1 AND report_id=$2 AND header_digest=$3 ORDER BY ordinal`, owner, in.ID, hash)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	entries := []diagnosticEvent{}
+	count := 0
+	for rows.Next() {
+		var ordinal int
+		var content []byte
+		if err = rows.Scan(&ordinal, &content); err != nil {
+			return false, err
+		}
+		count++
+		if ordinal != count {
+			return false, fail(409, "分段不完整，请重试")
+		}
+		var part []diagnosticEvent
+		if err = json.Unmarshal(content, &part); err != nil {
+			return false, err
+		}
+		entries = append(entries, part...)
+	}
+	if err = rows.Err(); err != nil {
+		return false, err
+	}
+	if count != in.Parts {
+		return false, fail(409, "分段不完整，请重试")
+	}
+	in.Entries = entries
+	return true, tx.Commit()
+}
 func (s *server) listDiagnostics(ctx context.Context, q url.Values) (any, error) {
 	var from, to *time.Time
 	for field, target := range map[string]**time.Time{"from": &from, "to": &to} {
@@ -279,7 +426,7 @@ func (s *server) listDiagnostics(ctx context.Context, q url.Values) (any, error)
 	if e = tx.QueryRowContext(ctx, "SELECT count(*)"+where, args...).Scan(&total); e != nil {
 		return nil, e
 	}
-	result, e := monitorJSON(ctx, tx, `SELECT r.id,r.owner_id AS "userId",COALESCE(u.name,'') AS name,r.version,r.entries,r.bytes,r.window_end AS "windowEnd",r.created_at AS "createdAt",r.expires_at AS "expiresAt"`+where+`ORDER BY r.created_at DESC,r.id LIMIT 30 OFFSET $4`, append(args, pageOffset(q))...)
+	result, e := monitorJSON(ctx, tx, `SELECT r.id,r.owner_id AS "userId",COALESCE(u.name,'') AS name,r.version,r.action,r.outcome,r.entries,r.bytes,r.window_end AS "windowEnd",r.created_at AS "createdAt",r.expires_at AS "expiresAt"`+where+`ORDER BY r.created_at DESC,r.id LIMIT 30 OFFSET $4`, append(args, pageOffset(q))...)
 	if e != nil {
 		return nil, e
 	}
@@ -353,6 +500,10 @@ func (s *server) diagnosticJanitor(ctx context.Context) {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM keagent_diagnostic_part WHERE expires_at<=now()`)
 		for {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
 			more, e := s.purgeDiagnostic(c)

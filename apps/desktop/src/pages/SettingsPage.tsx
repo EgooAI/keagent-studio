@@ -1,3 +1,4 @@
+import { recordAction } from "../lib/operationLog";
 import { AccountPanel } from "../components/AccountPanel";
 import { CloudLibrary } from "../components/CloudLibrary";
 import { DesktopUpdates } from "../components/DesktopUpdates";
@@ -39,7 +40,10 @@ import {
 } from "@keagent/api-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { VoiceLibraryPanel } from "../components/VoiceLibrary";
-import { DiagnosticUpload } from "../components/DiagnosticUpload";
+import {
+  DiagnosticUpload,
+  IncidentUpload,
+} from "../components/DiagnosticUpload";
 import { CreditsPanel } from "../components/CreditsPanel";
 import { OpeningVideos } from "../components/OpeningVideos";
 import { MusicLibrary } from "../components/MusicLibrary";
@@ -72,6 +76,8 @@ type BeikeAccountRecord = {
 function BeikeAccount() {
   const [busy, setBusy] = useState<"login" | "check">();
   const client = useQueryClient();
+  const [failedOperation, setFailedOperation] = useState("");
+  const [failedAction, setFailedAction] = useState("");
   const queryKey = ["beike-account-record"];
   const {
     data: record,
@@ -91,27 +97,45 @@ function BeikeAccount() {
   let status = "待检查";
   if (isPending) status = "读取中";
   else if (isError) status = "记录读取失败";
+  else if (record?.verificationRequired) status = "待人工验证";
   else if (record?.loggedIn === null) status = "检查失败";
   else if (record) status = record.loggedIn ? "已登录" : "未登录";
   async function run(action: "login" | "check") {
     if (!window.desktop || busy) return;
+    const operationId = crypto.randomUUID();
+    setFailedOperation("");
     setBusy(action);
+    const showFailure = (text: string) => {
+      message.error(text);
+      setFailedOperation(operationId);
+      setFailedAction(action);
+      void window
+        .desktop!.request("diagnostics.ui", [
+          { action: "beike_feedback", operationId },
+        ])
+        .catch(() => {});
+    };
     try {
-      const result = (await window.desktop.request(
-        `beikeBrowser.${action}`,
-      )) as BeikeAccountRecord & { error?: string };
+      const result = (await window.desktop.request(`beikeBrowser.${action}`, [
+        {
+          operationId,
+          retryOf:
+            failedAction === action ? failedOperation || undefined : undefined,
+        },
+      ])) as BeikeAccountRecord & { error?: string };
       await client.invalidateQueries({ queryKey });
       if (result.loggedIn === null)
-        message.error(
+        (result.verificationRequired ? message.info : showFailure)(
           result.error ||
             (result.verificationRequired
               ? "贝壳需要人工验证，请点击登录贝壳账号。"
               : "未能确认贝壳登录状态，请重试"),
         );
     } catch (error) {
-      message.error(
-        error instanceof Error ? error.message : "贝壳账号操作失败",
-      );
+      const text = error instanceof Error ? error.message : "贝壳账号操作失败";
+      if (/AbortError|贝壳浏览器操作已结束|贝壳浏览器窗口已关闭/.test(text))
+        message.info("已结束本次贝壳操作");
+      else showFailure(text);
     } finally {
       setBusy(undefined);
     }
@@ -119,6 +143,9 @@ function BeikeAccount() {
   return (
     <section className="settings-row" aria-label="贝壳账号">
       <div>
+        {failedOperation && (
+          <IncidentUpload key={failedOperation} operationId={failedOperation} />
+        )}
         <h3>
           贝壳找房{" "}
           {record?.loggedIn && (record.accountName || "账号标识未显示")}{" "}
@@ -596,7 +623,15 @@ export default function SettingsPage({
         </>
       ),
     },
-    { key: "theme", label: "主题设置", children: <ThemeSettings /> },
+    {
+      key: "theme",
+      label: "主题设置",
+      children: (
+        <ThemeSettings
+          onSaved={(ok) => recordAction(ok ? "theme_saved" : "theme_failed")}
+        />
+      ),
+    },
     { key: "storage", label: "存储管理", children: storage },
     { key: "privacy", label: "隐私和授权", children: privacy },
     { key: "about", label: "软件更新与关于", children: about },
@@ -647,6 +682,7 @@ export default function SettingsPage({
         <Form layout="vertical">
           <Form.Item label="名称" htmlFor="settings-demo-voice-name" required>
             <Input
+              data-diag-change="edit.SettingsPage.名称"
               id="settings-demo-voice-name"
               aria-required="true"
               value={assetName}

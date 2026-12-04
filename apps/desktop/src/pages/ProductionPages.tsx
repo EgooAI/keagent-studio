@@ -489,6 +489,7 @@ export function ProductionTaskPage() {
                 编辑口播内容
               </label>
               <Input.TextArea
+                data-diag-change="edit.ProductionPages.编辑口播内容"
                 id="script-editor"
                 aria-label="编辑口播内容"
                 value={script}

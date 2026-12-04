@@ -174,7 +174,11 @@ export default function AccountQueue(
     <>
       <div className="lead-title">
         <h1>账号队列</h1>
-        <Button onClick={() => void queue.refresh()} loading={queue.loading}>
+        <Button
+          data-diag="ui.AccountQueue.刷新"
+          onClick={() => void queue.refresh()}
+          loading={queue.loading}
+        >
           刷新
         </Button>
       </div>
@@ -198,11 +202,18 @@ export default function AccountQueue(
           }
           action={
             queue.messageResumeAvailable ? (
-              <Button loading={resuming} onClick={() => void resumeMessages()}>
+              <Button
+                data-diag="ui.AccountQueue.恢复私信队列"
+                loading={resuming}
+                onClick={() => void resumeMessages()}
+              >
                 恢复私信队列
               </Button>
             ) : hasUncertainMessage ? (
-              <Button onClick={() => update("filter", "uncertain")}>
+              <Button
+                data-diag="ui.AccountQueue.查看待核实私信"
+                onClick={() => update("filter", "uncertain")}
+              >
                 查看待核实私信
               </Button>
             ) : (
@@ -290,7 +301,11 @@ export default function AccountQueue(
             {
               title: "操作",
               render: (_, r) => (
-                <Button type="link" onClick={() => update("taskId", r.id)}>
+                <Button
+                  data-diag="ui.AccountQueue.查看详情"
+                  type="link"
+                  onClick={() => update("taskId", r.id)}
+                >
                   查看详情
                 </Button>
               ),
@@ -428,14 +443,25 @@ export default function AccountQueue(
                 </Link>
               )}
               {task.local?.state === "queued" && (
-                <Button onClick={() => act(task, "cancel")}>取消排队</Button>
+                <Button
+                  data-diag="ui.AccountQueue.取消排队"
+                  onClick={() => act(task, "cancel")}
+                >
+                  取消排队
+                </Button>
               )}
               {task.local && task.stage === "uncertain" && (
                 <>
-                  <Button onClick={() => act(task, "confirm-sent")}>
+                  <Button
+                    data-diag="ui.AccountQueue.人工确认已发出"
+                    onClick={() => act(task, "confirm-sent")}
+                  >
                     人工确认已发出
                   </Button>
-                  <Button onClick={() => act(task, "confirm-failed")}>
+                  <Button
+                    data-diag="ui.AccountQueue.人工确认未发出"
+                    onClick={() => act(task, "confirm-failed")}
+                  >
                     人工确认未发出
                   </Button>
                 </>

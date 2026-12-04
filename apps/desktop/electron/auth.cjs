@@ -6,6 +6,7 @@ const crypto = require("node:crypto");
 const {
   DesktopObservability,
   openingContext,
+  operationContext,
   openingAction,
   mediaEvidence,
   catalog,
@@ -148,6 +149,24 @@ function registerAuth(
   let accessExpires = 0;
   let tokenRequest;
   let identityGeneration = 0;
+  const startup = [];
+  function lifecycle(action, code = "observed", detail) {
+    if (!Object.hasOwn(catalog.actions, action)) return;
+    const event = {
+      at: new Date().toISOString(),
+      kind: "desktop",
+      stage: "session",
+      action,
+      code,
+      detail,
+      operationId: crypto.randomUUID(),
+    };
+    if (verifiedUserId) diagnostics.log(workflow.owner(verifiedUserId), event);
+    else {
+      startup.push(event);
+      if (startup.length > 160) startup.shift();
+    }
+  }
   let verifiedUserId;
   const diagnostics = new DesktopObservability(
     workflow,
@@ -245,6 +264,7 @@ function registerAuth(
     workflow.stop();
     for (const listener of identityListeners) listener();
     identityGeneration++;
+    if (verifiedUserId) startup.length = 0;
     verifiedUserId = undefined;
     accessToken = "";
     accessExpires = 0;
@@ -321,7 +341,9 @@ function registerAuth(
           code,
           status,
           taskId,
-          operationId: openingContext.getStore()?.operationId,
+          operationId:
+            openingContext.getStore()?.operationId ||
+            operationContext.getStore()?.operationId,
           requestId: trace,
           durationMs: Math.min(86400000, Math.max(0, Date.now() - started)),
         });
@@ -414,6 +436,7 @@ function registerAuth(
         response.status === 403 &&
         (route === "/v1/session" || route === "/v1/devices/register")
       ) {
+        startup.length = 0;
         verifiedUserId = undefined;
         workflow.stop();
         for (const listener of identityListeners) listener();
@@ -424,6 +447,7 @@ function registerAuth(
       );
     }
     if (route === "/v1/session") {
+      if (verifiedUserId && verifiedUserId !== data.userId) startup.length = 0;
       verifiedUserId = data.userId;
       renewLease();
       if (workflow.stores) {
@@ -481,7 +505,7 @@ function registerAuth(
     "connectAccount",
     "disconnectAccount",
   ]);
-  async function dispatch(event, method, args = [], selectedFiles) {
+  async function dispatch(event, method, args = [], selectedFiles, clickId) {
     const url = new URL(event.senderFrame.url);
     const trusted =
       app.isPackaged || process.argv.includes("--built")
@@ -495,6 +519,195 @@ function registerAuth(
         (method === "voice.create" ? 14 * 1024 * 1024 : 1048576)
     )
       throw new Error("非法桌面请求");
+    const key =
+      (method === "collection.cloud" || method === "douyin.cloud") &&
+      typeof args[0] === "string"
+        ? method.split(".")[0] + "." + args[0]
+        : method;
+    const action =
+      typeof key === "string" &&
+      Object.hasOwn(catalog.operations, key) &&
+      catalog.operations[key];
+    if (method === "diagnostics.login-export" && !verifiedUserId) {
+      const chosen = await dialog.showSaveDialog({
+        defaultPath: "AI来客-登录诊断.jsonl",
+        filters: [{ name: "诊断日志", extensions: ["jsonl"] }],
+      });
+      if (chosen.canceled || !chosen.filePath || verifiedUserId) return false;
+      await fs.promises.writeFile(
+        chosen.filePath,
+        startup.map((e) => JSON.stringify(e)).join("\n") + "\n",
+        { mode: 0o600 },
+      );
+      return true;
+    }
+    if (
+      !verifiedUserId &&
+      ["login", "phone.login", "phone.send", "session"].includes(method)
+    ) {
+      const authAction = "auth_" + method.replace(".", "_");
+      if (method !== "session") lifecycle(authAction, "running");
+      try {
+        const result = await dispatchBusiness(
+          event,
+          method,
+          args,
+          selectedFiles,
+        );
+        if (method !== "session" || !verifiedUserId)
+          lifecycle(
+            authAction,
+            result?.error ? "failed" : "ok",
+            errorDetail(result?.error),
+          );
+        return result;
+      } catch (error) {
+        if (method !== "session" || startup.at(-1)?.code !== "failed")
+          lifecycle(authAction, "failed", errorDetail(error));
+        throw error;
+      }
+    }
+    if (!action || !verifiedUserId)
+      return dispatchBusiness(event, method, args, selectedFiles);
+    const user = verifiedUserId;
+    const generation = identityGeneration;
+    const operationId =
+      safeID(args[0]?.operationId) || safeID(clickId) || crypto.randomUUID();
+    const stage = action.stage;
+    const record = (action, code, detail, durationMs, taskId, count) => {
+      if (generation !== identityGeneration || verifiedUserId !== user) return;
+      diagnostics.log(workflow.owner(user), {
+        at: new Date().toISOString(),
+        kind: "desktop",
+        stage,
+        action,
+        code,
+        operationId,
+        detail,
+        durationMs,
+        count,
+        taskId: safeID(taskId),
+        retryOf: safeID(args[0]?.retryOf),
+      });
+    };
+    const itemAction =
+      method === "panorama.factory-act" &&
+      typeof args[0]?.action === "string" &&
+      "factory_" + args[0].action;
+    const actionName =
+      itemAction && Object.hasOwn(catalog.actions, itemAction)
+        ? itemAction
+        : key;
+    record(actionName, "running");
+    const started = Date.now();
+    return operationContext.run({ operationId, record }, async () => {
+      try {
+        const value = await dispatchBusiness(
+          event,
+          method,
+          args,
+          selectedFiles,
+        );
+        const items =
+          method === "panorama.factory-act" && Array.isArray(value)
+            ? value
+            : [];
+        for (const item of items)
+          record(
+            "factory_item",
+            item.ok ? "ok" : "failed",
+            undefined,
+            undefined,
+            item.id,
+          );
+        const failed = items.filter((item) => !item.ok).length;
+        let musicResult;
+        if (
+          method === "panorama.music-import" &&
+          Array.isArray(value?.imported)
+        ) {
+          const counts = [
+            ["music_imported", value.imported.length],
+            ["music_duplicates", value.skipped],
+            ["music_errors", value.failed.length],
+          ];
+          for (const [step, count] of counts)
+            if (count > 0)
+              record(
+                step,
+                step === "music_errors" ? "failed" : "ok",
+                undefined,
+                undefined,
+                undefined,
+                Math.min(100000, count),
+              );
+          musicResult = value.failed.length
+            ? value.imported.length
+              ? "partial"
+              : "failed"
+            : !value.skipped && !value.imported.length
+              ? "canceled"
+              : "ok";
+        }
+        let code = "ok";
+        if (musicResult) code = musicResult;
+        else if (failed) code = failed === items.length ? "failed" : "partial";
+        else if (value?.error) code = "failed";
+        else if (value?.issues?.length) code = "blocked";
+        else if (value?.requiresRegeneration || value?.verificationRequired)
+          code = "pending";
+        else if (value?.canceled) code = "canceled";
+        else if (action.queued && value?.phase !== "succeeded") code = "queued";
+        record(
+          actionName,
+          code,
+          errorDetail(value?.error),
+          Math.min(86400000, Date.now() - started),
+          value?.taskId || args?.[0]?.id,
+        );
+        return value;
+      } catch (error) {
+        record(
+          actionName,
+          error.name === "AbortError" ? "canceled" : "failed",
+          errorDetail(error),
+        );
+        throw error;
+      }
+    });
+  }
+  async function dispatchBusiness(event, method, args, selectedFiles) {
+    if (method === "diagnostics.ui") {
+      const entry = args[0];
+      if (
+        verifiedUserId &&
+        typeof entry?.action === "string" &&
+        Object.hasOwn(catalog.ui, entry.action)
+      ) {
+        const operationId = safeID(entry.operationId) || crypto.randomUUID();
+        diagnostics.log(workflow.owner(verifiedUserId), {
+          at: new Date().toISOString(),
+          kind: "desktop",
+          stage: catalog.ui[entry.action],
+          action: entry.action,
+          code:
+            entry.action === "beike_feedback" ||
+            entry.action.endsWith("_failed")
+              ? "failed"
+              : entry.action.startsWith("blocked_")
+                ? "blocked"
+                : "observed",
+          operationId,
+          count:
+            Number.isInteger(entry.count) &&
+            entry.count >= 0 &&
+            entry.count <= 100000
+              ? entry.count
+              : undefined,
+        });
+      }
+      return;
+    }
     if (method === "diagnostics.preview") {
       const { kind, reason, ref } = args[0] || {};
       const stages = {
@@ -592,18 +805,64 @@ function registerAuth(
         "diagnostics.upload",
         "diagnostics.pending",
         "diagnostics.incidents",
+        "diagnostics.login-available",
+        "diagnostics.history",
+        "diagnostics.selection",
       ].includes(method)
     ) {
       const end = Date.now();
       const user = verifiedUserId || (await request("/v1/session")).data.userId;
       const owner = workflow.owner(user);
+      if (method === "diagnostics.login-available") return startup.length > 0;
+      const loginSteps =
+        args[0]?.includeLogin === true && user === verifiedUserId
+          ? [...startup]
+          : [];
       if (method === "diagnostics.incidents")
         return diagnostics.incidents(owner);
       if (method === "diagnostics.pending")
         return Boolean(diagnostics.pending(owner));
+      if (method === "diagnostics.history") {
+        const rows = await diagnostics.history(owner, end - 7 * 86400000, end);
+        const operations = new Map();
+        for (const { kind, at, action, operationId } of rows) {
+          if (
+            kind !== "desktop" ||
+            !operationId ||
+            !Object.hasOwn(catalog.actions, action)
+          )
+            continue;
+          const prior = operations.get(operationId);
+          // Prefer the starting business action over the eventual toast or a nested execution step.
+          const business =
+            Object.hasOwn(catalog.operations, action) ||
+            action.startsWith("platform.") ||
+            action.startsWith("factory_");
+          if (!prior || (business && !prior.business))
+            operations.set(operationId, { at, action, operationId, business });
+        }
+        return [...operations.values()]
+          .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+          .slice(0, 150)
+          .map(({ at, action, operationId }) => ({ at, action, operationId }));
+      }
+      if (method === "diagnostics.selection") {
+        const report = await diagnostics.selection(
+          owner,
+          end,
+          args[0],
+          loginSteps,
+        );
+        return {
+          start: report.windowStart,
+          end: report.windowEnd,
+          count: report.entries.length,
+          omitted: report.omitted,
+        };
+      }
       const id = args[0]?.incidentId;
       if (id !== undefined && !safeID(id)) throw Error("故障现场编号无效");
-      return diagnostics.upload(owner, end, id);
+      return diagnostics.upload(owner, end, id, args[0]?.selection, loginSteps);
     }
     if (
       method === "phone.send" ||
@@ -740,6 +999,7 @@ function registerAuth(
         method.slice("beikeBrowser.".length),
         args[0],
         owner,
+        operationContext.getStore()?.record,
       );
       if (generation !== identityGeneration) throw new Error("请重新登录");
       return result;
@@ -1037,7 +1297,7 @@ function registerAuth(
     if (!commands.has(method)) throw new Error("此桌面能力未开放");
     return (await request(`/v1/commands/${method}`, args)).data;
   }
-  async function observedDispatch(event, method, args, files) {
+  async function observedDispatch(event, method, args, files, clickId) {
     const action = openingAction(method, args?.[0]);
     if (action && verifiedUserId) {
       const user = verifiedUserId,
@@ -1057,7 +1317,7 @@ function registerAuth(
       record({ action, code: "running" });
       try {
         const result = await openingContext.run({ operationId, record }, () =>
-          dispatch(event, method, args, files),
+          dispatch(event, method, args, files, clickId),
         );
         record({
           action,
@@ -1082,10 +1342,11 @@ function registerAuth(
     const stage = desktopStage(method),
       started = Date.now(),
       user = verifiedUserId;
-    if (!stage || !user) return dispatch(event, method, args, files);
+    if (!stage || !user || Object.hasOwn(catalog.operations, method))
+      return dispatch(event, method, args, files, clickId);
     let failure;
     try {
-      return await dispatch(event, method, args, files);
+      return await dispatch(event, method, args, files, clickId);
     } catch (error) {
       failure = error;
       throw error;
@@ -1114,9 +1375,9 @@ function registerAuth(
         });
     }
   }
-  ipcMain.handle("identity:request", async (event, method, args) => {
+  ipcMain.handle("identity:request", async (event, method, args, clickId) => {
     try {
-      return await observedDispatch(event, method, args);
+      return await observedDispatch(event, method, args, undefined, clickId);
     } catch (error) {
       if (
         method !== "login" &&
@@ -1135,7 +1396,7 @@ function registerAuth(
       };
     }
   });
-  ipcMain.handle("identity:files", (event, method, paths, input) => {
+  ipcMain.handle("identity:files", (event, method, paths, input, clickId) => {
     if (
       ![
         "panorama.opening-clip-import",
@@ -1148,11 +1409,31 @@ function registerAuth(
       paths.some((file) => typeof file !== "string" || !path.isAbsolute(file))
     )
       throw Error("拖入文件无效");
-    return observedDispatch(event, method, [input || {}], paths);
+    return observedDispatch(event, method, [input || {}], paths, clickId);
   });
   app.on("will-quit", () => workflow.stop());
   return {
-    publishDiagnostic(user, id, entry) {
+    lifecycle,
+    platformAction(user, method, id, code, detail, taskId) {
+      const action = "platform." + method;
+      if (
+        user !== verifiedUserId ||
+        !Object.hasOwn(catalog.actions, action) ||
+        !safeID(id)
+      )
+        return;
+      diagnostics.log(workflow.owner(user), {
+        at: new Date().toISOString(),
+        kind: "desktop",
+        stage: "publish",
+        action,
+        operationId: id,
+        taskId: safeID(taskId),
+        code,
+        detail: catalog.publishErrors.includes(detail) ? detail : undefined,
+      });
+    },
+    publishDiagnostic(user, id, entry, operationId) {
       if (user !== verifiedUserId || !safeID(id)) return;
       const action = Object.hasOwn(catalog.actions, entry.step)
         ? entry.step
@@ -1163,6 +1444,7 @@ function registerAuth(
         stage: "publish",
         action,
         taskId: id,
+        operationId: safeID(operationId),
         code: { started: "running", completed: "ok", failed: "failed" }[
           entry.status
         ],

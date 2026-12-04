@@ -178,8 +178,11 @@ export function FactoryImagePicker({
             已完成 {ready} / {properties.length} 套房源选图
           </span>
           <Space>
-            <Button onClick={onClose}>取消</Button>
+            <Button data-diag="ui.FactoryImagePicker.取消" onClick={onClose}>
+              取消
+            </Button>
             <Button
+              data-diag="ui.FactoryImagePicker.确认选图"
               type="primary"
               disabled={
                 ready !== properties.length ||
@@ -235,7 +238,12 @@ export function FactoryImagePicker({
           title="素材读取失败"
           description={materials.error.message}
           action={
-            <Button onClick={() => void materials.refetch()}>重试</Button>
+            <Button
+              data-diag="ui.FactoryImagePicker.重试"
+              onClick={() => void materials.refetch()}
+            >
+              重试
+            </Button>
           }
         />
       ) : !station ? (
@@ -276,7 +284,12 @@ export function FactoryImagePicker({
               type="error"
               title={pictures.error.message}
               action={
-                <Button onClick={() => void pictures.refetch()}>重试</Button>
+                <Button
+                  data-diag="ui.FactoryImagePicker.重试"
+                  onClick={() => void pictures.refetch()}
+                >
+                  重试
+                </Button>
               }
             />
           ) : (
@@ -325,6 +338,7 @@ export function FactoryImagePicker({
                         {v.label} · {shot.yaw}°
                       </span>
                       <Button
+                        data-diag="ui.FactoryImagePicker.自主取景"
                         size="small"
                         disabled={selected.length >= 6}
                         onClick={() => setFraming({ shot, room: station.room })}
@@ -345,12 +359,14 @@ export function FactoryImagePicker({
               ← 上一机位
             </Button>
             <Button
+              data-diag="ui.FactoryImagePicker.下一机位 →"
               disabled={!nextStation}
               onClick={() => setStationIndex((i) => i + 1)}
             >
               下一机位 →
             </Button>
             <Button
+              data-diag="ui.FactoryImagePicker.跳过并看下一个"
               type="text"
               disabled={!nextStation}
               onClick={() => setStationIndex((i) => i + 1)}
@@ -370,7 +386,11 @@ export function FactoryImagePicker({
           >
             一键下载已选 ({selected.length})
           </Button>
-          <Button disabled={!selected.length} onClick={() => update([])}>
+          <Button
+            data-diag="ui.FactoryImagePicker.清空选择"
+            disabled={!selected.length}
+            onClick={() => update([])}
+          >
             清空选择
           </Button>
         </Space>
@@ -397,6 +417,7 @@ export function FactoryImagePicker({
               </strong>
               <div>
                 <Button
+                  data-diag="ui.FactoryImagePicker.下载单张"
                   size="small"
                   disabled={downloading}
                   onClick={() => void download(i)}
@@ -404,6 +425,7 @@ export function FactoryImagePicker({
                   下载单张
                 </Button>
                 <Button
+                  data-diag="ui.FactoryImagePicker.重调取景"
                   size="small"
                   onClick={() =>
                     setFraming({ shot, room: st?.room || "", slot: i })
@@ -427,6 +449,7 @@ export function FactoryImagePicker({
                   </Button>
                 ))}
                 <Button
+                  data-diag="ui.FactoryImagePicker.移除"
                   size="small"
                   onClick={() => update(selected.filter((s) => s !== id))}
                 >
@@ -439,10 +462,15 @@ export function FactoryImagePicker({
       </ol>
       {properties.length > 1 && (
         <Space>
-          <Button disabled={!index} onClick={() => changeProperty(index - 1)}>
+          <Button
+            data-diag="ui.FactoryImagePicker.上一套房源"
+            disabled={!index}
+            onClick={() => changeProperty(index - 1)}
+          >
             上一套房源
           </Button>
           <Button
+            data-diag="ui.FactoryImagePicker.下一套房源"
             disabled={index + 1 >= properties.length}
             onClick={() => changeProperty(index + 1)}
           >

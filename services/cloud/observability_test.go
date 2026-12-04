@@ -259,3 +259,38 @@ func TestIncidentDiagnosticMediaContract(t *testing.T) {
 		*field = prev
 	}
 }
+
+func TestDiagnosticPartsAndBeikeEvidence(t *testing.T) {
+	s := adminCreditServer(t)
+	end := time.Now().UTC()
+	start := end.Add(-20 * time.Minute)
+	failAt := end.Add(-time.Second)
+	op := id()
+	report := diagnosticSnapshot{ID: id(), Version: "0.1.11", Part: 1, Parts: 2, WindowStart: &start, WindowEnd: end, Incident: true, TriggerAt: &failAt, Entries: []diagnosticEvent{
+		{At: start, Kind: "desktop", Stage: "beike", Action: "beikeBrowser.login", Code: "running", OperationID: op},
+		{At: failAt, Kind: "desktop", Stage: "beike", Action: "beike_binary", Code: "failed", Detail: "ENOENT", OperationID: op},
+	}}
+	for i := 0; i < 2; i++ {
+		done, err := s.collectDiagnosticPart(t.Context(), "user", &report)
+		if err != nil || done {
+			t.Fatal(done, err)
+		}
+	}
+	report.Part = 2
+	report.Entries = []diagnosticEvent{{At: end, Kind: "desktop", Stage: "beike", Action: "beike_feedback", Code: "failed", OperationID: op}}
+	if _, err := s.collectDiagnosticPart(t.Context(), "other", &report); err == nil {
+		t.Fatal("cross-account part accepted")
+	}
+	done, err := s.collectDiagnosticPart(t.Context(), "user", &report)
+	if err != nil || !done || len(report.Entries) != 3 {
+		t.Fatal(done, err)
+	}
+	packed, err := packDiagnostic(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := readDiagnosticTimeline(bytes.NewReader(packed), report.ID)
+	if err != nil || got.TriggerAt == nil || !got.TriggerAt.Equal(failAt) || got.Entries[1].Detail != "ENOENT" {
+		t.Fatal(got, err)
+	}
+}

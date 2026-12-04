@@ -65,6 +65,7 @@ export function StationFramingModal({
       footer={
         <Space wrap>
           <Button
+            data-diag="ui.StationFramingModal.复位到初始方向"
             onClick={() => {
               setPlaying(false);
               setAngles({ yaw: initial.yaw, pitch: initial.pitch });
@@ -73,7 +74,9 @@ export function StationFramingModal({
           >
             复位到初始方向
           </Button>
-          <Button onClick={onClose}>取消</Button>
+          <Button data-diag="ui.StationFramingModal.取消" onClick={onClose}>
+            取消
+          </Button>
           <Button
             type="primary"
             disabled={!ready}

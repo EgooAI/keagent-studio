@@ -73,6 +73,7 @@ export default function DouyinAccounts() {
         <Space wrap>
           {accountPlatforms.map((platform) => (
             <Button
+              data-diag="ui.DouyinAccounts.添加 账号"
               key={platform}
               type={platform === "channels" ? "primary" : "default"}
               disabled={
@@ -102,7 +103,14 @@ export default function DouyinAccounts() {
         <Alert
           type="error"
           title={publishingMessage(query.error)}
-          action={<Button onClick={() => void query.refetch()}>重试</Button>}
+          action={
+            <Button
+              data-diag="ui.DouyinAccounts.重试"
+              onClick={() => void query.refetch()}
+            >
+              重试
+            </Button>
+          }
         />
       )}
       {loginIds.map((accountId) => (
@@ -118,6 +126,7 @@ export default function DouyinAccounts() {
           description="请在平台的独立浏览器窗口完成登录。确认账号后会自动返回 AI来客。"
           action={
             <Button
+              data-diag="ui.DouyinAccounts.取消登录"
               size="small"
               disabled={!!busy}
               onClick={() =>
@@ -214,6 +223,7 @@ export default function DouyinAccounts() {
                 </Button>
                 {account.platform !== "channels" && (
                   <Button
+                    data-diag="ui.DouyinAccounts.评论登录"
                     disabled={unavailable}
                     onClick={() =>
                       void run(
@@ -229,6 +239,7 @@ export default function DouyinAccounts() {
                   </Button>
                 )}
                 <Button
+                  data-diag="ui.DouyinAccounts.解绑"
                   danger
                   disabled={unavailable}
                   onClick={() => setRemoving(account)}

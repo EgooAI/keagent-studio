@@ -1,3 +1,4 @@
+import diagnosticCatalog from "../../../services/cloud/diagnostic_catalog.json";
 import { useState } from "react";
 import DiagnosticTimeline from "./DiagnosticTimeline";
 import {
@@ -521,6 +522,8 @@ export function RuntimeMonitor() {
 }
 
 type Report = {
+  action?: string;
+  outcome?: string;
   id: string;
   userId: string;
   name: string;
@@ -628,6 +631,33 @@ export function DiagnosticReports() {
           },
           { title: "用户", render: (_, v) => v.name || v.userId },
           { title: "客户端", dataIndex: "version" },
+          {
+            title: "结果",
+            render: (_, r) =>
+              (
+                ({
+                  running: "进行中",
+                  ok: "成功",
+                  failed: "失败",
+                  observed: "已记录",
+                  blocked: "被拦截",
+                  partial: "部分完成",
+                  canceled: "已取消",
+                  queued: "排队",
+                  pending: "等待",
+                  unknown: "结果未知",
+                }) as Record<string, string>
+              )[r.outcome || ""] ||
+              r.outcome ||
+              "—",
+          },
+          {
+            title: "反馈步骤",
+            render: (_, r) =>
+              diagnosticCatalog.actions[
+                r.action as keyof typeof diagnosticCatalog.actions
+              ] || "旧版或仅请求",
+          },
           { title: "日志截止时间", dataIndex: "windowEnd", render: stamp },
           { title: "上传时间", dataIndex: "createdAt", render: stamp },
           { title: "事件数", dataIndex: "entries" },

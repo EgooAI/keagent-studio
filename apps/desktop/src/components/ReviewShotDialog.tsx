@@ -250,17 +250,25 @@ export function ReviewShotDialog({
       onCancel={onClose}
       footer={
         <Space wrap>
-          <Button disabled={index === 0} onClick={() => void move(index - 1)}>
+          <Button
+            data-diag="ui.ReviewShotDialog.上一镜"
+            disabled={index === 0}
+            onClick={() => void move(index - 1)}
+          >
             上一镜
           </Button>
           <Button
+            data-diag="ui.ReviewShotDialog.下一镜"
             disabled={index === scenes.length - 1}
             onClick={() => void move(index + 1)}
           >
             下一镜
           </Button>
-          <Button onClick={onClose}>取消</Button>
+          <Button data-diag="ui.ReviewShotDialog.取消" onClick={onClose}>
+            取消
+          </Button>
           <Button
+            data-diag="ui.ReviewShotDialog.应用到本镜"
             type="primary"
             disabled={!dirty}
             onClick={() => {
@@ -277,7 +285,14 @@ export function ReviewShotDialog({
         <Alert
           type="error"
           title={source.error.message}
-          action={<Button onClick={() => void source.refetch()}>重试</Button>}
+          action={
+            <Button
+              data-diag="ui.ReviewShotDialog.重试"
+              onClick={() => void source.refetch()}
+            >
+              重试
+            </Button>
+          }
         />
       ) : spatial ? (
         clip ? (
@@ -392,7 +407,11 @@ export function ReviewShotDialog({
             />
           </>
         )}
-        <Button disabled={spatial ? !source.data : !ready} onClick={replay}>
+        <Button
+          data-diag="ui.ReviewShotDialog.重播本镜"
+          disabled={spatial ? !source.data : !ready}
+          onClick={replay}
+        >
           重播本镜
         </Button>
       </Space>

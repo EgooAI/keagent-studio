@@ -321,6 +321,7 @@ export function FactoryPicker({
       ) : (
         <Space wrap className="factory-tools factory-picker-filters">
           <Input
+            data-diag-change="edit.FactoryPicker.搜索模板"
             aria-label="搜索模板"
             allowClear
             prefix={<Search size={15} />}

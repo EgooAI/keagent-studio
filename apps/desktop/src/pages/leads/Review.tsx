@@ -1,3 +1,4 @@
+import { recordAction } from "../../lib/operationLog";
 import { useState } from "react";
 import {
   Alert,
@@ -354,6 +355,8 @@ function LeadList({
       return { queued, messages };
     },
     onSuccess: ({ queued, messages }) => {
+      if (queued) recordAction("lead_batch_queued", queued);
+      if (messages.length) recordAction("lead_batch_failed", messages.length);
       if (queued) void message.success("已受理 " + queued + " 条私信");
       if (messages.length) void message.warning(messages.join("；"), 8);
       setConfirmRows([]);
@@ -390,6 +393,7 @@ function LeadList({
                 : "当前作品的线索"}
           </span>
           <Button
+            data-diag="ui.Review.查看全部线索"
             type="link"
             onClick={() => set({ workId: null, jobId: null, analysisId: null })}
           >
@@ -402,7 +406,14 @@ function LeadList({
           type="error"
           showIcon
           title={result.error.message}
-          action={<Button onClick={() => void result.refetch()}>重试</Button>}
+          action={
+            <Button
+              data-diag="ui.Review.重试"
+              onClick={() => void result.refetch()}
+            >
+              重试
+            </Button>
+          }
         />
       )}
       <section className="lead-review-layout">
@@ -523,6 +534,7 @@ function LeadList({
             ))}
             {result.hasNextPage && (
               <Button
+                data-diag="ui.Review.更多线索"
                 type="link"
                 block
                 loading={result.isFetchingNextPage}
@@ -586,6 +598,7 @@ function LeadList({
                       !outbound &&
                       !drafts[active.id]?.trim() ? (
                         <Button
+                          data-diag="ui.Review.重试生成草稿"
                           size="small"
                           disabled={busy}
                           loading={
@@ -657,6 +670,7 @@ function LeadList({
               </Button>
               <Space wrap>
                 <Button
+                  data-diag="ui.Review.保存草稿"
                   disabled={
                     !editable(active) ||
                     active.reviewStatus === "queued" ||

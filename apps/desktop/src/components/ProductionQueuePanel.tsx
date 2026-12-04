@@ -488,7 +488,11 @@ export function ProductionQueuePanel({
           title={list.error.message || "生产队列加载失败"}
           style={{ marginBottom: 12 }}
           action={
-            <Button size="small" onClick={() => void list.refetch()}>
+            <Button
+              data-diag="ui.ProductionQueuePanel.重试"
+              size="small"
+              onClick={() => void list.refetch()}
+            >
               重试
             </Button>
           }
@@ -538,6 +542,7 @@ export function ProductionQueuePanel({
       <div className="publish-bench-toolbar">
         <Space wrap>
           <Input
+            data-diag-change="edit.ProductionQueuePanel.搜索生产任务"
             aria-label="搜索生产任务"
             placeholder="搜索房源号、标题或模板"
             prefix={<Search size={15} />}
@@ -581,6 +586,7 @@ export function ProductionQueuePanel({
                 return (
                   eligible.length > 0 && (
                     <Button
+                      data-diag="ui.ProductionQueuePanel.条"
                       key={action}
                       size="small"
                       type={action === "confirm" ? "primary" : "default"}
@@ -592,7 +598,12 @@ export function ProductionQueuePanel({
                   )
                 );
               })}
-              <Button size="small" type="text" onClick={() => setSelection([])}>
+              <Button
+                data-diag="ui.ProductionQueuePanel.清空"
+                size="small"
+                type="text"
+                onClick={() => setSelection([])}
+              >
                 清空
               </Button>
             </>
@@ -642,6 +653,7 @@ export function ProductionQueuePanel({
                 <p>所有已完成的成片均已自动流入「02 · 成片与分发」。</p>
                 <Space wrap>
                   <Button
+                    data-diag="ui.ProductionQueuePanel.去 AI 视频工厂新建视频"
                     type="primary"
                     icon={<Plus size={15} />}
                     onClick={() => navigate("/studio")}
@@ -661,6 +673,7 @@ export function ProductionQueuePanel({
                 description="暂无符合条件的生产任务"
               >
                 <Button
+                  data-diag="ui.ProductionQueuePanel.去 AI 视频工厂新建视频"
                   type="primary"
                   icon={<Plus size={15} />}
                   onClick={() => navigate("/studio")}

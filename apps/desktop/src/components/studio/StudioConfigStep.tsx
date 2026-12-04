@@ -364,6 +364,7 @@ export function StudioConfigStep({
         </div>
         <div className="wizard-step-header-actions">
           <Button
+            data-diag="ui.StudioConfigStep.刷新云端模板"
             size="small"
             icon={<RefreshCw size={14} />}
             loading={refreshingCatalog}
@@ -373,6 +374,7 @@ export function StudioConfigStep({
           </Button>
           {library && currentMix && (
             <Button
+              data-diag="ui.StudioConfigStep.存为我的搭配"
               size="small"
               icon={<Bookmark size={14} />}
               disabled={disabled}
@@ -595,7 +597,11 @@ export function StudioConfigStep({
                   showIcon
                   title="片头库读取失败"
                   action={
-                    <Button size="small" onClick={onRefetchOpeningVideos}>
+                    <Button
+                      data-diag="ui.StudioConfigStep.重试"
+                      size="small"
+                      onClick={onRefetchOpeningVideos}
+                    >
                       重试
                     </Button>
                   }
@@ -629,7 +635,12 @@ export function StudioConfigStep({
                     </fieldset>
                   )}
                   {onRetryLayout && (
-                    <Button onClick={onRetryLayout}>重新读取开场画幅</Button>
+                    <Button
+                      data-diag="ui.StudioConfigStep.重新读取开场画幅"
+                      onClick={onRetryLayout}
+                    >
+                      重新读取开场画幅
+                    </Button>
                   )}
                   <OpeningCaptions
                     key={openingClip.id}
@@ -707,6 +718,7 @@ export function StudioConfigStep({
             <div className="cover-stage-header">
               <strong>封面准备渲染样式（实景实时预演）</strong>
               <Button
+                data-diag="ui.StudioConfigStep.单独精看"
                 size="small"
                 icon={<Expand size={13} />}
                 onClick={() => setZoomCover(true)}
@@ -798,7 +810,11 @@ export function StudioConfigStep({
         title="封面准备渲染样式 · 单独精看"
         onCancel={() => setZoomCover(false)}
         footer={
-          <Button type="primary" onClick={() => setZoomCover(false)}>
+          <Button
+            data-diag="ui.StudioConfigStep.关闭预览"
+            type="primary"
+            onClick={() => setZoomCover(false)}
+          >
             关闭预览
           </Button>
         }

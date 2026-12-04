@@ -13,6 +13,43 @@ ipcRenderer.on("credits:problem", (_, code) => {
   if (code === "ACCOUNT_EXPIRED")
     window.dispatchEvent(new Event("keagent:account-expired"));
 });
+// The scoped ID follows only work started by this click. Timers and concurrent
+// operations never inherit an earlier click merely because it happened recently.
+let activeClick;
+window.addEventListener(
+  "click",
+  (event) => {
+    const action = event.target?.closest?.("[data-diag]")?.dataset.diag;
+    if (!event.isTrusted || !action || action.length > 120) return;
+    const id = crypto.randomUUID();
+    activeClick = { event, id };
+    void ipcRenderer
+      .invoke("identity:request", "diagnostics.ui", [
+        { action, operationId: id },
+      ])
+      .catch(() => {});
+    setTimeout(() => {
+      if (activeClick?.id === id) activeClick = undefined;
+    }, 0);
+  },
+  true,
+);
+window.addEventListener(
+  "change",
+  (event) => {
+    const action =
+      event.target?.closest?.("[data-diag-change]")?.dataset.diagChange;
+    if (!event.isTrusted || !action || action.length > 120) return;
+    void ipcRenderer
+      .invoke("identity:request", "diagnostics.ui", [{ action }])
+      .catch(() => {});
+  },
+  true,
+);
+function clickId() {
+  return activeClick?.event.eventPhase ? activeClick.id : undefined;
+}
+
 contextBridge.exposeInMainWorld(
   "desktop",
   Object.freeze({
@@ -22,7 +59,7 @@ contextBridge.exposeInMainWorld(
     }),
     publishing: Object.freeze({
       request: (method, input = {}) =>
-        ipcRenderer.invoke("douyin:request", method, input),
+        ipcRenderer.invoke("douyin:request", method, input, clickId()),
       subscribe: (listener) => {
         const handler = () => listener();
         ipcRenderer.on("douyin:changed", handler);
@@ -39,11 +76,17 @@ contextBridge.exposeInMainWorld(
     }),
     importMedia: (method, files, input = {}) => {
       const paths = files.map((file) => webUtils.getPathForFile(file));
-      return ipcRenderer.invoke("identity:files", method, paths, input);
+      return ipcRenderer.invoke(
+        "identity:files",
+        method,
+        paths,
+        input,
+        clickId(),
+      );
     },
     platform: process.platform,
     mode: "authenticated",
     request: (method, args) =>
-      ipcRenderer.invoke("identity:request", method, args),
+      ipcRenderer.invoke("identity:request", method, args, clickId()),
   }),
 );

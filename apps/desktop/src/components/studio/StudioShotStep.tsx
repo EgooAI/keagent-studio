@@ -1,3 +1,4 @@
+import { recordAction } from "../../lib/operationLog";
 import { ShotThumb } from "../ShotThumb";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -122,6 +123,7 @@ export function StudioShotStep({
   const selected = (property && value[property.id]) || [];
 
   const updateCurrent = (ids: string[]) => {
+    recordAction("shot_select", ids.length);
     if (!property) return;
     onChange({ ...value, [property.id]: ids });
   };
@@ -176,15 +178,19 @@ export function StudioShotStep({
   }
 
   function addShot(id: string, slot?: number) {
-    if (slot === undefined && selected.length >= 6)
+    if (slot === undefined && selected.length >= 6) {
+      recordAction("blocked_shot_limit");
       return "已选满 6 个镜头，请先移除一个再选";
+    }
     const shot = parseShotId(id);
     if (
       selected.some(
         (s, i) => i !== slot && readShot(s) && closeShots(parseShotId(s), shot),
       )
-    )
+    ) {
+      recordAction("blocked_shot_angle");
       return "与同机位已选镜头角度过于接近，请拉开至少 5°";
+    }
     if (slot === undefined) updateCurrent([...selected, id]);
     else updateCurrent(selected.map((v, i) => (i === slot ? id : v)));
     return undefined;
@@ -203,6 +209,7 @@ export function StudioShotStep({
   function moveShot(idx: number, delta: number) {
     const next = idx + delta;
     if (next < 0 || next >= selected.length) return;
+    recordAction("shot_move");
     const copy = [...selected];
     const [item] = copy.splice(idx, 1);
     copy.splice(next, 0, item);
@@ -300,7 +307,11 @@ export function StudioShotStep({
           title={materials.error.message}
           action={
             <Space>
-              <Button size="small" onClick={() => void materials.refetch()}>
+              <Button
+                data-diag="ui.StudioShotStep.重试"
+                size="small"
+                onClick={() => void materials.refetch()}
+              >
                 重试
               </Button>
               <Link to={`/properties/${property.id}`}>去房源详情补充素材</Link>
@@ -331,6 +342,7 @@ export function StudioShotStep({
               </div>
               <Space>
                 <Button
+                  data-diag="ui.StudioShotStep.上一机位"
                   size="small"
                   icon={<ArrowLeft size={14} />}
                   disabled={stationIndex === 0}
@@ -339,6 +351,7 @@ export function StudioShotStep({
                   上一机位
                 </Button>
                 <Button
+                  data-diag="ui.StudioShotStep.下一机位"
                   size="small"
                   disabled={stationIndex >= scenes.length - 1}
                   onClick={() =>
@@ -544,6 +557,7 @@ export function StudioShotStep({
                         </button>
                         {parsed && st && (
                           <button
+                            data-diag="ui.StudioShotStep.取景"
                             type="button"
                             title="360° 微调构图"
                             onClick={() =>
@@ -558,6 +572,7 @@ export function StudioShotStep({
                           </button>
                         )}
                         <button
+                          data-diag="ui.StudioShotStep.下载"
                           type="button"
                           disabled={downloading}
                           title="下载单张"

@@ -100,7 +100,11 @@ export function MusicPreview({
       {preview.message && (
         <small role="status">
           {preview.message}{" "}
-          <button type="button" onClick={preview.retry}>
+          <button
+            data-diag="ui.MusicLibrary.重试试听"
+            type="button"
+            onClick={preview.retry}
+          >
             重试试听
           </button>
         </small>
@@ -156,7 +160,11 @@ function BuiltinTracks({
           ]}
         />
         {onRefresh && (
-          <Button loading={refreshing} onClick={onRefresh}>
+          <Button
+            data-diag="ui.MusicLibrary.刷新曲库"
+            loading={refreshing}
+            onClick={onRefresh}
+          >
             刷新曲库
           </Button>
         )}
@@ -181,6 +189,7 @@ function BuiltinTracks({
               <MusicPreview track={track} />
               {onSelect && (
                 <Button
+                  data-diag="ui.MusicLibrary.选用"
                   autoInsertSpace={false}
                   onClick={() => onSelect(track.id)}
                 >
@@ -206,7 +215,11 @@ export function BuiltinMusicPicker({
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button disabled={disabled} onClick={() => setOpen(true)}>
+      <Button
+        data-diag="ui.MusicLibrary.试听选曲"
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
         试听选曲
       </Button>
       <Modal
@@ -342,6 +355,7 @@ export function MusicLibrary() {
           }
         >
           <Button
+            data-diag="ui.MusicLibrary.上传音乐"
             type="primary"
             loading={busy}
             onClick={() =>
@@ -360,7 +374,14 @@ export function MusicLibrary() {
           type="error"
           showIcon
           title="背景音乐库读取失败"
-          action={<Button onClick={() => void tracks.refetch()}>重试</Button>}
+          action={
+            <Button
+              data-diag="ui.MusicLibrary.重试"
+              onClick={() => void tracks.refetch()}
+            >
+              重试
+            </Button>
+          }
         />
       )}
       {tracks.isSuccess && (
@@ -380,12 +401,17 @@ export function MusicLibrary() {
               disabled={busy}
               options={["全部", ...names, "未分类"].map((value) => ({ value }))}
             />
-            <Button disabled={busy} onClick={() => setCollection({ name: "" })}>
+            <Button
+              data-diag="ui.MusicLibrary.新建合集"
+              disabled={busy}
+              onClick={() => setCollection({ name: "" })}
+            >
               新建合集
             </Button>
             {activeCategory && (
               <>
                 <Button
+                  data-diag="ui.MusicLibrary.合集改名"
                   disabled={busy}
                   onClick={() =>
                     setCollection({
@@ -431,6 +457,7 @@ export function MusicLibrary() {
                   <MusicPreview track={track} />
                   <Space wrap>
                     <Button
+                      data-diag="ui.MusicLibrary.改名 / 分类"
                       disabled={busy}
                       autoInsertSpace={false}
                       onClick={() =>
@@ -480,6 +507,7 @@ export function MusicLibrary() {
         }
       >
         <Input
+          data-diag-change="edit.MusicLibrary.合集名称"
           aria-label="合集名称"
           value={collection?.name}
           maxLength={30}

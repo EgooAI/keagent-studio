@@ -90,10 +90,40 @@ const navigation = [
   { path: "/leads", label: "AI 获客", icon: UsersRound },
 ];
 
+import diagnosticCatalog from "../../../services/cloud/diagnostic_catalog.json";
+
 export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
   const { data, error, isPending } = useWorkspace();
   const queryClient = useQueryClient();
   const location = useLocation();
+  useEffect(() => {
+    const [section, id] = location.pathname.split("/").filter(Boolean);
+    const page =
+      section === "settings"
+        ? id === "diagnostics"
+          ? "about"
+          : id || "account"
+        : section === "properties" && id
+          ? "property"
+          : section === "publish" && id
+            ? "film"
+            : section === "studio" && id
+              ? (
+                  {
+                    tasks: "task",
+                    batches: "batch",
+                    create: "create",
+                  } as Record<string, string>
+                )[id] || "studio"
+              : section === "leads"
+                ? id || "todo"
+                : section;
+    const action = "page_" + page;
+    if (Object.hasOwn(diagnosticCatalog.ui, action))
+      void window.desktop
+        ?.request("diagnostics.ui", [{ action }])
+        .catch(() => {});
+  }, [location.pathname]);
   const socialScope = new URLSearchParams(location.search);
   const navigate = useNavigate();
   const { message } = AntApp.useApp();

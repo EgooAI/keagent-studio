@@ -35,7 +35,20 @@ import type {
 export { runChannelsChrome };
 
 export interface PublishingDependencies {
-  diagnostic?(userId: string, recordId: string, entry: DouyinPublishLog): void;
+  diagnostic?(
+    userId: string,
+    recordId: string,
+    entry: DouyinPublishLog,
+    operationId?: string,
+  ): void;
+  operation?(
+    user: string,
+    method: string,
+    id: string,
+    code: string,
+    detail?: string,
+    taskId?: string,
+  ): void;
   updateClosing?(): boolean;
   identity(): Promise<PublishingIdentity>;
   previewIdentity?(): Promise<PublishingIdentity>;
@@ -138,6 +151,24 @@ export function registerPublishing(
     cleanup: (key, identity) => files.cleanup(key, identity),
   });
   const queue = new PublishQueue({
+    stateChanged(identity, entry) {
+      const message = entry.kind === "message";
+      const action = message ? "message_state" : "video_state";
+      const code =
+        entry.state === "accepted"
+          ? "ok"
+          : entry.state === "submitting"
+            ? "running"
+            : entry.state;
+      dependencies.operation?.(
+        identity.userId,
+        "queue." + action + "." + entry.state,
+        message ? entry.id : entry.diagnosticOperationId || entry.id,
+        code,
+        entry.errorCode,
+        entry.id,
+      );
+    },
     identity: dependencies.identity,
     directory: (identity) => files.directoryFor(identity),
     record: async (id) => {
@@ -266,7 +297,12 @@ export function registerPublishing(
         };
       }
       await assertCurrent();
-      const record = await publisher.start(input, assertCurrent, signal);
+      const record = await publisher.start(
+        input,
+        assertCurrent,
+        signal,
+        entry.diagnosticOperationId || entry.id,
+      );
       try {
         started(record);
       } catch {
@@ -403,8 +439,9 @@ export function registerPublishing(
   ]);
   ipcMain.handle(
     "douyin:request",
-    async (event, method: unknown, input: unknown = {}) => {
+    async (event, method: unknown, input: unknown = {}, clickId?: unknown) => {
       inFlight++;
+      let report: ((code: string, detail?: string) => void) | undefined;
       try {
         if (dependencies.updateClosing?.())
           throw new PublishingError("DEVICE_BUSY", "正在重启以安装更新");
@@ -428,6 +465,35 @@ export function registerPublishing(
         const readIdentity =
           method === "preview" ? previewIdentity : dependencies.identity;
         const requestIdentity = await readIdentity();
+        const operationId =
+          typeof clickId === "string" && /^[a-f0-9-]{36}$/i.test(clickId)
+            ? clickId
+            : randomBytes(16).toString("hex");
+        const inputAction = (input as Record<string, unknown>).action;
+        const operation =
+          method === "publish.queue" &&
+          typeof inputAction === "string" &&
+          [
+            "pause",
+            "resume",
+            "repair",
+            "return-to-todo",
+            "confirm-success",
+            "confirm-failure",
+            "clear",
+            "cancel",
+          ].includes(inputAction)
+            ? "queue." + inputAction
+            : method;
+        report = (code, detail) =>
+          dependencies.operation?.(
+            requestIdentity.userId,
+            operation,
+            operationId,
+            code,
+            detail,
+          );
+        report("running");
         const value = input as Record<string, unknown>;
         let data: unknown;
         const accountId =
@@ -655,6 +721,7 @@ export function registerPublishing(
           data = queue.add(
             requestIdentity,
             value as unknown as DouyinBatchInput,
+            operationId,
           );
         } else if (method === "publish.history") {
           data = queue.history(requestIdentity, value.view, value.page);
@@ -671,6 +738,7 @@ export function registerPublishing(
             requestIdentity,
             input,
             handoff.artifact.id,
+            operationId,
           );
         }
         const responseIdentity = await readIdentity();
@@ -684,9 +752,31 @@ export function registerPublishing(
             "登录已变更，请重新操作",
             403,
           );
+        const returned = data as
+          { state?: string; status?: string; error?: unknown } | undefined;
+        const reportedState = returned?.state || returned?.status || "";
+        const outcomes: Record<string, string> = {
+          failed: "failed",
+          unknown: "unknown",
+          queued: "queued",
+          running: "running",
+          partial: "partial",
+          canceled: "canceled",
+          accepted: "ok",
+          succeeded: "ok",
+          blocked: "blocked",
+        };
+        report(
+          returned?.error
+            ? "failed"
+            : Object.hasOwn(outcomes, reportedState)
+              ? outcomes[reportedState]
+              : "observed",
+        );
         return { ok: true, data };
       } catch (error) {
         const e = error as { code?: string; status?: number };
+        report?.("failed", e.code);
         return {
           ok: false,
           error: {

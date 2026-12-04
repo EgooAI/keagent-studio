@@ -4,6 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { AsyncLocalStorage } = require("node:async_hooks");
 
 const taskContext = new AsyncLocalStorage();
+const operationContext = new AsyncLocalStorage();
 const openingContext = new AsyncLocalStorage();
 const catalog = require("../../../services/cloud/diagnostic_catalog.json");
 const windowMs = 5 * 60_000;
@@ -243,6 +244,7 @@ function projectTasks(state, emit, timestamp = Date.now()) {
     emit({
       at: changedAt,
       kind: "task",
+      operationId: safeID(item.diagnosticOperationId),
       stage: next.stage,
       code: next.failure || next.state,
       taskId,
@@ -274,11 +276,114 @@ class DesktopObservability {
     this.syncing = new Set();
     this.uploads = new Map();
     this.incidentIndex = new Map();
+    this.historyWriters = new Map();
+    this.polls = new Map();
   }
   directory(owner) {
     const dir = path.join(this.workflow.directory(owner), "diagnostics");
     fs.mkdirSync(dir, { recursive: true });
     return dir;
+  }
+  flushPolls(owner) {
+    const bucket = this.polls.get(owner);
+    if (!bucket) return;
+    this.polls.delete(owner);
+    for (const entry of bucket.stages.values())
+      this.appendHistory(owner, entry);
+  }
+  historyFiles(owner) {
+    const dir = path.join(this.directory(owner), "operations");
+    fs.mkdirSync(dir, { recursive: true });
+    return {
+      dir,
+      files: fs
+        .readdirSync(dir)
+        .filter((n) => /^\d{13}\.jsonl$/.test(n))
+        .sort(),
+    };
+  }
+  appendHistory(owner, entry) {
+    if (
+      entry.kind === "request" &&
+      entry.code === "ok" &&
+      !entry.operationId &&
+      !entry.taskId &&
+      entry.action !== "poll_summary"
+    ) {
+      const minute = entry.at.slice(0, 16);
+      let bucket = this.polls.get(owner);
+      if (!bucket || bucket.minute !== minute) {
+        this.flushPolls(owner);
+        bucket = { minute, stages: new Map() };
+        this.polls.set(owner, bucket);
+      }
+      const prior = bucket.stages.get(entry.stage);
+      bucket.stages.set(entry.stage, {
+        at: entry.at,
+        kind: "request",
+        stage: entry.stage,
+        action: "poll_summary",
+        code: "ok",
+        count: Math.min(100000, (prior?.count || 0) + 1),
+      });
+      return;
+    }
+    const now = Date.now(),
+      day = new Date(now).toISOString().slice(0, 10);
+    const line = JSON.stringify(entry) + "\n";
+    const bytes = Buffer.byteLength(line);
+    let writer = this.historyWriters.get(owner);
+    if (!writer || writer.day !== day || writer.size + bytes > 512 * 1024) {
+      const { dir, files } = this.historyFiles(owner);
+      let total = 0;
+      for (const name of files.reverse()) {
+        const file = path.join(dir, name),
+          size = fs.statSync(file).size;
+        if (
+          now - Number(name.slice(0, 13)) >= 7 * 86400000 ||
+          total + size > 32 * 1024 * 1024 - 512 * 1024
+        )
+          fs.unlinkSync(file);
+        else total += size;
+      }
+      writer = { day, file: path.join(dir, now + ".jsonl"), size: 0 };
+      this.historyWriters.set(owner, writer);
+    }
+    fs.appendFileSync(writer.file, line, { mode: 0o600 });
+    writer.size += bytes;
+  }
+  async history(owner, start, end, operationId) {
+    this.flushPolls(owner);
+    const out = [];
+    const { dir, files } = this.historyFiles(owner);
+    const cutoff = Date.now() - 7 * 86400000;
+    for (const name of files) {
+      if (Number(name.slice(0, 13)) > end + 86400000) continue;
+      const file = path.join(dir, name);
+      let data;
+      try {
+        if ((await fs.promises.stat(file)).mtimeMs < Math.max(cutoff, start))
+          continue;
+        data = await fs.promises.readFile(file, "utf8");
+      } catch (error) {
+        if (error.code === "ENOENT") continue;
+        throw error;
+      }
+      for (const line of data.split("\n")) {
+        if (!line) continue;
+        try {
+          const row = JSON.parse(line),
+            t = Date.parse(row.at);
+          if (
+            t >= Math.max(start, cutoff) &&
+            t <= end &&
+            (!operationId || row.operationId === operationId)
+          )
+            out.push(row);
+        } catch {}
+      }
+    }
+    return out;
   }
   recent(owner, end) {
     const file = path.join(this.directory(owner), "recent.jsonl");
@@ -296,6 +401,7 @@ class DesktopObservability {
   }
   log(owner, entry) {
     if (!owner) return;
+    entry = { ...entry, eventId: randomUUID() };
     // Only internal callers construct entries; raw messages, headers, routes and paths never enter the log.
     try {
       const file = path.join(this.directory(owner), "recent.jsonl");
@@ -307,6 +413,7 @@ class DesktopObservability {
             .join(""),
         );
       fs.appendFileSync(file, JSON.stringify(entry) + "\n", { mode: 0o600 });
+      this.appendHistory(owner, entry);
       if (catalog.failures.includes(entry.code))
         return this.capture(owner, entry);
     } catch {}
@@ -366,6 +473,9 @@ class DesktopObservability {
     fs.rmSync(path.join(this.incidentDirectory(owner), id + ".json"), {
       force: true,
     });
+    fs.rmSync(path.join(this.incidentDirectory(owner), id + ".json.upload"), {
+      force: true,
+    });
     const rows = this.incidentIndex.get(owner);
     const i = rows?.findIndex((row) => row.id === id);
     if (i >= 0) rows.splice(i, 1);
@@ -393,6 +503,7 @@ class DesktopObservability {
       version: this.version(),
       windowEnd: event.at,
       incident: true,
+      triggerEventId: event.eventId,
       entries: this.recent(owner, end),
     };
     replaceFile(
@@ -467,9 +578,86 @@ class DesktopObservability {
     }
     return snapshot;
   }
-  async upload(owner, end, incidentId) {
+  async selection(owner, end, choice, startup = []) {
+    const start = Number(choice.start),
+      stop = Number(choice.end);
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(stop) ||
+      start > stop ||
+      (!choice.operationId && start < end - 7 * 86400000 - 60000) ||
+      stop > end ||
+      (!choice.operationId && stop - start > 3600000)
+    )
+      throw Error("请选择最近七天内不超过一小时的时段");
+    if (choice.operationId && !safeID(choice.operationId))
+      throw Error("操作编号无效");
+    const rows = await this.history(owner, start, stop, choice.operationId);
+    if (!rows.length && (choice.operationId || !startup.length))
+      throw Error("所选时段没有已记录的操作");
+    if (choice.operationId) {
+      const first = Date.parse(rows[0].at);
+      const context = (
+        await this.history(owner, first - windowMs, first)
+      ).filter(
+        (row) =>
+          row.operationId !== choice.operationId && row.kind === "desktop",
+      );
+      rows.unshift(...context);
+    }
+    const loginSteps = startup.filter((row) => {
+      const at = Date.parse(row.at);
+      return at >= stop - 7 * 86400000 && at <= stop;
+    });
+    rows.push(...loginSteps);
+    rows.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    if (!rows.length) throw Error("所选时段没有已记录的操作");
+    const first = Date.parse(rows[0].at);
+    return {
+      ...this.makeReport(
+        rows,
+        choice.operationId ? first : Math.min(first, start),
+        stop,
+      ),
+      selectedOperationId: choice.operationId,
+    };
+  }
+  makeReport(rows, start, end) {
+    const limit = 48000;
+    let entries = rows;
+    if (rows.length > limit) {
+      const keep = new Set([0, rows.length - 1]);
+      for (let i = rows.length - 1; i >= 0 && keep.size < limit; i--) {
+        if (
+          rows[i].action &&
+          (rows[i].kind === "desktop" ||
+            catalog.failures.includes(rows[i].code))
+        )
+          keep.add(i);
+      }
+      for (let i = rows.length - 1; i >= 0 && keep.size < limit; i--)
+        keep.add(i);
+      entries = rows.filter((_, i) => keep.has(i));
+    }
+    return {
+      id: randomUUID(),
+      version: this.version(),
+      windowStart: new Date(start).toISOString(),
+      windowEnd: new Date(end).toISOString(),
+      entries,
+      omitted: rows.length - entries.length,
+    };
+  }
+  async upload(owner, end, incidentId, choice, startup) {
     const key = owner + "/" + (incidentId || "recent");
     if (this.uploads.has(key)) return this.uploads.get(key);
+    const pending = Promise.resolve()
+      .then(() => this.sendSnapshot(owner, end, incidentId, choice, startup))
+      .finally(() => this.uploads.delete(key));
+    this.uploads.set(key, pending);
+    return pending;
+  }
+  async sendSnapshot(owner, end, incidentId, choice, startup) {
     if (
       incidentId &&
       (!safeID(incidentId) ||
@@ -479,33 +667,102 @@ class DesktopObservability {
     const file = incidentId
       ? path.join(this.incidentDirectory(owner), incidentId + ".json")
       : path.join(this.directory(owner), "pending.json");
-    const snapshot = (incidentId
-      ? JSON.parse(fs.readFileSync(file, "utf8"))
-      : this.pending(owner)) || {
-      id: randomUUID(),
-      version: this.version(),
-      windowEnd: new Date(end).toISOString(),
-      entries: this.recent(owner, end),
-    };
+    let snapshot =
+      (incidentId
+        ? JSON.parse(fs.readFileSync(file, "utf8"))
+        : this.pending(owner)) ||
+      (choice
+        ? await this.selection(owner, end, choice, startup)
+        : {
+            id: randomUUID(),
+            version: this.version(),
+            windowEnd: new Date(end).toISOString(),
+            entries: this.recent(owner, end),
+          });
+    if (incidentId && snapshot.entries.at(-1)?.operationId) {
+      const frozen = file + ".upload";
+      if (fs.existsSync(frozen))
+        snapshot = JSON.parse(fs.readFileSync(frozen, "utf8"));
+      else {
+        const trigger = snapshot.entries.at(-1);
+        const tail = await this.history(
+          owner,
+          Date.parse(trigger.at),
+          end,
+          trigger.operationId,
+        );
+        const triggerOffset = tail.findIndex((row) =>
+          trigger.eventId
+            ? row.eventId === trigger.eventId
+            : row.at === trigger.at &&
+              row.action === trigger.action &&
+              row.code === trigger.code,
+        );
+        const following =
+          triggerOffset < 0 ? [] : tail.slice(triggerOffset + 1);
+        // Preserve the original fault window when later rows only repeat the same failure.
+        if (
+          following.some(
+            (row) =>
+              row.action !== trigger.action ||
+              !catalog.failures.includes(row.code),
+          )
+        ) {
+          const before = snapshot.entries.filter(
+            (row) =>
+              row.kind !== "request" || row.code !== "ok" || row.operationId,
+          );
+          const entries = [...before, ...following];
+          snapshot = {
+            ...this.makeReport(
+              entries,
+              Date.parse(before[0].at),
+              Date.parse(entries.at(-1).at),
+            ),
+            id: incidentId,
+            version: snapshot.version,
+            incident: true,
+            triggerAt: trigger.at,
+            triggerEventId: trigger.eventId,
+          };
+        }
+        replaceFile(frozen, JSON.stringify(snapshot));
+      }
+    }
     if (!incidentId) replaceFile(file, JSON.stringify(snapshot));
-    const pending = Promise.resolve()
-      .then(() => {
+    return Promise.resolve()
+      .then(async () => {
         if (
           !this.currentUser() ||
           owner !== this.workflow.owner(this.currentUser())
         )
           throw Error("账号已切换");
-        return this.send("/v1/diagnostics/upload", snapshot);
+        const size = 750;
+        if (snapshot.entries.length <= 1500)
+          return this.send("/v1/diagnostics/upload", snapshot);
+        const total = Math.ceil(snapshot.entries.length / size);
+        for (let part = 0; part < total; part++) {
+          if (
+            !this.currentUser() ||
+            this.workflow.owner(this.currentUser()) !== owner
+          )
+            throw Error("账号已切换");
+          const receipt = await this.send("/v1/diagnostics/upload", {
+            ...snapshot,
+            entries: snapshot.entries.slice(part * size, (part + 1) * size),
+            part: part + 1,
+            parts: total,
+          });
+          if (receipt?.id !== snapshot.id) throw Error("分段回执无效");
+          if (part + 1 === total) return receipt;
+        }
       })
       .then((receipt) => {
         if (receipt?.id !== snapshot.id) throw Error("日志回执无效");
         if (incidentId) this.removeIncident(owner, incidentId);
         else fs.unlinkSync(file);
         return receipt;
-      })
-      .finally(() => this.uploads.delete(key));
-    this.uploads.set(key, pending);
-    return pending;
+      });
   }
 }
 module.exports = {
@@ -513,6 +770,7 @@ module.exports = {
   projectTasks,
   taskContext,
   openingContext,
+  operationContext,
   openingAction,
   openingStep,
   mediaEvidence,

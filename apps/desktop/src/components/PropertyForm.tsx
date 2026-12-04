@@ -1,3 +1,4 @@
+import { recordAction } from "../lib/operationLog";
 import { useState, type ClipboardEvent } from "react";
 import { pastedVrLink } from "../lib/propertyVr";
 import { Alert, App, Form, Input, InputNumber, Modal, Select } from "antd";
@@ -216,6 +217,7 @@ export function PropertyForm({
         disabled={busy}
         scrollToFirstError={{ block: "nearest", focus: true }}
         onFinish={save}
+        onFinishFailed={() => recordAction("blocked_property")}
         initialValues={
           property && {
             ...property,
@@ -225,17 +227,17 @@ export function PropertyForm({
         }
       >
         <Form.Item name="title" label="房源标题" rules={requiredText}>
-          <Input />
+          <Input data-diag-change="edit.PropertyForm.房源标题" />
         </Form.Item>
         <div className="property-form-grid">
           <Form.Item name="propertyNumber" label="房源号" rules={requiredText}>
-            <Input />
+            <Input data-diag-change="edit.PropertyForm.房源号" />
           </Form.Item>
           <Form.Item name="community" label="小区名称" rules={requiredText}>
-            <Input />
+            <Input data-diag-change="edit.PropertyForm.小区名称" />
           </Form.Item>
           <Form.Item name="city" label="城市">
-            <Input />
+            <Input data-diag-change="edit.PropertyForm.城市" />
           </Form.Item>
           <Form.Item name="district" label="区县／商圈">
             <Input />
@@ -255,7 +257,10 @@ export function PropertyForm({
             <InputNumber min={0.01} style={{ width: "100%" }} />
           </Form.Item>
           <Form.Item name="layout" label="户型">
-            <Input placeholder="例如 2 室 1 厅 1 卫" />
+            <Input
+              data-diag-change="edit.PropertyForm.户型"
+              placeholder="例如 2 室 1 厅 1 卫"
+            />
           </Form.Item>
           <Form.Item name={["details", "listingStatus"]} label="挂牌状态">
             <Select
@@ -265,10 +270,14 @@ export function PropertyForm({
             />
           </Form.Item>
           <Form.Item name={["details", "floor"]} label="楼层">
-            <Input maxLength={160} placeholder="例如 中层／共 18 层" />
+            <Input
+              data-diag-change="edit.PropertyForm.楼层"
+              maxLength={160}
+              placeholder="例如 中层／共 18 层"
+            />
           </Form.Item>
           <Form.Item name={["details", "orientation"]} label="朝向">
-            <Input maxLength={160} />
+            <Input data-diag-change="edit.PropertyForm.朝向" maxLength={160} />
           </Form.Item>
           <Form.Item name={["details", "elevator"]} label="电梯">
             <Select
@@ -285,16 +294,24 @@ export function PropertyForm({
         </div>
         <Form.Item name={["details", "transactionAttributes"]} label="交易属性">
           <Input.TextArea
+            data-diag-change="edit.PropertyForm.交易属性"
             rows={2}
             maxLength={800}
             placeholder="例如 普通住宅、商品房、满五唯一"
           />
         </Form.Item>
         <Form.Item name="description" label="房源说明">
-          <Input.TextArea rows={3} />
+          <Input.TextArea
+            data-diag-change="edit.PropertyForm.房源说明"
+            rows={3}
+          />
         </Form.Item>
         <Form.Item name="sellingPoints" label="房源卖点">
-          <Input.TextArea rows={2} placeholder="每行填写一个卖点" />
+          <Input.TextArea
+            data-diag-change="edit.PropertyForm.房源卖点"
+            rows={2}
+            placeholder="每行填写一个卖点"
+          />
         </Form.Item>
         <div className="property-form-grid">
           <Form.Item
@@ -302,7 +319,11 @@ export function PropertyForm({
             label="房源详情链接"
             rules={[{ validator: validateLink }]}
           >
-            <Input maxLength={2048} placeholder="https://…" />
+            <Input
+              data-diag-change="edit.PropertyForm.房源详情链接"
+              maxLength={2048}
+              placeholder="https://…"
+            />
           </Form.Item>
           <Form.Item
             name={["details", "vrUrl"]}
@@ -314,6 +335,7 @@ export function PropertyForm({
             rules={[{ validator: validateLink }]}
           >
             <Input
+              data-diag-change="edit.PropertyForm.VR 看房链接"
               maxLength={2048}
               placeholder="https://…"
               onPaste={(e) =>
@@ -397,6 +419,7 @@ export function PropertyVrLinkForm({
         disabled={busy}
         initialValues={{ vrUrl: property.details?.vrUrl ?? "" }}
         onFinish={save}
+        onFinishFailed={() => recordAction("blocked_property")}
       >
         <Form.Item
           name="vrUrl"
@@ -408,6 +431,7 @@ export function PropertyVrLinkForm({
           ]}
         >
           <Input
+            data-diag-change="edit.PropertyForm.VR 看房链接"
             placeholder="https://…"
             maxLength={2048}
             onPaste={(e) =>

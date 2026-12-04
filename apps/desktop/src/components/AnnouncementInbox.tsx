@@ -203,7 +203,11 @@ function NoticeArticle({
           className="announcement-sync-alert"
           title="已读状态未同步"
           action={
-            <Button size="small" onClick={() => saveRead(undefined)}>
+            <Button
+              data-diag="ui.AnnouncementInbox.重试"
+              size="small"
+              onClick={() => saveRead(undefined)}
+            >
               重试
             </Button>
           }
@@ -379,6 +383,7 @@ export default function AnnouncementInbox() {
                 filteredItems.length > 1 && (
                   <div className="announcement-pager">
                     <Button
+                      data-diag="ui.AnnouncementInbox.上一条"
                       size="small"
                       icon={<ChevronLeft size={14} />}
                       disabled={currentIndex <= 0}
@@ -393,6 +398,7 @@ export default function AnnouncementInbox() {
                       {currentIndex + 1} / {filteredItems.length}
                     </span>
                     <Button
+                      data-diag="ui.AnnouncementInbox.下一条"
                       size="small"
                       disabled={currentIndex >= filteredItems.length - 1}
                       onClick={() => {
@@ -408,6 +414,7 @@ export default function AnnouncementInbox() {
             <div className="announcement-footer-right">
               {!isPopup && (
                 <Button
+                  data-diag="ui.AnnouncementInbox.刷新"
                   icon={<RefreshCw size={14} />}
                   loading={list.isFetching}
                   onClick={() => void list.refetch()}
@@ -429,7 +436,11 @@ export default function AnnouncementInbox() {
             className="announcement-top-alert"
             title="公告暂时无法刷新"
             action={
-              <Button size="small" onClick={() => void list.refetch()}>
+              <Button
+                data-diag="ui.AnnouncementInbox.重试"
+                size="small"
+                onClick={() => void list.refetch()}
+              >
                 重试
               </Button>
             }

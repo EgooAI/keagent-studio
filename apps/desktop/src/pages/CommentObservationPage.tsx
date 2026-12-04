@@ -144,6 +144,7 @@ export default function CommentObservationPage() {
                 extra="可粘贴作品详情页地址，或作者主页中点开作品后的浏览器地址。"
               >
                 <Input
+                  data-diag-change="edit.CommentObservationPage.标准视频链接"
                   id="observation-url"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
@@ -218,12 +219,18 @@ export default function CommentObservationPage() {
                 </p>
               )}
               {!current.endedAt && (
-                <Button onClick={() => void cancel(current.id)}>
+                <Button
+                  data-diag="ui.CommentObservationPage.取消观察"
+                  onClick={() => void cancel(current.id)}
+                >
                   取消观察
                 </Button>
               )}
               {current.screenshotSaved && (
-                <Button onClick={() => void showScreenshot(current.id)}>
+                <Button
+                  data-diag="ui.CommentObservationPage.查看已确认保存的截图"
+                  onClick={() => void showScreenshot(current.id)}
+                >
                   查看已确认保存的截图
                 </Button>
               )}
@@ -260,7 +267,11 @@ export default function CommentObservationPage() {
                 {
                   title: "",
                   render: (_, r) => (
-                    <Button type="link" onClick={() => setSelected(r.id)}>
+                    <Button
+                      data-diag="ui.CommentObservationPage.查看"
+                      type="link"
+                      onClick={() => setSelected(r.id)}
+                    >
                       查看
                     </Button>
                   ),

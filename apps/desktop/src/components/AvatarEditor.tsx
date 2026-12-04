@@ -82,6 +82,7 @@ export function AvatarEditor({
   return (
     <>
       <Button
+        data-diag="ui.AvatarEditor.更换头像"
         onClick={() => {
           setError("");
           setDraft("");
@@ -110,7 +111,11 @@ export function AvatarEditor({
           <Avatar size={96} src={draft || avatar} alt="头像预览">
             {Array.from(name)[0] || "我"}
           </Avatar>
-          <Button disabled={saving} onClick={() => input.current?.click()}>
+          <Button
+            data-diag="ui.AvatarEditor.选择图片"
+            disabled={saving}
+            onClick={() => input.current?.click()}
+          >
             选择图片
           </Button>
           <input

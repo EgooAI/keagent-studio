@@ -117,6 +117,7 @@ function ActivityList({
           {taskId ? "视频任务账单" : batchId ? "视频批次账单" : "任务账单"}
         </h3>
         <Button
+          data-diag="ui.CreditActivity.刷新"
           aria-label="刷新任务账单"
           loading={activity.isFetching}
           onClick={() => void activity.refetch()}
@@ -158,7 +159,14 @@ function ActivityList({
           showIcon
           title="任务账单加载失败"
           description={activity.error.message}
-          action={<Button onClick={() => void activity.refetch()}>重试</Button>}
+          action={
+            <Button
+              data-diag="ui.CreditActivity.重试"
+              onClick={() => void activity.refetch()}
+            >
+              重试
+            </Button>
+          }
         />
       ) : (
         <Table<CreditActivityItem>
@@ -264,6 +272,7 @@ function ActivityList({
       {(page > 1 || data?.hasMore) && (
         <Space style={{ marginTop: 12 }}>
           <Button
+            data-diag="ui.CreditActivity.上一页"
             disabled={page === 1 || activity.isFetching}
             onClick={() => setPage(page - 1)}
           >
@@ -271,6 +280,7 @@ function ActivityList({
           </Button>
           <span>第 {page} 页</span>
           <Button
+            data-diag="ui.CreditActivity.下一页"
             disabled={!data?.hasMore || activity.isFetching}
             onClick={() => setPage(page + 1)}
           >

@@ -44,6 +44,7 @@ export default function CreditUsage({
         <label>
           开始日期
           <Input
+            data-diag-change="edit.CreditUsage.开始日期"
             type="date"
             aria-label="开始日期"
             value={range.from}
@@ -56,6 +57,7 @@ export default function CreditUsage({
         <label>
           结束日期
           <Input
+            data-diag-change="edit.CreditUsage.结束日期"
             type="date"
             aria-label="结束日期"
             value={range.to}
@@ -64,6 +66,7 @@ export default function CreditUsage({
           />
         </label>
         <Button
+          data-diag="ui.CreditUsage.刷新"
           aria-label="刷新服务消耗"
           disabled={!!rangeError}
           loading={query.isFetching}
@@ -80,7 +83,14 @@ export default function CreditUsage({
           showIcon
           title="服务消耗加载失败"
           description={query.error.message}
-          action={<Button onClick={() => void query.refetch()}>重试</Button>}
+          action={
+            <Button
+              data-diag="ui.CreditUsage.重试"
+              onClick={() => void query.refetch()}
+            >
+              重试
+            </Button>
+          }
         />
       ) : (
         <Table

@@ -750,6 +750,7 @@ function ArtifactPublishDetail({
                 </div>
                 {((canPreview && previewError) || videoMetadata?.isError) && (
                   <Button
+                    data-diag="ui.PublishPage.重新加载预览"
                     size="small"
                     loading={preview.isFetching}
                     onClick={() =>
@@ -779,6 +780,7 @@ function ArtifactPublishDetail({
             <div className="publish-review-actions">
               {approved ? (
                 <Button
+                  data-diag="ui.PublishPage.配置发布"
                   key="configure"
                   ref={returnFocus}
                   type="primary"
@@ -804,6 +806,7 @@ function ArtifactPublishDetail({
                 </Button>
               ) : (
                 <Button
+                  data-diag="ui.PublishPage.验收通过"
                   key="approve"
                   type="primary"
                   disabled={
@@ -841,6 +844,7 @@ function ArtifactPublishDetail({
               description={publishingMessage(handoffQuery.error)}
               action={
                 <Button
+                  data-diag="ui.PublishPage.重试准备"
                   size="small"
                   onClick={() => void handoffQuery.refetch()}
                 >
@@ -986,6 +990,7 @@ function ArtifactPublishDetail({
             {record.errorCode === publishVerificationCode &&
               record.platform !== "channels" && (
                 <Button
+                  data-diag="ui.PublishPage.打开 账号浏览器"
                   disabled={busy || !deviceId || record.deviceId !== deviceId}
                   onClick={() =>
                     void act(() =>
@@ -1004,6 +1009,7 @@ function ArtifactPublishDetail({
               record.state === "accepted" &&
               !record.scheduledAt && (
                 <Button
+                  data-diag="ui.PublishPage.打开视频号助手作品管理"
                   disabled={
                     !desktopPublishingAvailable() ||
                     record.deviceId !== deviceId
@@ -1025,6 +1031,7 @@ function ArtifactPublishDetail({
                     : `去${publishPlatformLabels[record.platform ?? "douyin"]}管理`}
                 </Button>
                 <Button
+                  data-diag="ui.PublishPage.记录核对结果"
                   disabled={record.deviceId !== desktop.data?.deviceId}
                   onClick={() => {
                     setError(undefined);
@@ -1169,7 +1176,11 @@ function ArtifactPublishDetail({
             </Form.Item>
             {!channels && (
               <Form.Item name="description" label="正文">
-                <Input.TextArea rows={5} showCount />
+                <Input.TextArea
+                  data-diag-change="edit.PublishPage.正文"
+                  rows={5}
+                  showCount
+                />
               </Form.Item>
             )}
             <Form.Item name="hashtags" label="话题">
@@ -1178,7 +1189,11 @@ function ArtifactPublishDetail({
             {channels && (
               <>
                 <Form.Item name="description" label="补充正文">
-                  <Input.TextArea rows={3} showCount />
+                  <Input.TextArea
+                    data-diag-change="edit.PublishPage.补充正文"
+                    rows={3}
+                    showCount
+                  />
                 </Form.Item>
                 <ChannelsCopyFields
                   title={values?.title || ""}
@@ -1297,6 +1312,7 @@ function ArtifactPublishDetail({
                 action={
                   platform !== "channels" && (
                     <Button
+                      data-diag="ui.PublishPage.打开 账号浏览器"
                       size="small"
                       disabled={busy || !values?.accountIds?.[platform]}
                       onClick={() => {
@@ -1340,6 +1356,7 @@ function ArtifactPublishDetail({
         footer={
           <Space>
             <Button
+              data-diag="ui.PublishPage.确认未发布"
               danger
               disabled={busy}
               onClick={() => saveReconciliation(false)}
@@ -1347,6 +1364,7 @@ function ArtifactPublishDetail({
               确认未发布
             </Button>
             <Button
+              data-diag="ui.PublishPage.确认已发布"
               type="primary"
               disabled={busy}
               onClick={() => saveReconciliation(true)}

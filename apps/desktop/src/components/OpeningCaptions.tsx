@@ -1,3 +1,4 @@
+import { recordAction } from "../lib/operationLog";
 import { ListingCoverPreview } from "@keagent/theme/listing-cover";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ReactNode, RefObject } from "react";
@@ -224,6 +225,7 @@ export function OpeningCaptions({
     }
   }
   async function save(next: OpeningCaption[]) {
+    recordAction("opening_caption_save", next.length);
     const saved = await request<OpeningCaption[]>("opening-captions-save", {
       id: clip.id,
       previous: draft ? baseline.current : cues,
@@ -243,7 +245,14 @@ export function OpeningCaptions({
         showIcon
         title="开场视频暂时无法读取"
         description={health.error.message}
-        action={<Button onClick={() => void health.refetch()}>重试</Button>}
+        action={
+          <Button
+            data-diag="ui.OpeningCaptions.重试"
+            onClick={() => void health.refetch()}
+          >
+            重试
+          </Button>
+        }
       />
     );
   const warning = issue && (
@@ -298,6 +307,7 @@ export function OpeningCaptions({
             {dirty && (
               <Space size="small">
                 <Button
+                  data-diag="ui.OpeningCaptions.撤销修改"
                   size="small"
                   disabled={pending}
                   onClick={() => setDraft(undefined)}
@@ -305,6 +315,7 @@ export function OpeningCaptions({
                   撤销修改
                 </Button>
                 <Button
+                  data-diag="ui.OpeningCaptions.保存字幕"
                   type="primary"
                   size="small"
                   loading={busy}
@@ -417,6 +428,7 @@ export function OpeningCaptions({
               )}
             {(!cues || cues.length > 0) && (
               <Button
+                data-diag="ui.OpeningCaptions.使用原片字幕"
                 disabled={pending || dirty}
                 onClick={() => void action(() => save([]))}
               >
@@ -425,6 +437,7 @@ export function OpeningCaptions({
             )}
             {onStore && (
               <Button
+                data-diag="ui.OpeningCaptions.存入视频库"
                 disabled={pending || dirty || !cues}
                 onClick={() => void action(onStore)}
               >

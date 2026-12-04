@@ -25,6 +25,7 @@ import {
 type VideoEntry = DouyinQueueRow &
   DouyinQueueEntry & {
     kind?: "video";
+    diagnosticOperationId?: string;
     direct?: DouyinPublishInput;
     retryAt?: number;
     retries?: number;
@@ -240,6 +241,7 @@ export class PublishQueue {
       ) => Promise<boolean>;
       record: (id: string) => Promise<DouyinPublishRecord>;
       changed: () => void;
+      stateChanged?: (identity: PublishingIdentity, entry: Entry) => void;
     },
   ) {}
 
@@ -341,8 +343,10 @@ export class PublishQueue {
           code: oldAccountIssue.errorCode!,
           checkAt: Date.now() + 5000,
         };
-      for (const entry of data.entries) {
-        if (entry.state !== "running" && entry.state !== "submitting") continue;
+      const recovered = data.entries.filter(
+        (entry) => entry.state === "running" || entry.state === "submitting",
+      );
+      for (const entry of recovered) {
         entry.state =
           entry.kind === "message" && entry.state === "submitting"
             ? "unknown"
@@ -355,6 +359,7 @@ export class PublishQueue {
           });
       }
       atomicJSON(file, data);
+      for (const entry of recovered) this.ports.stateChanged?.(identity, entry);
     }
     this.checkpoints.set(file, data);
     return data;
@@ -382,6 +387,15 @@ export class PublishQueue {
         if (!(key in previous)) Reflect.deleteProperty(data, key);
       Object.assign(data, previous, { entries });
       throw error;
+    }
+    if (this.ports.stateChanged) {
+      const states = new Map(
+        previous.entries.map((entry) => [entry.id, entry.state]),
+      );
+      for (const entry of data.entries) {
+        if (states.get(entry.id) !== entry.state)
+          this.ports.stateChanged(identity, entry);
+      }
     }
     this.ports.changed();
   }
@@ -631,6 +645,7 @@ export class PublishQueue {
     identity: PublishingIdentity,
     input: DouyinPublishInput,
     artifactId: string,
+    diagnosticOperationId?: string,
   ): Promise<DouyinPublishStartResult> {
     const data = this.data(identity);
     let entry = data.entries.find((row) => row.id === input.requestKey);
@@ -688,6 +703,7 @@ export class PublishQueue {
         description: input.description,
         state: "queued",
         direct: input,
+        diagnosticOperationId,
       };
       this.save(identity, data, () => data.entries.push(created));
       entry = created;
@@ -707,7 +723,11 @@ export class PublishQueue {
     return this.ports.record(entry.recordId);
   }
 
-  add(identity: PublishingIdentity, input: DouyinBatchInput): DouyinQueue {
+  add(
+    identity: PublishingIdentity,
+    input: DouyinBatchInput,
+    diagnosticOperationId?: string,
+  ): DouyinQueue {
     if (
       this.worker &&
       (!this.context || !samePublisher(this.context, identity))
@@ -808,6 +828,7 @@ export class PublishQueue {
           hashtags: entry.hashtags,
           id: randomUUID(),
           batchId: requestKey,
+          diagnosticOperationId,
           accountId,
           platform: input.platform,
           state: "queued",

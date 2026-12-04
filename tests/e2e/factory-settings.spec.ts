@@ -3343,7 +3343,7 @@ test("关于页直接上传诊断日志，支持失败重试和旧链接", async
       return original(method, args);
     };
   });
-  await panel.getByRole("button", { name: "上传最近 5 分钟日志" }).click();
+  await panel.getByRole("button", { name: "上传所选诊断日志" }).click();
   await expect(panel.getByText("日志上传失败")).toBeVisible();
   await panel.getByRole("button", { name: "重试上传原日志" }).click();
   await expect(panel.getByText("诊断日志已上传")).toBeVisible();
@@ -3356,7 +3356,7 @@ test("关于页直接上传诊断日志，支持失败重试和旧链接", async
   for (const width of [1440, 600]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(
-      panel.getByRole("button", { name: "上传最近 5 分钟日志" }),
+      panel.getByRole("button", { name: "上传所选诊断日志" }),
     ).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
@@ -3845,4 +3845,40 @@ test("导演配置切换语速档位后试听开场衔接并提交同一档位",
     ["voice-1", "match"],
     ["voice-1", "brisk"],
   ]);
+});
+
+test("贝壳按钮业务失败可就地上传本次故障，未登录不会产生故障按钮", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/#/settings/platforms");
+  await page.evaluate(() => {
+    const d = (window as any).desktop,
+      previous = d.request.bind(d);
+    let selected: string | undefined;
+    d.request = async (method: string, args: any[] = []) => {
+      if (method === "beikeBrowser.login") {
+        selected = args[0].operationId;
+        return { loggedIn: null, error: "贝壳专用浏览器启动失败" };
+      }
+      if (method === "diagnostics.incidents")
+        return selected ? [{ id: "feedback-test", operationId: selected }] : [];
+      if (
+        method === "diagnostics.upload" &&
+        args[0]?.incidentId === "feedback-test"
+      )
+        return { id: "local-beike-ticket" };
+      if (method === "beikeBrowser.check") return { loggedIn: false };
+      return previous(method, args);
+    };
+  });
+  const panel = page.getByRole("region", { name: "贝壳账号" });
+  await panel.getByRole("button", { name: "登录贝壳账号" }).click();
+  await expect(
+    page.getByText("贝壳专用浏览器启动失败", { exact: true }),
+  ).toBeVisible();
+  await panel.getByRole("button", { name: "上传本次故障" }).click();
+  await expect(panel.getByText("local-beike-ticket")).toBeVisible();
+  await panel.getByRole("button", { name: "检查贝壳登录状态" }).click();
+  await expect(panel.getByText("local-beike-ticket")).toHaveCount(0);
 });

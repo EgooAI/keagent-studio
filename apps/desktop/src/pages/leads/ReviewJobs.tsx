@@ -200,7 +200,11 @@ export default function ReviewJobs({
       {(workId || jobId) && (
         <div className="review-scope">
           已筛选{jobId ? "指定分析任务" : "指定作品"}
-          <Button type="link" onClick={clearScope}>
+          <Button
+            data-diag="ui.ReviewJobs.全部任务"
+            type="link"
+            onClick={clearScope}
+          >
             全部任务
           </Button>
         </div>
@@ -237,7 +241,14 @@ export default function ReviewJobs({
             type="error"
             showIcon
             title={jobs.error.message}
-            action={<Button onClick={() => void jobs.refetch()}>重试</Button>}
+            action={
+              <Button
+                data-diag="ui.ReviewJobs.重试"
+                onClick={() => void jobs.refetch()}
+              >
+                重试
+              </Button>
+            }
           />
         )}
         <LeadTable<WorkspaceJob>
@@ -326,6 +337,7 @@ export default function ReviewJobs({
               render: (_, r) => (
                 <Space size={4} wrap>
                   <Button
+                    data-diag="ui.ReviewJobs.看线索"
                     type="link"
                     size="small"
                     onClick={() => showResults(r.id)}
@@ -351,6 +363,7 @@ export default function ReviewJobs({
         />
         {jobs.hasNextPage && (
           <Button
+            data-diag="ui.ReviewJobs.更多任务"
             type="link"
             block
             loading={jobs.isFetchingNextPage}
@@ -396,6 +409,7 @@ export default function ReviewJobs({
               )}
               {retryable(job.status) && (
                 <Button
+                  data-diag="ui.ReviewJobs.重试失败项"
                   disabled={!mayRetry || action.isPending}
                   onClick={() =>
                     action.mutate({ jobId: job.id, mode: "retry" })
@@ -432,7 +446,12 @@ export default function ReviewJobs({
                     title={items.error.message}
                     showIcon
                     action={
-                      <Button onClick={() => void items.refetch()}>重试</Button>
+                      <Button
+                        data-diag="ui.ReviewJobs.重试"
+                        onClick={() => void items.refetch()}
+                      >
+                        重试
+                      </Button>
                     }
                   />
                 )}
@@ -448,6 +467,7 @@ export default function ReviewJobs({
                         r.status === "failed" &&
                         retryable(job.status) && (
                           <Button
+                            data-diag="ui.ReviewJobs.重试该条"
                             size="small"
                             disabled={action.isPending || !mayRetry}
                             onClick={() =>
@@ -490,6 +510,7 @@ export default function ReviewJobs({
                 />
                 {items.hasNextPage && (
                   <Button
+                    data-diag="ui.ReviewJobs.更多条目"
                     onClick={() => void items.fetchNextPage()}
                     loading={items.isFetchingNextPage}
                   >

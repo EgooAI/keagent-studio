@@ -195,8 +195,8 @@ function returnWindowSetup(window) {
       updateClosing: () => updates?.state().phase === "closing",
       identity: () => identity.publishingIdentity(),
       previewIdentity: () => identity.previewIdentity(),
-      diagnostic: (user, id, entry) =>
-        identity.publishDiagnostic(user, id, entry),
+      operation: (...args) => identity.platformAction(...args),
+      diagnostic: (...args) => identity.publishDiagnostic(...args),
       request: (route, input) => identity.businessRequest(route, input),
       exchange,
       resolver: artifactMedia.registry,
@@ -210,6 +210,7 @@ function returnWindowSetup(window) {
       process.platform + "-" + process.arch,
     );
   const updater = enabled ? require("./updater-runtime.cjs") : undefined;
+  let lastUpdatePhase;
   updates = require("./updates.cjs").createUpdates({
     version: app.isPackaged
       ? app.getVersion()
@@ -221,6 +222,13 @@ function returnWindowSetup(window) {
       window.close();
     },
     changed: () => {
+      const phase = updates?.state().phase;
+      if (phase && phase !== lastUpdatePhase)
+        identity.lifecycle(
+          "update_" + phase,
+          phase === "error" ? "failed" : "observed",
+        );
+      lastUpdatePhase = phase;
       if (!window.isDestroyed()) window.webContents.send("updates:changed");
     },
   });
@@ -311,12 +319,20 @@ function createWindow() {
       console.warn("系统托盘不可用", error.message);
     }
   }
+  window.on("show", () => identity?.lifecycle("window_show"));
+  window.webContents.on("render-process-gone", (_event, details) =>
+    identity?.lifecycle(
+      "renderer_gone",
+      details.reason === "clean-exit" ? "observed" : "interrupted",
+    ),
+  );
   window.on("close", (event) => {
     if (closingForQuit) {
       // The publish or unsaved-draft dialog can still cancel this quit.
       closingForQuit = false;
     } else if (tray) {
       event.preventDefault();
+      identity?.lifecycle("window_tray");
       window.hide();
     }
   });
@@ -431,6 +447,7 @@ app.whenReady().then(() => {
     (record, generation) => publishing?.reconciled(record, generation),
     releaseOrigin,
   );
+  identity.lifecycle("client_ready");
   require("electron").powerMonitor.on("resume", () => {
     if (mainWindow && !mainWindow.isDestroyed())
       mainWindow.webContents.send("identity:resume");

@@ -1,3 +1,4 @@
+import { recordAction } from "../lib/operationLog";
 import { useState } from "react";
 import { App, Button, Modal } from "antd";
 import { Trash2 } from "lucide-react";
@@ -62,7 +63,10 @@ export function DeletePropertyButton({
         confirmLoading={deleting}
         onOk={remove}
         onCancel={() => {
-          if (!deleting) setOpen(false);
+          if (!deleting) {
+            recordAction("property_delete_cancel");
+            setOpen(false);
+          }
         }}
       >
         <p>

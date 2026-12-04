@@ -250,6 +250,7 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
         title="作品与评论"
         actions={
           <Button
+            data-diag="ui.Works.添加作品"
             type="primary"
             icon={<Plus size={16} />}
             disabled={!canOperate}
@@ -275,6 +276,7 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
           title={err?.message}
           action={
             <Button
+              data-diag="ui.Works.刷新"
               size="small"
               onClick={() =>
                 void client.invalidateQueries({ queryKey: ["lead-workspace"] })
@@ -404,6 +406,7 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
                   width: 96,
                   render: (_, w) => (
                     <Button
+                      data-diag="ui.Works.查看评论"
                       type="link"
                       onClick={() => setView("comments", w.workId)}
                     >
@@ -416,6 +419,7 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
             {works.hasNextPage && (
               <div className="work-more">
                 <Button
+                  data-diag="ui.Works.加载更多作品"
                   loading={works.isFetchingNextPage}
                   onClick={() => void works.fetchNextPage()}
                 >
@@ -432,6 +436,7 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
         <section className="work-table-panel">
           <div className="work-toolbar">
             <Input
+              data-diag-change="edit.Works.搜索昵称或评论原文"
               allowClear
               prefix={<Search size={15} />}
               placeholder="搜索昵称或评论原文"
@@ -562,7 +567,11 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
                         commentId={c.id}
                         label="打开平台主页"
                       />
-                      <Button type="link" onClick={() => setReply(c)}>
+                      <Button
+                        data-diag="ui.Works.写私信"
+                        type="link"
+                        onClick={() => setReply(c)}
+                      >
                         写私信
                       </Button>
                     </Space>
@@ -573,6 +582,7 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
           {comments.hasNextPage && (
             <div className="work-more">
               <Button
+                data-diag="ui.Works.加载更多评论"
                 loading={comments.isFetchingNextPage}
                 onClick={() => void comments.fetchNextPage()}
               >
@@ -655,6 +665,7 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
           )}
           <Space wrap className="work-actions">
             <Button
+              data-diag="ui.Works.查看评论"
               type="primary"
               onClick={() => {
                 setDetailId("");
@@ -683,6 +694,7 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
             </Button>
             {canOperate && (
               <Button
+                data-diag="ui.Works.立即读取"
                 loading={action.isPending && action.variables?.type === "scan"}
                 disabled={action.isPending}
                 onClick={() =>
@@ -706,7 +718,12 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
               </Popconfirm>
             )}
             {canOperate && workMode(selected) !== "monitor" && (
-              <Button onClick={() => openAdd(selected, true)}>开启监控</Button>
+              <Button
+                data-diag="ui.Works.开启监控"
+                onClick={() => openAdd(selected, true)}
+              >
+                开启监控
+              </Button>
             )}
             {consent.data?.state === "active" && (
               <Popconfirm

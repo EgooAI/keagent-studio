@@ -109,11 +109,21 @@ export function PropertyPicker({
               已选择 <strong>{selected.length}</strong> 套房源
             </span>
             <div className="button-row">
-              <Button type="text" onClick={() => setSelected([])}>
+              <Button
+                data-diag="ui.PropertyPicker.清空选择"
+                type="text"
+                onClick={() => setSelected([])}
+              >
                 清空选择
               </Button>
-              <Button onClick={onClose}>取消</Button>
-              <Button type="primary" onClick={confirm}>
+              <Button data-diag="ui.PropertyPicker.取消" onClick={onClose}>
+                取消
+              </Button>
+              <Button
+                data-diag="ui.PropertyPicker.确认选择"
+                type="primary"
+                onClick={confirm}
+              >
                 确认选择{selected.length ? `（${selected.length}）` : ""}
               </Button>
             </div>
@@ -121,6 +131,7 @@ export function PropertyPicker({
         }
       >
         <Input
+          data-diag-change="edit.PropertyPicker.搜索房源"
           aria-label="搜索房源"
           placeholder="搜索房源号、小区、标题或区域"
           prefix={<Search size={16} />}
@@ -216,6 +227,7 @@ export function PropertyPicker({
                   <div className="property-choice-meta">
                     <strong>{formatPrice(property.priceCents)}</strong>
                     <Button
+                      data-diag="ui.PropertyPicker.查看详情"
                       type="link"
                       size="small"
                       onClick={() => setDetail(property)}
@@ -249,7 +261,14 @@ export function PropertyPicker({
       <Modal
         open={!!detail}
         title="房源资料"
-        footer={<Button onClick={() => setDetail(undefined)}>返回选择</Button>}
+        footer={
+          <Button
+            data-diag="ui.PropertyPicker.返回选择"
+            onClick={() => setDetail(undefined)}
+          >
+            返回选择
+          </Button>
+        }
         onCancel={() => setDetail(undefined)}
       >
         {detail && (

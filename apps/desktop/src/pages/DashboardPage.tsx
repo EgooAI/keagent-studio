@@ -109,6 +109,7 @@ export default function DashboardPage() {
           </div>
           <div className="command-hero-actions">
             <Button
+              data-diag="ui.DashboardPage.启动视频创作"
               type="primary"
               className="command-hero-cta"
               icon={<Clapperboard size={18} />}
@@ -117,6 +118,7 @@ export default function DashboardPage() {
               启动视频创作
             </Button>
             <Button
+              data-diag="ui.DashboardPage.导入房源"
               className="command-hero-secondary"
               icon={<Upload size={16} />}
               onClick={() => navigate("/properties?import=1")}
@@ -124,6 +126,7 @@ export default function DashboardPage() {
               导入房源
             </Button>
             <Button
+              data-diag="ui.DashboardPage.作品与发布"
               className="command-hero-secondary"
               icon={<Send size={16} />}
               onClick={() => navigate("/publish")}
@@ -324,6 +327,7 @@ export default function DashboardPage() {
           </dl>
           <div className="dashboard-library-actions">
             <Button
+              data-diag="ui.DashboardPage.新建一批 AI 视频"
               type="primary"
               onClick={() => navigate("/studio/create")}
               block

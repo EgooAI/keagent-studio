@@ -1,3 +1,4 @@
+import { recordAction } from "../lib/operationLog";
 import { Link } from "react-router-dom";
 import provinces from "../../electron/beike/provinces.json";
 import slugs from "../../electron/beike/cities.json";
@@ -164,10 +165,12 @@ export function BeikeImportModal({
     if (supplement && (!localMatch || !window.desktop)) return;
     if (localOnly && !supplement) return;
     if (!Object.hasOwn(slugs, searchCity)) {
+      recordAction("blocked_beike_city");
       message.warning({ key: "beike-validation", content: "请选择具体城市" });
       return;
     }
     if (byNumber && !/^\d+$/.test(id)) {
+      recordAction("blocked_beike_number");
       message.warning({
         key: "beike-validation",
         content: "请输入一个纯数字的贝壳房源号",
@@ -175,6 +178,7 @@ export function BeikeImportModal({
       return;
     }
     if (!byNumber && !area) {
+      recordAction("blocked_beike_area");
       message.warning({
         key: "beike-validation",
         content: "请输入区域、商圈或小区",
@@ -188,6 +192,7 @@ export function BeikeImportModal({
         budgetAmount <= 0 ||
         !Number.isFinite(budgetAmount))
     ) {
+      recordAction("blocked_beike_budget");
       message.warning({
         key: "beike-validation",
         content: "最高总价请输入大于 0 的数字，例如 500",
@@ -320,6 +325,10 @@ export function BeikeImportModal({
         }
       }
       const imported = chosen.length - failedIds.length - duplicates;
+      recordAction("beike_import_saved", imported);
+      if (failedIds.length)
+        recordAction("beike_import_failed", failedIds.length);
+      if (duplicates) recordAction("beike_import_skipped", duplicates);
       setSelected(failedIds);
       if (!failedIds.length) setResult(undefined);
       if (duplicates)
@@ -377,6 +386,7 @@ export function BeikeImportModal({
         </Button>
         {status.isError && (
           <Button
+            data-diag="ui.BeikeImportModal.重试"
             loading={status.isFetching}
             onClick={() => void status.refetch()}
           >
@@ -400,7 +410,11 @@ export function BeikeImportModal({
       onCancel={onClose}
       footer={
         <>
-          <Button disabled={waitingForBrowser} onClick={onClose}>
+          <Button
+            data-diag="ui.BeikeImportModal.关闭"
+            disabled={waitingForBrowser}
+            onClick={onClose}
+          >
             关闭
           </Button>
           <Button
@@ -620,7 +634,11 @@ export function BeikeImportModal({
           }
           action={
             window.desktop && !existing ? (
-              <Button disabled={!!pending} onClick={() => void runSearch(true)}>
+              <Button
+                data-diag="ui.BeikeImportModal.从贝壳查询补全资料"
+                disabled={!!pending}
+                onClick={() => void runSearch(true)}
+              >
                 从贝壳查询补全资料
               </Button>
             ) : undefined

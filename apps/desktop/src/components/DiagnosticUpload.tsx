@@ -1,4 +1,4 @@
-import { Alert, Button, Space, Typography } from "antd";
+import { Alert, Button, Checkbox, Select, Space, Typography } from "antd";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import catalog from "../../../../services/cloud/diagnostic_catalog.json";
@@ -95,6 +95,28 @@ export function IncidentUpload({
 
 export function DiagnosticUpload() {
   const incidents = useIncidents(true);
+  const [choice, setChoice] = useState("recent");
+  const [minutes, setMinutes] = useState(15);
+  const [includeLogin, setIncludeLogin] = useState(false);
+  const loginSteps = useQuery({
+    queryKey: ["diagnostic-login-available"],
+    gcTime: 0,
+    queryFn: async () =>
+      (await window.desktop!.request("diagnostics.login-available", [])) ===
+      true,
+    retry: false,
+  });
+  const [until, setUntil] = useState("");
+  const [asOf, setAsOf] = useState(Date.now);
+  const history = useQuery({
+    queryKey: ["desktop-operation-history"],
+    gcTime: 0,
+    queryFn: async () => {
+      const rows = await window.desktop!.request("diagnostics.history", []);
+      return Array.isArray(rows) ? (rows as Incident[]) : [];
+    },
+    retry: false,
+  });
   const [receipt, setReceipt] = useState<{
     id: string;
     entries: number;
@@ -108,13 +130,42 @@ export function DiagnosticUpload() {
     retry: false,
     staleTime: 0,
   });
+  const selected = history.data?.find((row) => row.operationId === choice);
+  const stop = until ? new Date(until).getTime() : asOf;
+  const selection = selected
+    ? {
+        operationId: selected.operationId,
+        start: asOf - 7 * 86400000,
+        end: asOf,
+      }
+    : { start: stop - minutes * 60000, end: stop };
+  const preview = useQuery({
+    queryKey: ["diagnostic-scope", choice, minutes, until, asOf, includeLogin],
+    queryFn: async () =>
+      (await window.desktop!.request("diagnostics.selection", [
+        { ...selection, includeLogin },
+      ])) as {
+        count: number;
+        omitted: number;
+        start: string;
+        end: string;
+      } | null,
+    retry: false,
+    gcTime: 0,
+    enabled: !pending.data && (choice === "recent" || !!selected),
+  });
   async function upload() {
     setBusy(true);
     setError("");
     setReceipt(null);
     try {
+      if (choice !== "recent" && !selected && !pending.data)
+        throw Error("该操作已过期，请重新选择");
       setReceipt(
-        (await window.desktop!.request("diagnostics.upload", [])) as {
+        (await window.desktop!.request(
+          "diagnostics.upload",
+          pending.data ? [] : [{ selection, includeLogin }],
+        )) as {
           id: string;
           entries: number;
         },
@@ -130,12 +181,83 @@ export function DiagnosticUpload() {
     <section className="settings-diagnostic-upload">
       <h3>上传诊断日志</h3>
       <p className="muted">
-        遇到制作问题时，可向管理员发送点击前五分钟的服务请求、制作阶段和错误记录。每份最多包含最近
-        1,500 条，保留 30 天。
+        本机按账号保留最近七天的操作记录，上限 32
+        MiB。选择操作或时段后点击上传，管理员即可查看步骤与技术详情。云端保留 30
+        天。
       </p>
       <Space orientation="vertical">
+        <Select
+          aria-label="反馈范围"
+          value={choice}
+          disabled={busy || !!pending.data}
+          style={{ minWidth: 300 }}
+          onChange={(v) => {
+            setAsOf(Date.now());
+            setChoice(v);
+          }}
+          onOpenChange={(open) => {
+            if (open) void history.refetch();
+          }}
+          options={[
+            { value: "recent", label: "按时段反馈" },
+            ...(history.data || []).map((row) => ({
+              value: row.operationId!,
+              label:
+                new Date(row.at).toLocaleString("zh-CN") +
+                " · " +
+                (catalog.actions[row.action as keyof typeof catalog.actions] ||
+                  "操作"),
+            })),
+          ]}
+        />
+        {choice === "recent" && !pending.data && (
+          <Space wrap>
+            <Select
+              aria-label="时段长度"
+              value={minutes}
+              onChange={setMinutes}
+              options={[5, 15, 30, 60].map((value) => ({
+                value,
+                label: value + " 分钟",
+              }))}
+            />
+            <label>
+              截止时间{" "}
+              <input
+                type="datetime-local"
+                value={until}
+                onChange={(e) => setUntil(e.target.value)}
+              />
+            </label>
+            {!until && (
+              <Button size="small" onClick={() => setAsOf(Date.now())}>
+                更新至当前时间
+              </Button>
+            )}
+          </Space>
+        )}
+        {loginSteps.data && !pending.data && (
+          <Checkbox
+            checked={includeLogin}
+            disabled={busy}
+            onChange={(e) => setIncludeLogin(e.target.checked)}
+          >
+            附上本次启动的登录前诊断步骤
+          </Checkbox>
+        )}
+        {preview.data && !pending.data && (
+          <span>
+            {new Date(preview.data.start).toLocaleString("zh-CN")} 至{" "}
+            {new Date(preview.data.end).toLocaleString("zh-CN")} ·{" "}
+            {preview.data.count} 条
+            {preview.data.omitted ? ` · 已省略 ${preview.data.omitted} 条` : ""}
+          </span>
+        )}
+        {preview.error && !pending.data && (
+          <span role="status">{preview.error.message}</span>
+        )}
         <Button onClick={() => void upload()} loading={busy}>
-          {pending.data ? "重试上传原日志" : "上传最近 5 分钟日志"}
+          {pending.data ? "重试上传原日志" : "上传所选诊断日志"}
         </Button>
         {error && (
           <Alert

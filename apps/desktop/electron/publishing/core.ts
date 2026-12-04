@@ -35,7 +35,12 @@ export interface PublishFiles {
   cover: string;
 }
 export interface PublishPorts {
-  diagnostic?(userId: string, recordId: string, entry: DouyinPublishLog): void;
+  diagnostic?(
+    userId: string,
+    recordId: string,
+    entry: DouyinPublishLog,
+    operationId?: string,
+  ): void;
   identity(): Promise<PublishingIdentity>;
   exchange: ArtifactExchange;
   resolver(): LocalMediaAssetResolver | undefined;
@@ -135,6 +140,7 @@ export class DirectPublisher {
     input: DouyinPublishInput,
     checkSession?: () => Promise<void>,
     signal?: AbortSignal,
+    operationId?: string,
   ): Promise<DouyinPublishRecord> {
     if (this.active && ["running", "submitting"].includes(this.active.state)) {
       if (this.active.requestKey === input.requestKey)
@@ -144,8 +150,15 @@ export class DirectPublisher {
       );
     }
     if (this.pending)
-      return this.pending.then(() => this.start(input, checkSession, signal));
-    this.pending = this.prepare(input, checkSession, signal).finally(() => {
+      return this.pending.then(() =>
+        this.start(input, checkSession, signal, operationId),
+      );
+    this.pending = this.prepare(
+      input,
+      checkSession,
+      signal,
+      operationId,
+    ).finally(() => {
       this.pending = undefined;
     });
     return this.pending;
@@ -154,6 +167,7 @@ export class DirectPublisher {
     input: DouyinPublishInput,
     checkSession?: () => Promise<void>,
     signal?: AbortSignal,
+    operationId?: string,
   ): Promise<DouyinPublishRecord> {
     await checkSession?.();
     const invalid = validateDouyinInput(input);
@@ -248,6 +262,7 @@ export class DirectPublisher {
         ? AbortSignal.any([signal, this.controller.signal])
         : this.controller.signal,
       checkSession,
+      operationId,
     );
     this.jobs.add(job);
     void job.then(
@@ -282,11 +297,11 @@ export class DirectPublisher {
     handoff: ArtifactHandoff,
     signal: AbortSignal,
     checkSession?: () => Promise<void>,
+    operationId?: string,
   ): Promise<void> {
     const record = this.active!;
     const diagnose = (entry: DouyinPublishLog) => {
-      if ((record.platform ?? "douyin") === "douyin")
-        this.ports.diagnostic?.(record.ownerId, record.id, entry);
+      this.ports.diagnostic?.(record.ownerId, record.id, entry, operationId);
     };
     const add = (entry: DouyinPublishLog) => {
       diagnose(entry);

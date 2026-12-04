@@ -96,6 +96,7 @@ export function WorkAdd({
       closable={!start.isPending}
       footer={
         <Button
+          data-diag="ui.WorkForms.读取评论"
           type="primary"
           onClick={() => form.submit()}
           loading={start.isPending}
@@ -127,6 +128,7 @@ export function WorkAdd({
           ]}
         >
           <Input.TextArea
+            data-diag-change="edit.WorkForms.作品链接"
             autoSize={{ minRows: 2, maxRows: 4 }}
             placeholder="粘贴作品详情页或分享链接"
           />
@@ -231,6 +233,7 @@ export function WorkAnalyze({
       }}
       footer={
         <Button
+          data-diag="ui.WorkForms.开始分析"
           type="primary"
           loading={analyze.isPending}
           disabled={
@@ -288,6 +291,7 @@ export function WorkAnalyze({
             ].map((s) => ({ label: s, value: s }))}
           />
           <Input.TextArea
+            data-diag-change="edit.WorkForms.自定义筛选条件"
             aria-label="自定义筛选条件"
             maxLength={8000}
             autoSize={{ minRows: 3, maxRows: 8 }}
@@ -363,6 +367,7 @@ export function WorkReply({
       }}
       footer={
         <Button
+          data-diag="ui.WorkForms.加入私信队列"
           type="primary"
           loading={send.isPending}
           disabled={!text.trim()}
@@ -381,6 +386,7 @@ export function WorkReply({
       <Form layout="vertical">
         <Form.Item label="私信内容" htmlFor="work-reply-text">
           <Input.TextArea
+            data-diag-change="edit.WorkForms.私信内容"
             id="work-reply-text"
             maxLength={320}
             showCount

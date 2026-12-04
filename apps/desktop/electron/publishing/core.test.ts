@@ -202,7 +202,8 @@ describe("direct artifact publishing boundary", () => {
       steps.record("failed", step, step, { error });
       throw error;
     });
-    await h.publisher.start(h.input);
+    const operationId = "aaaa1111".repeat(4);
+    await h.publisher.start(h.input, undefined, undefined, operationId);
     await h.publisher.idle();
     const record = h.reports.at(-1);
     expect(record?.state).toBe(state);
@@ -210,6 +211,7 @@ describe("direct artifact publishing boundary", () => {
       h.identity.userId,
       record?.id,
       expect.objectContaining({ step, status: "failed", errorCode: code }),
+      operationId,
     );
     expect(JSON.stringify(diagnostic.mock.calls)).not.toContain(
       h.input.description,

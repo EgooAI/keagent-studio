@@ -26,3 +26,13 @@ CREATE TABLE IF NOT EXISTS keagent_diagnostic_report (
 CREATE INDEX IF NOT EXISTS keagent_diagnostic_report_age ON keagent_diagnostic_report(expires_at);
 CREATE INDEX IF NOT EXISTS keagent_diagnostic_report_owner ON keagent_diagnostic_report(owner_id,created_at DESC);
 ALTER TABLE keagent_diagnostic_report ADD COLUMN IF NOT EXISTS cleanup_after timestamptz;
+
+ALTER TABLE keagent_diagnostic_report ADD COLUMN IF NOT EXISTS action text NOT NULL DEFAULT '';
+ALTER TABLE keagent_diagnostic_report ADD COLUMN IF NOT EXISTS outcome text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS keagent_diagnostic_part (
+  owner_id text NOT NULL, report_id text NOT NULL, ordinal integer NOT NULL,
+  header_digest text NOT NULL, content bytea NOT NULL,
+  expires_at timestamptz NOT NULL DEFAULT now()+interval '1 day',
+  PRIMARY KEY(owner_id,report_id,ordinal)
+);
+CREATE INDEX IF NOT EXISTS keagent_diagnostic_part_expiry ON keagent_diagnostic_part(expires_at);

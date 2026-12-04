@@ -89,6 +89,7 @@ export function DesktopUpdateNotice({ state }: { state: State }) {
           ready ? (
             <Space>
               <Button
+                data-diag="ui.DesktopUpdateNotice.重启并更新"
                 type="primary"
                 size="small"
                 loading={installing}
@@ -97,6 +98,7 @@ export function DesktopUpdateNotice({ state }: { state: State }) {
                 重启并更新
               </Button>
               <Button
+                data-diag="ui.DesktopUpdateNotice.稍后"
                 size="small"
                 onClick={() => {
                   remember(version, "later");

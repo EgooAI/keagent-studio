@@ -1,3 +1,4 @@
+import { recordAction } from "../lib/operationLog";
 import { openingHealthQuery, useOpeningImport } from "./OpeningImport";
 import { TransitionPreview } from "./studio/TransitionPreview";
 import { OwnerContext } from "../lib/owner";
@@ -200,7 +201,11 @@ function RemakeConfirmation({
           type="warning"
           title="暂时无法获取制作价格"
           action={
-            <Button size="small" onClick={() => void pricing.refetch()}>
+            <Button
+              data-diag="ui.PanoramaStudio.重新获取"
+              size="small"
+              onClick={() => void pricing.refetch()}
+            >
               重新获取
             </Button>
           }
@@ -234,6 +239,9 @@ function StudioWizard({ owner }: { owner: string }) {
     if (initialProperty) return 2;
     return draft?.wizardStep ?? 1;
   });
+  useEffect(() => {
+    recordAction(`studio_step_${wizardStep}`);
+  }, [wizardStep]);
 
   const { modal, message } = App.useApp();
   const { importClip, repairClip } = useOpeningImport();
@@ -1478,6 +1486,7 @@ function StudioWizard({ owner }: { owner: string }) {
       value={voiceId}
       disabled={busy}
       onChange={(value) => {
+        recordAction("factory_voice_select");
         setVoiceId(value);
         setIssues([]);
       }}
@@ -1513,6 +1522,7 @@ function StudioWizard({ owner }: { owner: string }) {
             })),
           ]}
           onChange={(id) => {
+            recordAction("factory_music_select");
             setMusicId(id);
             setIssues([]);
           }}
@@ -1521,6 +1531,7 @@ function StudioWizard({ owner }: { owner: string }) {
           tracks={musicTracks.data || []}
           disabled={busy}
           onSelect={(id) => {
+            recordAction("factory_music_select");
             setMusicId(id);
             setIssues([]);
           }}
@@ -1539,6 +1550,7 @@ function StudioWizard({ owner }: { owner: string }) {
           <label>
             音量 {musicVolume}%
             <input
+              data-diag-change="edit.PanoramaStudio.音乐音量"
               type="range"
               min={0}
               max={100}
@@ -1579,27 +1591,44 @@ function StudioWizard({ owner }: { owner: string }) {
   );
 
   const step3Blockers: string[] = [];
+  const blockerCodes: Parameters<typeof recordAction>[0][] = [];
+  const block = (code: Parameters<typeof recordAction>[0], text: string) => {
+    step3Blockers.push(text);
+    blockerCodes.push(code);
+  };
   if (
     (!chosenMix && preferred?.unavailable) ||
     !chosenListed ||
     (library && currentMix && !mixTemplate(library.parts, currentMix))
   )
-    step3Blockers.push("所选搭配或模板没有上架版本，请重新选择");
-  if (!pairs.length) step3Blockers.push("请先选择房源与视频模板");
-  if (pairs.length > 200) step3Blockers.push("单批最多 200 条视频");
+    block("blocked_factory_template", "所选搭配或模板没有上架版本，请重新选择");
+  if (!pairs.length) block("blocked_factory_pairs", "请先选择房源与视频模板");
+  if (pairs.length > 200) block("blocked_factory_batch", "单批最多 200 条视频");
   if (selectedPropertyCount !== shotProperties.length)
-    step3Blockers.push(
+    block(
+      "blocked_factory_shots",
       `请先在第 2 步为每套房源选满 6 个镜头（当前 ${selectedPropertyCount}/${shotProperties.length} 套）`,
     );
-  if (musicId && !selectedMusic) step3Blockers.push("所选背景音乐不可用");
+  if (musicId && !selectedMusic)
+    block("blocked_factory_music", "所选背景音乐不可用");
   if (needsOpeningForBatch && (!openingClip || openingDirty))
-    step3Blockers.push("当前为真人开场模式，请先选择或上传开场视频并确认字幕");
+    block(
+      "blocked_factory_opening",
+      "当前为真人开场模式，请先选择或上传开场视频并确认字幕",
+    );
   if (portraitOpeningTemplate && openingClip && desktop) {
-    if (openingLayout.isPending) step3Blockers.push("正在读取开场画幅");
-    else if (openingLayout.isError) step3Blockers.push("请重新读取开场画幅");
+    if (openingLayout.isPending)
+      block("blocked_factory_layout", "正在读取开场画幅");
+    else if (openingLayout.isError)
+      block("blocked_factory_layout", "请重新读取开场画幅");
     else if (chooseOpeningFit && !openingFit)
-      step3Blockers.push("请预览并选择横屏开场的显示方式");
+      block("blocked_factory_layout", "请预览并选择横屏开场的显示方式");
   }
+
+  const visibleBlocker = wizardStep === 3 ? blockerCodes[0] : undefined;
+  useEffect(() => {
+    if (visibleBlocker) recordAction(visibleBlocker);
+  }, [visibleBlocker]);
 
   const batchRowsForCanvas =
     row?.batchId && currentRows.length
@@ -1697,6 +1726,7 @@ function StudioWizard({ owner }: { owner: string }) {
         actions={
           <Space wrap>
             <Button
+              data-diag="ui.PanoramaStudio.作品与发布"
               icon={<Send size={15} />}
               onClick={() =>
                 navigate(
@@ -1741,6 +1771,7 @@ function StudioWizard({ owner }: { owner: string }) {
               }
               action={
                 <Button
+                  data-diag="ui.PanoramaStudio.重新加载"
                   size="small"
                   onClick={() => {
                     void catalog.refetch();
@@ -1756,7 +1787,11 @@ function StudioWizard({ owner }: { owner: string }) {
           {/* 5 步全画布纯粹创作工坊 */}
           <div className="wizard-shell">
             {wizardStep <= 3 && propertyIds.length > 0 && (
-              <Button disabled={busy || openingDirty} onClick={startNewWizard}>
+              <Button
+                data-diag="ui.PanoramaStudio.清空草稿"
+                disabled={busy || openingDirty}
+                onClick={startNewWizard}
+              >
                 清空草稿
               </Button>
             )}
@@ -1804,6 +1839,7 @@ function StudioWizard({ owner }: { owner: string }) {
                 disabled={busy}
                 onProperties={remember}
                 onChange={(ids) => {
+                  recordAction("factory_selected", ids.length);
                   setPropertyIds(ids);
                   setIssues([]);
                 }}
@@ -1844,7 +1880,11 @@ function StudioWizard({ owner }: { owner: string }) {
                       </ul>
                     }
                     action={
-                      <Button size="small" onClick={() => exclude(issues)}>
+                      <Button
+                        data-diag="ui.PanoramaStudio.移除这些组合"
+                        size="small"
+                        onClick={() => exclude(issues)}
+                      >
                         移除这些组合
                       </Button>
                     }
@@ -1929,6 +1969,7 @@ function StudioWizard({ owner }: { owner: string }) {
                             />
                           </label>
                           <Button
+                            data-diag="ui.PanoramaStudio.恢复自动匹配"
                             size="small"
                             disabled={busy || manualRate === undefined}
                             onClick={() => setManualRate(undefined)}
@@ -2028,13 +2069,18 @@ function StudioWizard({ owner }: { owner: string }) {
                   <Space wrap>
                     {fromPublish && (
                       <Button
+                        data-diag="ui.PanoramaStudio.返回作品与发布"
                         icon={<ArrowLeft size={14} />}
                         onClick={() => navigate("/publish?tab=production")}
                       >
                         返回作品与发布
                       </Button>
                     )}
-                    <Button icon={<Plus size={14} />} onClick={startNewWizard}>
+                    <Button
+                      data-diag="ui.PanoramaStudio.新建下一批视频"
+                      icon={<Plus size={14} />}
+                      onClick={startNewWizard}
+                    >
                       新建下一批视频
                     </Button>
                   </Space>
@@ -2157,7 +2203,10 @@ function StudioWizard({ owner }: { owner: string }) {
                     showIcon
                     title={detail.error.message}
                     action={
-                      <Button onClick={() => void detail.refetch()}>
+                      <Button
+                        data-diag="ui.PanoramaStudio.重试"
+                        onClick={() => void detail.refetch()}
+                      >
                         重试
                       </Button>
                     }
@@ -2207,6 +2256,7 @@ function StudioWizard({ owner }: { owner: string }) {
                 <Space>
                   {wizardStep > 1 && (
                     <Button
+                      data-diag="ui.PanoramaStudio.上一步"
                       size="large"
                       disabled={busy}
                       icon={<ArrowLeft size={15} />}

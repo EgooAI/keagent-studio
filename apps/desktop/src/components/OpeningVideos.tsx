@@ -75,6 +75,7 @@ export function OpeningVideos() {
         onOk={() => void update()}
       >
         <Input
+          data-diag-change="edit.OpeningVideos.开场视频名称"
           aria-label="开场视频名称"
           maxLength={80}
           value={editing?.name}
@@ -98,7 +99,14 @@ export function OpeningVideos() {
           showIcon
           title="视频库读取失败"
           description={videos.error.message}
-          action={<Button onClick={() => void videos.refetch()}>重试</Button>}
+          action={
+            <Button
+              data-diag="ui.OpeningVideos.重试"
+              onClick={() => void videos.refetch()}
+            >
+              重试
+            </Button>
+          }
         />
       )}
       <MediaDrop
@@ -107,6 +115,7 @@ export function OpeningVideos() {
         onFiles={(files) => void update(undefined, undefined, files)}
       >
         <Button
+          data-diag="ui.OpeningVideos.上传并保存视频"
           type="primary"
           loading={busy && !editing && !cropping}
           disabled={!window.desktop || busy || dirty}
@@ -115,6 +124,7 @@ export function OpeningVideos() {
           上传并保存视频
         </Button>
         <Button
+          data-diag="ui.OpeningVideos.从视频截取开头"
           disabled={!window.desktop || busy || dirty}
           onClick={() => setCropping(true)}
         >
@@ -195,6 +205,7 @@ export function OpeningVideos() {
                   </h3>
                   <p>{clip.duration.toFixed(1)} 秒</p>
                   <Button
+                    data-diag="ui.OpeningVideos.改名"
                     size="small"
                     disabled={busy || dirty}
                     onClick={() => setEditing({ id: clip.id, name: clip.name })}
@@ -224,6 +235,7 @@ export function OpeningVideos() {
                     id={"opening-panel-" + clip.id}
                   >
                     <Button
+                      data-diag="ui.OpeningVideos.导出原声 WAV"
                       disabled={busy || dirty}
                       onClick={async () => {
                         setBusy(true);

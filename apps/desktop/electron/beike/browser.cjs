@@ -21,7 +21,26 @@ function listingURL(city, number) {
   return home + slug + "/ershoufang/" + number + ".html";
 }
 
-async function launch(resources, profile, headless = false) {
+function launchEvidence(error) {
+  if (
+    ["ENOENT", "EACCES", "EPERM", "ENOSPC", "MODULE_NOT_FOUND"].includes(
+      error?.code,
+    )
+  )
+    return error.code;
+  if (
+    /ProcessSingleton|user data directory is already in use/i.test(
+      error?.message,
+    )
+  )
+    return "profile_busy";
+  if (/<process did exit: exitCode=-?\d+/i.test(error?.message))
+    return "browser_exited";
+  return "cause_unknown";
+}
+
+async function launch(resources, profile, headless = false, record = () => {}) {
+  record("beike_runtime", "running");
   const { chromium } = require(
     path.join(
       resources,
@@ -32,12 +51,21 @@ async function launch(resources, profile, headless = false) {
       "package",
     ),
   );
+  record("beike_runtime", "ok");
   const binary =
     process.platform === "win32"
       ? "chrome.exe"
       : "Chromium.app/Contents/MacOS/Chromium";
+  const executablePath = path.join(resources, "channels-browser", binary);
+  record("beike_binary", "running");
+  await fs.promises.access(executablePath, fs.constants.X_OK);
+  record("beike_binary", "ok");
+  record("beike_profile", "running");
+  await fs.promises.mkdir(profile, { recursive: true });
+  record("beike_profile", "ok");
+  record("beike_launch", "running");
   return chromium.launchPersistentContext(profile, {
-    executablePath: path.join(resources, "channels-browser", binary),
+    executablePath,
     headless,
     chromiumSandbox: true,
     viewport: null,
@@ -163,7 +191,8 @@ function readListing({ target, vrOnly }) {
   };
 }
 
-async function visit(page, url, referer) {
+async function visit(page, url, referer, record) {
+  record("beike_navigation", "running");
   try {
     const response = await page.goto(url, {
       waitUntil: "domcontentloaded",
@@ -174,18 +203,38 @@ async function visit(page, url, referer) {
       response.status() >= 400 &&
       new URL(response.url()).hostname === "m.ke.com"
     )
-      throw new Error("HTTP " + response.status());
+      throw Object.assign(new Error("HTTP " + response.status()), {
+        status: response.status(),
+      });
+    record("beike_navigation", "ok");
   } catch (error) {
-    if (page.isClosed()) throw new Error("贝壳浏览器窗口已关闭");
-    if (/net::ERR_ABORTED/.test(error.message)) return;
+    if (page.isClosed()) {
+      record("beike_navigation", "canceled");
+      throw new DOMException("贝壳浏览器窗口已关闭", "AbortError");
+    }
+    if (/net::ERR_ABORTED/.test(error.message)) {
+      record("beike_navigation", "observed");
+      return;
+    }
+    const code = error.status
+      ? "http_error"
+      : error.name === "TimeoutError"
+        ? "timeout"
+        : "network";
+    record(
+      "beike_navigation",
+      code,
+      code === "timeout" ? "ETIMEDOUT" : undefined,
+    );
     throw new Error("贝壳页面打开失败，请检查网络、城市和房源号后重试");
   }
 }
 
-async function runPage(page, action, input = {}) {
+async function runPage(page, action, input = {}, record = () => {}) {
   const isListing = action === "detail" || action === "vr";
   const target = isListing ? listingURL(input.city, input.number) : account;
-  await visit(page, home);
+  await visit(page, home, undefined, record);
+  let waiting;
   let reachedHome = false;
   let previous = "";
   let stableSince = Date.now();
@@ -225,6 +274,14 @@ async function runPage(page, action, input = {}) {
           (await page
             .getByPlaceholder("请输入手机号", { exact: true })
             .isVisible())));
+    const nextWait = challenge
+      ? "beike_challenge"
+      : signingIn
+        ? "beike_signin"
+        : undefined;
+    if (nextWait && nextWait !== waiting) record(nextWait, "pending");
+    if (waiting && !nextWait) record("beike_wait_finished", "observed");
+    waiting = nextWait;
     if (challenge || signingIn) {
       if (signingIn) loginClicked = false;
       if (challenge && action === "check")
@@ -244,7 +301,7 @@ async function runPage(page, action, input = {}) {
     ) {
       reachedHome = true;
       recoverHome = false;
-      await visit(page, target, page.url());
+      await visit(page, target, page.url(), record);
       stableSince = Date.now();
     } else if (reachedHome && (current === target || sameListing)) {
       if (isListing) {
@@ -336,7 +393,7 @@ async function runPage(page, action, input = {}) {
       );
     await delay(500);
   }
-  throw new Error("贝壳浏览器窗口已关闭");
+  throw new DOMException("贝壳浏览器窗口已关闭", "AbortError");
 }
 
 function beikeBrowser(resources, userData, launchBrowser = launch) {
@@ -344,7 +401,7 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
   function stop() {
     active?.abort();
   }
-  async function run(action, input, owner) {
+  async function run(action, input, owner, record = () => {}) {
     const key = createHash("sha256").update(owner).digest("hex");
     const profile = path.join(userData, "beike", key);
     const file = path.join(profile, "account-check.json");
@@ -363,8 +420,10 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
         throw new Error("无法读取贝壳账号记录，请重新检查");
       }
     }
-    if (active)
+    if (active) {
+      record("beike_launch", "failed", "operation_busy");
       throw new Error("已有贝壳窗口正在使用，请先完成操作或关闭该窗口");
+    }
     const listing = action === "detail" || action === "vr";
     if (listing) listingURL(input?.city, input?.number);
     const operation = new AbortController();
@@ -374,7 +433,24 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
       const close = () => void context?.close().catch(() => {});
       try {
         try {
-          context = await launchBrowser(resources, profile, headless);
+          let stage = "beike_launch";
+          const progress = (action, code) => {
+            stage = action;
+            record(action, code);
+          };
+          record(headless ? "beike_hidden" : "beike_visible", "running");
+          try {
+            context = await launchBrowser(
+              resources,
+              profile,
+              headless,
+              progress,
+            );
+          } catch (error) {
+            record(stage, "failed", launchEvidence(error));
+            throw error;
+          }
+          record("beike_launch", "ok");
         } catch {
           throw new Error(
             "贝壳专用浏览器启动失败，请关闭正在使用该资料的窗口并检查安装包",
@@ -398,21 +474,47 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
     }
     function save(result) {
       operation.signal.throwIfAborted();
-      const record = { ...result, checkedAt: new Date().toISOString() };
+      const saved = { ...result, checkedAt: new Date().toISOString() };
       try {
         fs.mkdirSync(profile, { recursive: true });
-        fs.writeFileSync(file + ".tmp", JSON.stringify(record), {
+        fs.writeFileSync(file + ".tmp", JSON.stringify(saved), {
           mode: 0o600,
         });
         fs.renameSync(file + ".tmp", file);
-      } catch {
+      } catch (error) {
+        record("beike_save", "failed", launchEvidence(error));
         throw new Error("无法保存贝壳账号检查记录，请检查本机存储后重试");
       }
-      return record;
+      record("beike_save", "ok");
+      return saved;
     }
     let readingListing = false;
     async function accountRecord(page, step) {
-      return save(await runPage(page, step));
+      let result;
+      try {
+        result = await runPage(page, step, {}, record);
+      } catch (error) {
+        const closed = page.isClosed() || error.name === "AbortError";
+        record(
+          "beike_recognize",
+          closed ? "canceled" : "failed",
+          closed
+            ? undefined
+            : /超时/.test(error.message)
+              ? "ETIMEDOUT"
+              : "cause_unknown",
+        );
+        throw error;
+      }
+      record(
+        result.verificationRequired
+          ? "beike_challenge"
+          : result.loggedIn
+            ? "beike_authenticated"
+            : "beike_unauthenticated",
+        result.verificationRequired ? "pending" : "ok",
+      );
+      return save(result);
     }
     try {
       if (!listing) {
@@ -424,7 +526,7 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
       return await withBrowser(false, async (page) => {
         await accountRecord(page, "login");
         readingListing = true;
-        return runPage(page, action, input);
+        return runPage(page, action, input, record);
       });
     } catch (error) {
       if (

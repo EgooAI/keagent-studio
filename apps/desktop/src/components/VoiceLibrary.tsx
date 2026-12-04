@@ -1,3 +1,4 @@
+import { recordAction } from "../lib/operationLog";
 import { VoiceSampleInput } from "./VoiceSampleInput";
 import { reportPreview, usePreviewPlayback } from "./MediaPreview";
 import { useEffect, useRef, useState } from "react";
@@ -133,10 +134,12 @@ export function VoiceLibraryPanel() {
       !authorized ||
       !name.trim()
     ) {
+      recordAction("blocked_voice");
       void message.warning("请填写名称、选择录音并确认授权");
       return;
     }
     await act(async () => {
+      recordAction("voice_consent");
       const created = await authRequest<PersonalVoice>("voice.create", [
         {
           provider: "bailian",
@@ -163,7 +166,12 @@ export function VoiceLibraryPanel() {
         <h2>声音与音色</h2>
         <Space wrap>
           <span className="muted">{clonePriceText}</span>
-          <Button type="primary" onClick={resetUpload} disabled={busy}>
+          <Button
+            data-diag="ui.VoiceLibrary.上传本人声音"
+            type="primary"
+            onClick={resetUpload}
+            disabled={busy}
+          >
             上传本人声音
           </Button>
         </Space>
@@ -185,6 +193,7 @@ export function VoiceLibraryPanel() {
             onChange={setPublicVoice}
           />
           <Button
+            data-diag="ui.VoiceLibrary.试听公共音色"
             disabled={!publicVoice || busy || !library.data?.cloudEnabled}
             onClick={() =>
               publicVoice &&
@@ -203,7 +212,12 @@ export function VoiceLibraryPanel() {
       </section>
       <div className="settings-section-head">
         <h3>我的专属音色</h3>
-        <Button onClick={() => void library.refetch()}>刷新列表</Button>
+        <Button
+          data-diag="ui.VoiceLibrary.刷新列表"
+          onClick={() => void library.refetch()}
+        >
+          刷新列表
+        </Button>
       </div>
       <p className="muted">
         {ttsPrice === undefined
@@ -255,6 +269,7 @@ export function VoiceLibraryPanel() {
               </div>
               <Space wrap>
                 <Button
+                  data-diag="ui.VoiceLibrary.刷新状态"
                   loading={busy}
                   onClick={() =>
                     void act(async () => {
@@ -265,6 +280,7 @@ export function VoiceLibraryPanel() {
                   刷新状态
                 </Button>
                 <Button
+                  data-diag="ui.VoiceLibrary.试听本人音色"
                   disabled={voice.status !== "ready" || busy}
                   onClick={() =>
                     void act(() => listen("voice.preview", voice.id))
@@ -308,7 +324,11 @@ export function VoiceLibraryPanel() {
           {preview.message && (
             <small role="alert">
               {preview.message}{" "}
-              <button type="button" onClick={preview.retry}>
+              <button
+                data-diag="ui.VoiceLibrary.重试试听"
+                type="button"
+                onClick={preview.retry}
+              >
                 重试试听
               </button>
             </small>
@@ -347,6 +367,7 @@ export function VoiceLibraryPanel() {
           <div className="settings-voice-fields">
             <Form.Item label="音色名称" htmlFor="settings-voice-name" required>
               <Input
+                data-diag-change="edit.VoiceLibrary.音色名称"
                 id="settings-voice-name"
                 aria-required="true"
                 placeholder="请输入音色名称"

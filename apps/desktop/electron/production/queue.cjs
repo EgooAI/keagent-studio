@@ -5,6 +5,7 @@ const { renderShotFrame, previewShot } = require("./station-projection.cjs");
 const stationViews = require("./station-views.cjs");
 const { taskContext, failureKind } = require("../observability.cjs");
 const { randomUUID } = require("node:crypto");
+const { operationContext } = require("../observability.cjs");
 const { scriptChanged, reuseReview } = require("./review-copy.cjs");
 const factory = require("./factory.cjs");
 const { coverHooks } = require("./cover-hooks.mjs");
@@ -1201,6 +1202,7 @@ class ProductionQueue {
         hooks[0];
       propertyHooks.set(property.id, hook);
       items.push({
+        diagnosticOperationId: operationContext.getStore()?.operationId,
         id: randomUUID(),
         batchId: input.requestId,
         billingEstimate,
@@ -1624,6 +1626,7 @@ class ProductionQueue {
         copy.draftId = draft.id;
         state.drafts.unshift(draft);
       }
+      copy.diagnosticOperationId = operationContext.getStore()?.operationId;
       data.items.unshift(copy);
       try {
         this.workflow.persist(owner);
