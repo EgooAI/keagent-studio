@@ -33,7 +33,7 @@ export interface ReleaseDownloadConfig {
 }
 
 export const releaseDownloads: ReleaseDownloadConfig = {
-  version: "0.1.11",
+  version: "0.1.12",
   channel: "内测版",
   releaseDate: "2026-12-04",
   summary:
@@ -51,10 +51,10 @@ export const releaseDownloads: ReleaseDownloadConfig = {
       format: ".exe (NSIS)",
       minOs: "Windows 10 / 11 (64 位)",
       recommended: true,
-      filename: "AI-Laike-0.1.11-win-x64.exe",
-      url: "https://update.laike.zhaihealth.com/desktop-updates/win32-x64/AI-Laike-0.1.11-win-x64.exe",
+      filename: "AI-Laike-0.1.12-win-x64.exe",
+      url: "https://update.laike.zhaihealth.com/desktop-updates/win32-x64/AI-Laike-0.1.12-win-x64.exe",
       size: "364.6 MiB",
-      sha256: "894249a021720ae7f9af0b6734b64228dbf6f4c741d94c171f03657bf7d3a4bb",
+      sha256: "ca6ee163bb4cdeff5fd687a69b168a0813b3c54df42e64f612450bf8b8ca34dd",
       highlights: [
         "一键向导安装，支持后台检测新版本并空闲时一键重启更新",
         "内置 FFmpeg / FFprobe 本机合成引擎，自适应屏幕工作区防越界",
@@ -67,10 +67,10 @@ export const releaseDownloads: ReleaseDownloadConfig = {
       archLabel: "M1 / M2 / M3 / M4 原生",
       format: ".dmg (arm64)",
       minOs: "macOS 13 Ventura 及以上",
-      filename: "AI-Laike-0.1.11-mac-arm64.dmg",
-      url: "https://update.laike.zhaihealth.com/desktop-updates/darwin-arm64/AI-Laike-0.1.11-mac-arm64.dmg",
-      size: "392.2 MiB",
-      sha256: "d0708f09460ba6494d27d3227baee0c8062b5540b3463c785d7af02f5544e5a1",
+      filename: "AI-Laike-0.1.12-mac-arm64.dmg",
+      url: "https://update.laike.zhaihealth.com/desktop-updates/darwin-arm64/AI-Laike-0.1.12-mac-arm64.dmg",
+      size: "389.0 MiB",
+      sha256: "8d8531f9bd45a88055a417856b899abe59bb6788be95c8664f580db26cf0a62a",
       highlights: [
         "原生适配 Apple 芯片，VR 全景 76° 横摇运镜与 1080p 编码更丝滑",
         "拖入「应用程序」文件夹即刻开拍，同步个人云素材库与积分账本",
