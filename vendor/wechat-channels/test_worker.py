@@ -17,7 +17,10 @@ class BrowserSelectionTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         self.system = root / "account" / "chrome-profile"
-        self.bundle = root / "channels-browser"
+        # Exercise a noncanonical path even on hosts without macOS /var aliases.
+        parent = root / "resources"
+        parent.mkdir()
+        self.bundle = parent / ".." / "channels-browser"
         executable = "chrome.exe" if sys.platform == "win32" else "Chromium.app/Contents/MacOS/Chromium"
         self.binary = self.bundle / executable
         self.binary.parent.mkdir(parents=True)
@@ -68,7 +71,7 @@ class BrowserSelectionTests(unittest.IsolatedAsyncioTestCase):
                     await worker.launch_chrome(self.driver, self.system, headless=False)
                 self.assertEqual(raised.exception.code, code)
                 self.assertEqual(self.launch.await_count, 1)
-                self.assertEqual(self.launch.await_args.kwargs["executable_path"], str(self.binary))
+                self.assertTrue(self.binary.samefile(self.launch.await_args.kwargs["executable_path"]))
         self.binary.unlink()
         self.launch.reset_mock()
         with self.assertRaises(worker.JobError) as raised:

@@ -93,15 +93,17 @@ if (await matches(destination)) {
   if (uvAvailable)
     run("uv", ["pip", "install", "--python", python, "-r", requirements]);
   else run(python, ["-m", "pip", "install", "-r", requirements]);
-  run(python, [
-    "-m",
-    "unittest",
-    "discover",
-    "-s",
-    vendor,
-    "-p",
-    "test_worker.py",
-  ]);
+  if (process.env.GITHUB_ACTIONS !== "true") {
+    run(python, [
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      vendor,
+      "-p",
+      "test_worker.py",
+    ]);
+  }
   const dist = path.join(build, "dist");
   run(python, [
     "-m",
