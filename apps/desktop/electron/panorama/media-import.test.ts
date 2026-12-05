@@ -449,6 +449,63 @@ it("joins the full opening to two complete edited sentences and saves the same r
   expect(Number(directorInfo.format.duration)).toBeGreaterThan(13);
 }, 30000);
 
+it("keeps tightly spaced AAC timestamps at their native rate when checking a complete opening", async () => {
+  const signal = AbortSignal.timeout(15000);
+  const source = path.join(root, "audio-clock-source.mp4");
+  const file = path.join(root, "audio-clock.mp4");
+  const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
+  await media.run(
+    ffmpeg,
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=s=64x96:r=26",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=f=550:r=48000",
+      "-t",
+      "3",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      "-c:a",
+      "aac",
+      source,
+    ],
+    root,
+    signal,
+  );
+  // The last AAC packets advance one 48 kHz sample at a time.
+  const pts = "if(gte(N,135),137216+N-135,PTS)";
+  await media.run(
+    ffmpeg,
+    [
+      "-v",
+      "error",
+      "-i",
+      source,
+      "-map",
+      "0",
+      "-c",
+      "copy",
+      "-bsf:a",
+      `setts=pts='${pts}':dts='${pts}'`,
+      file,
+    ],
+    root,
+    signal,
+  );
+  const result = await media.prepareOpening(file, root, signal);
+  expect(result.file).toBe(file);
+  expect(result.issue).toBeUndefined();
+  expect(result.duration).toBeCloseTo(3, 2);
+}, 20000);
+
 it("previews and decodes the same HEVC phone video imported whole, trimmed, and restored from an older library", async () => {
   const file = path.join(root, "手机开场.mp4");
   const signal = AbortSignal.timeout(30000);
@@ -485,12 +542,50 @@ it("previews and decodes the same HEVC phone video imported whole, trimmed, and 
   const workflow = new PanoramaWorkflow(root, "", {
       openIntro: async () => file,
     }),
-    owner = workflow.owner("local");
+    user = "opening-hevc",
+    owner = workflow.owner(user);
+  const { openingContext } = require("../observability.cjs");
+  const record = vi.fn();
+  const importClip = (seconds?: number) =>
+    openingContext.run({ record }, () =>
+      workflow.handle(user, "opening-clip-import", {
+        seconds,
+        saveToLibrary: true,
+      }),
+    );
+  const cacheDir = path.join(workflow.directory(owner), "cache");
+  const previewCache = path.join(cacheDir, "opening-video-v2");
+  await mkdir(cacheDir, { recursive: true });
+  await writeFile(previewCache, "file blocking the preview directory");
+  await expect(importClip()).rejects.toMatchObject({ code: "EEXIST" });
+  const completed = record.mock.calls
+    .map(([event]) => event)
+    .filter((event) => event.code !== "running");
+  expect(completed.map((event) => [event.action, event.code])).toEqual([
+    ["opening_probe", "ok"],
+    ["opening_transcode", "ok"],
+    ["opening_probe", "ok"],
+    ["opening_validate", "ok"],
+    ["opening_pack", "ok"],
+    ["opening_store_media", "ok"],
+    ["opening_store_preview", "failed"],
+    ["opening_cleanup", "ok"],
+  ]);
+  expect(completed.find((event) => event.code === "failed")?.detail).toBe(
+    "EEXIST",
+  );
+  expect(JSON.stringify(record.mock.calls)).not.toContain(root);
+  expect(workflow.store(owner).openingVideos ?? []).toHaveLength(0);
+  await rm(previewCache);
   for (const seconds of [undefined, 2]) {
-    const clip = await workflow.handle("local", "opening-clip-import", {
-      seconds,
-      saveToLibrary: true,
-    });
+    record.mockClear();
+    const clip = await importClip(seconds);
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "opening_store_index",
+        code: "ok",
+      }),
+    );
     const target = await workflow.readyOpeningFile(owner, clip.id),
       info = await media.probe(target, root, signal);
     expect(info.streams[0]).toMatchObject({
@@ -518,6 +613,52 @@ it("previews and decodes the same HEVC phone video imported whole, trimmed, and 
     true,
   );
 }, 40000);
+it("keeps the saved clip or the original import error when cleaning temporary files fails", async () => {
+  const io: typeof import("node:fs/promises") = require("node:fs/promises");
+  const { openingContext } = require("../observability.cjs");
+  const file = path.join(root, "cleanup.mp4");
+  await writeFile(file, "isolated fixture for temporary directory cleanup");
+  const workflow = new PanoramaWorkflow(root, "", {
+    openIntro: async () => file,
+  });
+  const user = "opening-cleanup";
+  const record = vi.fn();
+  const importClip = () =>
+    openingContext.run({ record }, () =>
+      workflow.handle(user, "opening-clip-import", { saveToLibrary: true }),
+    );
+  const prepare = vi
+    .spyOn(media, "prepareOpening")
+    .mockImplementation(async (snapshot) => ({ file: snapshot, duration: 3 }));
+  const remove = io.rm.bind(io);
+  const cleanup = vi
+    .spyOn(io, "rm")
+    .mockImplementation(async (target, options) => {
+      await remove(target, options);
+      if (path.basename(String(target)).startsWith("keagent-intro-"))
+        throw Object.assign(Error("simulated locked directory"), {
+          code: "EBUSY",
+        });
+    });
+  try {
+    const clip = await importClip();
+    expect(workflow.store(workflow.owner(user)).openingVideos).toHaveLength(1);
+    expect(clip.name).toBe("cleanup.mp4");
+    const original = Error("invalid source duration");
+    prepare.mockRejectedValueOnce(original);
+    await expect(importClip()).rejects.toBe(original);
+    expect(
+      record.mock.calls.filter(
+        ([event]) =>
+          event.action === "opening_cleanup" && event.detail === "EBUSY",
+      ),
+    ).toHaveLength(2);
+  } finally {
+    cleanup.mockRestore();
+    prepare.mockRestore();
+  }
+});
+
 it("previews both endpoints for a four-second picture with ten seconds of narration and stores only the chosen opening", async () => {
   const source = path.join(root, "long-voice.mp4");
   const signal = AbortSignal.timeout(60000);

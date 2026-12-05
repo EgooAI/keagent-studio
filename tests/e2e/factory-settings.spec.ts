@@ -1590,6 +1590,48 @@ test("背景音乐库和新建视频共用本机曲目，默认不配乐", async
   await expect(page.getByText("不使用背景音乐", { exact: true })).toBeVisible();
 });
 
+test("开场视频转码后保存失败时显示故障弹窗，关闭后能切换菜单并重新导入", async ({
+  page,
+}) => {
+  await fixture(page);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/#/settings/appearance");
+  const upload = page.getByRole("button", { name: "上传并保存视频" });
+  await expect(upload).toBeVisible();
+  await page.evaluate(() => {
+    const bridge = window.desktop!;
+    const original = bridge.request.bind(bridge);
+    let operationId: string | undefined;
+    bridge.request = async (method: string, args: unknown[] = []) => {
+      if (method === "panorama.opening-clip-import" && !operationId) {
+        operationId = (args[0] as { operationId: string }).operationId;
+        throw Error("开场预览缓存写入失败");
+      }
+      if (method === "diagnostics.incidents" && operationId)
+        return [{ id: "336f7974-26c3-48a1-8522-ee02c61c5952", operationId }];
+      return original(method, args);
+    };
+  });
+  await upload.click();
+  const dialog = page
+    .getByRole("dialog")
+    .filter({ hasText: "开场视频处理失败" });
+  await expect(dialog.getByText("开场预览缓存写入失败")).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "上传本次故障" }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: /确\s*定|知\s*道\s*了/ }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("tab", { name: "背景音乐库" }).click();
+  await page.getByRole("tab", { name: "开场视频库" }).click();
+  await upload.click();
+  await expect(
+    page.getByRole("heading", { name: "保存的开场1.mp4" }),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("开场音画结束位置可试听选择，损坏旧片确认后才使用可播放片段", async ({
   page,
 }) => {

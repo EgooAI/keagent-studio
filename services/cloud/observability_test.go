@@ -250,6 +250,17 @@ func TestIncidentDiagnosticMediaContract(t *testing.T) {
 	if err != nil || !roundtrip.Incident || roundtrip.Entries[0].VideoCodec != "hevc" || *roundtrip.Entries[0].ExitCode != 43 {
 		t.Fatal(roundtrip, err)
 	}
+	for action, detail := range map[string]string{
+		"opening_validate": "opening_duration_mismatch", "opening_pack": "encoder_failed",
+		"opening_store_media": "opening_size_limit", "opening_store_preview": "EEXIST", "opening_store_index": "ENOSPC",
+		"opening_cleanup": "EBUSY",
+	} {
+		entry := snap.Entries[0]
+		entry.Action, entry.Code, entry.Detail = action, "failed", detail
+		if !validDiagnosticEvent(entry) {
+			t.Fatalf("invalid opening diagnostic %s/%s", action, detail)
+		}
+	}
 	for _, field := range []*string{&snap.Entries[0].Action, &snap.Entries[0].OperationID, &snap.Entries[0].AssetID, &snap.Entries[0].AudioCodec, &snap.Entries[0].Detail} {
 		prev := *field
 		*field = "private/local/path"

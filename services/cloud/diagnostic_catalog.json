@@ -6,6 +6,12 @@
     "opening_save": "保存开场视频",
     "opening_probe": "读取开场音视频轨",
     "opening_transcode": "转换开场视频",
+    "opening_validate": "校验转码后的视频和时长",
+    "opening_pack": "封装开场原片",
+    "opening_store_media": "保存开场素材文件",
+    "opening_store_preview": "写入开场预览缓存",
+    "opening_store_index": "保存开场素材库记录",
+    "opening_cleanup": "清理开场视频临时文件",
     "opening_preview": "播放开场预览",
     "opening_first_frame": "显示开场首帧",
     "publish": "抖音发布",
@@ -563,6 +569,16 @@
     "platform.queue.video_state.unknown": "发布队列 · 等待核对结果",
     "platform.queue.video_state.canceled": "发布队列 · 已取消",
     "platform.queue.video_state.interrupted": "发布队列 · 执行中断"
+  },
+  "openingDetails": {
+    "opening_damaged": "视频未能完整解码",
+    "opening_duration_mismatch": "视频时长不符合要求或与预期不符",
+    "opening_size_limit": "转换后的文件超过 50 MB",
+    "EEXIST": "目标位置已有同名文件或目录",
+    "ENOTDIR": "目标路径中的目录不可用",
+    "EISDIR": "目标文件位置被目录占用",
+    "EBUSY": "文件正在被占用",
+    "EIO": "本机文件读写出错"
   },
   "codecs": [
     "none",

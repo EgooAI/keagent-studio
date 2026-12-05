@@ -55,7 +55,7 @@ type diagnosticSnapshot struct {
 //go:embed diagnostic_catalog.json
 var diagnosticCatalogJSON []byte
 var diagnosticCatalog struct {
-	Actions                         map[string]string
+	Actions, OpeningDetails         map[string]string
 	Codecs, PublishErrors, Failures []string
 }
 
@@ -77,7 +77,9 @@ func validDiagnosticEvent(entry diagnosticEvent) bool {
 	}
 	return (entry.Kind == "request" || entry.Kind == "task" || entry.Kind == "desktop") &&
 		(entry.Action == "" || diagnosticCatalog.Actions[entry.Action] != "") &&
-		(entry.Detail == "" || diagnosticDetails[entry.Detail] || (entry.Stage == "publish" && slices.Contains(diagnosticCatalog.PublishErrors, entry.Detail))) &&
+		(entry.Detail == "" || diagnosticDetails[entry.Detail] ||
+			(entry.Stage == "opening" && diagnosticCatalog.OpeningDetails[entry.Detail] != "") ||
+			(entry.Stage == "publish" && slices.Contains(diagnosticCatalog.PublishErrors, entry.Detail))) &&
 		diagnosticStages[entry.Stage] && diagnosticCodes[entry.Code] &&
 		(entry.Count == nil || (*entry.Count >= 0 && *entry.Count <= 100000)) &&
 		entry.Status >= 0 && entry.Status <= 599 && entry.Duration >= 0 && entry.Duration <= 86400000 &&

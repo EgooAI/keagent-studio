@@ -38,11 +38,11 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           },
         }}
       >
-        <AntApp>
-          <QueryClientProvider client={queryClient}>
+        <QueryClientProvider client={queryClient}>
+          <AntApp>
             <RouterProvider router={router} />
-          </QueryClientProvider>
-        </AntApp>
+          </AntApp>
+        </QueryClientProvider>
       </ConfigProvider>
     </ThemeProvider>
   </React.StrictMode>,

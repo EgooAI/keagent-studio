@@ -1314,9 +1314,10 @@ function registerAuth(
           });
       };
       const started = Date.now();
+      const context = { operationId, record, failures: new Map() };
       record({ action, code: "running" });
       try {
-        const result = await openingContext.run({ operationId, record }, () =>
+        const result = await openingContext.run(context, () =>
           dispatch(event, method, args, files, clickId),
         );
         record({
@@ -1327,10 +1328,11 @@ function registerAuth(
         });
         return result;
       } catch (error) {
+        const step = context.failures.get(error);
         record({
           action,
-          code: failureKind(error, "assets"),
-          detail: errorDetail(error),
+          code: step?.code ?? failureKind(error, "assets"),
+          detail: step?.detail ?? errorDetail(error),
           ...(Number.isInteger(error?.code) &&
             error.code >= -2147483648 &&
             error.code <= 4294967295 && { exitCode: error.code }),

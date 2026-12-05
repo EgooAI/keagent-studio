@@ -350,18 +350,31 @@ async function readOpening(file, signal, format = "mov", seconds) {
 
 function checkedOpeningDuration(check, expected) {
   if (check.issue?.kind === "damaged")
-    throw Error(damageMessage(check.issue.usable));
+    throw Object.assign(Error(damageMessage(check.issue.usable)), {
+      code: "opening_damaged",
+    });
   const duration = check.container;
-  ensure(
+  if (!compatibleIntro(check.info))
+    throw Object.assign(Error("开场视频的编码格式不兼容"), {
+      code: "unsupported_source",
+    });
+  const validTiming =
     !check.issue &&
-      compatibleIntro(check.info) &&
-      duration >= 2 &&
-      duration <= maxSeconds &&
-      Math.abs(check.video - duration) <= tolerance &&
-      (expected === undefined || Math.abs(duration - expected) <= tolerance),
-    "开场视频的可播放时长校验失败，请选择完整原片",
-  );
+    duration >= 2 &&
+    duration <= maxSeconds &&
+    Math.abs(check.video - duration) <= tolerance &&
+    (expected === undefined || Math.abs(duration - expected) <= tolerance);
+  if (!validTiming)
+    throw Object.assign(Error("开场视频的可播放时长校验失败，请选择完整原片"), {
+      code: "opening_duration_mismatch",
+    });
   return duration;
+}
+
+function validatePreparedOpening(file, signal, expected) {
+  return openingStep("opening_validate", async () =>
+    checkedOpeningDuration(await readOpening(file, signal), expected),
+  );
 }
 
 async function prepareOpening(file, scratch, signal, seconds) {
@@ -389,10 +402,7 @@ async function prepareOpening(file, scratch, signal, seconds) {
     const video = path.join(scratch, "trimmed.mp4");
     trimmed = {
       file: video,
-      duration: checkedOpeningDuration(
-        await readOpening(video, signal),
-        issue.video,
-      ),
+      duration: await validatePreparedOpening(video, signal, issue.video),
     };
     if (!issue.canKeep)
       return { ...trimmed, trimmed, issue, videoEnd: issue.video };
@@ -423,10 +433,7 @@ async function prepareOpening(file, scratch, signal, seconds) {
     recover: issue?.kind === "damaged" || seconds !== undefined,
   });
   const prepared = path.join(scratch, "intro.mp4");
-  const duration = checkedOpeningDuration(
-    await readOpening(prepared, signal),
-    target,
-  );
+  const duration = await validatePreparedOpening(prepared, signal, target);
   return {
     file: prepared,
     duration,
@@ -517,7 +524,7 @@ async function playableIntro(file) {
         recover: check.master?.edited,
       });
       const converted = path.join(scratch, "intro.mp4");
-      checkedOpeningDuration(await readOpening(converted, signal), duration);
+      await validatePreparedOpening(converted, signal, duration);
       await fs.rename(converted, target);
       return target;
     } finally {

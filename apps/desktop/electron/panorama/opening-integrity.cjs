@@ -53,8 +53,7 @@ async function inspectOpening(file, info, signal, format = "mov", seconds) {
         "passthrough",
         "-enc_time_base:v",
         "demux",
-        "-ar",
-        "8000",
+        // Keep the audio sample clock so closely spaced source timestamps stay ordered.
         "-ac",
         "1",
         "-f",

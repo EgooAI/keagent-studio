@@ -57,10 +57,23 @@ function cleanOpeningCaptions(cues) {
 const {
   projectTasks,
   operationContext,
+  openingStep,
   errorDetail,
   taskContext,
   failureKind,
 } = require("../observability.cjs");
+function removeOpeningScratch(scratch) {
+  // Cleanup can fail after a successful save or while reporting the original error.
+  return openingStep("opening_cleanup", () =>
+    fsp.rm(scratch, {
+      recursive: true,
+      force: true,
+      maxRetries: 4,
+      retryDelay: 150,
+    }),
+  ).catch(() => {});
+}
+
 class PanoramaWorkflow {
   constructor(root, sampleRoot, dialogs, remote) {
     this.root = root;
@@ -460,7 +473,7 @@ class PanoramaWorkflow {
         },
       };
     } finally {
-      if (!waiting) await fsp.rm(scratch, { recursive: true, force: true });
+      if (!waiting) await removeOpeningScratch(scratch);
     }
   }
   discardOpeningReview(token) {
@@ -468,14 +481,7 @@ class PanoramaWorkflow {
     if (!entry || entry.saving) return;
     clearTimeout(entry.timer);
     this.openingReviews.delete(token);
-    return fsp
-      .rm(entry.scratch, {
-        recursive: true,
-        force: true,
-        maxRetries: 4,
-        retryDelay: 150,
-      })
-      .catch(() => {});
+    return removeOpeningScratch(entry.scratch);
   }
   async finishOpeningReview(owner, state, input, assertCurrent) {
     const entry = this.openingReviews.get(input.token);
@@ -538,33 +544,42 @@ class PanoramaWorkflow {
     const master =
       original === file
         ? file
-        : await packOpening(
-            original,
-            file,
-            duration,
-            videoEnd,
-            edited,
-            scratch,
-            AbortSignal.timeout(120000),
+        : await openingStep("opening_pack", () =>
+            packOpening(
+              original,
+              file,
+              duration,
+              videoEnd,
+              edited,
+              scratch,
+              AbortSignal.timeout(120000),
+            ),
           );
-    domain.ensure(
-      (await fsp.stat(master)).size <= 50 * 1024 * 1024,
-      "转换后的开场视频超过 50 MB，请缩短片段",
-    );
-    const bytes = await fsp.readFile(master);
-    const directory = path.join(this.directory(owner), "opening");
-    await fsp.mkdir(directory, { recursive: true });
-    const id = domain.hash(bytes);
-    const temp = path.join(directory, `${crypto.randomUUID()}.part.mp4`);
-    const target = path.join(directory, `${id}.mp4`);
-    try {
-      await fsp.writeFile(temp, bytes, { flag: "wx" });
-      const existing = await fsp.readFile(target).catch((e) => {
-        if (e.code !== "ENOENT") throw e;
-      });
-      assertCurrent();
-      if (!existing?.equals(bytes)) await fsp.rename(temp, target);
-      if (master !== file) {
+    const id = await openingStep("opening_store_media", async () => {
+      if ((await fsp.stat(master)).size > 50 * 1024 * 1024)
+        throw Object.assign(Error("转换后的开场视频超过 50 MB，请缩短片段"), {
+          code: "opening_size_limit",
+        });
+      const bytes = await fsp.readFile(master);
+      const directory = path.join(this.directory(owner), "opening");
+      await fsp.mkdir(directory, { recursive: true });
+      const hash = domain.hash(bytes);
+      const temp = path.join(directory, `${crypto.randomUUID()}.part.mp4`);
+      const target = path.join(directory, `${hash}.mp4`);
+      try {
+        await fsp.writeFile(temp, bytes, { flag: "wx" });
+        const existing = await fsp.readFile(target).catch((e) => {
+          if (e.code !== "ENOENT") throw e;
+        });
+        assertCurrent();
+        if (!existing?.equals(bytes)) await fsp.rename(temp, target);
+        return hash;
+      } finally {
+        await fsp.rm(temp, { force: true });
+      }
+    });
+    if (master !== file)
+      await openingStep("opening_store_preview", async () => {
         const cache = path.join(
           this.directory(owner),
           "cache",
@@ -578,7 +593,8 @@ class PanoramaWorkflow {
         } finally {
           await fsp.rm(pending, { force: true });
         }
-      }
+      });
+    return openingStep("opening_store_index", () => {
       assertCurrent();
       const assets = state.openingAssets;
       const videos = state.openingVideos;
@@ -612,9 +628,7 @@ class PanoramaWorkflow {
         throw e;
       }
       return this.openingView(owner, state, clip);
-    } finally {
-      await fsp.rm(temp, { force: true });
-    }
+    });
   }
   openingView(owner, state, clip) {
     return {

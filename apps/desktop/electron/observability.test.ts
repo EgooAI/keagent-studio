@@ -155,12 +155,20 @@ it("scopes media probe evidence to known codecs and retains tool exit codes with
       }),
     ).rejects.toThrow();
   });
-  expect(record.mock.calls[0][0]).toMatchObject({
+  expect(record.mock.calls[0][0]).toEqual({
+    action: "opening_probe",
+    code: "running",
+  });
+  expect(record.mock.calls[1][0]).toMatchObject({
     action: "opening_probe",
     videoCodec: "other",
     audioCodec: "aac",
   });
-  expect(record.mock.calls[1][0]).toMatchObject({
+  expect(record.mock.calls[2][0]).toEqual({
+    action: "opening_transcode",
+    code: "running",
+  });
+  expect(record.mock.calls[3][0]).toMatchObject({
     action: "opening_transcode",
     code: "transcode",
     exitCode: 17,

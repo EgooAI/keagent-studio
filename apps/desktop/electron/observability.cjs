@@ -58,6 +58,7 @@ function errorDetail(error) {
       "ACCOUNT_ARCHIVED",
       "PASSWORD_CHANGED",
       "PROVIDER_TIMEOUT",
+      "unsupported_source",
       "ENOSPC",
       "EACCES",
       "EPERM",
@@ -96,12 +97,13 @@ function mediaEvidence(info) {
   };
 }
 async function openingStep(action, work, evidence) {
-  const record = openingContext.getStore()?.record;
-  if (!record) return work();
+  const context = openingContext.getStore();
+  if (!context?.record) return work();
   const started = Date.now();
+  context.record({ action, code: "running" });
   try {
     const value = await work();
-    record({
+    context.record({
       action,
       code: "ok",
       durationMs: Date.now() - started,
@@ -110,12 +112,20 @@ async function openingStep(action, work, evidence) {
     return value;
   } catch (error) {
     const exit = error?.code;
-    record({
+    const defaults = {
+      opening_probe: ["media_format", "probe_failed"],
+      opening_transcode: ["transcode", "encoder_failed"],
+      opening_validate: ["media_format", "cause_unknown"],
+    };
+    const [code, fallback] = defaults[action] ?? ["failed", "cause_unknown"];
+    const detail = Object.hasOwn(catalog.openingDetails, exit)
+      ? exit
+      : errorDetail(error) || fallback;
+    context.failures?.set(error, { code, detail });
+    context.record({
       action,
-      code: action === "opening_probe" ? "media_format" : "transcode",
-      detail:
-        errorDetail(error) ||
-        (action === "opening_probe" ? "probe_failed" : "encoder_failed"),
+      code,
+      detail,
       ...(Number.isInteger(exit) &&
         exit >= -2147483648 &&
         exit <= 4294967295 && { exitCode: exit }),

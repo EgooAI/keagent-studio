@@ -104,6 +104,7 @@ const results: Record<string, string> = {
   unknown: "结果未知",
 };
 const detailLabels: Record<string, string> = {
+  ...catalog.openingDetails,
   MODULE_NOT_FOUND: "运行组件加载失败",
   cause_unknown: "未取得明确原因",
   browser_exited: "浏览器进程在启动时已退出",
