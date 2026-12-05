@@ -137,9 +137,9 @@ const showContact = hasContactConfigured();
                       <span class="text-slate-500">安装包名</span>
                       <span
                         class="truncate font-mono text-[11px] font-medium text-violet-700"
-                        title={pkg.filename}
+                        title={pkg.filename || "暂未发布"}
                       >
-                        {pkg.filename}
+                        {pkg.filename || "暂未发布"}
                       </span>
                     </div>
                     {pkg.size && (

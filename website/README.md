@@ -30,6 +30,8 @@ corepack pnpm --dir website preview   # 预览构建产物 http://127.0.0.1:4322
 - 在对应平台的 `packages` 项中填入 `url`（安装包直链）、`size`（文件大小）和 `sha256`（可选校验值）；
 - 当 `url` 为空时，页面会自动显示“下载链接即将开放”的禁用态，不会出现 404 死链；填入后首页与下载页自动同步生效。
 
+在本机构建官网后，从仓库根目录运行 `node --test scripts/verify-website-downloads.mjs`，核对下载按钮与已公开的 Windows、Apple 芯片 Mac 更新清单。
+
 ### 2. 补充品牌、备案或联系方式
 
 编辑 `website/src/config/site.ts`：
