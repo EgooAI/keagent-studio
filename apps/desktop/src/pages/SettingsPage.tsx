@@ -581,11 +581,19 @@ export default function SettingsPage({
           : "面向房产经纪人的内容生产工作台。当前提供前端演示操作与模拟任务流程。"}
       </p>
       <DesktopUpdates />
-      {isLive &&
-        window.desktop &&
-        (section === "about" || section === "diagnostics") && (
-          <DiagnosticUpload />
-        )}
+      {isLive && window.desktop && (
+        <div className="diagnostics-about-link">
+          <div>
+            <strong>诊断与日志</strong>
+            <p className="muted">
+              查看本机近 7 天操作记录、本机故障现场，或上传诊断日志给技术支持。
+            </p>
+          </div>
+          <Button onClick={() => navigate("/settings/diagnostics")}>
+            前往诊断与日志
+          </Button>
+        </div>
+      )}
     </>
   );
   const items = [
@@ -634,6 +642,15 @@ export default function SettingsPage({
     },
     { key: "storage", label: "存储管理", children: storage },
     { key: "privacy", label: "隐私和授权", children: privacy },
+    ...(isLive && window.desktop
+      ? [
+          {
+            key: "diagnostics",
+            label: "诊断与日志",
+            children: section === "diagnostics" ? <DiagnosticUpload /> : null,
+          },
+        ]
+      : []),
     { key: "about", label: "软件更新与关于", children: about },
   ];
   return (
@@ -643,10 +660,10 @@ export default function SettingsPage({
         <Tabs
           tabPosition={screens.lg ? "left" : "top"}
           activeKey={
-            section === "diagnostics"
-              ? "about"
-              : items.some((item) => item.key === section)
-                ? section
+            items.some((item) => item.key === section)
+              ? section
+              : section === "diagnostics"
+                ? "about"
                 : "account"
           }
           onChange={(key) => navigate(`/settings/${key}`)}

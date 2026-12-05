@@ -107,9 +107,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
     const [section, id] = location.pathname.split("/").filter(Boolean);
     const page =
       section === "settings"
-        ? id === "diagnostics"
-          ? "about"
-          : id || "account"
+        ? id || "account"
         : section === "properties" && id
           ? "property"
           : section === "publish" && id

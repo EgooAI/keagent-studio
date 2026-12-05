@@ -3338,20 +3338,20 @@ test("只有音轨的开场能从故障提示上传原现场并复制反馈编�
   ).toBeVisible();
   await page.getByRole("button", { name: "上传本次故障" }).click();
   await expect(page.getByText("模拟网络中断")).toBeVisible();
-  await page.getByRole("tab", { name: "软件更新与关于" }).click();
-  const saved = page
-    .getByRole("tabpanel", { name: "软件更新与关于" })
-    .getByRole("region", { name: "本机保留的故障现场" });
+  await page.getByRole("tab", { name: "诊断与日志" }).click();
+  const diagPanel = page.getByRole("tabpanel", { name: "诊断与日志" });
+  await diagPanel.getByRole("tab", { name: /故障现场/ }).click();
+  const saved = diagPanel.getByRole("region", { name: "本机保留的故障现场" });
   await expect(saved).toBeVisible();
   await saved
     .getByRole("button", { name: "上传本次故障", exact: true })
     .click();
   await expect(
-    page.getByText("1f90a770-b0dd-48a4-a1d9-384b73e69ef1"),
+    page.getByText("1f90a770-b0dd-48a4-a1d9-384b73e69ef1").first(),
   ).toBeVisible();
 });
 
-test("关于页直接上传诊断日志，支持失败重试和旧链接", async ({
+test("诊断与日志独立页支持日志列表查看、详情抽屉、上传重试与放弃和旧链接", async ({
   page,
 }, testInfo) => {
   await fixture(page);
@@ -3362,8 +3362,16 @@ test("关于页直接上传诊断日志，支持失败重试和旧链接", async
   await expect(
     page.getByRole("tab", { name: "制作服务状态", exact: true }),
   ).toHaveCount(0);
+
   await page.getByRole("tab", { name: "软件更新与关于" }).click();
-  const panel = page.getByRole("tabpanel", { name: "软件更新与关于" });
+  const aboutPanel = page.getByRole("tabpanel", { name: "软件更新与关于" });
+  await expect(
+    aboutPanel.getByRole("heading", { name: "上传诊断日志" }),
+  ).toHaveCount(0);
+  await aboutPanel.getByRole("button", { name: "前往诊断与日志" }).click();
+  await expect(page).toHaveURL(/#\/settings\/diagnostics$/);
+
+  const panel = page.getByRole("tabpanel", { name: "诊断与日志" });
   await expect(
     panel.getByRole("heading", { name: "上传诊断日志" }),
   ).toBeVisible();
@@ -3372,24 +3380,178 @@ test("关于页直接上传诊断日志，支持失败重试和旧链接", async
   await expect(
     panel.getByText(/百炼配音|贝壳房源接入|本机合成工具/),
   ).toHaveCount(0);
+
   await page.evaluate(() => {
     const desktop = (window as any).desktop;
     const original = desktop.request;
     let attempts = 0;
+    let discarded = false;
+    const opId = "6c9493f2-8c53-42db-a9a2-7c4d0f123456";
+    const now = new Date();
+    const uploaded: any[] = [];
+    const opRows = [
+      {
+        id: "op:" + opId,
+        operationId: opId,
+        startedAt: new Date(now.getTime() - 2000).toISOString(),
+        endedAt: now.toISOString(),
+        action: "beikeBrowser.login",
+        failedAction: "beike_launch",
+        stage: "beike",
+        outcome: "failed",
+        detail: "browser_exited",
+        durationMs: 2000,
+        eventCount: 2,
+        bgCount: 0,
+        hasFailure: true,
+        failedEvents: 1,
+      },
+    ];
     desktop.request = async (method: string, args: unknown[]) => {
-      if (method === "diagnostics.pending") return attempts === 1;
+      const hasPending = attempts === 1 && !discarded;
+      if (method === "diagnostics.pending") return hasPending;
+      if (method === "diagnostics.discard-pending") {
+        discarded = true;
+        return true;
+      }
+      if (method === "diagnostics.stats")
+        return {
+          usedBytes: 4096,
+          limitBytes: 32 * 1024 * 1024,
+          retentionDays: 7,
+          fileCount: 1,
+          incidentCount: 0,
+          maxIncidents: 12,
+          uploadCount: uploaded.length,
+          pending: hasPending
+            ? {
+                id: "local-test-log",
+                count: 3,
+                kind: "window",
+                windowStart: new Date(now.getTime() - 900_000).toISOString(),
+                windowEnd: now.toISOString(),
+              }
+            : null,
+        };
+      if (method === "diagnostics.selection")
+        return {
+          count: 3,
+          omitted: 0,
+          start: new Date(now.getTime() - 900_000).toISOString(),
+          end: now.toISOString(),
+        };
+      if (method === "diagnostics.list") {
+        const input = (args?.[0] as { keyword?: string; mode?: string }) || {};
+        if (input.mode === "events")
+          return {
+            mode: "events",
+            items: [
+              {
+                id: "ev-1",
+                at: now.toISOString(),
+                kind: "desktop",
+                stage: "beike",
+                action: "beike_launch",
+                code: "failed",
+                detail: "browser_exited",
+                operationId: opId,
+              },
+            ],
+            total: 1,
+            page: 1,
+            pageSize: 15,
+            failedCount: 1,
+            hiddenPolls: 4,
+          };
+        const filtered = input.keyword
+          ? opRows.filter((r) =>
+              ("点击登录贝壳账号 " + r.detail).includes(input.keyword!),
+            )
+          : opRows;
+        return {
+          mode: "operations",
+          items: filtered,
+          total: filtered.length,
+          page: 1,
+          pageSize: 15,
+          failedCount: filtered.length,
+          hiddenPolls: 4,
+        };
+      }
+      if (method === "diagnostics.detail")
+        return {
+          kind: "operation",
+          operationId: opId,
+          windowStart: new Date(now.getTime() - 2000).toISOString(),
+          windowEnd: now.toISOString(),
+          entries: [
+            {
+              eventId: "e-1",
+              at: new Date(now.getTime() - 2000).toISOString(),
+              kind: "desktop",
+              stage: "beike",
+              action: "beikeBrowser.login",
+              code: "running",
+              operationId: opId,
+            },
+            {
+              eventId: "e-2",
+              at: now.toISOString(),
+              kind: "desktop",
+              stage: "beike",
+              action: "beike_launch",
+              code: "failed",
+              detail: "browser_exited",
+              operationId: opId,
+            },
+          ],
+        };
+      if (method === "diagnostics.uploads") return uploaded;
       if (method === "diagnostics.upload") {
         if (++attempts === 1) throw new Error("本机模拟网络中断");
-        return { id: "local-test-log", entries: 3 };
+        const rec = {
+          id: "local-test-log",
+          uploadedAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+          kind: "window",
+          action: "beikeBrowser.login",
+          entries: 3,
+        };
+        uploaded.unshift(rec);
+        return { id: rec.id, entries: rec.entries };
       }
       return original(method, args);
     };
   });
+
+  await panel.getByRole("button", { name: "刷新" }).click();
+  await expect(panel.getByText("点击登录贝壳账号")).toBeVisible();
+  await expect(panel.getByText(/浏览器进程在启动时已退出/)).toBeVisible();
+  await panel.getByRole("button", { name: "查看" }).click();
+  await expect(page.getByText("首次失败 · 启动贝壳浏览器")).toBeVisible();
+  await page
+    .getByRole("dialog", { name: /日志详情/ })
+    .getByRole("button", { name: "关闭" })
+    .click();
+
+  await panel.getByText("按事件", { exact: true }).click();
+  await expect(panel.getByText("启动贝壳浏览器")).toBeVisible();
+  await panel.getByText("按操作", { exact: true }).click();
+
   await panel.getByRole("button", { name: "上传所选诊断日志" }).click();
   await expect(panel.getByText("日志上传失败")).toBeVisible();
+  await expect(panel.getByText("有 1 份诊断日志等待重传")).toBeVisible();
   await panel.getByRole("button", { name: "重试上传原日志" }).click();
   await expect(panel.getByText("诊断日志已上传")).toBeVisible();
-  await expect(panel.getByText("local-test-log")).toBeVisible();
+  await expect(panel.getByText("local-test-log").first()).toBeVisible();
+
+  await panel.getByRole("tab", { name: /上传记录/ }).click();
+  await expect(
+    panel
+      .getByRole("region", { name: "近期诊断日志上传记录" })
+      .getByText("local-test-log"),
+  ).toBeVisible();
+  await panel.getByRole("tab", { name: /操作日志/ }).click();
 
   await page.goto("/#/settings/service-status");
   await expect(page).toHaveURL(/#\/settings\/diagnostics$/);

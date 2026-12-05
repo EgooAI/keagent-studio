@@ -804,10 +804,15 @@ function registerAuth(
       [
         "diagnostics.upload",
         "diagnostics.pending",
+        "diagnostics.discard-pending",
         "diagnostics.incidents",
         "diagnostics.login-available",
         "diagnostics.history",
         "diagnostics.selection",
+        "diagnostics.stats",
+        "diagnostics.list",
+        "diagnostics.detail",
+        "diagnostics.uploads",
       ].includes(method)
     ) {
       const end = Date.now();
@@ -822,6 +827,19 @@ function registerAuth(
         return diagnostics.incidents(owner);
       if (method === "diagnostics.pending")
         return Boolean(diagnostics.pending(owner));
+      if (method === "diagnostics.discard-pending")
+        return diagnostics.discardPending(owner);
+      if (method === "diagnostics.stats") return diagnostics.stats(owner);
+      if (method === "diagnostics.uploads")
+        return diagnostics.uploadHistory(owner);
+      if (method === "diagnostics.list")
+        return diagnostics.listLogs(owner, args[0] || {});
+      if (method === "diagnostics.detail") {
+        const input = args[0] || {};
+        if (input.incidentId !== undefined)
+          return diagnostics.incidentDetail(owner, input.incidentId);
+        return diagnostics.operationDetail(owner, input);
+      }
       if (method === "diagnostics.history") {
         const rows = await diagnostics.history(owner, end - 7 * 86400000, end);
         const operations = new Map();

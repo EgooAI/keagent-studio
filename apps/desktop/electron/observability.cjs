@@ -10,6 +10,51 @@ const catalog = require("../../../services/cloud/diagnostic_catalog.json");
 const windowMs = 5 * 60_000;
 const retentionMs = 30 * 24 * 3600_000;
 const maxIncidents = 12;
+const maxUploadHistory = 100;
+const isBackgroundEvent = (entry) =>
+  entry?.kind === "request" &&
+  entry?.code === "ok" &&
+  !entry?.operationId &&
+  !entry?.taskId;
+const isBusinessAction = (action) =>
+  typeof action === "string" &&
+  (Object.hasOwn(catalog.operations, action) ||
+    action.startsWith("platform.") ||
+    action.startsWith("factory_"));
+function snapshotMeta(snapshot) {
+  const entries = Array.isArray(snapshot?.entries) ? snapshot.entries : [];
+  const meaningful = entries.filter((entry) => !isBackgroundEvent(entry));
+  const firstFailure = meaningful.find((entry) =>
+    catalog.failures.includes(entry.code),
+  );
+  let primary = meaningful.find((entry) => isBusinessAction(entry.action));
+  if (!primary) {
+    primary =
+      meaningful.find(
+        (entry) => entry.action && Object.hasOwn(catalog.actions, entry.action),
+      ) ||
+      firstFailure ||
+      meaningful[0] ||
+      entries[0];
+  }
+  const last = meaningful.at(-1) || entries.at(-1);
+  return {
+    kind: snapshot.incident
+      ? "incident"
+      : snapshot.selectedOperationId
+        ? "operation"
+        : "window",
+    action: primary?.action || firstFailure?.action || "",
+    stage: firstFailure?.stage || primary?.stage || last?.stage || "",
+    outcome: firstFailure?.code || last?.code || "",
+    detail: firstFailure?.detail || last?.detail || "",
+    operationId: snapshot.selectedOperationId || primary?.operationId || "",
+    taskId: firstFailure?.taskId || primary?.taskId || "",
+    windowStart: snapshot.windowStart || entries[0]?.at || snapshot.windowEnd,
+    windowEnd: snapshot.windowEnd,
+    omitted: snapshot.omitted || 0,
+  };
+}
 const safeID = (value) =>
   typeof value === "string" &&
   /^(?:[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i.test(value)
@@ -434,19 +479,95 @@ class DesktopObservability {
     return dir;
   }
   incidentSummary(snapshot) {
-    const { at, stage, code, action, taskId, operationId, assetId, requestId } =
-      snapshot.entries.at(-1);
+    const trigger = snapshot.entries.at(-1);
+    const {
+      at,
+      stage,
+      code,
+      action,
+      detail,
+      taskId,
+      operationId,
+      assetId,
+      requestId,
+    } = trigger;
     return {
       id: snapshot.id,
       at,
       stage,
       code,
       action,
+      detail,
       taskId,
       operationId,
       assetId,
       requestId,
+      entries: snapshot.entries.length,
+      windowStart: snapshot.entries[0]?.at || snapshot.windowEnd,
+      windowEnd: snapshot.windowEnd,
     };
+  }
+  incidentDetail(owner, id) {
+    if (!safeID(id) || !this.incidents(owner).some((row) => row.id === id))
+      throw Error("这份故障现场已上传或已过期");
+    const file = path.join(this.incidentDirectory(owner), id + ".json");
+    const snapshot = JSON.parse(fs.readFileSync(file, "utf8"));
+    return {
+      id: snapshot.id,
+      version: snapshot.version,
+      incident: true,
+      windowStart: snapshot.entries[0]?.at || snapshot.windowEnd,
+      windowEnd: snapshot.windowEnd,
+      triggerAt: snapshot.triggerAt,
+      triggerEventId: snapshot.triggerEventId,
+      entries: snapshot.entries,
+    };
+  }
+  uploadsFile(owner) {
+    return path.join(this.directory(owner), "uploads.json");
+  }
+  uploadHistory(owner) {
+    const file = this.uploadsFile(owner);
+    if (!fs.existsSync(file)) return [];
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (!Array.isArray(parsed)) return [];
+      const now = Date.now();
+      return parsed
+        .filter(
+          (row) =>
+            row &&
+            typeof row.id === "string" &&
+            (!row.expiresAt || Date.parse(row.expiresAt) > now),
+        )
+        .sort(
+          (a, b) =>
+            Date.parse(b.uploadedAt || 0) - Date.parse(a.uploadedAt || 0),
+        );
+    } catch {
+      return [];
+    }
+  }
+  recordUpload(owner, snapshot, receipt) {
+    try {
+      const now = Date.now();
+      const meta = snapshotMeta(snapshot);
+      const record = {
+        id: receipt.id,
+        uploadedAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + retentionMs).toISOString(),
+        entries:
+          typeof receipt.entries === "number"
+            ? receipt.entries
+            : snapshot.entries.length,
+        ...meta,
+      };
+      const next = [
+        record,
+        ...this.uploadHistory(owner).filter((row) => row.id !== record.id),
+      ].slice(0, maxUploadHistory);
+      replaceFile(this.uploadsFile(owner), JSON.stringify(next));
+    } catch {}
   }
   incidents(owner) {
     const dir = this.incidentDirectory(owner);
@@ -587,6 +708,341 @@ class DesktopObservability {
       return null;
     }
     return snapshot;
+  }
+  pendingSummary(owner) {
+    const snapshot = this.pending(owner);
+    if (!snapshot) return null;
+    return {
+      id: snapshot.id,
+      count: Array.isArray(snapshot.entries) ? snapshot.entries.length : 0,
+      ...snapshotMeta(snapshot),
+    };
+  }
+  discardPending(owner) {
+    if (this.uploads.has(owner + "/recent"))
+      throw Error("当前正在上传原日志，请稍候");
+    fs.rmSync(path.join(this.directory(owner), "pending.json"), {
+      force: true,
+    });
+    return true;
+  }
+  stats(owner) {
+    this.flushPolls(owner);
+    const { dir, files } = this.historyFiles(owner);
+    let usedBytes = 0;
+    for (const name of files) {
+      try {
+        usedBytes += fs.statSync(path.join(dir, name)).size;
+      } catch {}
+    }
+    return {
+      usedBytes,
+      limitBytes: 32 * 1024 * 1024,
+      retentionDays: 7,
+      fileCount: files.length,
+      incidentCount: this.incidents(owner).length,
+      maxIncidents,
+      uploadCount: this.uploadHistory(owner).length,
+      pending: this.pendingSummary(owner),
+    };
+  }
+  async listLogs(owner, options = {}) {
+    const now = Date.now();
+    const cutoff = now - 7 * 86400000;
+    const mode = options.mode === "events" ? "events" : "operations";
+    const end = Number.isFinite(Number(options.end))
+      ? Math.min(now, Number(options.end))
+      : now;
+    const start = Number.isFinite(Number(options.start))
+      ? Math.max(cutoff, Math.min(end, Number(options.start)))
+      : cutoff;
+    const status = typeof options.status === "string" ? options.status : "all";
+    const stageFilter =
+      Array.isArray(options.stages) && options.stages.length
+        ? new Set(options.stages.filter((s) => typeof s === "string"))
+        : null;
+    const keyword =
+      typeof options.keyword === "string"
+        ? options.keyword.trim().toLowerCase()
+        : "";
+    const includePolls = options.includePolls === true;
+    const page = Math.max(1, Math.floor(Number(options.page) || 1));
+    const pageSize = Math.min(
+      100,
+      Math.max(1, Math.floor(Number(options.pageSize) || 15)),
+    );
+    const rows = await this.history(owner, start, end);
+    const matchesStatus = (code, hasFailure) => {
+      if (status === "failed")
+        return hasFailure || catalog.failures.includes(code);
+      if (status === "blocked") return code === "blocked";
+      if (status === "ok")
+        return code === "ok" || code === "succeeded" || code === "observed";
+      return true;
+    };
+    const matchesKeyword = (fields) => {
+      if (!keyword) return true;
+      return fields.some(
+        (value) =>
+          typeof value === "string" && value.toLowerCase().includes(keyword),
+      );
+    };
+    if (mode === "events") {
+      let hiddenPolls = 0;
+      let total = 0;
+      let failedCount = 0;
+      const offset = (page - 1) * pageSize;
+      const items = [];
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const row = rows[i];
+        const bg = isBackgroundEvent(row);
+        if (bg && !includePolls) {
+          hiddenPolls += row.count || 1;
+          continue;
+        }
+        const rowFailed = catalog.failures.includes(row.code);
+        if (stageFilter && !stageFilter.has(row.stage)) continue;
+        if (!matchesStatus(row.code, rowFailed)) continue;
+        const actionLabel = row.action ? catalog.actions[row.action] || "" : "";
+        if (
+          !matchesKeyword([
+            actionLabel,
+            row.action,
+            row.stage,
+            row.code,
+            row.detail,
+            row.operationId,
+            row.taskId,
+            row.requestId,
+          ])
+        )
+          continue;
+        if (rowFailed) failedCount++;
+        if (total >= offset && items.length < pageSize)
+          items.push({
+            ...row,
+            id: row.eventId || `${row.at}-${i}`,
+            hasFailure: rowFailed,
+          });
+        total++;
+      }
+      return { mode, items, total, page, pageSize, failedCount, hiddenPolls };
+    }
+    let hiddenPolls = 0;
+    const groups = new Map();
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const bg = isBackgroundEvent(row);
+      if (bg && !includePolls) {
+        hiddenPolls += row.count || 1;
+        continue;
+      }
+      const key = row.operationId
+        ? "op:" + row.operationId
+        : row.taskId
+          ? "task:" + row.taskId
+          : "ev:" + (row.eventId || `${row.at}-${i}`);
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          id: key,
+          operationId: row.operationId || "",
+          taskId: row.taskId || "",
+          requestId: row.requestId || "",
+          assetId: row.assetId || "",
+          startedAt: row.at,
+          endedAt: row.at,
+          primaryAction: "",
+          primaryBusiness: false,
+          primaryStage: row.stage,
+          firstFailure: null,
+          hasBlocked: false,
+          lastMeaningful: null,
+          lastEvent: row,
+          eventCount: 0,
+          failedEvents: 0,
+          singleDurationMs: row.durationMs,
+          bgCount: 0,
+          actionsSeen: new Set(),
+          detailsSeen: new Set(),
+        };
+        groups.set(key, group);
+      }
+      if (Date.parse(row.at) < Date.parse(group.startedAt))
+        group.startedAt = row.at;
+      if (Date.parse(row.at) >= Date.parse(group.endedAt)) {
+        group.endedAt = row.at;
+        group.lastEvent = row;
+      }
+      if (row.taskId && !group.taskId) group.taskId = row.taskId;
+      if (row.operationId && !group.operationId)
+        group.operationId = row.operationId;
+      if (row.requestId && !group.requestId) group.requestId = row.requestId;
+      if (row.assetId && !group.assetId) group.assetId = row.assetId;
+      if (row.action) group.actionsSeen.add(row.action);
+      if (row.detail) group.detailsSeen.add(row.detail);
+      if (bg) {
+        group.bgCount += row.count || 1;
+      } else {
+        group.eventCount += 1;
+        group.lastMeaningful = row;
+      }
+      if (row.action && Object.hasOwn(catalog.actions, row.action)) {
+        const business = isBusinessAction(row.action);
+        if (
+          !group.primaryAction ||
+          (business && !group.primaryBusiness) ||
+          (!group.primaryBusiness &&
+            row.kind === "desktop" &&
+            !Object.hasOwn(catalog.actions, group.primaryAction))
+        ) {
+          group.primaryAction = row.action;
+          group.primaryBusiness = business;
+          group.primaryStage = row.stage;
+        }
+      }
+      if (catalog.failures.includes(row.code)) {
+        group.failedEvents += 1;
+        if (!group.firstFailure) group.firstFailure = row;
+      }
+      if (row.code === "blocked") group.hasBlocked = true;
+    }
+    const aggregated = [];
+    let failedCount = 0;
+    for (const group of groups.values()) {
+      const outcome = group.firstFailure
+        ? group.firstFailure.code
+        : group.hasBlocked
+          ? "blocked"
+          : (group.lastMeaningful || group.lastEvent).code;
+      const hasFailure = Boolean(group.firstFailure);
+      const stage =
+        group.firstFailure?.stage ||
+        group.primaryStage ||
+        (group.lastMeaningful || group.lastEvent).stage;
+      const action =
+        group.primaryAction ||
+        group.firstFailure?.action ||
+        (group.lastMeaningful || group.lastEvent).action ||
+        "";
+      const detail =
+        group.firstFailure?.detail ||
+        (group.lastMeaningful || group.lastEvent).detail ||
+        "";
+      const httpStatus =
+        group.firstFailure?.status ||
+        (group.lastMeaningful || group.lastEvent).status;
+      const exitCode =
+        group.firstFailure?.exitCode ??
+        (group.lastMeaningful || group.lastEvent).exitCode;
+      const spanMs = Math.max(
+        0,
+        Date.parse(group.endedAt) - Date.parse(group.startedAt),
+      );
+      const durationMs =
+        group.eventCount > 1
+          ? spanMs
+          : typeof group.singleDurationMs === "number"
+            ? group.singleDurationMs
+            : spanMs;
+      if (stageFilter && !stageFilter.has(stage)) continue;
+      if (!matchesStatus(outcome, hasFailure)) continue;
+      const searchable = [
+        action,
+        catalog.actions[action] || "",
+        group.firstFailure?.action || "",
+        group.firstFailure?.action
+          ? catalog.actions[group.firstFailure.action] || ""
+          : "",
+        stage,
+        outcome,
+        detail,
+        group.operationId,
+        group.taskId,
+        group.requestId,
+        ...[...group.actionsSeen].map((a) => catalog.actions[a] || a),
+        ...group.detailsSeen,
+      ];
+      if (!matchesKeyword(searchable)) continue;
+      if (hasFailure) failedCount++;
+      aggregated.push({
+        id: group.id,
+        operationId: group.operationId || undefined,
+        taskId: group.taskId || undefined,
+        requestId: group.requestId || undefined,
+        assetId: group.assetId || undefined,
+        startedAt: group.startedAt,
+        endedAt: group.endedAt,
+        action,
+        failedAction: group.firstFailure?.action || undefined,
+        stage,
+        outcome,
+        detail: detail || undefined,
+        status: httpStatus || undefined,
+        exitCode,
+        durationMs,
+        eventCount: Math.max(1, group.eventCount),
+        bgCount: group.bgCount,
+        hasFailure,
+        failedEvents: group.failedEvents,
+      });
+    }
+    aggregated.sort((a, b) => Date.parse(b.endedAt) - Date.parse(a.endedAt));
+    const offset = (page - 1) * pageSize;
+    return {
+      mode,
+      items: aggregated.slice(offset, offset + pageSize),
+      total: aggregated.length,
+      page,
+      pageSize,
+      failedCount,
+      hiddenPolls,
+    };
+  }
+  async operationDetail(owner, query = {}) {
+    const end = Date.now();
+    const cutoff = end - 7 * 86400000;
+    if (safeID(query.operationId)) {
+      const entries = (
+        await this.history(owner, cutoff, end, query.operationId)
+      ).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+      return {
+        kind: "operation",
+        operationId: query.operationId,
+        taskId: entries.find((e) => e.taskId)?.taskId,
+        windowStart: entries[0]?.at,
+        windowEnd: entries.at(-1)?.at,
+        entries,
+      };
+    }
+    if (safeID(query.taskId)) {
+      const entries = (await this.history(owner, cutoff, end))
+        .filter((e) => e.taskId === query.taskId)
+        .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+      return {
+        kind: "task",
+        taskId: query.taskId,
+        operationId: entries.find((e) => e.operationId)?.operationId,
+        windowStart: entries[0]?.at,
+        windowEnd: entries.at(-1)?.at,
+        entries,
+      };
+    }
+    const anchor = Date.parse(query.at);
+    if (Number.isFinite(anchor)) {
+      const start = Math.max(cutoff, anchor - 2 * 60_000);
+      const stop = Math.min(end, anchor + 2 * 60_000);
+      const entries = (await this.history(owner, start, stop))
+        .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+        .slice(-200);
+      return {
+        kind: "window",
+        windowStart: entries[0]?.at || new Date(start).toISOString(),
+        windowEnd: entries.at(-1)?.at || new Date(stop).toISOString(),
+        entries,
+      };
+    }
+    throw Error("日志查询参数无效");
   }
   async selection(owner, end, choice, startup = []) {
     const start = Number(choice.start),
@@ -769,6 +1225,7 @@ class DesktopObservability {
       })
       .then((receipt) => {
         if (receipt?.id !== snapshot.id) throw Error("日志回执无效");
+        this.recordUpload(owner, snapshot, receipt);
         if (incidentId) this.removeIncident(owner, incidentId);
         else fs.unlinkSync(file);
         return receipt;

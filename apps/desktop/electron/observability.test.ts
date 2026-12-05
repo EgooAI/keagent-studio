@@ -331,3 +331,150 @@ it("retains the launch error, successful status write and UI error in the same i
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("lists logs by operations and events with filtering, details, stats, pending discard, and upload history", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "keagent-log-list-"));
+  const now = Date.now();
+  const opFail = randomUUID();
+  const opOk = randomUUID();
+  let shouldFailUpload = true;
+  const create = () =>
+    new DesktopObservability(
+      { directory: (s: string) => path.join(root, s), owner: (s: string) => s },
+      () => "alice",
+      async (_route: string, snapshot: { id: string; entries: unknown[] }) => {
+        if (shouldFailUpload) throw Error("network down");
+        return { id: snapshot.id, entries: snapshot.entries.length };
+      },
+      () => "0.1.12",
+    );
+  try {
+    const client = create();
+    for (let i = 0; i < 6; i++) {
+      client.log("alice", {
+        at: new Date(now - 90_000 + i * 100).toISOString(),
+        kind: "request",
+        stage: "session",
+        code: "ok",
+        status: 200,
+      });
+    }
+    client.log("alice", {
+      at: new Date(now - 60_000).toISOString(),
+      kind: "desktop",
+      stage: "beike",
+      action: "beikeBrowser.login",
+      code: "running",
+      operationId: opFail,
+    });
+    const incidentId = client.log("alice", {
+      at: new Date(now - 58_000).toISOString(),
+      kind: "desktop",
+      stage: "beike",
+      action: "beike_launch",
+      code: "failed",
+      detail: "browser_exited",
+      exitCode: 1,
+      operationId: opFail,
+    });
+    client.log("alice", {
+      at: new Date(now - 30_000).toISOString(),
+      kind: "desktop",
+      stage: "production",
+      action: "panorama.factory-create",
+      code: "ok",
+      durationMs: 420,
+      operationId: opOk,
+    });
+    client.log("bob", {
+      at: new Date(now - 20_000).toISOString(),
+      kind: "desktop",
+      stage: "beike",
+      action: "beikeBrowser.check",
+      code: "failed",
+      detail: "EACCES",
+      operationId: randomUUID(),
+    });
+
+    const ops = await client.listLogs("alice", {
+      mode: "operations",
+      start: now - 3600_000,
+      end: now,
+    });
+    expect(ops.hiddenPolls).toBe(6);
+    expect(ops.total).toBe(2);
+    expect(ops.failedCount).toBe(1);
+    expect(
+      ops.items.map((r: { operationId: string }) => r.operationId),
+    ).toEqual([opOk, opFail]);
+    expect(ops.items[1]).toMatchObject({
+      action: "beikeBrowser.login",
+      failedAction: "beike_launch",
+      outcome: "failed",
+      detail: "browser_exited",
+      eventCount: 2,
+      hasFailure: true,
+    });
+
+    const onlyFailed = await client.listLogs("alice", {
+      mode: "operations",
+      status: "failed",
+      stages: ["beike"],
+      keyword: "登录贝壳",
+    });
+    expect(onlyFailed.total).toBe(1);
+    expect(onlyFailed.items[0].operationId).toBe(opFail);
+
+    const events = await client.listLogs("alice", {
+      mode: "events",
+      includePolls: false,
+      page: 1,
+      pageSize: 2,
+    });
+    expect(events.total).toBe(3);
+    expect(events.items.length).toBe(2);
+    expect(events.items[0].action).toBe("panorama.factory-create");
+
+    const opDetail = await client.operationDetail("alice", {
+      operationId: opFail,
+    });
+    expect(opDetail.entries).toHaveLength(2);
+    expect(opDetail.entries[1].detail).toBe("browser_exited");
+
+    const incDetail = client.incidentDetail("alice", incidentId);
+    expect(incDetail.incident).toBe(true);
+    expect(incDetail.entries.at(-1).detail).toBe("browser_exited");
+    expect(() => client.incidentDetail("bob", incidentId)).toThrow();
+
+    await expect(
+      client.upload("alice", now, undefined, {
+        start: now - 120_000,
+        end: now,
+      }),
+    ).rejects.toThrow("network down");
+    const pendingStats = client.stats("alice");
+    expect(pendingStats.usedBytes).toBeGreaterThan(0);
+    expect(pendingStats.incidentCount).toBe(1);
+    expect(pendingStats.pending).toMatchObject({
+      kind: "window",
+    });
+
+    expect(client.discardPending("alice")).toBe(true);
+    expect(client.pending("alice")).toBeNull();
+    expect(client.stats("alice").pending).toBeNull();
+
+    shouldFailUpload = false;
+    const receipt = await client.upload("alice", now, incidentId);
+    const uploads = client.uploadHistory("alice");
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]).toMatchObject({
+      id: receipt.id,
+      kind: "incident",
+      action: "beikeBrowser.login",
+      outcome: "failed",
+    });
+    expect(client.uploadHistory("bob")).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

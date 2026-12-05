@@ -533,7 +533,3 @@
 .personal-panel small {
   color: var(--muted, #667085);
 }
-
-.settings-diagnostic-upload {
-  margin-top: 24px;
-}
