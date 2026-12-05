@@ -58,4 +58,17 @@ async function drainTasks(tasks, timeoutMs = 8000) {
     clearTimeout(timer);
   }
 }
-module.exports = { watchRenderer, editMenu, drainTasks };
+function externalHttpUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || rawUrl.length === 0 || rawUrl.length > 2048)
+    throw new Error("链接地址无效");
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error("链接地址无效");
+  }
+  if (!["http:", "https:"].includes(parsed.protocol))
+    throw new Error("仅支持打开网页链接");
+  return parsed.toString();
+}
+module.exports = { watchRenderer, editMenu, drainTasks, externalHttpUrl };

@@ -1,5 +1,7 @@
+import { useContext, useState } from "react";
 import { Button, Empty } from "antd";
 import { useQuery } from "@tanstack/react-query";
+import { isLive } from "@keagent/api-client";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -9,9 +11,11 @@ import {
   FileCheck2,
   House,
   Layers,
+  Megaphone,
   Send,
   Sparkles,
   Upload,
+  X,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { stageLabels } from "@keagent/shared-types";
@@ -22,6 +26,13 @@ import {
   type FactoryList,
 } from "../components/factoryClient";
 import { FactoryPhaseTag } from "../components/FactoryResult";
+import {
+  announcementsQueryKey,
+  fetchNotices,
+  isActiveUnread,
+  openAnnouncementsCenter,
+} from "../lib/announcements";
+import { OwnerContext } from "../lib/owner";
 import { theaterProgress } from "../lib/productionResults";
 import { useWorkspace } from "../lib/workspace";
 import "./DashboardPage.css";
@@ -46,8 +57,17 @@ function TaskCover({ image }: { image: string }) {
 
 export default function DashboardPage() {
   const { data } = useWorkspace();
+  const owner = useContext(OwnerContext);
   const navigate = useNavigate();
   const isDesktop = !!window.desktop;
+  const [dismissedNoticeId, setDismissedNoticeId] = useState("");
+  const notices = useQuery({
+    queryKey: announcementsQueryKey(owner),
+    queryFn: fetchNotices,
+    enabled: isLive,
+    staleTime: 30_000,
+    retry: false,
+  });
   const factoryList = useQuery({
     queryKey: ["dashboard-factory-summary"],
     queryFn: () => factoryRequest<FactoryList>("list", { page: 1 }),
@@ -56,6 +76,15 @@ export default function DashboardPage() {
     retry: false,
   });
   if (!data) return null;
+
+  const activeUnreadNotices = (notices.data ?? []).filter((n) =>
+    isActiveUnread(n),
+  );
+  const latestUnreadNotice = activeUnreadNotices[0];
+  const showNoticeBanner =
+    isLive &&
+    !!latestUnreadNotice &&
+    latestUnreadNotice.id !== dismissedNoticeId;
 
   const factoryCounts = factoryList.data?.counts;
   const factoryRows = factoryList.data?.rows ?? [];
@@ -95,6 +124,51 @@ export default function DashboardPage() {
 
   return (
     <div className="studio-index-page creator-dashboard">
+      {showNoticeBanner && latestUnreadNotice && (
+        <div
+          className="dashboard-notice-banner"
+          role="region"
+          aria-label="最新未读公告"
+        >
+          <button
+            type="button"
+            className="dashboard-notice-main"
+            onClick={() => openAnnouncementsCenter(latestUnreadNotice.id)}
+          >
+            <span className="dashboard-notice-badge">
+              <Megaphone size={12} aria-hidden="true" />
+              新公告
+            </span>
+            <span
+              className="dashboard-notice-title"
+              title={latestUnreadNotice.title}
+            >
+              {latestUnreadNotice.title}
+            </span>
+            {activeUnreadNotices.length > 1 && (
+              <span className="dashboard-notice-more">
+                另有 {activeUnreadNotices.length - 1} 条未读
+              </span>
+            )}
+          </button>
+          <div className="dashboard-notice-actions">
+            <Button
+              size="small"
+              type="link"
+              onClick={() => openAnnouncementsCenter(latestUnreadNotice.id)}
+            >
+              立即查看 <ArrowRight size={13} aria-hidden="true" />
+            </Button>
+            <Button
+              size="small"
+              type="text"
+              aria-label="暂时收起公告提醒"
+              icon={<X size={14} />}
+              onClick={() => setDismissedNoticeId(latestUnreadNotice.id)}
+            />
+          </div>
+        </div>
+      )}
       <section className="command-hero" aria-labelledby="command-hero-title">
         <div className="command-hero-top">
           <div>

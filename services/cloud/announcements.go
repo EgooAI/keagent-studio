@@ -31,8 +31,10 @@ CREATE TABLE IF NOT EXISTS keagent_announcement_view (
 );
 CREATE INDEX IF NOT EXISTS keagent_announcement_view_notice ON keagent_announcement_view(announcement_id,viewed_at);`
 
-// Apply the same audience and expiry checks when listing and acknowledging a notice.
+// Apply the same audience checks across listing, popup, and read receipts.
+// Active notices (expires_at > now()) can trigger popups; notices expired within 30 days remain readable in history.
 const visibleAnnouncement = `n.state='published' AND n.expires_at>now() AND ` + announcementAudience
+const readableAnnouncement = `n.state='published' AND n.expires_at>now()-interval '30 days' AND ` + announcementAudience
 const announcementAudience = `(
  n.audience='all' OR (n.audience='user' AND n.target_id=$1)
  OR EXISTS (SELECT 1 FROM keagent_account_profile p WHERE p.user_id=$1 AND
@@ -43,9 +45,9 @@ const announcementAudience = `(
 func (s *server) userAnnouncements(r *http.Request, a actor, body []byte) (any, error) {
 	ctx := r.Context()
 	if r.URL.Path == "/v1/announcements" && r.Method == http.MethodGet {
-		return channelList(ctx, s.db, `SELECT n.id,n.title,n.body,n.published_at,r.read_at IS NOT NULL AS "read",COALESCE(r.muted,false) AS muted
+		return channelList(ctx, s.db, `SELECT n.id,n.title,n.body,n.published_at,n.expires_at,(n.expires_at<=now()) AS expired,r.read_at IS NOT NULL AS "read",COALESCE(r.muted,false) AS muted
  FROM keagent_announcement n LEFT JOIN keagent_announcement_read r ON r.announcement_id=n.id AND r.user_id=$1
- WHERE `+visibleAnnouncement+` ORDER BY n.published_at DESC,n.id`, a.UserID)
+ WHERE `+readableAnnouncement+` ORDER BY (n.expires_at<=now()) ASC,n.published_at DESC,n.id`, a.UserID)
 	}
 	popup := r.URL.Path == "/v1/announcements/popup"
 	if (!popup && r.URL.Path != "/v1/announcements/read") || r.Method != http.MethodPost {
@@ -55,8 +57,18 @@ func (s *server) userAnnouncements(r *http.Request, a actor, body []byte) (any, 
 		ID              string
 		Muted           *bool
 		EventID, Source string
+		All             bool
 	}
-	if json.Unmarshal(body, &in) != nil || !staffTicketID.MatchString(in.ID) {
+	if json.Unmarshal(body, &in) != nil {
+		return nil, fail(422, "公告编号无效")
+	}
+	if !popup && in.All {
+		_, err := s.db.ExecContext(ctx, `INSERT INTO keagent_announcement_read(announcement_id,user_id,muted)
+ SELECT n.id,$1,false FROM keagent_announcement n WHERE `+readableAnnouncement+`
+ ON CONFLICT(announcement_id,user_id) DO NOTHING`, a.UserID)
+		return object{"ok": true}, err
+	}
+	if !staffTicketID.MatchString(in.ID) {
 		return nil, fail(422, "公告编号无效")
 	}
 	if popup {
@@ -76,7 +88,7 @@ func (s *server) userAnnouncements(r *http.Request, a actor, body []byte) (any, 
 	if (in.Source != "" || in.EventID != "") && ((in.Source != "auto" && in.Source != "manual") || !staffTicketID.MatchString(in.EventID)) {
 		return nil, fail(422, "公告查看记录无效")
 	}
-	err := s.db.QueryRowContext(ctx, `WITH visible AS (SELECT id FROM keagent_announcement n WHERE id=$2 AND `+visibleAnnouncement+`),
+	err := s.db.QueryRowContext(ctx, `WITH visible AS (SELECT id FROM keagent_announcement n WHERE id=$2 AND `+readableAnnouncement+`),
  marked AS (INSERT INTO keagent_announcement_read AS r(announcement_id,user_id,muted) SELECT id,$1,COALESCE($3::boolean,false) FROM visible
  ON CONFLICT(announcement_id,user_id) DO UPDATE SET muted=excluded.muted WHERE $3 IS NOT NULL AND r.muted<>excluded.muted),
  viewed AS (INSERT INTO keagent_announcement_view(event_id,announcement_id,user_id,source)

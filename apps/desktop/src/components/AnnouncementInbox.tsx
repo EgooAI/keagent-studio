@@ -13,6 +13,7 @@ import {
   Button,
   Checkbox,
   Empty,
+  Input,
   Modal,
   Segmented,
   Skeleton,
@@ -22,42 +23,30 @@ import {
   Bell,
   BellOff,
   Calendar,
+  CheckCheck,
   ChevronLeft,
   ChevronRight,
+  Clock,
   ExternalLink,
   List,
   Megaphone,
   RefreshCw,
+  Search,
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authRequest } from "@keagent/api-client";
 import { OwnerContext } from "../lib/owner";
-
-type Notice = {
-  id: string;
-  title: string;
-  body: string;
-  publishedAt: string;
-  read: boolean;
-  muted: boolean;
-};
-
-async function fetchNotices() {
-  const notices = await authRequest<Notice[]>("announcements.list");
-  if (
-    !Array.isArray(notices) ||
-    notices.some(
-      (notice) =>
-        !notice ||
-        typeof notice.id !== "string" ||
-        typeof notice.title !== "string" ||
-        typeof notice.body !== "string",
-    )
-  ) {
-    throw new Error("公告列表格式异常，请重试");
-  }
-  return notices;
-}
+import {
+  announcementsQueryKey,
+  fetchNotices,
+  filterNotices,
+  isActiveUnread,
+  isExpiredNotice,
+  nextPopupCandidate,
+  OPEN_ANNOUNCEMENTS_EVENT,
+  type Notice,
+  type NoticeFilter,
+} from "../lib/announcements";
 
 type Opening = {
   id: string;
@@ -67,30 +56,64 @@ type Opening = {
 };
 
 const URL_PATTERN = /(https?:\/\/[^\s<>"'，。；！？、）】》]+)/g;
+const SECTION_HEADING = /^【[^】]{1,30}】$/;
 
-function renderRichText(text: string): ReactNode {
-  return text.split("\n").map((line, lineIdx, lines) => {
-    const parts = line.split(URL_PATTERN);
+function renderLineWithLinks(
+  line: string,
+  onOpenExternal: (url: string) => void,
+): ReactNode {
+  const parts = line.split(URL_PATTERN);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <a
+        key={idx}
+        className="announcement-inline-link"
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => {
+          if (window.desktop?.openExternal) {
+            e.preventDefault();
+            onOpenExternal(part);
+          }
+        }}
+      >
+        {part}
+        <ExternalLink size={12} aria-hidden="true" />
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
+
+function renderRichText(
+  text: string,
+  onOpenExternal: (url: string) => void,
+): ReactNode {
+  const lines = text.split("\n");
+  return lines.map((line, lineIdx) => {
+    const trimmed = line.trim();
+    if (SECTION_HEADING.test(trimmed)) {
+      return (
+        <div key={lineIdx} className="announcement-body-heading">
+          {trimmed}
+        </div>
+      );
+    }
+    if (trimmed === "") {
+      return <div key={lineIdx} className="announcement-body-gap" />;
+    }
+    const bullet = trimmed.startsWith("• ") || trimmed.startsWith("- ");
     return (
-      <span key={lineIdx}>
-        {parts.map((part, idx) =>
-          idx % 2 === 1 ? (
-            <a
-              key={idx}
-              className="announcement-inline-link"
-              href={part}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {part}
-              <ExternalLink size={12} aria-hidden="true" />
-            </a>
-          ) : (
-            part
-          ),
-        )}
-        {lineIdx < lines.length - 1 ? "\n" : null}
-      </span>
+      <div
+        key={lineIdx}
+        className={
+          bullet ? "announcement-body-line is-bullet" : "announcement-body-line"
+        }
+      >
+        {renderLineWithLinks(line, onOpenExternal)}
+      </div>
     );
   });
 }
@@ -112,6 +135,20 @@ function formatShortDate(iso: string) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) {
+    return (
+      "今天 " +
+      date.toLocaleTimeString("zh-CN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
+    );
+  }
   const sameYear = date.getFullYear() === now.getFullYear();
   return date.toLocaleDateString("zh-CN", {
     ...(sameYear ? {} : { year: "numeric" }),
@@ -120,9 +157,17 @@ function formatShortDate(iso: string) {
   });
 }
 
-function snippetOf(body: string) {
-  const compact = body.replace(/\s+/g, " ").trim();
-  return compact.length > 56 ? compact.slice(0, 56) + "…" : compact;
+function formatExpiryDate(iso?: string) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return date.toLocaleDateString("zh-CN", {
+    ...(sameYear ? {} : { year: "numeric" }),
+    month: "2-digit",
+    day: "2-digit",
+  });
 }
 
 function NoticeArticle({
@@ -132,12 +177,13 @@ function NoticeArticle({
   isPopup,
 }: {
   notice: Notice;
-  queryKey: string[];
+  queryKey: readonly string[];
   opening: Opening;
   isPopup: boolean;
 }) {
   const client = useQueryClient();
   const { message } = App.useApp();
+  const expired = isExpiredNotice(notice);
   const {
     mutate: saveRead,
     isPending,
@@ -170,30 +216,54 @@ function NoticeArticle({
 
   const mutedChecked =
     isPending && variables !== undefined ? variables : notice.muted;
+  const expiryText = formatExpiryDate(notice.expiresAt);
+
+  function handleOpenExternal(url: string) {
+    void window.desktop?.openExternal?.(url).catch(() => {
+      void message.error("无法打开链接，请手动复制网址");
+    });
+  }
 
   return (
     <article className="announcement-article">
       <header className="announcement-article-head">
         <div className="announcement-article-badges">
-          <span className="announcement-kind-pill">
+          <span
+            className={`announcement-kind-pill${expired ? " is-expired" : ""}`}
+          >
             <Megaphone size={13} aria-hidden="true" />
-            {isPopup ? "官方通知" : "系统公告"}
+            {expired ? "历史公告" : isPopup ? "新公告通知" : "系统公告"}
           </span>
-          {mutedChecked && (
+          {expired && (
+            <Tag className="announcement-expired-tag">
+              已过期 · 30 天内可回看
+            </Tag>
+          )}
+          {!expired && mutedChecked && (
             <Tag className="announcement-muted-tag">已设为不再自动弹出</Tag>
           )}
         </div>
         <h3 className="announcement-article-title">{notice.title}</h3>
         <div className="announcement-article-meta">
-          <Calendar size={13} aria-hidden="true" />
-          <time dateTime={notice.publishedAt}>
-            发布于 {formatPublishedDate(notice.publishedAt)}
-          </time>
+          <span className="announcement-meta-item">
+            <Calendar size={13} aria-hidden="true" />
+            <time dateTime={notice.publishedAt}>
+              发布于 {formatPublishedDate(notice.publishedAt)}
+            </time>
+          </span>
+          {expiryText && (
+            <span className="announcement-meta-item">
+              <Clock size={13} aria-hidden="true" />
+              <span>
+                {expired ? `已于 ${expiryText} 过期` : `展示至 ${expiryText}`}
+              </span>
+            </span>
+          )}
         </div>
       </header>
 
       <div className="announcement-article-body">
-        {renderRichText(notice.body)}
+        {renderRichText(notice.body, handleOpenExternal)}
       </div>
 
       {isError && !notice.read && (
@@ -214,20 +284,22 @@ function NoticeArticle({
         />
       )}
 
-      <div className="announcement-article-pref">
-        <Checkbox
-          checked={mutedChecked}
-          disabled={isPending}
-          onChange={(e) => saveRead(e.target.checked)}
-        >
-          此公告不再自动弹出
-        </Checkbox>
-        <span className="announcement-pref-hint">
-          {mutedChecked
-            ? "仍可随时从侧栏「公告」回看"
-            : "勾选后登录时不再主动弹窗提醒"}
-        </span>
-      </div>
+      {!expired && (
+        <div className="announcement-article-pref">
+          <Checkbox
+            checked={mutedChecked}
+            disabled={isPending}
+            onChange={(e) => saveRead(e.target.checked)}
+          >
+            此公告不再自动弹出
+          </Checkbox>
+          <span className="announcement-pref-hint">
+            {mutedChecked
+              ? "仍可随时从侧栏「公告」回看"
+              : "已读公告不会重复弹出，勾选可彻底免打扰"}
+          </span>
+        </div>
+      )}
     </article>
   );
 }
@@ -235,10 +307,24 @@ function NoticeArticle({
 export default function AnnouncementInbox() {
   const owner = useContext(OwnerContext);
   const client = useQueryClient();
-  const queryKey = useMemo(() => ["announcements", owner], [owner]);
+  const { message } = App.useApp();
+  const queryKey = useMemo(() => announcementsQueryKey(owner), [owner]);
   const [view, setView] = useState<Opening | null>(null);
-  const [filter, setFilter] = useState<"all" | "unread">("all");
-  const manual = useRef(false);
+  const [filter, setFilter] = useState<NoticeFilter>("all");
+  const [search, setSearch] = useState("");
+  const viewRef = useRef<Opening | null>(null);
+  viewRef.current = view;
+  const poppedIdsRef = useRef<Set<string>>(new Set());
+  const popupInFlightRef = useRef(false);
+
+  // Reset per-session popup tracking when switching accounts.
+  useEffect(() => {
+    poppedIdsRef.current.clear();
+    popupInFlightRef.current = false;
+    setView(null);
+    setFilter("all");
+    setSearch("");
+  }, [owner]);
 
   function openNotice(
     id: string,
@@ -251,48 +337,104 @@ export default function AnnouncementInbox() {
   const list = useQuery({
     queryKey,
     queryFn: fetchNotices,
-    staleTime: 60_000,
-    refetchInterval: 300_000,
+    staleTime: 30_000,
+    refetchInterval: 120_000,
+    refetchIntervalInBackground: false,
     retry: false,
   });
 
-  // Only entering the signed-in app can request a popup. Background refreshes update the list.
+  // Immediately re-check for newly published notices when returning to the app window.
   useEffect(() => {
-    let active = true;
-    async function onEntry() {
-      const items = await client.fetchQuery({
-        queryKey,
-        queryFn: fetchNotices,
-        staleTime: 0,
-        retry: false,
-      });
-      if (!active || manual.current) return;
-      const candidate =
-        items.find((n) => !n.muted && !n.read) ?? items.find((n) => !n.muted);
-      if (!candidate) return;
-      const { show } = await authRequest<{ show: boolean }>(
-        "announcements.popup",
-        [{ id: candidate.id }],
-      );
-      if (active && !manual.current && show)
-        openNotice(candidate.id, "auto", "popup");
-    }
-    void onEntry().catch(() => {
-      /* The manual inbox remains available when offline. */
-    });
-    return () => {
-      active = false;
+    const onReturn = () => {
+      if (document.visibilityState !== "visible") return;
+      const updatedAt = client.getQueryState(queryKey)?.dataUpdatedAt ?? 0;
+      if (Date.now() - updatedAt >= 30_000) void list.refetch();
     };
-  }, [client, queryKey]);
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+    };
+  }, [client, queryKey, list.refetch]);
 
   const items = list.data ?? [];
-  const unreadItems = useMemo(() => items.filter((n) => !n.read), [items]);
-  const unreadCount = unreadItems.length;
+  const activeUnreadItems = useMemo(
+    () => items.filter((n) => isActiveUnread(n)),
+    [items],
+  );
+  const expiredItems = useMemo(
+    () => items.filter((n) => isExpiredNotice(n)),
+    [items],
+  );
+  const unreadCount = activeUnreadItems.length;
+  const expiredCount = expiredItems.length;
   const dotSuppressed =
     localStorage.getItem("keagent.announcement-dot." + owner) === "off";
   const unread = unreadCount > 0 && !dotSuppressed;
 
-  const filteredItems = filter === "unread" ? unreadItems : items;
+  // Pop up centered modal on startup OR whenever live polling receives a new unread active notice.
+  useEffect(() => {
+    if (!items.length || view !== null || popupInFlightRef.current) return;
+    const candidate = nextPopupCandidate(items, poppedIdsRef.current);
+    if (!candidate) return;
+    poppedIdsRef.current.add(candidate.id);
+    popupInFlightRef.current = true;
+    let active = true;
+    void authRequest<{ show: boolean }>("announcements.popup", [
+      { id: candidate.id },
+    ])
+      .then(({ show }) => {
+        if (active && show && viewRef.current === null) {
+          openNotice(candidate.id, "auto", "popup");
+        }
+      })
+      .catch(() => {
+        // Offline or transient failure: allow retry on a future refresh.
+        poppedIdsRef.current.delete(candidate.id);
+      })
+      .finally(() => {
+        popupInFlightRef.current = false;
+      });
+    return () => {
+      active = false;
+    };
+  }, [items, view]);
+
+  // Allow Dashboard banner or other surfaces to open the dual-column Announcement Center.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const targetId = (event as CustomEvent<{ id?: string }>).detail?.id;
+      setFilter("all");
+      setSearch("");
+      const target =
+        (targetId && items.find((n) => n.id === targetId)) ||
+        items.find((n) => isActiveUnread(n)) ||
+        items[0];
+      openNotice(target?.id ?? "", "manual", "inbox");
+      void list.refetch();
+    };
+    window.addEventListener(OPEN_ANNOUNCEMENTS_EVENT, handler);
+    return () => window.removeEventListener(OPEN_ANNOUNCEMENTS_EVENT, handler);
+  }, [items, list.refetch]);
+
+  const markAllRead = useMutation({
+    mutationFn: () => authRequest("announcements.read", [{ all: true }]),
+    onSuccess: () => {
+      client.setQueryData<Notice[]>(queryKey, (prev) =>
+        prev?.map((n) => ({ ...n, read: true })),
+      );
+      void message.success("已将全部公告标为已读");
+    },
+    onError: () => {
+      void message.error("标记已读失败，请重试");
+    },
+  });
+
+  const filteredItems = useMemo(
+    () => filterNotices(items, filter, search),
+    [items, filter, search],
+  );
   const current = items.find((n) => n.id === view?.id);
   const currentIndex = current
     ? filteredItems.findIndex((n) => n.id === current.id)
@@ -301,22 +443,38 @@ export default function AnnouncementInbox() {
   // Keep a notice selected when opening the inbox while data finishes loading.
   useEffect(() => {
     if (view && view.layout === "inbox" && !view.id && items.length > 0) {
-      const target = items.find((n) => !n.read) ?? items[0];
+      const target = items.find((n) => isActiveUnread(n)) ?? items[0];
       if (target) openNotice(target.id, "manual", "inbox");
     }
   }, [view, items]);
 
   function openManual() {
-    manual.current = true;
     setFilter("all");
-    const first = items.find((n) => !n.read) ?? items[0];
+    setSearch("");
+    const first = items.find((n) => isActiveUnread(n)) ?? items[0];
     openNotice(first?.id ?? "", "manual", "inbox");
     void list.refetch();
   }
 
-  const isSplitInbox =
-    view?.layout === "inbox" && (items.length > 1 || filter === "unread");
   const isPopup = view?.layout === "popup";
+  // Always use the dual-column split modal in Announcement Center once items exist.
+  const isSplitInbox = view?.layout === "inbox" && items.length > 0;
+  const remainingUnreadInPopup = useMemo(
+    () => activeUnreadItems.filter((n) => n.id !== current?.id),
+    [activeUnreadItems, current?.id],
+  );
+  const nextUnreadInPopup = remainingUnreadInPopup[0];
+
+  const filterOptions = useMemo(() => {
+    const opts: { label: string; value: NoticeFilter }[] = [
+      { label: `全部 (${items.length})`, value: "all" },
+      { label: `未读 (${unreadCount})`, value: "unread" },
+    ];
+    if (expiredCount > 0) {
+      opts.push({ label: `历史 (${expiredCount})`, value: "expired" });
+    }
+    return opts;
+  }, [items.length, unreadCount, expiredCount]);
 
   const modalTitle = (
     <div className="announcement-modal-title">
@@ -324,14 +482,16 @@ export default function AnnouncementInbox() {
         {isPopup ? <Megaphone size={17} /> : <Bell size={17} />}
       </span>
       <div className="announcement-modal-title-copy">
-        <strong>{isPopup ? "最新公告" : "公告中心"}</strong>
+        <strong>{isPopup ? "新公告通知" : "公告中心"}</strong>
         <small>
           {isPopup
-            ? items.length > 1
-              ? `共 ${items.length} 条有效公告${unreadCount > 0 ? ` · ${unreadCount} 条未读` : ""}`
-              : "来自 温度家 官方通知"
+            ? remainingUnreadInPopup.length > 0
+              ? `另有 ${remainingUnreadInPopup.length} 条未读公告待查看`
+              : items.length > 1
+                ? `共 ${items.length} 条公告 · 来自 温度家 官方通知`
+                : "来自 温度家 官方通知"
             : items.length > 0
-              ? `共 ${items.length} 条公告${unreadCount > 0 ? ` · ${unreadCount} 条未读` : " · 已全部阅读"}`
+              ? `共 ${items.length} 条公告${unreadCount > 0 ? ` · ${unreadCount} 条未读` : " · 已全部阅读"}${expiredCount > 0 ? ` · 含 ${expiredCount} 条 30 天内历史` : ""}`
               : "及时了解版本更新与重要通知"}
         </small>
       </div>
@@ -347,29 +507,33 @@ export default function AnnouncementInbox() {
         title={unread ? `公告（${unreadCount} 条未读）` : "公告"}
         onClick={openManual}
       >
-        <Badge dot={unread} color="var(--accent)">
+        <Badge dot={unread} color="#ef4444">
           <Bell size={20} strokeWidth={1.9} aria-hidden="true" />
         </Badge>
         <span>公告</span>
-        {unread && <span className="nav-count">{unreadCount}</span>}
+        {unread && (
+          <span className="nav-count announcement-unread-pill">
+            {unreadCount}
+          </span>
+        )}
       </button>
 
       <Modal
         centered
         className={`announcement-modal${isSplitInbox ? " is-inbox" : " is-single"}`}
-        width={isSplitInbox ? 860 : 580}
+        width={isSplitInbox ? 880 : 600}
         title={modalTitle}
         open={view !== null}
         onCancel={() => setView(null)}
         footer={
           <div className="announcement-modal-footer">
             <div className="announcement-footer-left">
-              {isPopup && items.length > 1 && (
+              {isPopup && items.length > 0 && (
                 <Button
                   icon={<List size={14} />}
                   onClick={() => {
-                    manual.current = true;
                     setFilter("all");
+                    setSearch("");
                     setView((prev) =>
                       prev ? { ...prev, layout: "inbox" } : prev,
                     );
@@ -422,9 +586,24 @@ export default function AnnouncementInbox() {
                   刷新
                 </Button>
               )}
-              <Button type="primary" onClick={() => setView(null)}>
-                {isPopup ? "我知道了" : "关闭"}
-              </Button>
+              {isPopup && nextUnreadInPopup ? (
+                <>
+                  <Button onClick={() => setView(null)}>稍后查看</Button>
+                  <Button
+                    type="primary"
+                    onClick={() => {
+                      poppedIdsRef.current.add(nextUnreadInPopup.id);
+                      openNotice(nextUnreadInPopup.id, "auto", "popup");
+                    }}
+                  >
+                    下一条未读 ({remainingUnreadInPopup.length})
+                  </Button>
+                </>
+              ) : (
+                <Button type="primary" onClick={() => setView(null)}>
+                  {isPopup ? "我知道了" : "关闭"}
+                </Button>
+              )}
             </div>
           </div>
         }
@@ -461,15 +640,24 @@ export default function AnnouncementInbox() {
           <div className="announcement-split">
             <aside className="announcement-sidebar" aria-label="公告列表">
               <div className="announcement-sidebar-head">
+                {items.length > 1 && (
+                  <Input
+                    allowClear
+                    size="small"
+                    prefix={<Search size={13} aria-hidden="true" />}
+                    placeholder="搜索公告标题或内容…"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                )}
                 <Segmented
                   block
                   size="small"
                   value={filter}
                   onChange={(val) => {
-                    const nextFilter = val as "all" | "unread";
+                    const nextFilter = val as NoticeFilter;
                     setFilter(nextFilter);
-                    const nextList =
-                      nextFilter === "unread" ? unreadItems : items;
+                    const nextList = filterNotices(items, nextFilter, search);
                     if (
                       nextList.length &&
                       !nextList.some((item) => item.id === view?.id)
@@ -477,20 +665,33 @@ export default function AnnouncementInbox() {
                       openNotice(nextList[0].id, "manual", "inbox");
                     }
                   }}
-                  options={[
-                    { label: `全部 (${items.length})`, value: "all" },
-                    { label: `未读 (${unreadCount})`, value: "unread" },
-                  ]}
+                  options={filterOptions}
                 />
+                {unreadCount > 0 && (
+                  <div className="announcement-sidebar-actions">
+                    <Button
+                      type="link"
+                      size="small"
+                      className="announcement-mark-all"
+                      icon={<CheckCheck size={13} aria-hidden="true" />}
+                      loading={markAllRead.isPending}
+                      onClick={() => markAllRead.mutate()}
+                    >
+                      全部标为已读
+                    </Button>
+                  </div>
+                )}
               </div>
 
               <div className="announcement-list">
                 {filteredItems.length ? (
                   filteredItems.map((n) => {
                     const active = n.id === view?.id;
+                    const expired = isExpiredNotice(n);
+                    const rowUnread = isActiveUnread(n);
                     return (
                       <button
-                        className={`announcement-row${active ? " is-active" : ""}${!n.read ? " is-unread" : ""}`}
+                        className={`announcement-row${active ? " is-active" : ""}${rowUnread ? " is-unread" : ""}${expired ? " is-expired" : ""}`}
                         type="button"
                         key={n.id}
                         aria-current={active ? "true" : undefined}
@@ -498,7 +699,7 @@ export default function AnnouncementInbox() {
                       >
                         <div className="announcement-row-top">
                           <span className="announcement-row-title">
-                            {!n.read && (
+                            {rowUnread && (
                               <span
                                 className="announcement-unread-dot"
                                 aria-label="未读"
@@ -507,22 +708,26 @@ export default function AnnouncementInbox() {
                             <strong>{n.title}</strong>
                           </span>
                         </div>
-                        <p className="announcement-row-snippet">
-                          {snippetOf(n.body)}
-                        </p>
                         <div className="announcement-row-meta">
                           <time dateTime={n.publishedAt}>
                             {formatShortDate(n.publishedAt)}
                           </time>
-                          {n.muted && (
-                            <span
-                              className="announcement-row-muted"
-                              title="已设为不再自动弹出"
-                            >
-                              <BellOff size={11} aria-hidden="true" />
-                              免打扰
-                            </span>
-                          )}
+                          <span className="announcement-row-flags">
+                            {expired && (
+                              <span className="announcement-row-expired">
+                                已过期
+                              </span>
+                            )}
+                            {!expired && n.muted && (
+                              <span
+                                className="announcement-row-muted"
+                                title="已设为不再自动弹出"
+                              >
+                                <BellOff size={11} aria-hidden="true" />
+                                免打扰
+                              </span>
+                            )}
+                          </span>
                         </div>
                       </button>
                     );
@@ -531,7 +736,13 @@ export default function AnnouncementInbox() {
                   <div className="announcement-list-empty">
                     <Empty
                       image={Empty.PRESENTED_IMAGE_SIMPLE}
-                      description="所有公告都已读完"
+                      description={
+                        search.trim()
+                          ? "没有匹配的公告"
+                          : filter === "unread"
+                            ? "所有公告都已读完"
+                            : "暂无历史公告"
+                      }
                     />
                   </div>
                 )}

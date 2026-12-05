@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld(
       },
     }),
     setTheme: (mode) => ipcRenderer.invoke("window:theme", mode),
+    openExternal: (url) => ipcRenderer.invoke("window:open-external", url),
     updates: Object.freeze({
       request: (action) => ipcRenderer.invoke("updates:request", action),
       subscribe: (listener) => {

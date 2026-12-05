@@ -50,7 +50,25 @@ func TestAnnouncementVisibilityAndRead(t *testing.T) {
 	if act("withdraw", 1) == nil {
 		t.Fatal("accepted stale revision")
 	}
-	if _, err := s.db.Exec("UPDATE keagent_announcement SET expires_at=now() WHERE id=$1", key); err != nil {
+	// Recently expired notices (within 30 days) remain visible in history with expired=true, but cannot popup.
+	if _, err := s.db.Exec("UPDATE keagent_announcement SET expires_at=now()-interval '1 minute' WHERE id=$1", key); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.userAnnouncements(httptest.NewRequest("GET", "/v1/announcements", nil), actor{UserID: "u1"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := v.([]channelRow)
+	if len(rows) != 1 || string(rows[0]["expired"]) != "true" {
+		t.Fatalf("expected recently expired notice in history, got %v", rows)
+	}
+	popupBody, _ := json.Marshal(object{"id": key})
+	popped, err := s.userAnnouncements(httptest.NewRequest("POST", "/v1/announcements/popup", nil), actor{UserID: "u1"}, popupBody)
+	if err != nil || popped.(object)["show"] != false {
+		t.Fatalf("expired notice should not popup: %v %v", popped, err)
+	}
+	// Notices expired more than 30 days ago drop out of history.
+	if _, err := s.db.Exec("UPDATE keagent_announcement SET expires_at=now()-interval '31 days' WHERE id=$1", key); err != nil {
 		t.Fatal(err)
 	}
 	get("u1", 0, false)
@@ -59,6 +77,27 @@ func TestAnnouncementVisibilityAndRead(t *testing.T) {
 	}
 	if mark("u1") == nil {
 		t.Fatal("acknowledged withdrawn announcement")
+	}
+}
+
+func TestAnnouncementMarkAllRead(t *testing.T) {
+	s := commercialFixture(t)
+	ids := []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"}
+	for _, id := range ids {
+		chWrite(t, s, "POST", "announcements", object{"action": "save", "id": id, "title": "批量已读", "body": "正文", "audience": "all", "days": 7})
+		chWrite(t, s, "POST", "announcements", object{"action": "publish", "id": id, "revision": 1})
+	}
+	body, _ := json.Marshal(object{"all": true})
+	if _, err := s.userAnnouncements(httptest.NewRequest("POST", "/v1/announcements/read", nil), actor{UserID: "u1"}, body); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.userAnnouncements(httptest.NewRequest("GET", "/v1/announcements", nil), actor{UserID: "u1"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := v.([]channelRow)
+	if len(rows) != 2 || string(rows[0]["read"]) != "true" || string(rows[1]["read"]) != "true" {
+		t.Fatalf("expected all notices marked read: %v", rows)
 	}
 }
 

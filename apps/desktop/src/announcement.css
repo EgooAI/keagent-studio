@@ -13,6 +13,11 @@
   display: inline-flex;
   color: inherit;
 }
+.announcement-unread-pill {
+  background: #ef4444 !important;
+  color: #fff !important;
+  font-weight: 650;
+}
 
 /* Modal 标题栏 */
 .announcement-modal-title {
@@ -84,9 +89,9 @@
 /* 双栏收件箱布局 */
 .announcement-split {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  height: min(560px, 66vh);
-  min-height: 360px;
+  grid-template-columns: 292px minmax(0, 1fr);
+  height: min(560px, 68vh);
+  min-height: 380px;
 }
 .announcement-sidebar {
   display: flex;
@@ -96,9 +101,22 @@
   background: var(--surface-subtle);
 }
 .announcement-sidebar-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 12px;
   border-bottom: 1px solid var(--line);
   flex-shrink: 0;
+}
+.announcement-sidebar-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -2px;
+}
+.announcement-mark-all.ant-btn-link {
+  height: auto;
+  padding: 2px 4px;
+  font-size: 12px;
 }
 .announcement-list {
   flex: 1 1 auto;
@@ -120,7 +138,7 @@
   text-align: left;
   font: inherit;
   color: var(--ink);
-  padding: 12px 13px;
+  padding: 11px 12px;
   border-radius: 10px;
   background: transparent;
   border: 1px solid transparent;
@@ -133,10 +151,19 @@
 .announcement-row:hover {
   background: var(--surface-hover);
 }
+.announcement-row.is-unread:not(.is-active) {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
 .announcement-row.is-active {
   background: var(--surface-elevated, var(--surface));
   border-color: var(--accent-border, var(--accent));
   box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.announcement-row.is-expired {
+  opacity: 0.78;
+}
+.announcement-row.is-expired.is-active {
+  opacity: 1;
 }
 .announcement-row-top {
   display: flex;
@@ -146,14 +173,14 @@
 }
 .announcement-row-title {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 7px;
   min-width: 0;
 }
 .announcement-row-title strong {
   font-size: 13.5px;
-  font-weight: 560;
-  line-height: 1.4;
+  font-weight: 540;
+  line-height: 1.45;
   color: var(--ink);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -166,20 +193,11 @@
 .announcement-unread-dot {
   width: 7px;
   height: 7px;
+  margin-top: 6px;
   border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
   flex-shrink: 0;
-}
-.announcement-row-snippet {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 .announcement-row-meta {
   display: flex;
@@ -187,6 +205,18 @@
   justify-content: space-between;
   gap: 8px;
   font-size: 11.5px;
+  color: var(--muted);
+}
+.announcement-row-flags {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.announcement-row-expired {
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: var(--surface-hover);
   color: var(--muted);
 }
 .announcement-row-muted {
@@ -238,10 +268,16 @@
   border: 1px solid var(--accent-border, rgba(114, 46, 209, 0.25));
   color: var(--accent-bright, var(--accent));
 }
-:root[data-theme="light"] .announcement-kind-pill {
+.announcement-kind-pill.is-expired {
+  background: var(--surface-subtle);
+  border-color: var(--line);
+  color: var(--muted);
+}
+:root[data-theme="light"] .announcement-kind-pill:not(.is-expired) {
   color: var(--accent);
 }
-.announcement-muted-tag {
+.announcement-muted-tag,
+.announcement-expired-tag {
   margin: 0;
   border-radius: 999px;
 }
@@ -255,11 +291,17 @@
   overflow-wrap: anywhere;
 }
 .announcement-article-meta {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   font-size: 12.5px;
   color: var(--muted);
+}
+.announcement-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .announcement-article-body {
@@ -269,10 +311,27 @@
   border: 1px solid var(--line);
   color: var(--ink);
   font-size: 14.5px;
-  line-height: 1.85;
-  white-space: pre-wrap;
+  line-height: 1.8;
   overflow-wrap: anywhere;
   min-height: 120px;
+}
+.announcement-body-heading {
+  font-weight: 680;
+  color: var(--ink);
+  margin-top: 8px;
+  margin-bottom: 2px;
+}
+.announcement-body-heading:first-child {
+  margin-top: 0;
+}
+.announcement-body-line {
+  white-space: pre-wrap;
+}
+.announcement-body-line.is-bullet {
+  padding-left: 4px;
+}
+.announcement-body-gap {
+  height: 10px;
 }
 .announcement-inline-link {
   display: inline-flex;
@@ -333,6 +392,65 @@
   text-align: center;
 }
 
+/* 首页顶部未读公告轻量横幅 */
+.dashboard-notice-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--accent-border, rgba(114, 46, 209, 0.25));
+  background: var(--accent-soft, rgba(114, 46, 209, 0.08));
+  color: var(--ink);
+}
+.dashboard-notice-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.dashboard-notice-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  background: var(--accent);
+  color: #fff;
+  flex-shrink: 0;
+}
+.dashboard-notice-title {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.dashboard-notice-more {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.dashboard-notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 720px) {
   .announcement-split {
     grid-template-columns: 1fr;
@@ -343,7 +461,7 @@
   .announcement-sidebar {
     border-right: 0;
     border-bottom: 1px solid var(--line);
-    max-height: 220px;
+    max-height: 240px;
   }
   .announcement-detail-pane {
     padding: 16px;

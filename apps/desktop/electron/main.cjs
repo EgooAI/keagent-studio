@@ -8,6 +8,7 @@ const {
   Menu,
   Tray,
   screen,
+  shell,
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -17,6 +18,7 @@ const {
   watchRenderer,
   editMenu,
   drainTasks,
+  externalHttpUrl,
 } = require("./window-interactions.cjs");
 const productName = "温度家";
 const devPort = Number(
@@ -262,6 +264,10 @@ function returnWindowSetup(window) {
         symbolColor: mode === "light" ? "#1e293b" : "#c8d5ee",
       });
   });
+  ipcMain.handle("window:open-external", async (event, rawUrl) => {
+    assertWindowRequest(event);
+    await shell.openExternal(externalHttpUrl(rawUrl));
+  });
   ipcMain.handle("updates:request", (event, action) => {
     assertWindowRequest(event);
     if (action === "state") return updates.state();
@@ -278,6 +284,7 @@ function returnWindowSetup(window) {
   window.once("closed", () => {
     ipcMain.removeHandler("updates:request");
     ipcMain.removeHandler("window:theme");
+    ipcMain.removeHandler("window:open-external");
   });
 }
 

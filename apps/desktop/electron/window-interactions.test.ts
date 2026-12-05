@@ -1,9 +1,9 @@
 import { createRequire } from "node:module";
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
-const { watchRenderer, editMenu, drainTasks } = createRequire(import.meta.url)(
-  "./window-interactions.cjs",
-);
+const { watchRenderer, editMenu, drainTasks, externalHttpUrl } = createRequire(
+  import.meta.url,
+)("./window-interactions.cjs");
 it("offers one recovery for concurrent crashes and requires another user choice for a repeat", async () => {
   const contents = Object.assign(new EventEmitter(), { reload: vi.fn() });
   const window = { webContents: contents, isDestroyed: () => false };
@@ -94,4 +94,19 @@ it("drains shutdown tasks promptly, tolerates failures, and enforces a timeout c
   } finally {
     vi.useRealTimers();
   }
+});
+it("only allows valid http and https external URLs", () => {
+  expect(externalHttpUrl("https://example.com/notice?id=1")).toBe(
+    "https://example.com/notice?id=1",
+  );
+  expect(externalHttpUrl("http://example.com")).toBe("http://example.com/");
+  for (const bad of [
+    "",
+    "javascript:alert(1)",
+    "file:///C:/Windows/win.ini",
+    "mailto:test@example.com",
+    "not a url",
+    "https://example.com/" + "a".repeat(2100),
+  ])
+    expect(() => externalHttpUrl(bad)).toThrow();
 });

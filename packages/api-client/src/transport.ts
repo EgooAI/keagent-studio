@@ -37,6 +37,7 @@ declare global {
   interface Window {
     desktop?: {
       setTheme?(mode: "light" | "dark"): Promise<void>;
+      openExternal?(url: string): Promise<void>;
       importMedia?: (
         method: string,
         files: File[],
