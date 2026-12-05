@@ -51,7 +51,12 @@ assert.equal(
   JSON.parse(asar.extractFile(archive, "package.json")).version,
   version,
 );
-const windowModule = "apps/desktop/electron/window-interactions.cjs";
+const windowModule = path.join(
+  "apps",
+  "desktop",
+  "electron",
+  "window-interactions.cjs",
+);
 assert.deepEqual(
   asar.extractFile(archive, windowModule),
   await readFile(windowModule),
