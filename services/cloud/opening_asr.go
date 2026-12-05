@@ -146,9 +146,7 @@ func openingASRPhrases(raw []byte, duration int) ([][]openingCue, error) {
 	for _, id := range ids {
 		sentence := sentences[id]
 		transcript.WriteString(sentence.Text)
-		if strings.TrimSpace(sentence.Text) != "" && len(sentence.Words) == 0 {
-			return nil, invalid
-		}
+		var timedText strings.Builder
 		var phrase []openingCue
 		flush := func() {
 			if len(phrase) > 0 {
@@ -157,8 +155,18 @@ func openingASRPhrases(raw []byte, duration int) ([][]openingCue, error) {
 			phrase = nil
 		}
 		remaining := sentence.Text
+		separator := false
 		for _, word := range sentence.Words {
-			if word.Start == nil || word.End == nil || *word.Start < previousEnd || *word.End <= *word.Start || *word.Start >= duration || *word.End > duration+100 || strings.TrimSpace(word.Text) == "" {
+			if strings.TrimSpace(word.Text) == "" {
+				// Bailian also emits timed spaces between spoken words. The sentence
+				// supplies their display spacing; they do not advance the word clock.
+				if word.Text != "" && strings.TrimSpace(word.Punctuation) == "" {
+					separator = true
+					continue
+				}
+				return nil, invalid
+			}
+			if word.Start == nil || word.End == nil || *word.Start < previousEnd || *word.End <= *word.Start || *word.Start >= duration || *word.End > duration+100 {
 				return nil, invalid
 			}
 			if *word.Start-previousEnd >= 350 {
@@ -166,10 +174,15 @@ func openingASRPhrases(raw []byte, duration int) ([][]openingCue, error) {
 			}
 			cue := openingCue{Start: float64(*word.Start) / 1000}
 			trimmed := strings.TrimLeftFunc(remaining, unicode.IsSpace)
-			if len(trimmed) < len(remaining) {
+			first, _ := utf8.DecodeRuneInString(word.Text)
+			last, _ := utf8.DecodeLastRuneInString(timedText.String())
+			wordBoundary := separator && unicode.In(last, unicode.Latin, unicode.Nd) && unicode.In(first, unicode.Latin, unicode.Nd)
+			if (len(trimmed) < len(remaining) || wordBoundary) && !unicode.IsSpace(first) && !unicode.IsSpace(last) {
 				cue.Text += " "
 			}
+			separator = false
 			token := word.Text + word.Punctuation
+			timedText.WriteString(token)
 			remaining = strings.TrimPrefix(trimmed, strings.TrimSpace(token))
 			cue.Text += token
 			previousEnd = min(*word.End, duration)
@@ -178,6 +191,9 @@ func openingASRPhrases(raw []byte, duration int) ([][]openingCue, error) {
 			if strings.ContainsAny(word.Punctuation, "。？！.!?；;") {
 				flush()
 			}
+		}
+		if strings.Join(strings.Fields(timedText.String()), "") != strings.Join(strings.Fields(sentence.Text), "") {
+			return nil, invalid
 		}
 		flush()
 	}

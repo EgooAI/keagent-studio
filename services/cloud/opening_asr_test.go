@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,37 @@ func TestOpeningASRTiming(t *testing.T) {
 		t.Fatal(err, cues)
 	}
 }
+func TestOpeningASRFormattingSpaces(t *testing.T) {
+	raw := `{"output":{"text":"看 A 12 区。","sentence":{"sentence_id":0,"sentence_end":true,"text":"看 A 12 区。","words":[
+		{"text":"看","begin_time":800,"end_time":950},{"text":" ","begin_time":950,"end_time":1000},
+		{"text":"A","begin_time":1000,"end_time":1200},{"text":" ","begin_time":1200,"end_time":1280},
+		{"text":"12","begin_time":1300,"end_time":1500},{"text":" ","begin_time":1500,"end_time":1600},
+		{"text":"区","punctuation":"。","begin_time":2000,"end_time":2250}
+	]}}}`
+	phrases, err := openingASRPhrases([]byte("data: "+strings.ReplaceAll(raw, "\n", "")+"\n\n"), 2300)
+	if err != nil || len(phrases) != 2 ||
+		!slices.Equal(phrases[0], []openingCue{{"看", .8, .95}, {" A", 1, 1.2}, {" 12", 1.3, 1.5}}) ||
+		!slices.Equal(phrases[1], []openingCue{{" 区。", 2, 2.25}}) {
+		t.Fatalf("unexpected timed phrases: %v, %v", phrases, err)
+	}
+	compact := strings.ReplaceAll(raw, "看 A 12 区。", "看A12区。")
+	phrases, err = openingASRPhrases([]byte(compact), 2300)
+	if err != nil || len(phrases) != 2 || !slices.Equal(phrases[0], []openingCue{{"看", .8, .95}, {"A", 1, 1.2}, {" 12", 1.3, 1.5}}) {
+		t.Fatalf("lost the explicit separator between Latin letters and numbers: %v, %v", phrases, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(raw, `"text":"A"`, `"text":" "`, 1),
+		strings.Replace(raw, `"text":"A"`, `"text":""`, 1),
+		strings.Replace(raw, `"text":" "`, `"text":" ","punctuation":"，"`, 1),
+		strings.Replace(raw, `"begin_time":1000`, `"begin_time":900`, 1),
+		strings.Replace(raw, `"end_time":1200`, `"end_time":null`, 1),
+	} {
+		if _, err := openingASRPhrases([]byte(bad), 2300); err == nil {
+			t.Fatal("accepted incomplete or invalid spoken word timing")
+		}
+	}
+}
+
 func TestOpeningASRWaveLimit(t *testing.T) {
 	wav := make([]byte, 44+48000*30)
 	copy(wav, "RIFF")
