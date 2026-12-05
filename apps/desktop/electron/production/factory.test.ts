@@ -905,6 +905,30 @@ describe("simple video factory", () => {
     );
     expect(reviewItem.draftId).toBe(regenerated.draft.id);
   });
+  it("paginates the entire actionable and running queue before returning fifty rows", async () => {
+    const { workflow, owner, property } = await fixture();
+    const data = workflow.queue.data(owner);
+    for (let i = 0; i < 120; i++)
+      data.items.push({
+        id: "t" + i,
+        phase: i === 119 ? "failed" : "queued",
+        createdAt: new Date(i).toISOString(),
+        property,
+      });
+    for (const status of ["actionable", "active_running"]) {
+      const pages = await Promise.all(
+        [1, 2, 3].map((page) =>
+          workflow.handle("a", "factory-list", { status, page }),
+        ),
+      );
+      expect(pages[0].total).toBe(status === "actionable" ? 120 : 119);
+      expect(
+        new Set(pages.flatMap((p) => p.rows.map((r: { id: string }) => r.id)))
+          .size,
+      ).toBe(pages[0].total);
+      if (status === "actionable") expect(pages[0].rows[0].id).toBe("t119");
+    }
+  });
   it("allows canceling failed and archiveFailed tasks to clear alerts while preserving errors", async () => {
     const { workflow, owner, property, config } = await fixture();
     const data = workflow.queue.data(owner);

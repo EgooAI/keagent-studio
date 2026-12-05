@@ -455,6 +455,7 @@ async function importProperty(
   input,
   assertCurrent,
   progress = () => {},
+  controller = new AbortController(),
 ) {
   domain.ensure(
     property && property.id === input.propertyId && !property.sample,
@@ -476,7 +477,7 @@ async function importProperty(
         workId: restored.spatial?.workId,
       };
   }
-  const controller = new AbortController();
+  controller.signal.throwIfAborted();
   workflow.previews.add(controller);
   const signal = AbortSignal.any([
     controller.signal,

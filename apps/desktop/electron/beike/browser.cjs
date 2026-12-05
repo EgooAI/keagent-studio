@@ -117,9 +117,11 @@ function readListing({ target, vrOnly }) {
     loadedFor,
   };
   if (vrOnly) return vr;
-  const price = /^([\d,]+(?:\.\d+)?)万(?:元)?$/.exec(house.houseTotalPrice);
-  const area = /^(\d+(?:\.\d+)?)\s*(?:㎡|平米|平方米|m²)$/i.exec(
-    house.houseArea,
+  const price = /^(\d+(?:,\d{3})*(?:\.\d+)?)\s*(万|亿)\s*元?$/.exec(
+    String(house.houseTotalPrice ?? "").trim(),
+  );
+  const area = /^(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:㎡|平米|平方米|m²)$/i.exec(
+    String(house.houseArea ?? "").trim(),
   );
   if (!price || !area || !house.houseTitle)
     throw new Error("房源主要字段缺失或格式已改变");
@@ -184,9 +186,10 @@ function readListing({ target, vrOnly }) {
     description,
     transaction,
     sellingPoints: [...new Set(points)],
-    totalPriceWan: Number(price[1].replaceAll(",", "")),
+    totalPriceWan:
+      Number(price[1].replaceAll(",", "")) * (price[2] === "亿" ? 10000 : 1),
     layout: field("房源户型") || text(house.frameType),
-    areaSqm: Number(area[1]),
+    areaSqm: Number(area[1].replaceAll(",", "")),
     ...vr,
   };
 }
@@ -397,11 +400,35 @@ async function runPage(page, action, input = {}, record = () => {}) {
 }
 
 function beikeBrowser(resources, userData, launchBrowser = launch) {
-  let active;
+  let active, session, visiblePage;
+  let epoch = 0;
   function stop() {
+    epoch++;
     active?.abort();
+    return session?.done.catch(() => {});
   }
   async function run(action, input, owner, record = () => {}) {
+    if (action === "record") return perform(action, input, owner, record);
+    const key = JSON.stringify([owner, action, input?.city, input?.number]);
+    const generation = epoch;
+    if (session) {
+      if (session.owner !== owner)
+        throw Error("其他账号窗口正在关闭，请稍后重试");
+      const previous = session;
+      await visiblePage?.bringToFront().catch(() => {});
+      if (previous.key === key) return previous.done;
+      await previous.done.catch(() => {});
+      if (generation !== epoch)
+        throw new DOMException("贝壳操作已结束", "AbortError");
+      return run(action, input, owner, record);
+    }
+    const done = perform(action, input, owner, record).finally(() => {
+      if (session?.done === done) session = undefined;
+    });
+    session = { key, owner, done };
+    return done;
+  }
+  async function perform(action, input, owner, record) {
     const key = createHash("sha256").update(owner).digest("hex");
     const profile = path.join(userData, "beike", key);
     const file = path.join(profile, "account-check.json");
@@ -419,10 +446,6 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
         if (error.code === "ENOENT") return null;
         throw new Error("无法读取贝壳账号记录，请重新检查");
       }
-    }
-    if (active) {
-      record("beike_launch", "failed", "operation_busy");
-      throw new Error("已有贝壳窗口正在使用，请先完成操作或关闭该窗口");
     }
     const listing = action === "detail" || action === "vr";
     if (listing) listingURL(input?.city, input?.number);
@@ -459,6 +482,7 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
         operation.signal.addEventListener("abort", close, { once: true });
         operation.signal.throwIfAborted();
         const page = context.pages()[0] ?? (await context.newPage());
+        if (!headless) visiblePage = page;
         if (headless) page.setDefaultNavigationTimeout(15000);
         const result = await visitPage(page);
         operation.signal.throwIfAborted();
@@ -469,6 +493,7 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
         throw error;
       } finally {
         operation.signal.removeEventListener("abort", close);
+        visiblePage = undefined;
         await context?.close();
       }
     }

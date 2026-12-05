@@ -115,7 +115,7 @@ export function OpeningPreview({
         >
           {coverOverlay.design !== "short-tour" &&
             coverOverlay.design !== "classic" && (
-              <span className="cover-overlay-badge">AI来客 · 实景看房</span>
+              <span className="cover-overlay-badge">温度家 · 实景看房</span>
             )}
           <span className="cover-overlay-line1">{coverOverlay.line1}</span>
           {coverOverlay.design === "short-tour" && coverOverlay.line2 && (

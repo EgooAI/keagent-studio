@@ -1,5 +1,5 @@
 import { PhoneVerification } from "./components/PhoneVerification";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Alert, Button, Form, Input, Spin, Segmented } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
@@ -12,7 +12,7 @@ import { OwnerContext } from "./lib/owner";
 import App from "./App";
 import "./login.css";
 
-export default function LoginGate() {
+export default function LoginGate({ children }: { children?: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [checking, setChecking] = useState(true);
   const [retrying, setRetrying] = useState(false);
@@ -30,7 +30,7 @@ export default function LoginGate() {
     if (!monitorSession) return;
     let active = true;
     let pending = false;
-    let lastVerified = Date.now();
+    let resumeTimer: ReturnType<typeof setTimeout>;
     const invalidate = (event?: Event) => {
       if (event instanceof CustomEvent && event.detail?.message)
         setError(event.detail.message);
@@ -43,7 +43,6 @@ export default function LoginGate() {
       try {
         const session = await authRequest<SessionUser>("session");
         if (!active) return;
-        lastVerified = Date.now();
         setUser(session);
         setChecking(false);
         setRetrying(false);
@@ -56,10 +55,7 @@ export default function LoginGate() {
           setError(e.message === "请重新登录" ? "" : e.message);
           invalidate();
         } else {
-          if (Date.now() - lastVerified > 90000) {
-            setError("请联网验证当前电脑的登录资格");
-            invalidate();
-          } else setRetrying(true);
+          setRetrying(true);
         }
       } finally {
         pending = false;
@@ -72,19 +68,24 @@ export default function LoginGate() {
     const visible = () => {
       if (document.visibilityState === "visible") void check();
     };
+    const resume = () => {
+      clearTimeout(resumeTimer);
+      resumeTimer = setTimeout(check, 1500);
+    };
     window.addEventListener("online", check);
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("keagent:unauthorized", invalidate);
-    window.addEventListener("keagent:check-session", check);
+    window.addEventListener("keagent:check-session", resume);
     return () => {
       active = false;
       clearInterval(timer);
+      clearTimeout(resumeTimer);
       window.removeEventListener("online", check);
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("keagent:unauthorized", invalidate);
-      window.removeEventListener("keagent:check-session", check);
+      window.removeEventListener("keagent:check-session", resume);
     };
   }, [monitorSession, lock]);
   if (checking)
@@ -101,17 +102,24 @@ export default function LoginGate() {
   if (user)
     return (
       <OwnerContext.Provider key={user.userId} value={user.userId}>
-        <App
-          onLogout={async () => {
-            setBusy(true);
-            try {
-              await authRequest("logout");
-            } finally {
-              lock();
-              setBusy(false);
-            }
-          }}
-        />
+        {retrying && (
+          <div className="session-network-banner" role="status">
+            网络连接中断，正在重连…
+          </div>
+        )}
+        {children ?? (
+          <App
+            onLogout={async () => {
+              setBusy(true);
+              try {
+                await authRequest("logout");
+              } finally {
+                lock();
+                setBusy(false);
+              }
+            }}
+          />
+        )}
       </OwnerContext.Provider>
     );
   return (
@@ -122,12 +130,29 @@ export default function LoginGate() {
             <Sparkles size={13} aria-hidden="true" />
             AI 房产创作引擎
           </span>
-          <div style={{ display: "grid", placeItems: "center" }}>
-            <span className="brand-logo-wrap" style={{ width: 54, height: 54 }}>
-              <img src="./keagent-icon.png" width="54" height="54" alt="" />
-            </span>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 12,
+              margin: "6px 0 4px",
+            }}
+          >
+            <img
+              className="brand-img-light"
+              src="./brand-lockup.png"
+              alt="温度家"
+              style={{ height: 42, width: "auto", objectFit: "contain" }}
+            />
+            <img
+              className="brand-img-dark"
+              src="./brand-lockup-light.png"
+              alt="温度家"
+              style={{ height: 42, width: "auto", objectFit: "contain" }}
+            />
           </div>
-          <h1 id="login-title">登录 AI来客</h1>
+          <h1 id="login-title">登录 温度家</h1>
           <p>一站式 VR 选镜、封面预演、AI 剪辑与多平台分发工作台。</p>
         </header>
         {error && (

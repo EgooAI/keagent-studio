@@ -60,8 +60,7 @@ func providerBody(ctx context.Context, method, endpoint string, headers http.Hea
 		return nil, fail(422, "供应商请求无效")
 	}
 	req.Header = headers
-	client, transport := providerClient()
-	defer transport.CloseIdleConnections()
+	client := providerClient()
 	response, err := client.Do(req)
 	if err != nil {
 		return nil, transportFailure(fail(502, "供应商结果未知，请核对后处理"), err)

@@ -4,17 +4,36 @@ function createUpdates({ updater, version, busy, closeWindow, changed }) {
   let nextVersion;
   let releaseNotes;
   let percent = 0;
+  let failureReason;
   const state = () => ({
     phase,
     version,
     nextVersion,
     releaseNotes,
     percent,
+    failureReason,
     busy: phase === "ready" && busy(),
   });
   const set = (value) => {
     phase = value;
+    if (value !== "error") failureReason = undefined;
     changed();
+  };
+  const failed = (error) => {
+    const details =
+      String(error?.code || "") + " " + String(error?.message || "");
+    failureReason = /ENOSPC|disk.*full/i.test(details)
+      ? "磁盘空间不足，请释放空间后重试"
+      : /signature|checksum|sha512|签名|校验/i.test(details)
+        ? "更新包校验失败，请重新下载"
+        : /EACCES|EPERM|permission/i.test(details)
+          ? "无法写入更新文件，请检查安装目录权限"
+          : /network|ENOTFOUND|ECONN|timeout|offline|ERR_INTERNET|ETIMEDOUT/i.test(
+                details,
+              )
+            ? "无法连接更新服务，请检查网络后重试"
+            : "更新服务或安装包暂不可用，请稍后重试";
+    set("error");
   };
   const readTarget = (info) => {
     if (nextVersion !== info.version) releaseNotes = undefined;
@@ -46,7 +65,7 @@ function createUpdates({ updater, version, busy, closeWindow, changed }) {
       readTarget(info);
       set("ready");
     });
-    updater.on("error", () => set("error"));
+    updater.on("error", failed);
   }
   return {
     state,
@@ -58,7 +77,7 @@ function createUpdates({ updater, version, busy, closeWindow, changed }) {
         void updater
           .checkForUpdates()
           .then((result) => result?.downloadPromise)
-          .catch(() => set("error"));
+          .catch(failed);
       }
       return state();
     },

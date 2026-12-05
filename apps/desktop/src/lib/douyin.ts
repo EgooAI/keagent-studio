@@ -37,11 +37,11 @@ export function publishingFailureText(
 ): string {
   if (platform === "channels") {
     const chromeErrors: Record<string, string> = {
-      CHROME_NOT_FOUND: "请更新 AI来客 以使用随包的视频号浏览器。",
+      CHROME_NOT_FOUND: "请更新 温度家 以使用随包的视频号浏览器。",
       BROWSER_COMPONENT_UNAVAILABLE:
-        "视频号专用浏览器文件不可用，请修复或更新 AI来客。",
+        "视频号专用浏览器文件不可用，请修复或更新 温度家。",
       BROWSER_PROFILE_NEWER:
-        "当前视频号的登录资料需要更新版本，请更新 AI来客。",
+        "当前视频号的登录资料需要更新版本，请更新 温度家。",
       BROWSER_START_FAILED: "视频号浏览器未能启动，请检查系统权限后重试。",
       PROFILE_BUSY: "请先关闭该账号已打开的视频号助手窗口，再重试。",
       ACCOUNT_NOT_SAVED: "请到平台账号页检查并保存视频号登录状态。",

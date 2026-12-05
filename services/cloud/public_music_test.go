@@ -81,6 +81,7 @@ func TestPublicMusicCatalogUploadWithdrawAndReplay(t *testing.T) {
 		t.Fatal("seed audio mismatch")
 	}
 
+	s.db.SetMaxOpenConns(1)
 	var stored []byte
 	puts := 0
 	rejectPut := true
@@ -91,6 +92,9 @@ func TestPublicMusicCatalogUploadWithdrawAndReplay(t *testing.T) {
 		}
 		switch r.Method {
 		case "PUT":
+			if s.db.Stats().InUse != 0 {
+				t.Error("database connection held during music upload")
+			}
 			if rejectPut {
 				w.WriteHeader(403)
 				return

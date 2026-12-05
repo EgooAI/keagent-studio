@@ -66,6 +66,7 @@ contextBridge.exposeInMainWorld(
         return () => ipcRenderer.removeListener("douyin:changed", handler);
       },
     }),
+    setTheme: (mode) => ipcRenderer.invoke("window:theme", mode),
     updates: Object.freeze({
       request: (action) => ipcRenderer.invoke("updates:request", action),
       subscribe: (listener) => {

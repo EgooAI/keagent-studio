@@ -156,10 +156,6 @@ export function phoneAuth(pool, sms = sendPhoneSms) {
               "DELETE FROM keagent_phone_code WHERE sent_at<now()-interval '1 day'",
             );
             await db.query(
-              "UPDATE keagent_phone_code SET used=true WHERE phone=$1 AND purpose=$2 AND NOT used",
-              [phone, body.purpose],
-            );
-            await db.query(
               "INSERT INTO keagent_phone_code(id,phone,purpose,owner_id,session_id) VALUES($1,$2,$3,$4,$5)",
               [
                 id,
@@ -171,11 +167,30 @@ export function phoneAuth(pool, sms = sendPhoneSms) {
             );
           });
           if (owner) {
-            const code = await sms(body.purpose, phone, id);
-            await pool.query(
-              "UPDATE keagent_phone_code SET ready=true,verifier=$2 WHERE id=$1",
-              [id, codeProof(id, code).toString("hex")],
-            );
+            let code;
+            try {
+              code = await sms(body.purpose, phone, id);
+            } catch (error) {
+              await pool.query(
+                "DELETE FROM keagent_phone_code WHERE id=$1 AND NOT ready",
+                [id],
+              );
+              throw error;
+            }
+            await transaction(pool, async (db) => {
+              await db.query(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+                ["sms:" + phone],
+              );
+              await db.query(
+                "UPDATE keagent_phone_code SET ready=true,verifier=$2 WHERE id=$1",
+                [id, codeProof(id, code).toString("hex")],
+              );
+              await db.query(
+                "UPDATE keagent_phone_code SET used=true WHERE phone=$1 AND purpose=$2 AND ready AND NOT used AND id<>$3 AND sent_at<=(SELECT sent_at FROM keagent_phone_code WHERE id=$3)",
+                [phone, body.purpose, id],
+              );
+            });
           }
           return ctx.json({ challengeId: id, expiresIn: 300 });
         },

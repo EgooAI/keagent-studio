@@ -20,6 +20,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { isLive } from "@keagent/api-client";
 import { formatDate } from "./common";
 import { FactoryPhaseTag } from "./FactoryResult";
+import { theaterProgress } from "../lib/productionResults";
 import {
   factoryRequest,
   type FactoryAction,
@@ -62,28 +63,6 @@ const validViewKeys = new Set<string>([
   ...primaryTabs.map((t) => t.id),
   ...archiveTabs.map((t) => t.id),
 ]);
-
-const phasePriority: Record<FactoryPhase, number> = {
-  failed: 0,
-  archiveFailed: 0,
-  review: 1,
-  running: 2,
-  preparing: 3,
-  queued: 4,
-  pending: 5,
-  archiving: 6,
-  done: 7,
-  archived: 8,
-  canceled: 9,
-};
-
-function sortByUrgency(rows: FactoryRow[]): FactoryRow[] {
-  return [...rows].sort((a, b) => {
-    const diff = (phasePriority[a.phase] ?? 9) - (phasePriority[b.phase] ?? 9);
-    if (diff !== 0) return diff;
-    return b.createdAt.localeCompare(a.createdAt);
-  });
-}
 
 function normalizeInitialView(raw?: string): ProductionViewKey {
   if (!raw) return "actionable";
@@ -151,9 +130,7 @@ function TaskStep({ row }: { row: FactoryRow }) {
     );
   }
   const stage = (row.stage && stageNames[row.stage]) || "检查配置";
-  const progress = Number.isFinite(row.progress)
-    ? Math.max(0, Math.min(100, row.progress))
-    : undefined;
+  const progress = theaterProgress(row);
   return (
     <div className="factory-task-step">
       <span>
@@ -173,8 +150,8 @@ function TaskStep({ row }: { row: FactoryRow }) {
 export function useProductionSummary(enabled = true) {
   const desktop = !!window.desktop;
   const query = useQuery({
-    queryKey: ["factory-list", "summary"],
-    queryFn: () => factoryRequest<FactoryList>("list", { page: 1 }),
+    queryKey: ["factory-list", "actionable", "", undefined, 1],
+    queryFn: () => fetchProductionView("actionable", "", undefined, 1),
     enabled: desktop && enabled,
     retry: false,
     refetchInterval: (q) => {
@@ -213,40 +190,6 @@ async function fetchProductionView(
   batchId: string | undefined,
   page: number,
 ): Promise<FactoryList> {
-  if (view === "actionable" || view === "active_running") {
-    const statuses =
-      view === "actionable"
-        ? (["failed", "review", "running", "preparing", "queued"] as const)
-        : (["running", "preparing", "queued"] as const);
-    const results = await Promise.all(
-      statuses.map((st) =>
-        factoryRequest<FactoryList>("list", {
-          status: st,
-          search,
-          batchId,
-          page: 1,
-        }),
-      ),
-    );
-    const seen = new Set<string>();
-    const merged: FactoryRow[] = [];
-    for (const res of results) {
-      for (const row of res.rows) {
-        if (!seen.has(row.id)) {
-          seen.add(row.id);
-          merged.push(row);
-        }
-      }
-    }
-    const sorted = sortByUrgency(merged);
-    const base = results[0];
-    return {
-      ...base,
-      rows: sorted,
-      total: sorted.length,
-      page: 1,
-    };
-  }
   return factoryRequest<FactoryList>("list", {
     status: view === "all" ? undefined : view,
     search,
@@ -305,7 +248,7 @@ export function ProductionQueuePanel({
         (counts?.preparing || 0) +
         (counts?.running || 0) +
         (counts?.queued || 0);
-      return active > 0 ? 1000 : 10_000;
+      return active > 0 ? 1500 : 10_000;
     },
   });
 
@@ -485,7 +428,7 @@ export function ProductionQueuePanel({
         showIcon
         type="info"
         title="本地视频生产队列仅在桌面客户端可用"
-        description="打开 AI来客 桌面客户端后，可在此实时追踪待核对文案、本地 FFmpeg 渲染进度与归档状态。"
+        description="打开 温度家 桌面客户端后，可在此实时追踪待核对文案、本地 FFmpeg 渲染进度与归档状态。"
       />
     );
   }
@@ -674,9 +617,10 @@ export function ProductionQueuePanel({
       <Table<FactoryRow>
         size="small"
         rowKey="id"
+        tableLayout="fixed"
         dataSource={currentRows}
         loading={list.isPending}
-        scroll={{ x: 820 }}
+        scroll={{ x: 720 }}
         rowSelection={{
           preserveSelectedRowKeys: true,
           selectedRowKeys: selection.map((item) => item.id),
@@ -685,25 +629,15 @@ export function ProductionQueuePanel({
             "aria-label": "选择 " + value.propertyTitle,
           }),
         }}
-        pagination={
-          view === "actionable" || view === "active_running"
-            ? {
-                size: "small",
-                pageSize: 50,
-                hideOnSinglePage: true,
-                showSizeChanger: false,
-                showTotal: (total) => "共 " + total + " 条",
-              }
-            : {
-                size: "small",
-                pageSize: 50,
-                showSizeChanger: false,
-                current: list.data?.page || 1,
-                total: list.data?.total || 0,
-                onChange: setPage,
-                showTotal: (total) => "共 " + total + " 条",
-              }
-        }
+        pagination={{
+          size: "small",
+          pageSize: 50,
+          showSizeChanger: false,
+          current: list.data?.page || 1,
+          total: list.data?.total || 0,
+          onChange: setPage,
+          showTotal: (total) => "共 " + total + " 条",
+        }}
         locale={{
           emptyText:
             view === "actionable" && !search && !batchId ? (
@@ -768,23 +702,24 @@ export function ProductionQueuePanel({
           {
             title: "视频搭配",
             ellipsis: true,
-            width: "18%",
+            width: 128,
             render: (_, value) => value.templateName,
           },
           {
             title: "状态",
-            width: 128,
+            width: 108,
             render: (_, value) => <FactoryPhaseTag phase={value.phase} />,
           },
           {
             title: "当前进度 / 说明",
-            width: "22%",
+            width: 164,
             ellipsis: true,
             render: (_, value) => <TaskStep row={value} />,
           },
           {
             title: "操作",
-            width: 196,
+            width: 156,
+            fixed: "right",
             render: (_, value) => {
               const goArtifact =
                 !!value.artifactId &&
@@ -792,7 +727,7 @@ export function ProductionQueuePanel({
                 !!onOpenArtifact;
               if (isFailedPhase(value.phase)) {
                 return (
-                  <Space size={4}>
+                  <Space size={2} wrap className="publish-queue-actions">
                     <Button
                       type="link"
                       size="small"

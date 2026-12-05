@@ -65,16 +65,30 @@ await mkdir(apps, { recursive: true });
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8" }).trim();
 try {
   for (const mode of ["full", "delta"]) {
-    const root = await mkdtemp(path.join(apps, "Laike-upgrade-"));
-    const bundle = path.join(root, "AI来客.app");
-    const exe = path.join(bundle, "Contents/MacOS/AI来客");
+    const root = await mkdtemp(path.join(apps, "Wendujia-upgrade-"));
+    run("ditto", ["-x", "-k", path.join(oldDir, oldZip), root]);
+    const bundleName = (await readdir(root)).find((entry) =>
+      entry.endsWith(".app"),
+    );
+    assert.ok(bundleName, "Missing .app bundle in baseline archive");
+    const bundle = path.join(root, bundleName);
+    const appExecutable = () =>
+      path.join(
+        bundle,
+        "Contents/MacOS",
+        run("/usr/libexec/PlistBuddy", [
+          "-c",
+          "Print CFBundleExecutable",
+          path.join(bundle, "Contents/Info.plist"),
+        ]),
+      );
+    const exe = appExecutable();
     const appVersion = () =>
       run("/usr/libexec/PlistBuddy", [
         "-c",
         "Print CFBundleShortVersionString",
         path.join(bundle, "Contents/Info.plist"),
       ]);
-    run("ditto", ["-x", "-k", path.join(oldDir, oldZip), root]);
     run("spctl", ["--assess", "--type", "execute", bundle]);
     const initial = appVersion();
     assert.notEqual(initial, targetVersion);
@@ -154,10 +168,16 @@ try {
       let pid;
       while (Date.now() < end) {
         await delay(1000);
+        const currentExe = appExecutable();
         const rows = run("ps", ["-axo", "pid=,comm="]).split("\n");
         pid = rows
           .map((r) => r.trim().match(/^(\d+)\s+(.+)$/))
-          .find((m) => m && Number(m[1]) !== oldPid && m[2] === exe)?.[1];
+          .find(
+            (m) =>
+              m &&
+              Number(m[1]) !== oldPid &&
+              (m[2] === currentExe || m[2] === exe),
+          )?.[1];
         if (pid && appVersion() === targetVersion) break;
       }
       assert.ok(

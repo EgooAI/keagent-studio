@@ -221,6 +221,7 @@ function detach(state, item) {
       (t) => t.id !== item.id,
     );
 }
+const { cacheBusy, renderCache } = require("./render-cache.cjs");
 class CloudLibrary {
   constructor(workflow, call, current) {
     this.workflow = workflow;
@@ -228,6 +229,7 @@ class CloudLibrary {
     this.current = current;
     this.tail = Promise.resolve();
     this.last = 0;
+    this.lastCacheTrim = 0;
     this.epoch = 0;
     this.errors = new Map();
     this.remoteItems = [];
@@ -238,6 +240,7 @@ class CloudLibrary {
     this.errors.clear();
     this.remoteItems = [];
     this.last = 0;
+    this.lastCacheTrim = 0;
   }
   serial(user, fn) {
     const epoch = this.epoch;
@@ -287,7 +290,16 @@ class CloudLibrary {
     if (!user || this.queued || Date.now() - this.last < 10000) return;
     this.last = Date.now();
     this.queued = true;
-    this.serial(user, (c) => this.sync(c))
+    this.serial(user, async (c) => {
+      if (
+        !cacheBusy(this.workflow) &&
+        Date.now() - this.lastCacheTrim > 3600000
+      ) {
+        await renderCache(c, this.workflow, "auto");
+        this.lastCacheTrim = Date.now();
+      }
+      return this.sync(c);
+    })
       .catch((e) => this.errors.set("sync", e.message))
       .finally(() => {
         this.queued = false;
@@ -788,6 +800,12 @@ class CloudLibrary {
         await this.sync(c);
         return true;
       }
+      if (op === "cache-estimate" || op === "cache-clean")
+        return renderCache(
+          c,
+          this.workflow,
+          op === "cache-clean" ? "clean" : "estimate",
+        );
       if (op === "estimate" || op === "evict") {
         const items = await this.reclaimable(c);
         const files = new Map(
@@ -836,7 +854,16 @@ class CloudLibrary {
             this.workflow.queue.pump?.();
           }
         }
-        return bytes;
+        return (
+          bytes +
+          (
+            await renderCache(
+              c,
+              this.workflow,
+              op === "evict" ? "clean" : "estimate",
+            )
+          ).bytes
+        );
       }
       const { kind, id } = input,
         remote = await c.api("list"),

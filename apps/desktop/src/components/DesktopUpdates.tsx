@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Alert, Button, Progress, Space } from "antd";
+import { Alert, App, Button, Progress, Space } from "antd";
 import { useQuery } from "@tanstack/react-query";
 
 declare const __DESKTOP_RELEASE_NOTES__: string;
@@ -23,8 +23,9 @@ export function useDesktopUpdateState(watch = false) {
 
 export function DesktopUpdates() {
   const api = window.desktop?.updates;
+  const { message } = App.useApp();
   const { data, refetch, isError } = useDesktopUpdateState();
-  if (!api) return <p>请在 AI来客 桌面端检查版本更新。</p>;
+  if (!api) return <p>请在 温度家 桌面端检查版本更新。</p>;
   if (!data) return <p>{isError ? "无法读取桌面更新状态" : "正在读取版本…"}</p>;
   const { phase, nextVersion, percent, busy } = data;
   const notes = nextVersion ? data.releaseNotes : __DESKTOP_RELEASE_NOTES__;
@@ -38,7 +39,7 @@ export function DesktopUpdates() {
       ? "任务进行中，完成或暂停队列后可重启更新"
       : `v${nextVersion} 已下载，可以重启安装`,
     closing: "正在重启并安装更新…",
-    error: "更新失败，请检查网络后重试",
+    error: data.failureReason || "更新失败，请稍后重试",
   };
   return (
     <Space direction="vertical">
@@ -59,8 +60,14 @@ export function DesktopUpdates() {
           onClick={() => {
             void api
               .request(phase === "ready" ? "install" : "check")
+              .then((result) => {
+                if (result.busy && phase === "ready")
+                  message.info(
+                    "当前有制作或发布任务正在进行，完成后可重启更新",
+                  );
+              })
               .finally(() => refetch())
-              .catch(() => {});
+              .catch(() => message.error("暂时无法操作更新，请重试"));
           }}
         >
           {phase === "ready" ? "重启并更新" : "检查更新"}

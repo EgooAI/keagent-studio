@@ -139,8 +139,7 @@ func (s *server) probeAIConnection(ctx context.Context, p *aiProbe) error {
 		return fail(422, "请先配置服务地址")
 	}
 	targets := []string{endpoint}
-	client, transport := providerClient()
-	defer transport.CloseIdleConnections()
+	client := providerClient()
 	client.Timeout = 12 * time.Second
 	for _, target := range targets {
 		req, err := http.NewRequestWithContext(ctx, http.MethodHead, target, nil)

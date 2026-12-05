@@ -71,6 +71,8 @@ export function DesktopUpdateNotice({ state }: { state: State }) {
     try {
       const current = await api.request("install");
       client.setQueryData(["desktop-update"], current);
+      if (current.busy && current.phase === "ready")
+        message.info("当前有制作或发布任务正在进行，完成后可重启更新");
     } catch {
       void message.error("暂时无法重启更新，请稍后再试");
     } finally {

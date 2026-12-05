@@ -26,6 +26,22 @@ const property = {
   layout: "两室",
   sellingPoints: ["已核实的装修"],
 };
+it("keeps percentage ticks in memory and checkpoints each render stage transition once", () => {
+  const { workflow, owner } = fixture();
+  const persist = vi.spyOn(workflow, "persist");
+  const job = { stage: "tts", progress: 5 };
+  workflow.updateJobProgress(owner, job, "render", 40);
+  for (let i = 41; i <= 98; i++)
+    workflow.updateJobProgress(owner, job, "render", i);
+  // Invalid or lower progress samples (e.g. FFmpeg N/A or stale callbacks) never reset progress to 0.
+  workflow.updateJobProgress(owner, job, "render", Number.NaN);
+  workflow.updateJobProgress(owner, job, "render", -10);
+  workflow.updateJobProgress(owner, job, "render", 12);
+  expect(job.progress).toBe(98);
+  expect(persist).toHaveBeenCalledTimes(1);
+  workflow.updateJobProgress(owner, job, "cover", 99);
+  expect(persist).toHaveBeenCalledTimes(2);
+});
 function sixViews(scenes: { id: string }[]) {
   return scenes
     .flatMap((s) =>
@@ -70,6 +86,149 @@ function fixture() {
   });
   return { workflow, owner, scenes, config };
 }
+it("cleans only unused render cache, skips active previews and preserves originals", async () => {
+  const { workflow, owner } = fixture();
+  const dir = workflow.directory(owner);
+  const cache = path.join(dir, "cache");
+  fs.mkdirSync(cache, { recursive: true });
+  const file = path.join(cache, "clip-test.mp4");
+  fs.writeFileSync(file, "test");
+  fs.writeFileSync(path.join(cache, "notes.txt"), "keep");
+  const { renderCache } = require("./render-cache.cjs");
+  const c = { dir, state: workflow.store(owner), assert: () => {} };
+  const preview = new AbortController();
+  workflow.previews.add(preview);
+  expect((await renderCache(c, workflow, "clean")).bytes).toBe(0);
+  workflow.previews.delete(preview);
+  workflow.cachePins.add(file);
+  expect((await renderCache(c, workflow, "clean")).bytes).toBe(0);
+  workflow.cachePins.delete(file);
+  const old = new Date(Date.now() - 8 * 86400000);
+  fs.utimesSync(file, old, old);
+  expect(await renderCache(c, workflow, "auto")).toEqual({
+    total: 8,
+    bytes: 4,
+  });
+  expect(fs.existsSync(path.join(cache, "notes.txt"))).toBe(true);
+  expect(fs.existsSync(path.join(dir, "assets"))).toBe(true);
+});
+it("cleans native TTS subdirs, orphaned pace dirs, and json manifests while honoring pin TTL and companion references", async () => {
+  const { workflow, owner } = fixture();
+  const dir = workflow.directory(owner);
+  const cache = path.join(dir, "cache");
+  const nativeDir = path.join(cache, "native-" + "a".repeat(64));
+  const paceDir = path.join(cache, "pace-stale1");
+  fs.mkdirSync(nativeDir, { recursive: true });
+  fs.mkdirSync(paceDir, { recursive: true });
+  const nativeAudio = path.join(nativeDir, "audio-1.wav");
+  const paceAudio = path.join(paceDir, "paced.wav");
+  const paceMeta = path.join(paceDir, "meta.json");
+  const segAudio = path.join(cache, "segment-abc.wav");
+  const segJson = path.join(cache, "segment-abc.json");
+  const spatialMp4 = path.join(cache, "spatial-" + "b".repeat(64) + ".mp4");
+  const spatialJson = spatialMp4 + ".json";
+  for (const [target, content] of [
+    [nativeAudio, "1234"],
+    [paceAudio, "12345"],
+    [paceMeta, "{}"],
+    [segAudio, "123"],
+    [segJson, "{}"],
+    [spatialMp4, "123456"],
+    [spatialJson, "{}"],
+  ])
+    fs.writeFileSync(target, content);
+
+  const { renderCache } = require("./render-cache.cjs");
+  const c = { dir, state: workflow.store(owner), assert: () => {} };
+
+  // Fresh pin protects both spatial mp4 and its companion .mp4.json; expired pin is unpinned and cleaned.
+  const now = Date.now();
+  workflow.pinCache(spatialMp4, now);
+  workflow.pinCache(segAudio, now - 11 * 60_000);
+  const first = await renderCache(c, workflow, "clean");
+  expect(first.bytes).toBe(4 + 5 + 2 + 3 + 2);
+  expect(fs.existsSync(nativeDir)).toBe(false);
+  expect(fs.existsSync(paceDir)).toBe(false);
+  expect(fs.existsSync(segAudio)).toBe(false);
+  expect(fs.existsSync(segJson)).toBe(false);
+  expect(fs.existsSync(spatialMp4)).toBe(true);
+  expect(fs.existsSync(spatialJson)).toBe(true);
+
+  // Once the spatial pin expires, both the mp4 and its manifest are cleaned.
+  workflow.cachePinTimes.set(spatialMp4, now - 11 * 60_000);
+  const second = await renderCache(c, workflow, "clean");
+  expect(second.bytes).toBe(6 + 2);
+  expect(fs.existsSync(spatialMp4)).toBe(false);
+  expect(fs.existsSync(spatialJson)).toBe(false);
+});
+it("aborts a background VR download when the workflow stops and only returns after the download observes cancellation", async () => {
+  const { workflow, owner } = fixture();
+  const source = require("../production/spatial-source.cjs");
+  let signal!: AbortSignal;
+  vi.spyOn(source, "importProperty").mockImplementation(
+    (...args: unknown[]) => {
+      signal = (args[6] as AbortController).signal;
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      );
+    },
+  );
+  const house = {
+    ...property,
+    details: { vrUrl: "https://realsee.cn/example" },
+  };
+  expect(
+    workflow.importVr(
+      owner,
+      house,
+      { propertyId: house.id, background: true },
+      () => {},
+    ),
+  ).toMatchObject({ phase: "downloading" });
+  const pending = workflow.vrImports.get(owner + ":" + house.id).pending;
+  workflow.stop();
+  expect(signal.aborted).toBe(true);
+  await expect(pending).rejects.toThrow();
+});
+it("cancels the previous cover preview when a slider requests a replacement", async () => {
+  const { workflow, owner } = fixture();
+  let first!: AbortSignal;
+  vi.spyOn(media, "previewCoverImage")
+    .mockImplementationOnce((...args: unknown[]) => {
+      first = args[4] as AbortSignal;
+      return new Promise((_, reject) =>
+        first.addEventListener("abort", () => reject(first.reason), {
+          once: true,
+        }),
+      );
+    })
+    .mockResolvedValue("new-cover");
+  const prior = workflow.queue.coverPreview(owner, {}, true, false, "test");
+  const latest = workflow.queue.coverPreview(owner, {}, true, false, "test");
+  await expect(prior).rejects.toThrow();
+  await expect(latest).resolves.toBe("new-cover");
+  expect(workflow.previews.size).toBe(0);
+});
+it("persists an offline video release and replays the same receipt after restart", async () => {
+  const { workflow, owner } = fixture();
+  workflow.remote = vi.fn().mockRejectedValue(Error("offline"));
+  await workflow.releaseVideoHold(owner, "task");
+  const releaseId = workflow.store(owner).pendingVideoHoldReleases.task;
+  const remote = vi.fn().mockResolvedValue({ ok: true });
+  const reopened = new PanoramaWorkflow(workflow.root, "", {}, remote);
+  reopened.isCurrentOwner = () => false;
+  await reopened.retryVideoReleases(owner);
+  expect(remote).not.toHaveBeenCalled();
+  reopened.isCurrentOwner = () => true;
+  await reopened.retryVideoReleases(owner);
+  expect(remote).toHaveBeenCalledWith("release-video-hold", {
+    taskId: "task",
+    releaseId,
+  });
+  expect(reopened.store(owner).pendingVideoHoldReleases).toEqual({});
+});
 describe("panorama domain", () => {
   it("normalizes only finite allowlisted task pacing values using config bounds", () => {
     expect(domain.renderOverrides(undefined)).toBeUndefined();

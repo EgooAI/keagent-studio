@@ -1380,7 +1380,7 @@ export function PublishWorkbench({
                   loading={query.isPending}
                   dataSource={displayedArtifacts}
                   scroll={{
-                    x: compact ? undefined : inlineDetail ? 630 : 700,
+                    x: compact ? undefined : inlineDetail ? 680 : 720,
                     y: "max(260px, calc(100vh - 360px))",
                   }}
                   pagination={{
@@ -1527,7 +1527,7 @@ export function PublishWorkbench({
                     {
                       title: "文件",
                       responsive: ["md"],
-                      width: inlineDetail ? 76 : 84,
+                      width: inlineDetail ? 96 : 104,
                       render: (_, row) =>
                         row.deviceReady ? (
                           <span
@@ -1542,12 +1542,13 @@ export function PublishWorkbench({
                     {
                       title: "登记时间",
                       responsive: ["md"],
-                      width: inlineDetail ? 98 : 114,
+                      width: inlineDetail ? 104 : 118,
                       render: (_, row) => formatDate(row.createdAt),
                     },
                     {
                       title: "操作",
-                      width: inlineDetail ? 66 : 78,
+                      width: inlineDetail ? 76 : 84,
+                      fixed: compact ? undefined : "right",
                       render: (_, row) => (
                         <Button
                           size="small"
@@ -1575,7 +1576,7 @@ export function PublishWorkbench({
                   rowKey="id"
                   dataSource={displayedQueueRows}
                   scroll={{
-                    x: compact ? undefined : 700,
+                    x: compact ? undefined : inlineDetail ? 680 : 720,
                     y: "max(260px, calc(100vh - 300px))",
                   }}
                   pagination={{
@@ -1673,20 +1674,20 @@ export function PublishWorkbench({
                     {
                       title: "账号",
                       responsive: ["md"],
-                      width: 120,
+                      width: 118,
                       ellipsis: true,
                       render: (_, row) => accountName(row),
                     },
                     {
                       title: "状态",
                       responsive: ["md"],
-                      width: 120,
+                      width: 112,
                       render: (_, row) => queueTag(row),
                     },
                     {
                       title: "处理结果",
                       responsive: ["md"],
-                      width: 162,
+                      width: 158,
                       ellipsis: true,
                       render: (_, row) =>
                         row.errorCode ? (
@@ -1699,9 +1700,10 @@ export function PublishWorkbench({
                     },
                     {
                       title: "操作",
-                      width: compact ? 82 : 120,
+                      width: compact ? 92 : 188,
+                      fixed: compact ? undefined : "right",
                       render: (_, row) => (
-                        <Space size={4} wrap={needsPublishVerification(row)}>
+                        <Space size={2} wrap className="publish-queue-actions">
                           {row.state !== "queued" &&
                             needsPublishVerification(row) &&
                             row.platform !== "channels" && (
@@ -1781,14 +1783,22 @@ export function PublishWorkbench({
                                 onClick={() =>
                                   void douyinDesktop("account.open", {
                                     accountId: row.accountId,
-                                  }).catch((e) =>
-                                    message.error(publishingMessage(e)),
-                                  )
+                                  })
+                                    .then(() =>
+                                      client.invalidateQueries({
+                                        queryKey: ["douyin", "desktop"],
+                                      }),
+                                    )
+                                    .catch((e) =>
+                                      message.error(publishingMessage(e)),
+                                    )
                                 }
                               >
                                 {row.errorCode === "VERIFICATION_REQUIRED"
                                   ? "去验证"
-                                  : "查看账号"}
+                                  : row.errorCode === "LOGIN_REQUIRED"
+                                    ? "登录账号"
+                                    : "查看账号"}
                               </Button>
                             )}
                           {row.kind === "message" &&

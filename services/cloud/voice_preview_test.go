@@ -9,6 +9,26 @@ import (
 	"time"
 )
 
+func TestPreviewFirstCallerCancels(t *testing.T) {
+	var cache voicePreviewCache
+	ctx, cancel := context.WithCancel(t.Context())
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, e := cache.load(ctx, "v", time.Minute, func(work context.Context) (string, error) { close(started); <-release; return "audio", work.Err() })
+		done <- e
+	}()
+	<-started
+	cancel()
+	if !errors.Is(<-done, context.Canceled) {
+		t.Fatal("caller still waiting")
+	}
+	close(release)
+	a, e := cache.load(t.Context(), "v", time.Minute, func(context.Context) (string, error) { t.Fatal("duplicate synthesis"); return "", nil })
+	if e != nil || a != "audio" {
+		t.Fatal(a, e)
+	}
+}
 func TestVoicePreviewCacheCollapsesConcurrentMisses(t *testing.T) {
 	var cache voicePreviewCache
 	var calls atomic.Int32
@@ -17,7 +37,7 @@ func TestVoicePreviewCacheCollapsesConcurrentMisses(t *testing.T) {
 	release := make(chan struct{})
 	for range 8 {
 		wg.Go(func() {
-			audio, err := cache.load(t.Context(), "same-preview", time.Minute, func() (string, error) {
+			audio, err := cache.load(t.Context(), "same-preview", time.Minute, func(context.Context) (string, error) {
 				if calls.Add(1) == 1 {
 					close(started)
 				}
@@ -37,7 +57,7 @@ func TestVoicePreviewCacheCollapsesConcurrentMisses(t *testing.T) {
 	}
 	cache.entries["same-preview"] = voicePreviewEntry{audio: "old", expires: time.Now().Add(-time.Second)}
 	for range 2 {
-		_, _ = cache.load(t.Context(), "same-preview", time.Minute, func() (string, error) {
+		_, _ = cache.load(t.Context(), "same-preview", time.Minute, func(context.Context) (string, error) {
 			calls.Add(1)
 			return "", errors.New("provider failed")
 		})

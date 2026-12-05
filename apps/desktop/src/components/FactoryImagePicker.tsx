@@ -11,7 +11,7 @@ import {
   Select,
   Space,
   Spin,
-  message,
+  App,
 } from "antd";
 import { Link } from "react-router-dom";
 import { factoryRequest } from "./factoryClient";
@@ -64,7 +64,7 @@ export function FactoryImagePicker({
     slot?: number;
   } | null>(null);
   const [downloading, setDownloading] = useState(false);
-  const [toast, holder] = message.useMessage();
+  const { message: toast } = App.useApp();
   const property = properties[index];
   const materials = useQuery({
     queryKey: ["factory-image-materials", property.id],
@@ -203,7 +203,6 @@ export function FactoryImagePicker({
         </div>
       }
     >
-      {holder}
       <div className="factory-image-toolbar">
         <Space wrap>
           {properties.length > 1 ? (

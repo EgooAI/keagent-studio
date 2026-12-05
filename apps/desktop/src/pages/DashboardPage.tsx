@@ -22,6 +22,7 @@ import {
   type FactoryList,
 } from "../components/factoryClient";
 import { FactoryPhaseTag } from "../components/FactoryResult";
+import { theaterProgress } from "../lib/productionResults";
 import { useWorkspace } from "../lib/workspace";
 import "./DashboardPage.css";
 
@@ -99,7 +100,7 @@ export default function DashboardPage() {
           <div>
             <span className="command-hero-eyebrow">
               <Sparkles size={13} aria-hidden="true" />
-              AI来客 · 极速创作总控台
+              温度家 · 极速创作总控台
             </span>
             <h1 id="command-hero-title">{data.profile.name}的创作空间</h1>
             <p className="command-hero-desc">
@@ -378,6 +379,7 @@ export default function DashboardPage() {
                       <td>
                         <Link
                           className="dashboard-property-link"
+                          title={row.propertyTitle}
                           to={
                             row.artifactId && row.phase === "archived"
                               ? `/publish/${row.artifactId}`
@@ -397,10 +399,10 @@ export default function DashboardPage() {
                           </span>
                         </Link>
                       </td>
-                      <td>{row.templateName}</td>
+                      <td title={row.templateName}>{row.templateName}</td>
                       <td>
                         {row.phase === "running"
-                          ? `渲染进度 ${row.progress}%`
+                          ? `渲染进度 ${theaterProgress(row)}%`
                           : phaseLabel[row.phase]}
                       </td>
                       <td>

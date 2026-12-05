@@ -23,6 +23,7 @@ function registerAuth(
   devOrigin = "http://127.0.0.1:5173",
   onReconciled,
   releaseOrigin,
+  publishingBusy = () => false,
 ) {
   const { PanoramaWorkflow } = require("./panorama/workflow.cjs");
   const workflow = new PanoramaWorkflow(
@@ -95,6 +96,17 @@ function registerAuth(
     },
     async (operation, payload, signal) => {
       signal?.throwIfAborted();
+      const billingTask =
+        payload?.billingContext?.taskId ||
+        (operation === "reserve-video-hold" && payload?.taskId);
+      if (billingTask && verifiedUserId) {
+        const generation = identityGeneration;
+        await workflow.flushVideoRelease(
+          workflow.owner(verifiedUserId),
+          billingTask,
+        );
+        if (generation !== identityGeneration) throw Error("登录状态已变更");
+      }
       const result = await request(
         operation === "release-video-hold" || operation === "reserve-video-hold"
           ? `/v1/credits/${operation}`
@@ -197,14 +209,21 @@ function registerAuth(
     },
   );
   identityListeners.add(() => workflow.publicMusic.stop());
-  let lease;
-  const timers = require("node:timers");
-  function renewLease() {
-    timers.clearTimeout(lease);
-    lease = timers.setTimeout(() => {
-      clearAccess();
-    }, 90000);
-    lease.unref();
+  let offlineSince;
+  function localWorkPending() {
+    return Boolean(
+      publishingBusy() ||
+      workflow.active?.size ||
+      workflow.sourceFlight?.size ||
+      workflow.previews?.size ||
+      Array.from(workflow.vrImports?.values() || []).some(
+        (job) => job.pending,
+      ) ||
+      workflow.queue?.preparing?.size ||
+      workflow.queue?.rendering ||
+      workflow.queue?.archiving ||
+      library.uploading,
+    );
   }
   let previewSession;
   async function previewIdentity() {
@@ -249,18 +268,17 @@ function registerAuth(
     app.getPath("userData"),
   );
   identityListeners.add(beike.stop);
-  app.on("before-quit", beike.stop);
   const installationFile = path.join(
     app.getPath("userData"),
     "installation-id",
   );
-  const installation = fs.existsSync(installationFile)
+  let installation = fs.existsSync(installationFile)
     ? fs.readFileSync(installationFile, "utf8")
     : crypto.randomUUID();
   if (!fs.existsSync(installationFile))
     fs.writeFileSync(installationFile, installation, { mode: 0o600 });
   function clearAccess() {
-    timers.clearTimeout(lease);
+    offlineSince = undefined;
     workflow.stop();
     for (const listener of identityListeners) listener();
     identityGeneration++;
@@ -348,6 +366,17 @@ function registerAuth(
           durationMs: Math.min(86400000, Math.max(0, Date.now() - started)),
         });
     };
+    const longRequest = [
+      "/v1/panorama/script-vision",
+      "/v1/panorama/script-narration",
+      "/v1/panorama/opening-asr",
+      "/v1/voices/create",
+      "/v1/admin/ai-config/test",
+      "/v1/admin/ai-config/verify-enable",
+    ].includes(route);
+    const timeout = AbortSignal.timeout(
+      longRequest ? 310000 : binary ? 240000 : 65000,
+    );
     const response = await fetch((business ? apiBase : base) + route, {
       method: body === undefined ? "GET" : "POST",
       headers: {
@@ -360,12 +389,7 @@ function registerAuth(
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "error",
-      signal: signal
-        ? AbortSignal.any([
-            signal,
-            AbortSignal.timeout(binary ? 240000 : 65000),
-          ])
-        : AbortSignal.timeout(65000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     }).catch((error) => {
       logResult(
         0,
@@ -431,15 +455,12 @@ function registerAuth(
             win.webContents.send("identity:expired", data.error.message);
       }
       if (response.status === 401 || expired) clear();
-      if (
+      else if (
         business &&
         response.status === 403 &&
         (route === "/v1/session" || route === "/v1/devices/register")
       ) {
-        startup.length = 0;
-        verifiedUserId = undefined;
-        workflow.stop();
-        for (const listener of identityListeners) listener();
+        if (verifiedUserId || route === "/v1/session") clear();
       }
       throw Object.assign(
         new Error(data.error?.message || data.message || "服务请求失败"),
@@ -449,7 +470,7 @@ function registerAuth(
     if (route === "/v1/session") {
       if (verifiedUserId && verifiedUserId !== data.userId) startup.length = 0;
       verifiedUserId = data.userId;
-      renewLease();
+      offlineSince = undefined;
       if (workflow.stores) {
         const userId = data.userId;
         try {
@@ -468,6 +489,11 @@ function registerAuth(
         } catch (error) {
           console.error("无法恢复本机生产队列", error);
         }
+        void workflow
+          .retryVideoReleases(workflow.owner(data.userId))
+          .catch((error) =>
+            console.warn("恢复冻结积分释放失败", error.message),
+          );
         library.wake(data.userId);
         diagnostics.wake(workflow.owner(data.userId));
       }
@@ -530,7 +556,7 @@ function registerAuth(
       catalog.operations[key];
     if (method === "diagnostics.login-export" && !verifiedUserId) {
       const chosen = await dialog.showSaveDialog({
-        defaultPath: "AI来客-登录诊断.jsonl",
+        defaultPath: "温度家-登录诊断.jsonl",
         filters: [{ name: "诊断日志", extensions: ["jsonl"] }],
       });
       if (chosen.canceled || !chosen.filePath || verifiedUserId) return false;
@@ -921,18 +947,40 @@ function registerAuth(
       if (!result.next) throw new Error("服务器未返回有效凭据");
       token = result.next;
       const identity = (await request("/api/session")).data;
-      deviceId = crypto
-        .createHash("sha256")
-        .update(`${installation}:${identity.userId}`)
-        .digest("hex");
+      const deviceForInstallation = () =>
+        crypto
+          .createHash("sha256")
+          .update(`${installation}:${identity.userId}`)
+          .digest("hex");
+      deviceId = deviceForInstallation();
       try {
         const registration = {
           id: deviceId,
           name: require("node:os").hostname(),
           platform: process.platform,
         };
+        const register = async (takeover = false) => {
+          const send = () =>
+            request("/v1/devices/register", {
+              ...registration,
+              id: deviceId,
+              takeover,
+            });
+          try {
+            await send();
+          } catch (error) {
+            if (error.code !== "DEVICE_REVOKED" || error.status !== 403)
+              throw error;
+            const next = crypto.randomUUID();
+            fs.writeFileSync(installationFile + ".tmp", next, { mode: 0o600 });
+            fs.renameSync(installationFile + ".tmp", installationFile);
+            installation = next;
+            deviceId = deviceForInstallation();
+            await send();
+          }
+        };
         try {
-          await request("/v1/devices/register", registration);
+          await register();
         } catch (error) {
           if (error.code !== "DEVICE_IN_USE") throw error;
           const choice = await dialog.showMessageBox({
@@ -944,10 +992,7 @@ function registerAuth(
             cancelId: 0,
           });
           if (choice.response !== 1) throw new Error("已取消切换");
-          await request("/v1/devices/register", {
-            ...registration,
-            takeover: true,
-          });
+          await register(true);
         }
         save();
       } catch (error) {
@@ -979,6 +1024,26 @@ function registerAuth(
           throw new Error("登录状态已变更");
         return (await request("/v1/session")).data;
       } catch (error) {
+        if (
+          generation === identityGeneration &&
+          verifiedUserId &&
+          (!error.status || error.status >= 500 || error.status === 408)
+        ) {
+          offlineSince ??= Date.now();
+          if (
+            Date.now() - offlineSince >= 24 * 3600_000 &&
+            !localWorkPending()
+          ) {
+            clear();
+            return {
+              error: {
+                status: 401,
+                message: "长时间未能验证身份，请联网后重新登录",
+              },
+            };
+          }
+        }
+        if (generation === identityGeneration && error.status === 403) clear();
         // Electron discards custom fields on exceptions crossing IPC.
         return { error: { status: error.status || 0, message: error.message } };
       }
@@ -995,7 +1060,11 @@ function registerAuth(
       return audio;
     }
     if (method.startsWith("library.")) {
-      const user = (await request("/v1/session")).data.userId;
+      const user = ["library.cache-estimate", "library.cache-clean"].includes(
+        method,
+      )
+        ? (await previewIdentity()).userId
+        : (await request("/v1/session")).data.userId;
       return library.action(user, method.slice(8), args[0]);
     }
     if (
@@ -1205,6 +1274,8 @@ function registerAuth(
       const identity = [
         "panorama.factory-shot-preview",
         "panorama.factory-materials",
+        "panorama.factory-list",
+        "panorama.factory-detail",
       ].includes(method)
         ? await previewIdentity()
         : cachedCatalog ||
@@ -1299,9 +1370,9 @@ function registerAuth(
     }
     if (method === "getWorkspace") {
       const generation = identityGeneration;
-      const [{ data: workspace }, { data: identity }] = await Promise.all([
+      const [{ data: workspace }, identity] = await Promise.all([
         request("/v1/workspace"),
-        request("/v1/session"),
+        previewIdentity(),
       ]);
       if (generation !== identityGeneration) throw new Error("请重新登录");
       return {
@@ -1431,8 +1502,25 @@ function registerAuth(
       throw Error("拖入文件无效");
     return observedDispatch(event, method, [input || {}], paths, clickId);
   });
-  app.on("will-quit", () => workflow.stop());
   return {
+    shutdown() {
+      const pending = [...workflow.active.values()].map((job) => job.promise);
+      for (const job of workflow.vrImports.values())
+        if (job.pending) pending.push(job.pending);
+      pending.push(
+        ...workflow.queue.steps,
+        ...workflow.sourceFlight.values(),
+        beike.stop(),
+      );
+      workflow.stop();
+      library.stop();
+      workflow.publicMusic.stop();
+      pending.push(require("./panorama/media-command.cjs").stopMediaChildren());
+      return Promise.allSettled(pending);
+    },
+    get renderBusy() {
+      return Boolean(workflow.active.size || workflow.queue.rendering);
+    },
     lifecycle,
     platformAction(user, method, id, code, detail, taskId) {
       const action = "platform." + method;

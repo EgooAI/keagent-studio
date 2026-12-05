@@ -19,7 +19,7 @@ import {
   Tabs,
   Tag,
   Upload,
-  message,
+  App,
 } from "antd";
 import {
   Mic,
@@ -53,7 +53,7 @@ import { PageHeader } from "../components/common";
 import { useWorkspace } from "../lib/workspace";
 import "./settings.css";
 
-function systemPreview() {
+function systemPreview(message: ReturnType<typeof App.useApp>["message"]) {
   if (!("speechSynthesis" in window)) {
     message.info("当前环境不支持系统语音试听");
     return;
@@ -74,6 +74,7 @@ type BeikeAccountRecord = {
 };
 
 function BeikeAccount() {
+  const { message } = App.useApp();
   const [busy, setBusy] = useState<"login" | "check">();
   const client = useQueryClient();
   const [failedOperation, setFailedOperation] = useState("");
@@ -204,6 +205,7 @@ export default function SettingsPage({
 }: {
   onLogout?: () => Promise<void>;
 }) {
+  const { message } = App.useApp();
   const { section = "account" } = useParams();
   const navigate = useNavigate();
   const screens = Grid.useBreakpoint();
@@ -306,7 +308,7 @@ export default function SettingsPage({
               size="small"
               icon={<Play size={13} />}
               disabled={voice.status !== "ready"}
-              onClick={systemPreview}
+              onClick={() => systemPreview(message)}
             >
               试听
             </Button>
@@ -568,11 +570,22 @@ export default function SettingsPage({
   );
   const about = (
     <>
-      <h2>关于 AI来客</h2>
+      <h2>关于 温度家</h2>
       <div className="settings-profile">
         <img src="./keagent-icon.png" width="54" height="54" alt="" />
         <div>
-          <strong style={{ fontSize: 20 }}>AI来客</strong>
+          <img
+            className="brand-img-light"
+            src="./brand-wordmark.png"
+            alt="温度家"
+            style={{ height: 28, width: "auto", objectFit: "contain" }}
+          />
+          <img
+            className="brand-img-dark"
+            src="./brand-wordmark-light.png"
+            alt="温度家"
+            style={{ height: 28, width: "auto", objectFit: "contain" }}
+          />
         </div>
       </div>
       <p style={{ color: "#667085", maxWidth: 640, lineHeight: 1.8 }}>
@@ -658,7 +671,7 @@ export default function SettingsPage({
       <PageHeader title="设置" description="管理账号、素材和工作环境。" />
       <section className="settings-workspace" aria-label="工作区设置">
         <Tabs
-          tabPosition={screens.lg ? "left" : "top"}
+          tabPlacement={screens.lg ? "start" : "top"}
           activeKey={
             items.some((item) => item.key === section)
               ? section

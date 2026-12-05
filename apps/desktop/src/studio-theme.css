@@ -1,5 +1,5 @@
 /* ============================================================================
-   AI来客 · 极夜空间设计系统 (Luminous Spatial Studio)
+   温度家 · 极夜空间设计系统 (Luminous Spatial Studio)
    支持极夜影棚（默认深色）与明净工作台（浅色）一键切换
    ============================================================================ */
 
@@ -171,6 +171,29 @@
 .brand strong {
   color: var(--ink);
   letter-spacing: -0.02em;
+}
+.brand-wordmark-slot {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+.brand-wordmark {
+  display: block;
+  height: 22px;
+  width: auto;
+  object-fit: contain;
+}
+.brand-img-light {
+  display: none;
+}
+.brand-img-dark {
+  display: block;
+}
+:root[data-theme="light"] .brand-img-light {
+  display: block;
+}
+:root[data-theme="light"] .brand-img-dark {
+  display: none;
 }
 .brand small {
   color: var(--muted);

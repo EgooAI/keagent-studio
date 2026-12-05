@@ -235,6 +235,48 @@ function openingDuration(info) {
   if (!video) return NaN;
   return Number(video.duration) || Number(info.format?.duration);
 }
+function hdrVideo(info) {
+  const v = info?.streams?.find(
+    (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
+  );
+  return v &&
+    (["arib-std-b67", "smpte2084"].includes(v.color_transfer) ||
+      [v.color_primaries, v.color_space].some((x) => x?.startsWith("bt2020")))
+    ? v
+    : undefined;
+}
+const hdrFilters = new Map();
+async function openingColor(info, cwd, signal) {
+  const v = hdrVideo(info);
+  if (!v) return "";
+  const bin = ffmpeg();
+  let probe = hdrFilters.get(bin);
+  if (!probe) {
+    probe = run(
+      bin,
+      ["-hide_banner", "-filters"],
+      cwd,
+      AbortSignal.timeout(5000),
+    )
+      .then((out) => /\bzscale\s/.test(out) && /\btonemap\s/.test(out))
+      .catch(() => {
+        if (hdrFilters.get(bin) === probe) hdrFilters.delete(bin);
+        return false;
+      });
+    hdrFilters.set(bin, probe);
+  }
+  const supported = await probe;
+  signal?.throwIfAborted();
+  if (!supported)
+    return "scale=in_color_matrix=bt2020:out_color_matrix=bt709,format=yuv420p,";
+  const transfer =
+    v.color_transfer === "smpte2084"
+      ? "smpte2084"
+      : v.color_transfer === "arib-std-b67"
+        ? "arib-std-b67"
+        : "bt709";
+  return `zscale=pin=bt2020:p=bt709:min=bt2020nc:m=gbr:tin=${transfer}:t=linear:npl=100,format=gbrpf32le,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=limited,format=yuv420p,`;
+}
 function compatibleIntro(info) {
   const video = info?.streams?.filter(
     (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
@@ -242,6 +284,7 @@ function compatibleIntro(info) {
   const audio = info?.streams?.filter((s) => s.codec_type === "audio");
   return (
     video?.length === 1 &&
+    !hdrVideo(info) &&
     video[0].codec_name === "h264" &&
     video[0].pix_fmt === "yuv420p" &&
     audio.length <= 1 &&
@@ -293,6 +336,7 @@ async function cropIntro(
     options.holdFrame ||
     seconds >= maxSeconds - tolerance ||
     (seconds != null && seconds <= 2 + tolerance);
+  const color = await openingColor(options.info, cwd, signal);
   await openingStep("opening_transcode", () =>
     run(
       ffmpeg(),
@@ -312,10 +356,21 @@ async function cropIntro(
         "-map_metadata",
         "-1",
         "-vf",
-        (options.videoEnd ? `trim=duration=${options.videoEnd},` : "") +
+        color +
+          (options.videoEnd ? `trim=duration=${options.videoEnd},` : "") +
           "pad=ceil(iw/2)*2:ceil(ih/2)*2" +
           (alignFrames ? ",fps=30" : "") +
           (options.holdFrame ? ",tpad=stop_mode=clone:stop=-1" : ""),
+        ...(color
+          ? [
+              "-color_primaries",
+              "bt709",
+              "-color_trc",
+              "bt709",
+              "-colorspace",
+              "bt709",
+            ]
+          : []),
         "-pix_fmt",
         "yuv420p",
         "-c:v",
@@ -396,6 +451,7 @@ async function prepareOpening(file, scratch, signal, seconds) {
   let trimmed;
   if (issue?.kind === "tail" && issue.video >= 2) {
     await cropIntro(file, issue.video, scratch, signal, format, {
+      info: check.info,
       output: "trimmed.mp4",
       recover: seconds !== undefined,
     });
@@ -429,6 +485,7 @@ async function prepareOpening(file, scratch, signal, seconds) {
   )
     return { file, duration: checkedOpeningDuration(check) };
   await cropIntro(file, target, scratch, signal, format, {
+    info: check.info,
     holdFrame: issue?.kind === "tail",
     recover: issue?.kind === "damaged" || seconds !== undefined,
   });
@@ -500,7 +557,7 @@ async function playableIntro(file) {
     const folder = path.join(
       path.dirname(path.dirname(file)),
       "cache",
-      "opening-video-v2",
+      hdrVideo(check.info) ? "opening-video-hdr-v3" : "opening-video-v2",
     );
     const target = path.join(folder, path.basename(file));
     const duration =
@@ -519,6 +576,7 @@ async function playableIntro(file) {
     const scratch = await fs.mkdtemp(path.join(folder, "convert-"));
     try {
       await cropIntro(file, duration, scratch, signal, check.format, {
+        info: check.info,
         videoEnd: check.master?.videoEnd,
         holdFrame: check.master && check.master.videoEnd < duration - 0.001,
         recover: check.master?.edited,
@@ -1138,10 +1196,20 @@ function fieldOfView(width, height, shortTour) {
 function coverProjection(width, height, hFov, vFov, yaw) {
   return `v360=input=e:output=flat:w=${width}:h=${height}:h_fov=${hFov}:v_fov=${vFov}:yaw=${yaw}`;
 }
-async function previewCoverImage(ownerDir, scene, portrait, shortTour) {
+async function previewCoverImage(
+  ownerDir,
+  scene,
+  portrait,
+  shortTour,
+  cancellation,
+) {
+  const timeout = AbortSignal.timeout(12000);
+  const signal = cancellation
+    ? AbortSignal.any([timeout, cancellation])
+    : timeout;
   const [w, h] = portrait ? [360, 640] : [640, 360];
   const { hFov } = videoLenses[portrait ? "9:16" : "16:9"];
-  const src = await source(ownerDir, scene, 1024);
+  const src = await source(ownerDir, scene, 1024, signal);
   const jpeg = await run(
     ffmpeg(),
     [
@@ -1160,7 +1228,7 @@ async function previewCoverImage(ownerDir, scene, portrait, shortTour) {
       "pipe:1",
     ],
     ownerDir,
-    undefined,
+    signal,
     undefined,
     "buffer",
   );
@@ -1277,6 +1345,7 @@ async function render(
       : `${scene.room}${job.sample ? " · 独立测试场景，非在售房源" : ""}`;
     const key = hash([
       "render-v9-cover-title",
+      ...(original && hdrVideo(original.info) ? ["hdr-sdr-v1"] : []),
       ...(listingFrame && coverCard && width < height
         ? ["portrait-cover-safe-zone-v2"]
         : []),
@@ -1372,10 +1441,14 @@ async function render(
         openingFit === "cover"
           ? `increase:force_divisible_by=2:reset_sar=1,crop=${width}:${height}`
           : `decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
+      const color = openingVideo
+        ? await openingColor(original.info, cache, signal)
+        : "";
       const base = spatialClip
         ? `trim=start_frame=${spatialClip.offsetFrames}:end_frame=${spatialClip.offsetFrames + frames},setpts=PTS-STARTPTS,scale=${width}:${height},setsar=1`
         : openingVideo
-          ? (original.master
+          ? color +
+            (original.master
               ? `trim=duration=${original.master.videoEnd},`
               : "") +
             `scale=${width}:${height}:force_original_aspect_ratio=${openingScale},setsar=1,tpad=stop_mode=clone:stop=-1`
@@ -1391,6 +1464,7 @@ async function render(
       try {
         const copied =
           uploadedOpening &&
+          !color &&
           !overlayRequired &&
           !tail &&
           (await copyOpening(
@@ -1421,6 +1495,16 @@ async function render(
                   : "") +
                 (overlayRequired ? `,ass=${ass}` : ""),
               ...(openingVideo ? ["-map_metadata", "-1"] : []),
+              ...(color
+                ? [
+                    "-color_primaries",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
+                    "-colorspace",
+                    "bt709",
+                  ]
+                : []),
               "-an",
               "-frames:v",
               String(frames),
@@ -1440,12 +1524,12 @@ async function render(
             ],
             cache,
             signal,
-            (time) =>
-              onProgress(
-                index,
-                Math.min(time / segment.duration, 1),
-                shots.length,
-              ),
+            (time) => {
+              if (!Number.isFinite(time) || time < 0) return;
+              const fraction =
+                segment.duration > 0 ? Math.min(time / segment.duration, 1) : 1;
+              onProgress(index, fraction, shots.length);
+            },
           );
         signal.throwIfAborted();
         await fs.rename(path.join(cache, temp), path.join(cache, name));

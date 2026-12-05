@@ -226,9 +226,10 @@ func releaseHoldByKeyTx(ctx context.Context, tx *sql.Tx, owner, op, key, reason 
 }
 func (s *server) releaseVideoHold(ctx context.Context, a actor, body []byte) (any, error) {
 	var in struct {
-		TaskID string `json:"taskId"`
+		TaskID    string `json:"taskId"`
+		ReleaseID string `json:"releaseId"`
 	}
-	if json.Unmarshal(body, &in) != nil || !creditTaskID.MatchString(in.TaskID) {
+	if json.Unmarshal(body, &in) != nil || !creditTaskID.MatchString(in.TaskID) || (in.ReleaseID != "" && !creditTaskID.MatchString(in.ReleaseID)) {
 		return nil, fail(422, "视频任务编号无效")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -238,6 +239,19 @@ func (s *server) releaseVideoHold(ctx context.Context, a actor, body []byte) (an
 	defer tx.Rollback()
 	if err = channelLock(ctx, tx, "billing:"+a.UserID+":video_produce:"+in.TaskID); err != nil {
 		return nil, err
+	}
+	if in.ReleaseID != "" {
+		res, e := tx.ExecContext(ctx, `INSERT INTO keagent_video_release_receipt VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, a.UserID, in.TaskID, in.ReleaseID)
+		if e != nil {
+			return nil, e
+		}
+		n, e := res.RowsAffected()
+		if e != nil {
+			return nil, e
+		}
+		if n == 0 {
+			return object{"ok": true}, nil
+		}
 	}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM keagent_credit_artifact_task WHERE owner_id=$1 AND task_id=$2)`, a.UserID, in.TaskID).Scan(&exists); err != nil {

@@ -127,9 +127,13 @@ func TestPrivateDiagnosticReplayDownloadAndExpiry(t *testing.T) {
 	var stored []byte
 	var puts int
 	var deleted bool
+	s.db.SetMaxOpenConns(1)
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		if (r.Method == "PUT" || r.Method == "DELETE") && s.db.Stats().InUse != 0 {
+			t.Error("database connection held during diagnostics transfer")
+		}
 		switch r.Method {
 		case "PUT":
 			if r.Header.Get("Authorization") == "" || r.Header.Get("x-oss-object-acl") != "private" {

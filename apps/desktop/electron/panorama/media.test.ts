@@ -3,6 +3,16 @@ import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
 const { panoramaShots, cameraCommands, spatialRuns } = require("./media.cjs");
+const { parseOutTimeUs } = require("./media-command.cjs");
+
+it("ignores N/A and negative ffmpeg progress timestamps while parsing valid microseconds", () => {
+  expect(parseOutTimeUs("out_time_us=N/A")).toBeUndefined();
+  expect(parseOutTimeUs("out_time_us=N/A\r")).toBeUndefined();
+  expect(parseOutTimeUs("out_time_us=-577014")).toBeUndefined();
+  expect(parseOutTimeUs("frame=12")).toBeUndefined();
+  expect(parseOutTimeUs("out_time_us=0")).toBe(0);
+  expect(parseOutTimeUs("out_time_us=2500000\r")).toBe(2.5);
+});
 
 it("renders uploaded opening captions at the original timestamps without a scene label", () => {
   const { openingSubtitles } = require("./media.cjs");

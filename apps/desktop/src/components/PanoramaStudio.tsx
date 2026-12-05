@@ -374,11 +374,11 @@ function StudioWizard({ owner }: { owner: string }) {
   }, [blocker, modal]);
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !openingDirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [dirty, openingDirty]);
 
   // 同步外部跳转（例如从工作台或「作品与发布」点击某条待核对任务进入 ?taskId=...）
   const linkedFromPublish =
@@ -920,13 +920,18 @@ function StudioWizard({ owner }: { owner: string }) {
     refetchDetail,
   ]);
 
+  const samePhase = focused && loaded && focused.phase === loaded.phase;
+  const useFocused =
+    samePhase &&
+    Number.isFinite(focused.progress) &&
+    (!Number.isFinite(loaded.progress) || focused.progress >= loaded.progress);
   const row =
     loaded &&
-    (focused
+    (useFocused
       ? {
           ...loaded,
           progress: focused.progress,
-          stage: focused.stage,
+          stage: focused.stage ?? loaded.stage,
         }
       : loaded);
 
@@ -1317,7 +1322,7 @@ function StudioWizard({ owner }: { owner: string }) {
       const msg = error instanceof Error ? error.message : String(error);
       if (msg.includes("未知的工厂操作")) {
         throw new Error(
-          "当前桌面主进程尚未加载最新代码，请从系统托盘退出 AI来客 后重新启动桌面窗口，再点击重新生成文案",
+          "当前桌面主进程尚未加载最新代码，请从系统托盘退出 温度家 后重新启动桌面窗口，再点击重新生成文案",
         );
       }
       throw error;
@@ -1762,7 +1767,7 @@ function StudioWizard({ owner }: { owner: string }) {
           showIcon
           type="info"
           title="请在本地桌面客户端制作视频"
-          description="网页预览模式仅用于查看界面与房源资产，本机 FFmpeg 选镜、渲染与封面合成需在 AI来客 桌面客户端中执行。"
+          description="网页预览模式仅用于查看界面与房源资产，本机 FFmpeg 选镜、渲染与封面合成需在 温度家 桌面客户端中执行。"
           action={<Link to="/properties">管理房源与素材</Link>}
         />
       ) : (

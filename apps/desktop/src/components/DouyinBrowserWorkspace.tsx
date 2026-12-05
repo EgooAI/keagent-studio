@@ -43,12 +43,15 @@ export default function DouyinBrowserWorkspace() {
   useEffect(() => {
     if (!tab || !viewport.current) return;
     const element = viewport.current;
-    const update = () => {
+    let frame = 0;
+    let previous = "";
+    const measure = () => {
+      frame = 0;
       const bounds = element.getBoundingClientRect();
       const overlay = !!document.querySelector(
         ".ant-modal-wrap:not([style*='display: none']), .ant-drawer-open, .ant-popover:not(.ant-popover-hidden), .ant-select-dropdown:not(.ant-select-dropdown-hidden)",
       );
-      void douyinDesktop("browser.viewport", {
+      const geometry = {
         accountId: tab.accountId,
         bounds: {
           x: bounds.x,
@@ -57,7 +60,20 @@ export default function DouyinBrowserWorkspace() {
           height: bounds.height,
         },
         visible: !locked && !overlay && !document.hidden,
-      }).catch(() => {});
+      };
+      const key = JSON.stringify(geometry);
+      if (key === previous) return;
+      previous = key;
+      void douyinDesktop("browser.viewport", geometry).catch(() => {
+        if (previous === key) previous = "";
+      });
+    };
+    const update = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    const visibility = () => {
+      cancelAnimationFrame(frame);
+      measure();
     };
     const resize = new ResizeObserver(update);
     resize.observe(element);
@@ -69,13 +85,14 @@ export default function DouyinBrowserWorkspace() {
       attributeFilter: ["class", "style"],
     });
     window.addEventListener("resize", update);
-    document.addEventListener("visibilitychange", update);
+    document.addEventListener("visibilitychange", visibility);
     update();
     return () => {
+      cancelAnimationFrame(frame);
       resize.disconnect();
       observer.disconnect();
       window.removeEventListener("resize", update);
-      document.removeEventListener("visibilitychange", update);
+      document.removeEventListener("visibilitychange", visibility);
       void douyinDesktop("browser.viewport", {
         accountId: tab.accountId,
         bounds: { x: 0, y: 0, width: 0, height: 0 },

@@ -27,7 +27,7 @@ type voicePreviewCache struct {
 	flights map[string]*voicePreviewFlight
 }
 
-func (cache *voicePreviewCache) load(ctx context.Context, key string, ttl time.Duration, synthesize func() (string, error)) (string, error) {
+func (cache *voicePreviewCache) load(ctx context.Context, key string, ttl time.Duration, synthesize func(context.Context) (string, error)) (string, error) {
 	cache.mu.Lock()
 	if entry, found := cache.entries[key]; found && time.Now().Before(entry.expires) {
 		cache.mu.Unlock()
@@ -49,31 +49,40 @@ func (cache *voicePreviewCache) load(ctx context.Context, key string, ttl time.D
 	cache.flights[key] = pending
 	cache.mu.Unlock()
 
-	pending.audio, pending.err = synthesize()
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	defer close(pending.done)
-	delete(cache.flights, key)
-	if pending.err == nil && len(pending.audio) <= maxVoicePreviewAudio {
-		if cache.entries == nil {
-			cache.entries = make(map[string]voicePreviewEntry)
-		}
-		now := time.Now()
-		var oldestKey string
-		var oldest time.Time
-		for id, entry := range cache.entries {
-			if !now.Before(entry.expires) {
-				delete(cache.entries, id)
-			} else if oldestKey == "" || entry.expires.Before(oldest) {
-				oldestKey, oldest = id, entry.expires
+	go func() {
+		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
+		defer cancel()
+		pending.audio, pending.err = synthesize(work)
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		defer close(pending.done)
+		delete(cache.flights, key)
+		if pending.err == nil && len(pending.audio) <= maxVoicePreviewAudio {
+			if cache.entries == nil {
+				cache.entries = make(map[string]voicePreviewEntry)
 			}
+			now := time.Now()
+			var oldestKey string
+			var oldest time.Time
+			for id, entry := range cache.entries {
+				if !now.Before(entry.expires) {
+					delete(cache.entries, id)
+				} else if oldestKey == "" || entry.expires.Before(oldest) {
+					oldestKey, oldest = id, entry.expires
+				}
+			}
+			if len(cache.entries) >= maxVoicePreviewEntries {
+				delete(cache.entries, oldestKey)
+			}
+			cache.entries[key] = voicePreviewEntry{audio: pending.audio, expires: now.Add(ttl)}
 		}
-		if len(cache.entries) >= maxVoicePreviewEntries {
-			delete(cache.entries, oldestKey)
-		}
-		cache.entries[key] = voicePreviewEntry{audio: pending.audio, expires: now.Add(ttl)}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-pending.done:
+		return pending.audio, pending.err
 	}
-	return pending.audio, pending.err
 }
 
 func (s *server) previewSynthesizedVoice(ctx context.Context, a actor, owner, voiceID, language, speaker, resource string) (any, error) {
@@ -93,7 +102,7 @@ func (s *server) previewSynthesizedVoice(ctx context.Context, a actor, owner, vo
 	if owner != "" {
 		ttl = 5 * time.Minute
 	}
-	audio, err := s.voicePreviews.load(ctx, key, ttl, func() (string, error) {
+	audio, err := s.voicePreviews.load(ctx, key, ttl, func(ctx context.Context) (string, error) {
 		providerCtx := s.withProviderUsageReference(ctx, a.UserID, "voice_preview", voiceID, "")
 		result, err := s.synthesizePCM(providerCtx, language, text, speaker, resource, 1)
 		if err != nil {

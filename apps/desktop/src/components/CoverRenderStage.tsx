@@ -171,7 +171,7 @@ export function CoverRenderStage({
               }`}
             >
               {design !== "short-tour" && design !== "classic" && (
-                <span className="cover-overlay-badge">AI来客 · 实景看房</span>
+                <span className="cover-overlay-badge">温度家 · 实景看房</span>
               )}
               <span className="cover-overlay-line1">
                 {lines[0] || property.community || property.title}

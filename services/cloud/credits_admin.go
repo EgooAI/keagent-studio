@@ -134,11 +134,11 @@ FROM (
          COALESCE(u.email,'') AS email,
          COALESCE(p.plan_type,'personal') AS plan_type,
          COALESCE(st.name,'') AS store_name,
-         COALESCE(SUM(CASE WHEN l.kind='purchased' THEN l.remaining ELSE 0 END),0) AS purchased_available,
+         COALESCE(SUM(CASE WHEN l.kind='purchased' AND (l.expires_at IS NULL OR l.expires_at>now()) THEN l.remaining ELSE 0 END),0) AS purchased_available,
          COALESCE(SUM(CASE WHEN l.kind='purchased' THEN l.held ELSE 0 END),0) AS purchased_held,
-         COALESCE(SUM(CASE WHEN l.kind='granted' THEN l.remaining ELSE 0 END),0) AS granted_available,
+         COALESCE(SUM(CASE WHEN l.kind='granted' AND (l.expires_at IS NULL OR l.expires_at>now()) THEN l.remaining ELSE 0 END),0) AS granted_available,
          COALESCE(SUM(CASE WHEN l.kind='granted' THEN l.held ELSE 0 END),0) AS granted_held,
-         MIN(CASE WHEN l.kind='granted' AND l.remaining>0 THEN l.expires_at END) AS next_expiry
+         MIN(CASE WHEN l.kind='granted' AND l.remaining>0 AND l.expires_at>now() THEN l.expires_at END) AS next_expiry
   FROM keagent_credit_lot l
   LEFT JOIN "user" u ON u.id=l.owner_id
   LEFT JOIN keagent_account_profile p ON p.user_id=l.owner_id
@@ -351,7 +351,7 @@ func (s *server) adminCreditGrant(ctx context.Context, a actor, input object) (a
 		return nil, err
 	}
 	var balance int64
-	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(remaining),0) FROM keagent_credit_lot WHERE owner_id=$1`, ownerID).Scan(&balance); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(remaining),0) FROM keagent_credit_lot WHERE owner_id=$1 AND (expires_at IS NULL OR expires_at>now())`, ownerID).Scan(&balance); err != nil {
 		return nil, err
 	}
 	if err = writeCreditAudit(ctx, tx, a.UserID, "credit.grant", ownerID, object{"result": "succeeded", "kind": kind, "amount": amount, "validityDays": days, "note": note, "lotId": lotID, "balanceBefore": balance - amount, "balanceAfter": balance}); err != nil {

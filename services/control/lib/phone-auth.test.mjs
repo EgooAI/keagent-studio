@@ -95,6 +95,13 @@ test("bound phone login uses the original account, limits OTP use, and revokes s
     ).status,
     400,
   );
+  process.env.KEAGENT_LOCAL_SMS_PORT = "invalid";
+  assert.equal(
+    (await post("phone/send", { purpose: "bind", phone, password }, token))
+      .status,
+    503,
+  );
+  process.env.KEAGENT_LOCAL_SMS_PORT = String(port);
   const binding = await send("bind", { phone, password }, token);
   assert.match(binding.code, /^\d{6}$/);
   assert.equal(
@@ -116,6 +123,28 @@ test("bound phone login uses the original account, limits OTP use, and revokes s
     ).status,
     400,
   );
+  await db.query(
+    "UPDATE keagent_phone_code SET sent_at=now()-interval '70 seconds' WHERE id=$1",
+    [binding.challengeId],
+  );
+  process.env.KEAGENT_LOCAL_SMS_PORT = "invalid";
+  assert.equal(
+    (await post("phone/send", { purpose: "bind", phone, password }, token))
+      .status,
+    503,
+  );
+  assert.equal(
+    Number(
+      (
+        await db.query(
+          "SELECT count(*) FROM keagent_phone_code WHERE phone=$1 AND purpose='bind'",
+          [phone],
+        )
+      ).rows[0].count,
+    ),
+    1,
+  );
+  process.env.KEAGENT_LOCAL_SMS_PORT = String(port);
   assert.equal((await post("phone/verify", binding, token)).status, 200);
   assert.equal((await post("phone/verify", binding, token)).status, 400);
   const login = await send("login", { phone });

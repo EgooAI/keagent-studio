@@ -551,8 +551,20 @@ async function renderRuns(
             }),
             "原始查看器未完整加载已核验的模型与全景图片",
           );
-          const positions = await encode(window, temp, shot, signal, (count) =>
-            onProgress((completedFrames + count) / totalFrames),
+          const positions = await encode(
+            window,
+            temp,
+            shot,
+            signal,
+            (count) => {
+              if (totalFrames > 0)
+                onProgress(
+                  Math.max(
+                    0,
+                    Math.min(1, (completedFrames + count) / totalFrames),
+                  ),
+                );
+            },
           );
           ensure(
             distance(positions[0], from.position) < 0.02 &&
@@ -574,7 +586,8 @@ async function renderRuns(
       }
       results.push({ file, spatial });
       completedFrames += shot.frames;
-      onProgress(completedFrames / totalFrames);
+      if (totalFrames > 0)
+        onProgress(Math.max(0, Math.min(1, completedFrames / totalFrames)));
     }
     return results;
   } finally {

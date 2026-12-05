@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Installer,
     [switch]$CheckOnly
 )
@@ -43,8 +43,8 @@ $installation = Join-Path $scratch 'app'
 $null = New-Item -ItemType Directory -Path $scratch
 $setup = Start-Process -FilePath $package -ArgumentList @('/S', "/D=$installation") -WindowStyle Hidden -PassThru -Wait
 if ($setup.ExitCode -ne 0) { throw "NSIS failed ($($setup.ExitCode))." }
-$executables = @(Get-ChildItem -LiteralPath $installation -File -Filter 'AI*.exe')
-if ($executables.Count -ne 1) { throw 'Could not identify the installed AI-Laike executable.' }
+$executables = @(Get-ChildItem -LiteralPath $installation -File -Filter '温度家.exe')
+if ($executables.Count -ne 1) { throw 'Could not identify the installed 温度家 executable.' }
 $worker = (Get-Item -LiteralPath (Join-Path $installation 'resources/channels-runtime/channels-worker.exe')).FullName
 $binary = (Get-Item -LiteralPath (Join-Path $installation 'resources/channels-browser/chrome.exe')).FullName
 

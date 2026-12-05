@@ -183,7 +183,8 @@ a.dashboard-action:hover,
 
 .dashboard-table {
   width: 100%;
-  min-width: 690px;
+  min-width: 640px;
+  table-layout: fixed;
   border-spacing: 0;
   font-size: 14px;
   text-align: left;
@@ -192,6 +193,8 @@ a.dashboard-action:hover,
 .dashboard-table th,
 .dashboard-table td {
   padding: 8px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dashboard-table th {
@@ -201,22 +204,38 @@ a.dashboard-action:hover,
 
 .dashboard-table th:first-child {
   border-radius: 7px 0 0 7px;
-  width: 35%;
+  width: 34%;
+}
+
+.dashboard-table th:nth-child(2) {
+  width: 18%;
+}
+
+.dashboard-table th:nth-child(3) {
+  width: 15%;
+}
+
+.dashboard-table th:nth-child(4) {
+  width: 13%;
 }
 
 .dashboard-table th:last-child {
   border-radius: 0 7px 7px 0;
+  width: 20%;
 }
 
 .dashboard-table th:last-child,
 .dashboard-table td:last-child {
   text-align: right;
+  white-space: nowrap;
 }
 
 .dashboard-property-link {
   display: inline-flex;
   align-items: center;
   gap: 12px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .dashboard-property-link .dashboard-cover {
@@ -230,6 +249,14 @@ a.dashboard-action:hover,
 
 .dashboard-property-link .dashboard-task-copy {
   gap: 2px;
+  min-width: 0;
+}
+
+.dashboard-property-link .dashboard-task-copy strong,
+.dashboard-property-link .dashboard-task-copy > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dashboard-property-link .dashboard-task-copy > span {

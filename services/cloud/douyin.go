@@ -85,7 +85,11 @@ type douyinLog struct {
 	DurationMS int64  `json:"durationMs,omitempty"`
 	ErrorCode  string `json:"errorCode,omitempty"`
 }
+
+const remoteReconcileCondition = `p.state='unknown' AND (p.heartbeat_at < now()-interval '7 days' OR EXISTS(SELECT 1 FROM keagent_device d WHERE d.id=p.device_id AND d.owner_id=p.owner_id AND d.revoked))`
+
 type douyinRecord struct {
+	RemoteReconcile bool `json:"remoteReconcile,omitempty"`
 	douyinInput
 	ID           string      `json:"id"`
 	OwnerID      string      `json:"ownerId"`
@@ -189,17 +193,28 @@ func readDouyinRecord(ctx context.Context, q exchangeReader, owner, recordID str
 
 // A late platform receipt may follow an interrupted attempt whose hold the sweeper already released.
 func capturePublishedRecord(ctx context.Context, tx *sql.Tx, v douyinRecord) error {
-	var state, version string
+	var state, version, holdID string
+	var uncollected bool
 	var amount int64
-	err := tx.QueryRowContext(ctx, `SELECT state,amount,price_version FROM keagent_credit_hold WHERE owner_id=$1 AND op='video_publish' AND idem_key=$2 ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE`, v.OwnerID, v.RequestKey).Scan(&state, &amount, &version)
+	err := tx.QueryRowContext(ctx, `SELECT state,amount,price_version,id,metadata ? 'uncollectedCredits' FROM keagent_credit_hold WHERE owner_id=$1 AND op='video_publish' AND idem_key=$2 ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE`, v.OwnerID, v.RequestKey).Scan(&state, &amount, &version, &holdID, &uncollected)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	} // Publication created before per-platform billing.
 	if err != nil {
 		return err
 	}
+	if uncollected {
+		return nil
+	}
 	if state == "released" {
 		if _, err = holdCreditsTx(ctx, tx, v.OwnerID, "video_publish", v.ID, amount, v.RequestKey, version, object{"platform": v.Platform, "artifactId": v.ArtifactID}); err != nil {
+			var insufficient codedFault
+			if errors.As(err, &insufficient) && insufficient.code == "CREDITS_INSUFFICIENT" {
+				if _, err = tx.ExecContext(ctx, `UPDATE keagent_credit_hold SET metadata=metadata || $2::jsonb WHERE id=$1`, holdID, mustJSON(object{"uncollectedCredits": amount})); err != nil {
+					return err
+				}
+				return writeCreditAudit(ctx, tx, v.OwnerID, "credit.publish.uncollected", v.ID, object{"amount": amount, "holdId": holdID, "reason": "late_receipt"})
+			}
 			return err
 		}
 	}
@@ -268,7 +283,7 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM keagent_douyin_publish`+where, a.UserID, in.ArtifactID, in.Platform).Scan(&total); err != nil {
 			return nil, err
 		}
-		rr, err := s.db.QueryContext(ctx, `SELECT payload FROM keagent_douyin_publish`+where+` ORDER BY created_at DESC,id DESC LIMIT $4 OFFSET $5`, a.UserID, in.ArtifactID, in.Platform, in.Limit, in.Offset)
+		rr, err := s.db.QueryContext(ctx, `SELECT payload, `+remoteReconcileCondition+` FROM keagent_douyin_publish p`+where+` ORDER BY created_at DESC,id DESC LIMIT $4 OFFSET $5`, a.UserID, in.ArtifactID, in.Platform, in.Limit, in.Offset)
 		if err != nil {
 			return nil, err
 		}
@@ -277,7 +292,7 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 		for rr.Next() {
 			var raw []byte
 			var v douyinRecord
-			if err = rr.Scan(&raw); err != nil {
+			if err = rr.Scan(&raw, &v.RemoteReconcile); err != nil {
 				return nil, err
 			}
 			if err = json.Unmarshal(raw, &v); err != nil {
@@ -618,7 +633,13 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 			return nil, e
 		}
 		if v.DeviceID != a.DeviceID {
-			return nil, exchangeFail(409, "WRONG_DEVICE", "请在原设备核对")
+			var allowed bool
+			if e = tx.QueryRowContext(ctx, `SELECT (COALESCE(p.payload->>'resultSource','')='manual' OR (`+remoteReconcileCondition+`)) FROM keagent_douyin_publish p WHERE p.id=$1 AND p.owner_id=$2`, v.ID, a.UserID).Scan(&allowed); e != nil {
+				return nil, e
+			}
+			if !allowed || a.DeviceID == "" {
+				return nil, exchangeFail(409, "WRONG_DEVICE", "请在原设备核对；原设备解绑或结果待核对满七天后可在本机核对")
+			}
 		}
 		if v.ResultSource == "manual" {
 			if (published && v.State == "accepted" && (in.URL == "" || in.URL == v.URL)) ||

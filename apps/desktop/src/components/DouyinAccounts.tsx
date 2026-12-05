@@ -139,7 +139,7 @@ export default function DouyinAccounts() {
                 ? "等待微信扫码登录"
                 : "等待抖音发布账号登录"
           }
-          description="请在专用浏览器里完成登录。升级前使用系统浏览器的账号，请在这里重新登录原绑定账号。"
+          description="请在温度家专用浏览器里完成登录。升级前使用系统浏览器的账号，请在这里重新登录原绑定账号。"
           action={
             <Button
               data-diag="ui.DouyinAccounts.取消登录"

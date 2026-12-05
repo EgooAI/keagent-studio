@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -21,6 +21,7 @@ async function setup() {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
     stdout: new PassThrough(),
+    stderr: new PassThrough(),
     kill: vi.fn(),
   });
   child.stdin.once("finish", () => {
@@ -52,6 +53,27 @@ it("提交前校验失败不确认、退出保留 Chrome profile 和清理临时
   });
   expect((await stat(profileDir)).isDirectory()).toBe(true);
   expect(await readdir(path.join(root, "debug"))).toEqual([]);
+});
+it("keeps only a bounded, redacted worker error tail in local diagnostics", async () => {
+  const { root, profileDir, child } = await setup();
+  const running = runChannelsChrome(
+    { action: "publish", profileDir, expectedAccountId: "expected" },
+    new AbortController().signal,
+    {},
+  );
+  await vi.waitFor(() => expect(child.stderr.listenerCount("data")).toBe(1));
+  child.stderr.write(
+    "discard-this" + "x".repeat(5000) + "\nBearer test-secret\nworker stopped",
+  );
+  child.stdout.write('{"event":"error","code":"EXECUTION_FAILED"}\n');
+  await expect(running).rejects.toThrow();
+  const tail = await readFile(
+    path.join(root, "debug", "last-channels-publish-error.log"),
+    "utf8",
+  );
+  expect(tail).toContain("worker stopped");
+  expect(tail).not.toMatch(/test-secret|discard-this/);
+  expect(Buffer.byteLength(tail)).toBeLessThanOrEqual(4105);
 });
 it("找回登录窗口通过已有 worker 发出前台请求", async () => {
   const { profileDir, child } = await setup();

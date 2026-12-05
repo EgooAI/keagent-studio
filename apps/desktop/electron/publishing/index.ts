@@ -50,6 +50,7 @@ export interface PublishingDependencies {
     taskId?: string,
   ): void;
   updateClosing?(): boolean;
+  renderBusy?(): boolean;
   identity(): Promise<PublishingIdentity>;
   previewIdentity?(): Promise<PublishingIdentity>;
   request(route: string, input?: unknown): Promise<unknown>;
@@ -151,6 +152,8 @@ export function registerPublishing(
     cleanup: (key, identity) => files.cleanup(key, identity),
   });
   const queue = new PublishQueue({
+    verificationUntil: (identity, key) =>
+      browser.verificationUntil(identity, key),
     stateChanged(identity, entry) {
       const message = entry.kind === "message";
       const action = message ? "message_state" : "video_state";
@@ -462,8 +465,13 @@ export function registerPublishing(
           JSON.stringify(input).length > 32768
         )
           throw new PublishingError("FORBIDDEN", "非法桌面发布请求", 403);
-        const readIdentity =
-          method === "preview" ? previewIdentity : dependencies.identity;
+        const readIdentity = [
+          "preview",
+          "browser.viewport",
+          "browser.hide",
+        ].includes(method)
+          ? previewIdentity
+          : dependencies.identity;
         const requestIdentity = await readIdentity();
         const operationId =
           typeof clickId === "string" && /^[a-f0-9-]{36}$/i.test(clickId)
@@ -795,23 +803,33 @@ export function registerPublishing(
   );
   window.on("close", (event) => {
     if (event.defaultPrevented) return;
-    if (
-      publisher.active &&
-      ["running", "submitting"].includes(publisher.active.state)
-    ) {
+    const publishing =
+      queue.busy ||
+      (publisher.active &&
+        ["running", "submitting"].includes(publisher.active.state));
+    const rendering = dependencies.renderBusy?.();
+    if (publishing || rendering) {
       browser.hide();
       window.show();
       const answer = dialog.showMessageBoxSync(window, {
         type: "question",
-        buttons: ["继续发布", "退出应用"],
+        buttons: ["继续任务", "退出应用"],
         defaultId: 0,
         cancelId: 0,
-        message: "视频发布仍在执行",
-        detail: "退出会中断操作；已经提交的结果需要重新打开应用后核对。",
+        message:
+          (publishing && rendering
+            ? "视频制作和发布"
+            : publishing
+              ? "视频发布"
+              : "视频制作") + "仍在执行",
+        detail:
+          "退出会中断正在运行的任务。已提交的平台发布结果可在重新打开后核对。",
       });
       if (answer === 0) event.preventDefault();
     }
   });
+  let closed = false;
+  let closingChildren: Promise<unknown> = Promise.resolve();
   function stop() {
     lifetime.abort();
     lifetime = new AbortController();
@@ -820,9 +838,15 @@ export function registerPublishing(
     observations.stop();
     queue.stop();
     publisher.stop();
-    browser.shutdown();
+    closingChildren = Promise.allSettled([
+      closingChildren,
+      browser.shutdown(),
+      publisher.idle(),
+      queue.idle(),
+    ]);
   }
   window.on("closed", () => {
+    closed = true;
     clearInterval(recoveryTimer);
     stop();
     browser.dispose();
@@ -843,6 +867,14 @@ export function registerPublishing(
       );
     },
     stop,
+    shutdown() {
+      if (!closed) {
+        closed = true;
+        clearInterval(recoveryTimer);
+        stop();
+      }
+      return closingChildren;
+    },
     async reconciled(record: DouyinPublishRecord, generation: number) {
       const identity = await dependencies.identity();
       if (

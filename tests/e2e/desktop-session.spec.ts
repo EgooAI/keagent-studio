@@ -19,8 +19,16 @@ async function openDesktop(
       window.desktop = {
         mode: "authenticated",
         platform: "win32",
+        async setTheme(mode) {
+          document.documentElement.dataset.nativeTheme = mode;
+        },
         async request(method) {
-          if (method === "getWorkspace") return workspace;
+          if (method === "getWorkspace") {
+            if (initial === "workspace-error") throw Error("连接暂时中断");
+            if (initial === "render-error")
+              return { ...workspace, profile: null };
+            return workspace;
+          }
           if (method === "announcements.list")
             return { ok: true, data: notices };
           if (method !== "session") return { ok: true, data: {} };
@@ -44,6 +52,39 @@ async function openDesktop(
   );
   await page.goto("http://127.0.0.1:5183/#/dashboard");
 }
+
+test("正式工作区错误页可以进入诊断，渲染异常提供恢复入口", async ({ page }) => {
+  await openDesktop(page, "workspace-error");
+  await expect(page.getByText("工作区数据暂时无法读取")).toBeVisible();
+  await expect(page.getByRole("button", { name: "重置演示" })).toHaveCount(0);
+  await page.getByRole("button", { name: "前往诊断与日志" }).click();
+  await expect(page.locator(".diagnostics-page")).toBeVisible();
+});
+test("渲染异常提供三个恢复入口", async ({ page }) => {
+  await openDesktop(page, "render-error");
+  for (const name of ["重新加载", "返回工作台", "反馈故障"])
+    await expect(page.getByRole("button", { name })).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("link", { name: "导出故障信息" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toContain("界面故障");
+  await page.getByRole("button", { name: "反馈故障" }).click();
+  await expect(page.locator(".diagnostics-page")).toBeVisible();
+});
+
+test("Windows 标题栏在首次挂载和切换主题时同步更新", async ({ page }) => {
+  await openDesktop(page);
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-native-theme",
+    "dark",
+  );
+  await page.getByRole("button", { name: /切换.*浅色/ }).click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-native-theme",
+    "light",
+  );
+});
 
 test("公告响应格式异常时保留工作台，重试后可阅读恢复的公告", async ({
   page,
@@ -83,12 +124,12 @@ test("桌面会话在短暂断网后保留工作台，失效后停在登录页",
   await openDesktop(page);
   const sidebar = page.locator(".sidebar");
   await expect(
-    sidebar.getByRole("link", { name: "AI来客 工作台" }),
+    sidebar.getByRole("link", { name: "温度家 工作台" }),
   ).toBeVisible();
   await expect(
     sidebar.getByText("AI 房产创作引擎", { exact: true }),
   ).toBeVisible();
-  await expect(page).toHaveTitle("AI来客 · 房产创作工作台");
+  await expect(page).toHaveTitle("温度家 · 房产创作工作台");
   // A remount would discard unsaved component state as well as this marker.
   await sidebar.evaluate((el) => el.setAttribute("data-original", "yes"));
   const tick = async (result: string) => {
@@ -107,6 +148,10 @@ test("桌面会话在短暂断网后保留工作台，失效后停在登录页",
   await expect(sidebar).toHaveAttribute("data-original", "yes", {
     timeout: 2000,
   });
+  await page.clock.fastForward(120_000);
+  await expect(
+    page.getByRole("status").filter({ hasText: "网络连接中断，正在重连…" }),
+  ).toBeVisible();
   await tick("unavailable");
   await expect(sidebar).toHaveAttribute("data-original", "yes");
   await tick("online");
@@ -117,7 +162,7 @@ test("桌面会话在短暂断网后保留工作台，失效后停在登录页",
   await expect(page.locator("html")).toHaveAttribute("data-polls", pending!);
   await page.evaluate(() => window.dispatchEvent(new Event("test:release")));
   await tick("revoked");
-  const login = page.getByRole("heading", { name: "登录 AI来客" });
+  const login = page.getByRole("heading", { name: "登录 温度家" });
   await expect(login).toBeVisible();
   await page.evaluate(() => {
     document.documentElement.dataset.result = "online";
@@ -153,7 +198,7 @@ test("启动时服务不可用会等待验证，用户退出后忽略迟到的�
   await page.clock.fastForward(15_000);
   await page.getByRole("button", { name: "个人面板" }).click();
   await page.getByRole("button", { name: "退出登录" }).click();
-  const login = page.getByRole("heading", { name: "登录 AI来客" });
+  const login = page.getByRole("heading", { name: "登录 温度家" });
   await expect(login).toBeVisible();
   await page.evaluate(() => {
     document.documentElement.dataset.result = "online";
@@ -176,6 +221,7 @@ test("回到窗口、恢复联网与唤醒时立即复核资格，保留后端�
       window.dispatchEvent(new Event(event));
       return before;
     }, event);
+    if (event === "keagent:check-session") await page.clock.fastForward(1500);
     await expect(page.locator("html")).toHaveAttribute(
       "data-polls",
       String(previous + 1),
@@ -183,7 +229,7 @@ test("回到窗口、恢复联网与唤醒时立即复核资格，保留后端�
   }
   await expect(page.getByText("设备已解绑", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "登录 AI来客" }),
+    page.getByRole("heading", { name: "登录 温度家" }),
   ).toBeVisible();
   await page.getByRole("button", { name: /忘记密码/ }).click();
   await expect(page.getByRole("button", { name: "手机号登录" })).toBeVisible();

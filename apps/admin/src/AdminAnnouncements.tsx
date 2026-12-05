@@ -49,7 +49,7 @@ const labels = {
 };
 
 const audienceHints: Record<Audience, string> = {
-  all: "所有登录 AI来客 桌面端的账号均可见",
+  all: "所有登录 温度家 桌面端的账号均可见",
   personal: "仅个人版账号可见",
   enterprise: "仅企业版账号可见",
   store: "仅该门店下属经纪人及店长可见",
@@ -62,22 +62,22 @@ const templates = [
   {
     key: "release",
     label: "版本更新",
-    title: "AI来客新版本已上线，欢迎体验升级功能",
-    body: "各位伙伴好，AI来客已完成新一轮功能升级：\n\n【本次更新】\n• 新增：\n• 优化：\n• 修复：\n\n【升级方式】\n重启客户端或前往「设置 → 软件更新与关于」即可自动更新。\n\n如有使用疑问，欢迎随时联系门店管理员或客服团队。",
+    title: "温度家新版本已上线，欢迎体验升级功能",
+    body: "各位伙伴好，温度家已完成新一轮功能升级：\n\n【本次更新】\n• 新增：\n• 优化：\n• 修复：\n\n【升级方式】\n重启客户端或前往「设置 → 软件更新与关于」即可自动更新。\n\n如有使用疑问，欢迎随时联系门店管理员或客服团队。",
     days: 15,
   },
   {
     key: "maintenance",
     label: "系统维护",
     title: "系统定时维护通知（预计影响约 30 分钟）",
-    body: "为保障服务稳定与生成速度，AI来客计划进行系统升级维护：\n\n【维护时间】\nYYYY 年 MM 月 DD 日 HH:MM – HH:MM\n\n【影响范围】\n• 维护期间视频文案生成与云端同步可能短暂中断；\n• 已在本地完成的成片预览与草稿不受影响。\n\n建议提前安排制作任务，感谢您的理解与配合。",
+    body: "为保障服务稳定与生成速度，温度家计划进行系统升级维护：\n\n【维护时间】\nYYYY 年 MM 月 DD 日 HH:MM – HH:MM\n\n【影响范围】\n• 维护期间视频文案生成与云端同步可能短暂中断；\n• 已在本地完成的成片预览与草稿不受影响。\n\n建议提前安排制作任务，感谢您的理解与配合。",
     days: 7,
   },
   {
     key: "campaign",
     label: "活动通知",
     title: "限时福利活动开启，助力门店高效获客",
-    body: "各位伙伴好，本期专项福利活动正式开启：\n\n【活动内容】\n• 福利说明：\n• 适用对象：\n\n【参与方式】\n1. 登录 AI来客 桌面端；\n2. 前往「设置 → 积分与兑换」查看详情。\n\n活动截止日期：YYYY 年 MM 月 DD 日，欢迎踊跃参与！",
+    body: "各位伙伴好，本期专项福利活动正式开启：\n\n【活动内容】\n• 福利说明：\n• 适用对象：\n\n【参与方式】\n1. 登录 温度家 桌面端；\n2. 前往「设置 → 积分与兑换」查看详情。\n\n活动截止日期：YYYY 年 MM 月 DD 日，欢迎踊跃参与！",
     days: 30,
   },
 ];
@@ -185,7 +185,7 @@ function ClientNoticePreviewCard({
           </span>
           <div>
             <strong>最新公告</strong>
-            <small>来自 AI来客 官方通知</small>
+            <small>来自 温度家 官方通知</small>
           </div>
         </div>
         <div className="admin-notice-preview-content">
@@ -675,7 +675,7 @@ export default function AdminAnnouncements() {
                 <Input
                   maxLength={80}
                   showCount
-                  placeholder="例如：AI来客新版本上线，支持封面样式预演与配音语速调节"
+                  placeholder="例如：温度家新版本上线，支持封面样式预演与配音语速调节"
                 />
               </Form.Item>
 

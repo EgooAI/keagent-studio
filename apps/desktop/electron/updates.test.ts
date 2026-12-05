@@ -49,7 +49,10 @@ it("can check again after a failed download", () => {
   const { updates, updater } = setup();
   updates.check();
   updater.emit("error", new Error("offline"));
-  expect(updates.state().phase).toBe("error");
+  expect(updates.state()).toMatchObject({
+    phase: "error",
+    failureReason: "无法连接更新服务，请检查网络后重试",
+  });
   expect(updates.check().phase).toBe("checking");
   updater.emit("update-not-available");
   expect(updates.state().phase).toBe("current");

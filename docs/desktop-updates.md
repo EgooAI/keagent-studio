@@ -1,4 +1,4 @@
-# AI来客 桌面更新发布
+# 温度家 桌面更新发布
 
 Windows x64 和 Apple 芯片 Mac 使用独立的 HTTPS 静态目录。每次应用发布前递增根 package.json 的 version。已经安装旧版的用户需手动安装一次带更新器的版本。
 
@@ -32,7 +32,7 @@ Windows x64 和 Apple 芯片 Mac 使用独立的 HTTPS 静态目录。每次应�
 
 推送到 `codex/desktop-packaging`，或在该分支手动运行 **Desktop installers**，会按当前提交的版本和 HTTPS 服务源构建。Windows 安装包独立生成。Mac 的原始运行保存 `mac-signed` 和 `mac-notary-receipt` 30 天，提交 Apple 后释放 Mac 构建机。GitHub 在第一小时每 10 分钟复查一次，之后每小时复查，等待由 Linux 任务承担。
 
-Apple 返回 `Accepted` 后，工作流检出原始提交、核对签名包的 SHA-256、装订票据，生成并检查 DMG 和更新 ZIP。最终产物名为 `AI-Laike-mac-arm64`，位于完成验收的运行中。后续查询的运行标题包含原始运行 ID。
+Apple 返回 `Accepted` 后，工作流检出原始提交、核对签名包的 SHA-256、装订票据，生成并检查 DMG 和更新 ZIP。最终产物名为 `Wendujia-mac-arm64`，位于完成验收的运行中。后续查询的运行标题包含原始运行 ID。
 
 如任务中断，回执保存前可在原始运行中重试失败的任务。回执保存后，在正式打包分支手动运行 **Desktop installers**，将原始运行 ID 填入 `notary_run`。苹果拒绝提交时可在状态查询步骤查看诊断。工作流仅生成 GitHub Actions 产物，用户收到新版的时间由上面的更新目录发布步骤决定。
 

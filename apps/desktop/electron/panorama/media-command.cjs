@@ -1,5 +1,16 @@
 const { execFile } = require("node:child_process");
 const path = require("node:path");
+const children = new Map();
+function stopMediaChildren() {
+  const pending = [...children.values()];
+  for (const child of children.keys()) child.kill();
+  return Promise.all(pending);
+}
+function parseOutTimeUs(line) {
+  if (!line.startsWith("out_time_us=")) return undefined;
+  const us = Number(line.slice(12).trim());
+  return Number.isFinite(us) && us >= 0 ? us / 1000000 : undefined;
+}
 function run(command, args, cwd, signal, onTime, encoding = "utf8") {
   return new Promise((resolve, reject) => {
     const child = execFile(
@@ -28,23 +39,34 @@ function run(command, args, cwd, signal, onTime, encoding = "utf8") {
         else resolve(stdout);
       },
     );
+    children.set(
+      child,
+      new Promise((resolve) =>
+        child.once("close", () => {
+          children.delete(child);
+          resolve();
+        }),
+      ),
+    );
     if (onTime) {
       let pending = "";
       child.stdout.on("data", (chunk) => {
         pending += chunk;
-        const lines = pending.split("\n");
+        const lines = pending.split(/\r?\n/);
         pending = lines.pop();
-        for (const line of lines)
-          if (line.startsWith("out_time_us=") && !signal?.aborted) {
-            try {
-              onTime(Number(line.slice(12)) / 1000000);
-            } catch (error) {
-              child.kill();
-              reject(error);
-            }
+        for (const line of lines) {
+          if (signal?.aborted) break;
+          const seconds = parseOutTimeUs(line);
+          if (seconds === undefined) continue;
+          try {
+            onTime(seconds);
+          } catch (error) {
+            child.kill();
+            reject(error);
           }
+        }
       });
     }
   });
 }
-module.exports = { run };
+module.exports = { run, stopMediaChildren, parseOutTimeUs };

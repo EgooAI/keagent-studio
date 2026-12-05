@@ -293,7 +293,7 @@ export default function LiveAdmin() {
               alt=""
             />
             <div>
-              <h1 id="admin-login-title">登录 AI来客管理后台</h1>
+              <h1 id="admin-login-title">登录 温度家管理后台</h1>
               <p className="admin-secondary">
                 使用平台管理员、门店管理员、店东、区域代理或招商经理账号登录。
               </p>
@@ -456,7 +456,7 @@ export default function LiveAdmin() {
           <Link
             to="/admin/dashboard"
             className="admin-brand"
-            aria-label="AI来客 · 管理后台"
+            aria-label="温度家 · 管理后台"
           >
             <img
               className="admin-brand-mark"
@@ -466,7 +466,12 @@ export default function LiveAdmin() {
               alt=""
             />
             <div className="admin-brand-text">
-              <strong>AI来客</strong>
+              <img
+                className="admin-brand-wordmark"
+                src="./brand-wordmark.png"
+                alt="温度家"
+                height="20"
+              />
               <small>管理后台</small>
             </div>
           </Link>

@@ -47,6 +47,10 @@ export function CloudLibrary() {
     queryFn: () => call<Library>("list"),
     refetchInterval: 15000,
   });
+  const cache = useQuery({
+    queryKey: ["local-render-cache"],
+    queryFn: () => call<{ total: number; bytes: number }>("cache-estimate"),
+  });
   const [trash, setTrash] = useState(false),
     [busy, setBusy] = useState(""),
     [video, setVideo] = useState(""),
@@ -57,11 +61,15 @@ export function CloudLibrary() {
       const r = await call<unknown>(op, item);
       if (op === "estimate") setEstimate(Number(r));
       else if (op === "download" && item?.kind === "film") setVideo(String(r));
+      else if (op === "cache-clean")
+        message.success(
+          "已清理临时缓存 " + size((r as { bytes: number }).bytes),
+        );
       else if (op === "evict") {
         setEstimate(undefined);
         message.success("已释放 " + size(Number(r)));
       }
-      await list.refetch();
+      await Promise.all([list.refetch(), cache.refetch()]);
       if (op === "restore")
         await client.invalidateQueries({ queryKey: ["workspace"] });
       await client.invalidateQueries({
@@ -103,10 +111,19 @@ export function CloudLibrary() {
         >
           释放本机空间
         </Button>
+        <Button
+          disabled={!!busy || !cache.data?.bytes}
+          onClick={() => action("cache-clean")}
+        >
+          清理临时缓存
+        </Button>
+        <span>渲染缓存 {cache.data ? size(cache.data.total) : "统计中…"}</span>
       </Space>
       <Table<Item>
         size="small"
         rowKey={(i) => i.kind + ":" + i.id}
+        tableLayout="fixed"
+        scroll={{ x: 560 }}
         loading={list.isLoading}
         pagination={{ pageSize: 10 }}
         dataSource={list.data?.items.filter((i) =>
@@ -118,16 +135,18 @@ export function CloudLibrary() {
         columns={[
           {
             title: "名称",
+            ellipsis: true,
             render: (_, i) => (
-              <>
+              <div title={i.title}>
                 <strong>{i.title}</strong>
                 <br />
                 {names[i.kind]}
-              </>
+              </div>
             ),
           },
           {
             title: "状态",
+            width: 108,
             render: (_, i) => (
               <>
                 <Tag>
@@ -145,9 +164,15 @@ export function CloudLibrary() {
               </>
             ),
           },
-          { title: "大小", render: (_, i) => (i.bytes ? size(i.bytes) : "—") },
+          {
+            title: "大小",
+            width: 84,
+            render: (_, i) => (i.bytes ? size(i.bytes) : "—"),
+          },
           {
             title: "操作",
+            width: 176,
+            fixed: "right",
             render: (_, i) =>
               i.deleted ? (
                 <Button
@@ -198,7 +223,10 @@ export function CloudLibrary() {
         okText="释放空间"
         okButtonProps={{ disabled: !estimate, loading: busy === "evict" }}
       >
-        <p>可释放 {size(estimate || 0)}。云端文件保留，需要时可重新下载。</p>
+        <p>
+          可释放 {size(estimate || 0)}
+          ，包括可清理的渲染缓存。已备份的素材可从云端重新下载。
+        </p>
       </Modal>
       <Modal
         open={!!video}

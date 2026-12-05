@@ -164,6 +164,52 @@ func TestChannelsAndDouyinMayPublishSameArtifact(t *testing.T) {
 	}
 }
 
+func TestInterruptedReceiptInsufficientCredits(t *testing.T) {
+	s, a, input := douyinFixture(t)
+	v := createdDouyin(t, s, a, input)
+	if _, e := s.db.Exec("UPDATE keagent_douyin_publish SET heartbeat_at=now()-interval '2 minutes'"); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.sweepDouyin(t.Context()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.db.Exec("UPDATE keagent_credit_lot SET remaining=1 WHERE owner_id=$1", a.UserID); e != nil {
+		t.Fatal(e)
+	}
+	v.State, v.ResultSource, v.ExternalID, v.URL = "accepted", "platform", "123456789", "https://www.douyin.com/video/123456789"
+	for range 2 {
+		got := mustDouyin(t, s, a, "records/report", v).(douyinRecord)
+		if got.URL != v.URL || got.State != "accepted" {
+			t.Fatal(got)
+		}
+	}
+	if n := scalar(t, s, "SELECT count(*) FROM keagent_audit WHERE action='credit.publish.uncollected' AND target_id=$1", v.ID); n != 1 {
+		t.Fatalf("uncollected audits %d", n)
+	}
+}
+func TestUnknownPublicationRemoteReconciliation(t *testing.T) {
+	s, a, input := douyinFixture(t)
+	v := createdDouyin(t, s, a, input)
+	v.State = "submitting"
+	mustDouyin(t, s, a, "records/report", v)
+	v.State = "unknown"
+	v.ErrorCode = "PUBLISH_OUTCOME_UNKNOWN"
+	mustDouyin(t, s, a, "records/report", v)
+	b := a
+	b.DeviceID = "other"
+	claim := object{"id": v.ID, "published": false}
+	_, e := douyinCall(s, b, "records/reconcile", claim)
+	expectExchangeStatus(t, e, 409)
+	if _, e = s.db.Exec("UPDATE keagent_douyin_publish SET heartbeat_at=now()-interval '8 days'"); e != nil {
+		t.Fatal(e)
+	}
+	if records := mustDouyin(t, s, b, "records/list", object{}).(object)["items"].([]douyinRecord); len(records) != 1 || !records[0].RemoteReconcile {
+		t.Fatal(records)
+	}
+	if got := mustDouyin(t, s, b, "records/reconcile", claim).(douyinRecord); got.State != "failed" {
+		t.Fatal(got)
+	}
+}
 func TestDouyinConfirmPublishedWithoutLink(t *testing.T) {
 	for _, scenario := range []string{"unknown", "scheduled"} {
 		t.Run(scenario, func(t *testing.T) {

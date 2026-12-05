@@ -47,6 +47,20 @@ const filters = {
   failed: ["failed", "archiveFailed"],
   canceled: ["canceled"],
 };
+const activeGroups = ["running", "preparing", "queued"];
+const groupedStatuses = new Map([
+  ["actionable", new Set(["failed", "review", ...activeGroups])],
+  ["active_running", new Set(activeGroups)],
+]);
+const urgency = {
+  failed: 0,
+  archiveFailed: 0,
+  review: 1,
+  running: 2,
+  preparing: 3,
+  queued: 4,
+  pending: 5,
+};
 const groupOf = Object.fromEntries(
   Object.entries(filters).flatMap(([key, phases]) =>
     phases.map((phase) => [phase, key]),
@@ -91,6 +105,7 @@ class ProductionQueue {
     this.preparing = new Map();
     this.actions = new Map();
     this.catalogRequests = new WeakMap();
+    this.steps = new Set();
     this.rendering = false;
     this.archiving = false;
     this.generation = 0;
@@ -220,6 +235,27 @@ class ProductionQueue {
     };
   }
 
+  async coverPreview(owner, scene, portrait, shortTour, kind) {
+    this.coverRequests ??= new Map();
+    const key = owner + ":" + kind;
+    this.coverRequests.get(key)?.abort();
+    const controller = new AbortController();
+    this.coverRequests.set(key, controller);
+    this.workflow.previews.add(controller);
+    try {
+      return await media.previewCoverImage(
+        this.workflow.directory(owner),
+        scene,
+        portrait,
+        shortTour,
+        controller.signal,
+      );
+    } finally {
+      this.workflow.previews.delete(controller);
+      if (this.coverRequests.get(key) === controller)
+        this.coverRequests.delete(key);
+    }
+  }
   async handle(userId, owner, method, input, assertCurrent) {
     ensure(
       input && typeof input === "object" && !Array.isArray(input),
@@ -335,11 +371,12 @@ class ProductionQueue {
         scene && Number.isFinite(input.yaw) && Math.abs(input.yaw) <= 180,
         "镜头预览无效",
       );
-      const image = await media.previewCoverImage(
-        this.workflow.directory(owner),
+      const image = await this.coverPreview(
+        owner,
         { ...scene, yaw: input.yaw },
         true,
         true,
+        method,
       );
       assertCurrent();
       return image;
@@ -355,11 +392,12 @@ class ProductionQueue {
         assertCurrent,
       );
       const scene = input.last ? selected.at(-1) : selected[0];
-      const image = await media.previewCoverImage(
-        this.workflow.directory(owner),
+      const image = await this.coverPreview(
+        owner,
         scene,
         input.aspectRatio !== "16:9",
         input.shortTour === true,
+        method,
       );
       assertCurrent();
       return image;
@@ -626,6 +664,7 @@ class ProductionQueue {
       const drafts = new Map(state.drafts.map((draft) => [draft.id, draft]));
       const counts = { all: 0 };
       const matched = [];
+      const groups = groupedStatuses.get(input.status);
       let after = false;
       let firstReview;
       let nextReview;
@@ -644,7 +683,7 @@ class ProductionQueue {
         const group = groupOf[item.phase];
         counts.all++;
         counts[group] = (counts[group] || 0) + 1;
-        if (!input.status || input.status === group) {
+        if (!input.status || input.status === group || groups?.has(group)) {
           matched.push(item);
           if (item.phase === "review" && item.id !== input.afterId) {
             firstReview ??= item.id;
@@ -652,6 +691,13 @@ class ProductionQueue {
           }
         }
       }
+      if (groups)
+        matched.sort(
+          (a, b) =>
+            urgency[a.phase] - urgency[b.phase] ||
+            b.createdAt.localeCompare(a.createdAt) ||
+            a.id.localeCompare(b.id),
+        );
       const page = Math.max(
         1,
         Math.min(
@@ -1753,7 +1799,12 @@ class ProductionQueue {
   }
 
   run(scope, item, step) {
-    return taskContext.run(item.id, () => this.runStep(scope, item, step));
+    const pending = taskContext.run(item.id, () =>
+      this.runStep(scope, item, step),
+    );
+    this.steps.add(pending);
+    pending.finally(() => this.steps.delete(pending)).catch(() => {});
+    return pending;
   }
   runStep(scope, item, step) {
     const controller = step === "prepare" ? new AbortController() : undefined;
@@ -1862,7 +1913,7 @@ class ProductionQueue {
         });
       }
     };
-    void execute()
+    return execute()
       .catch(async (error) => {
         if (
           generation !== this.generation ||

@@ -180,7 +180,13 @@ export class DirectPublisher {
             input.scheduledAt,
           );
       if (scheduleError)
-        throw new PublishingError("INVALID_SCHEDULE", scheduleError, 422);
+        throw new PublishingError(
+          "INVALID_SCHEDULE",
+          checkSession && !input.batch
+            ? `排队等待后预约时间已不符合要求。${scheduleError}，请调整时间后重新提交`
+            : scheduleError,
+          422,
+        );
     }
     if (!/^[A-Za-z0-9_-]{16,100}$/.test(input.requestKey))
       throw new PublishingError("INVALID_INPUT", "发布请求键无效", 422);

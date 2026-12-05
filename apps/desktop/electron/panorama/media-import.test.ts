@@ -449,6 +449,48 @@ it("joins the full opening to two complete edited sentences and saves the same r
   expect(Number(directorInfo.format.duration)).toBeGreaterThan(13);
 }, 30000);
 
+it("converts 10-bit HLG and PQ openings into tagged 8-bit BT.709 previews", async () => {
+  for (const transfer of ["arib-std-b67", "smpte2084"]) {
+    const dir = await mkdtemp(path.join(root, "hdr-"));
+    const file = path.join(dir, "hdr.mp4"),
+      signal = AbortSignal.timeout(30000);
+    await media.run(
+      process.env.FFMPEG_PATH || "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=64x64:r=10:d=2.5",
+        "-vf",
+        "format=yuv420p10le",
+        "-c:v",
+        "libx265",
+        "-threads",
+        "1",
+        "-x265-params",
+        `pools=1:frame-threads=1:log-level=error:colorprim=bt2020:transfer=${transfer}:colormatrix=bt2020nc`,
+        "-color_primaries",
+        "bt2020",
+        "-colorspace",
+        "bt2020nc",
+        "-color_trc",
+        transfer,
+        file,
+      ],
+      dir,
+      signal,
+    );
+    const prepared = await media.prepareOpening(file, dir, signal);
+    const info = await media.probe(prepared.file, dir, signal);
+    expect(info.streams[0]).toMatchObject({
+      pix_fmt: "yuv420p",
+      color_space: "bt709",
+      color_transfer: "bt709",
+    });
+  }
+});
 it("keeps tightly spaced AAC timestamps at their native rate when checking a complete opening", async () => {
   const signal = AbortSignal.timeout(15000);
   const source = path.join(root, "audio-clock-source.mp4");

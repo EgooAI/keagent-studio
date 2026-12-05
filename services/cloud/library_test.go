@@ -17,6 +17,70 @@ import (
 	"testing"
 )
 
+func TestRevokedDeviceRequiresFreshDesktopSession(t *testing.T) {
+	s := exchangeTestServer(t)
+	ctx := t.Context()
+	a := actor{UserID: "owner", SessionID: "old"}
+	register := func(who actor, device string) error {
+		_, e := s.registerDesktop(ctx, who, mustJSON(object{"id": device, "name": "local"}))
+		return e
+	}
+	if e := register(a, "machine"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.admin(httptest.NewRequest("POST", "/v1/admin/devices/revoke", nil), actor{UserID: "admin"}, mustJSON(object{"id": "machine"})); e != nil {
+		t.Fatal(e)
+	}
+	if e := register(a, "new-machine"); e == nil {
+		t.Fatal("retired session registered a fresh identity")
+	}
+	a.SessionID = "new"
+	w := httptest.NewRecorder()
+	respond(w, nil, register(a, "machine"))
+	var reply struct{ Error struct{ Code string } }
+	if w.Code != 403 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Error.Code != "DEVICE_REVOKED" {
+		t.Fatalf("unexpected registration response %d %s", w.Code, w.Body.String())
+	}
+	if e := register(a, "new-machine"); e != nil {
+		t.Fatal(e)
+	}
+}
+func TestLibraryJanitorContinuesAfterObjectFailure(t *testing.T) {
+	s := exchangeTestServer(t)
+	ctx := t.Context()
+	// A single free connection must be available to other work throughout OSS I/O.
+	s.db.SetMaxOpenConns(1)
+	bad, good := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if e := s.db.PingContext(r.Context()); e != nil {
+			t.Error(e)
+		}
+		if strings.HasSuffix(r.URL.Path, bad) {
+			w.WriteHeader(403)
+			return
+		}
+		w.WriteHeader(204)
+	}))
+	defer storage.Close()
+	store := &ossLibrary{oss.NewClient(oss.LoadDefaultConfig().WithRegion("cn-beijing").WithEndpoint(storage.URL).WithUsePathStyle(true).WithCredentialsProvider(credentials.NewStaticCredentialsProvider("local", "fixture"))), "test"}
+	for _, h := range []string{bad, good} {
+		if _, e := s.db.Exec("INSERT INTO keagent_library_blob(owner_id,hash,bytes,md5,verified,touched_at) VALUES('a',$1,1,'',true,now()-interval '9 days')", h); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if !s.removeUnusedLibraryBlob(ctx, store) || !s.removeUnusedLibraryBlob(ctx, store) || s.removeUnusedLibraryBlob(ctx, store) {
+		t.Fatal("cleanup did not visit both objects and respect retry delay")
+	}
+	var deferred bool
+	if e := s.db.QueryRow("SELECT delete_after>now() FROM keagent_library_blob WHERE hash=$1", bad).Scan(&deferred); e != nil || !deferred {
+		t.Fatal(deferred, e)
+	}
+	var n int
+	if e := s.db.QueryRow("SELECT count(*) FROM keagent_library_blob WHERE hash=$1", good).Scan(&n); e != nil || n != 0 {
+		t.Fatal(n, e)
+	}
+}
+
 // The OSS protocol fixture receives the file body directly; the business API only sees its manifest.
 func TestPersonalLibraryDirectTransferAndSwitch(t *testing.T) {
 	s := exchangeTestServer(t)
@@ -89,6 +153,13 @@ func TestPersonalLibraryDirectTransferAndSwitch(t *testing.T) {
 	sum := md5.Sum(data)
 	f := libraryFile{Path: "music/test.mp3", Hash: digestBytes(data), Bytes: int64(len(data)), MD5: base64.StdEncoding.EncodeToString(sum[:])}
 	auth := must(a, "put", object{"file": f})
+	conflict := f
+	conflict.Bytes++
+	if _, e := call(a, "put", object{"file": conflict}); e == nil {
+		t.Fatal("conflicting upload accepted")
+	} else if f, ok := e.(fault); !ok || f.status != 409 {
+		t.Fatal(e)
+	}
 	req, _ := http.NewRequest("PUT", auth["url"].(string), bytes.NewReader(data))
 	for k, v := range auth["headers"].(map[string]string) {
 		req.Header.Set(k, v)

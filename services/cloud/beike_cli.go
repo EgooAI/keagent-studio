@@ -81,6 +81,7 @@ func runBeikeCLIArgs(ctx context.Context, executable, key string, args []string,
 	}
 	cacheKey := executable + "\x00" + digestBytes([]byte(key)) + "\x00" + beikeCLISessionID() + "\x00" + strings.Join(args, "\x00")
 	skipCache, _ := ctx.Value(beikeSkipCacheKey{}).(bool)
+	skipCache = skipCache || len(args) < 2 || args[1] == "appoint" || args[1] == "contact"
 	if !skipCache {
 		if cached, ok := beikeCacheStore.get(cacheKey); ok {
 			return cached, nil
@@ -140,7 +141,7 @@ func runBeikeCLIArgs(ctx context.Context, executable, key string, args []string,
 	if bytes.Contains(output, []byte(key)) {
 		return nil, errBeikeCLIInvalidOutput
 	}
-	if !skipCache {
+	if !skipCache && (strict || validateBeikeCLIOutput(output) == nil) {
 		beikeCacheStore.put(cacheKey, output)
 	}
 	return output, nil
@@ -157,7 +158,7 @@ func validateBeikeCLIOutputLenient(stdout []byte) error {
 		OK    *bool  `json:"ok"`
 		Error string `json:"error"`
 	}
-	if json.Unmarshal(stdout, &envelope) == nil && envelope.OK != nil && !*envelope.OK && envelope.Error == "invalid cli request" {
+	if json.NewDecoder(bytes.NewReader(stdout)).Decode(&envelope) == nil && envelope.OK != nil && !*envelope.OK && envelope.Error == "invalid cli request" {
 		return errBeikeCLIRejected
 	}
 	return nil

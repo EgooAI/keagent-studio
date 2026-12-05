@@ -303,9 +303,10 @@ export function DiagnosticDetailDrawer({
                 <Table<TimelineRow>
                   rowKey="rowKey"
                   size="small"
+                  tableLayout="fixed"
                   pagination={{ pageSize: 15, hideOnSinglePage: true }}
                   dataSource={visibleRows}
-                  scroll={{ x: 560 }}
+                  scroll={{ x: 540 }}
                   expandable={{
                     rowExpandable: (row) =>
                       row.repeats === 1 &&
@@ -344,7 +345,7 @@ export function DiagnosticDetailDrawer({
                     {
                       title: "时间",
                       dataIndex: "at",
-                      width: 145,
+                      width: 118,
                       render: (_, row) => (
                         <span className="diagnostics-time">
                           {formatShortDateTime(row.at)}
@@ -354,11 +355,12 @@ export function DiagnosticDetailDrawer({
                     {
                       title: "模块",
                       dataIndex: "stage",
-                      width: 96,
+                      width: 84,
                       render: (stage) => <Tag>{stageLabel(stage)}</Tag>,
                     },
                     {
                       title: "步骤",
+                      width: 130,
                       render: (_, row) => (
                         <span
                           className={
@@ -373,7 +375,7 @@ export function DiagnosticDetailDrawer({
                     },
                     {
                       title: "结果",
-                      width: 100,
+                      width: 88,
                       render: (_, row) => (
                         <Tag color={resultTagColor(row.code)}>
                           {resultLabel(row.code)}

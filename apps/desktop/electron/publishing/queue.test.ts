@@ -866,6 +866,61 @@ it("backs off only before a record exists and moves exhausted retries to history
   }
 });
 
+it("keeps a matching verification wait alive beyond the stall deadline and resumes its timer after expiry", async () => {
+  vi.useFakeTimers();
+  try {
+    const { ports, input, record } = setup();
+    const expires = Date.now() + 10 * 60_000;
+    let waiting = false;
+    let waitingKey = "";
+    const queue = new PublishQueue({
+      ...ports,
+      verificationUntil: (_, key) => (key === waitingKey ? expires : undefined),
+    });
+    ports.execute
+      .mockImplementationOnce(async (entry, _, check, started, signal) => {
+        await check();
+        started(record(entry.artifactId, "running"));
+        waiting = true;
+        waitingKey = entry.id;
+        return new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          }),
+        );
+      })
+      .mockImplementation(async (entry) =>
+        record(entry.artifactId, "accepted"),
+      );
+    queue.add(identity, input);
+    await vi.advanceTimersByTimeAsync(360000);
+    expect(waiting).toBe(true);
+    expect(queue.view(identity).stalled).toBe(false);
+    expect(ports.execute).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10 * 60000);
+    expect(ports.execute).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("requests five additional minutes when a scheduled video joins a waiting queue", async () => {
+  const { ports, input } = setup();
+  const queue = new PublishQueue(ports);
+  await queue.control(identity, "pause", undefined);
+  queue.add(identity, input);
+  const video = {
+    requestKey: randomUUID(),
+    accountId: input.accountId,
+    handoffId: "d".repeat(32),
+    hashtags: [],
+    title: "预约",
+    description: "测试",
+    scheduledAt: Math.ceil((Date.now() / 1000 + 7250) / 60) * 60,
+  };
+  await expect(queue.direct(identity, video, "e".repeat(32))).rejects.toThrow(
+    "预留至少 5 分钟",
+  );
+});
 it.each(["automatic", "repair"])(
   "fences a stalled upload, preserves its record and starts the next job (%s)",
   async (mode) => {
@@ -874,10 +929,16 @@ it.each(["automatic", "repair"])(
       const { input, ports, record } = setup();
       let staleCheck!: () => Promise<void>;
       ports.execute
-        .mockImplementationOnce(async (entry, _, check, started) => {
+        .mockImplementationOnce(async (entry, _, check, started, signal) => {
           staleCheck = check;
           started(record(entry.artifactId, "submitting"));
-          return new Promise(() => {});
+          return new Promise((_, reject) =>
+            signal.addEventListener(
+              "abort",
+              () => setTimeout(() => reject(signal.reason), 2000),
+              { once: true },
+            ),
+          );
         })
         .mockImplementation(async (entry) =>
           record(entry.artifactId, "accepted"),
@@ -888,12 +949,14 @@ it.each(["automatic", "repair"])(
       queue.progress(queue.view(identity).rows[0].id);
       await vi.advanceTimersByTimeAsync(100000);
       expect(queue.view(identity).stalled).toBe(false);
-      await vi.advanceTimersByTimeAsync(mode === "repair" ? 21000 : 210000);
+      await vi.advanceTimersByTimeAsync(mode === "repair" ? 21000 : 205000);
       if (mode === "repair") await queue.control(identity, "repair", undefined);
       await vi.advanceTimersByTimeAsync(0);
       await expect(staleCheck()).rejects.toMatchObject({
         code: "EXECUTION_STALLED",
       });
+      expect(ports.execute).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2100);
       expect(queue.view(identity).rows.map((r) => r.state)).toEqual([
         "interrupted",
         "accepted",

@@ -761,11 +761,12 @@ export function DiagnosticUpload() {
                       <Table<DiagnosticOperationRow>
                         rowKey="id"
                         size="small"
+                        tableLayout="fixed"
                         loading={logs.isPending}
                         dataSource={
                           (logs.data?.items as DiagnosticOperationRow[]) || []
                         }
-                        scroll={{ x: 760 }}
+                        scroll={{ x: 640 }}
                         locale={{
                           emptyText: (
                             <Empty
@@ -787,7 +788,7 @@ export function DiagnosticUpload() {
                           {
                             title: "时间",
                             dataIndex: "endedAt",
-                            width: 145,
+                            width: 118,
                             render: (iso) => (
                               <span className="diagnostics-time">
                                 {formatShortDateTime(iso)}
@@ -797,7 +798,7 @@ export function DiagnosticUpload() {
                           {
                             title: "模块",
                             dataIndex: "stage",
-                            width: 96,
+                            width: 84,
                             render: (stage) => <Tag>{stageLabel(stage)}</Tag>,
                           },
                           {
@@ -834,7 +835,7 @@ export function DiagnosticUpload() {
                           {
                             title: "结果",
                             dataIndex: "outcome",
-                            width: 94,
+                            width: 78,
                             render: (code) => (
                               <Tag color={resultTagColor(code)}>
                                 {resultLabel(code)}
@@ -843,6 +844,7 @@ export function DiagnosticUpload() {
                           },
                           {
                             title: "耗时 / 摘要",
+                            width: 140,
                             render: (_, row) => {
                               const parts = [
                                 row.detail ? detailLabel(row.detail) : "",
@@ -866,7 +868,8 @@ export function DiagnosticUpload() {
                           },
                           {
                             title: "操作",
-                            width: 155,
+                            width: 124,
+                            fixed: "right",
                             render: (_, row) => {
                               const title = actionLabel(row.action, row.stage);
                               const rowReceipt = rowReceipts[row.id];
@@ -929,11 +932,12 @@ export function DiagnosticUpload() {
                           row.id || row.eventId || `${row.at}-${row.action}`
                         }
                         size="small"
+                        tableLayout="fixed"
                         loading={logs.isPending}
                         dataSource={
                           (logs.data?.items as DiagnosticEvent[]) || []
                         }
-                        scroll={{ x: 760 }}
+                        scroll={{ x: 640 }}
                         locale={{
                           emptyText: (
                             <Empty
@@ -955,7 +959,7 @@ export function DiagnosticUpload() {
                           {
                             title: "时间",
                             dataIndex: "at",
-                            width: 145,
+                            width: 118,
                             render: (iso) => (
                               <span className="diagnostics-time">
                                 {formatShortDateTime(iso)}
@@ -965,7 +969,7 @@ export function DiagnosticUpload() {
                           {
                             title: "模块",
                             dataIndex: "stage",
-                            width: 96,
+                            width: 84,
                             render: (stage) => <Tag>{stageLabel(stage)}</Tag>,
                           },
                           {
@@ -985,7 +989,7 @@ export function DiagnosticUpload() {
                           {
                             title: "结果",
                             dataIndex: "code",
-                            width: 102,
+                            width: 88,
                             render: (code, row) => (
                               <Tag color={resultTagColor(code)}>
                                 {resultLabel(code)}
@@ -998,6 +1002,7 @@ export function DiagnosticUpload() {
                           },
                           {
                             title: "技术详情",
+                            width: 160,
                             render: (_, row) => (
                               <span
                                 className={`diagnostics-detail-summary${isFailureCode(row.code) ? " is-error" : ""}`}
@@ -1010,7 +1015,8 @@ export function DiagnosticUpload() {
                           },
                           {
                             title: "关联",
-                            width: 90,
+                            width: 80,
+                            fixed: "right",
                             render: (_, row) => (
                               <Button
                                 size="small"
@@ -1060,9 +1066,10 @@ export function DiagnosticUpload() {
                     <Table<DiagnosticIncident>
                       rowKey="id"
                       size="small"
+                      tableLayout="fixed"
                       loading={incidents.isPending}
                       dataSource={incidents.data || []}
-                      scroll={{ x: 700 }}
+                      scroll={{ x: 660 }}
                       pagination={{ pageSize: 12, hideOnSinglePage: true }}
                       locale={{
                         emptyText: (
@@ -1076,7 +1083,7 @@ export function DiagnosticUpload() {
                         {
                           title: "发生时间",
                           dataIndex: "at",
-                          width: 155,
+                          width: 128,
                           render: (iso) => (
                             <time dateTime={iso} className="diagnostics-time">
                               {formatDateTime(iso)}
@@ -1086,7 +1093,7 @@ export function DiagnosticUpload() {
                         {
                           title: "模块",
                           dataIndex: "stage",
-                          width: 96,
+                          width: 84,
                           render: (stage) => <Tag>{stageLabel(stage)}</Tag>,
                         },
                         {
@@ -1099,6 +1106,7 @@ export function DiagnosticUpload() {
                         },
                         {
                           title: "异常摘要",
+                          width: 136,
                           render: (_, row) => (
                             <Space size={6} wrap>
                               {row.code && (
@@ -1117,13 +1125,14 @@ export function DiagnosticUpload() {
                         {
                           title: "事件数",
                           dataIndex: "entries",
-                          width: 80,
+                          width: 68,
                           render: (n) =>
                             typeof n === "number" ? `${n} 条` : "—",
                         },
                         {
                           title: "操作",
-                          width: 210,
+                          width: 168,
+                          fixed: "right",
                           render: (_, row) => (
                             <Space size={6} wrap>
                               <Button
@@ -1180,9 +1189,10 @@ export function DiagnosticUpload() {
                     <Table<DiagnosticUploadRecord>
                       rowKey="id"
                       size="small"
+                      tableLayout="fixed"
                       loading={uploads.isPending}
                       dataSource={uploads.data || []}
-                      scroll={{ x: 740 }}
+                      scroll={{ x: 660 }}
                       pagination={{ pageSize: 12, hideOnSinglePage: true }}
                       locale={{
                         emptyText: (
@@ -1196,7 +1206,7 @@ export function DiagnosticUpload() {
                         {
                           title: "上传时间",
                           dataIndex: "uploadedAt",
-                          width: 155,
+                          width: 118,
                           render: (iso) => (
                             <span className="diagnostics-time">
                               {formatShortDateTime(iso)}
@@ -1206,10 +1216,12 @@ export function DiagnosticUpload() {
                         {
                           title: "反馈编号",
                           dataIndex: "id",
-                          width: 220,
+                          width: 170,
+                          ellipsis: true,
                           render: (id) => (
                             <Typography.Text
                               copyable
+                              ellipsis={{ tooltip: id }}
                               className="diagnostics-mono"
                             >
                               {id}
@@ -1219,7 +1231,7 @@ export function DiagnosticUpload() {
                         {
                           title: "类型",
                           dataIndex: "kind",
-                          width: 96,
+                          width: 84,
                           render: (kind: DiagnosticUploadRecord["kind"]) => (
                             <Tag
                               color={
@@ -1255,13 +1267,13 @@ export function DiagnosticUpload() {
                         {
                           title: "事件数",
                           dataIndex: "entries",
-                          width: 84,
+                          width: 68,
                           render: (n) => `${n} 条`,
                         },
                         {
                           title: "到期时间",
                           dataIndex: "expiresAt",
-                          width: 145,
+                          width: 118,
                           render: (iso) => (
                             <span className="diagnostics-time">
                               {formatShortDateTime(iso)}

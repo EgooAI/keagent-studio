@@ -39,6 +39,7 @@ import {
   type FactoryPhase,
   type FactoryRow,
 } from "./factoryClient";
+import { theaterProgress } from "../lib/productionResults";
 import { ReviewShotDialog } from "./ReviewShotDialog";
 import { OpeningPreview } from "./OpeningCaptions";
 import { TransitionPreview } from "./studio/TransitionPreview";
@@ -188,6 +189,7 @@ function NarrationRateSlider({
 function renderTimelineState(row: FactoryDetail) {
   const phase = row.phase;
   const stage = row.stage;
+  const displayProgress = theaterProgress(row);
   const isPrep = phase === "pending" || phase === "preparing";
   const isQueued = phase === "queued";
   const isRunning = phase === "running";
@@ -226,7 +228,7 @@ function renderTimelineState(row: FactoryDetail) {
       title: "本机运镜、字幕与成片合成",
       desc:
         activeIndex === 2
-          ? `本机 FFmpeg 引擎高速渲染中（${row.progress}%）`
+          ? `本机 FFmpeg 引擎高速渲染中（${displayProgress}%）`
           : activeIndex > 2
             ? "成片画面与音轨混音已完成"
             : "等待执行",
@@ -1307,15 +1309,7 @@ export function FactoryTaskDetail({
             </div>
             <div style={{ width: "100%", maxWidth: 280 }}>
               <Progress
-                percent={
-                  row.phase === "preparing"
-                    ? 25
-                    : row.phase === "queued"
-                      ? 12
-                      : row.phase === "archiving"
-                        ? 96
-                        : row.progress
-                }
+                percent={theaterProgress(row)}
                 status="active"
                 strokeColor={{ "0%": "#9d6bff", "100%": "#38bdf8" }}
               />

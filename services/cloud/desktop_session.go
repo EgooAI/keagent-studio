@@ -61,7 +61,14 @@ func (s *server) registerDesktop(ctx context.Context, a actor, body []byte) (any
 	var registered string
 	e = tx.QueryRowContext(ctx, `INSERT INTO keagent_device(id,owner_id,session_id,name,platform) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET seen_at=now(),session_id=EXCLUDED.session_id WHERE keagent_device.owner_id=EXCLUDED.owner_id AND NOT keagent_device.revoked RETURNING id`, in.ID, a.UserID, a.SessionID, in.Name, in.Platform).Scan(&registered)
 	if errors.Is(e, sql.ErrNoRows) {
-		return nil, fail(403, "设备已解绑或不属于当前账号")
+		var revoked bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM keagent_device WHERE id=$1 AND owner_id=$2 AND revoked)`, in.ID, a.UserID).Scan(&revoked); err != nil {
+			return nil, err
+		}
+		if revoked {
+			return nil, exchangeFail(403, "DEVICE_REVOKED", "本机设备已解绑，请重新登录")
+		}
+		return nil, fail(403, "设备不属于当前账号")
 	}
 	if e != nil {
 		return nil, e

@@ -233,7 +233,12 @@ export default function Portal({
               alt=""
             />
             <div className="admin-brand-text">
-              <strong>AI来客</strong>
+              <img
+                className="admin-brand-wordmark"
+                src="./brand-wordmark.png"
+                alt="温度家"
+                height="20"
+              />
               <small>渠道数据看板</small>
             </div>
           </div>

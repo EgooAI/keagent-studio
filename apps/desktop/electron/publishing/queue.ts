@@ -206,6 +206,17 @@ export class PublishQueue {
     if (this.attempt?.id === id) this.attempt.lastProgress = Date.now();
   }
 
+  private stalledFor(identity: PublishingIdentity, ms: number) {
+    if (!this.attempt) return false;
+    const now = Date.now();
+    if (
+      (this.ports.verificationUntil?.(identity, this.attempt.id) ?? 0) > now
+    ) {
+      this.attempt.lastProgress = now;
+      return false;
+    }
+    return now - this.attempt.lastProgress >= ms;
+  }
   private wake?: ReturnType<typeof setTimeout>;
   private checkingReceipt = false;
   private videoCheckAt = new WeakMap<Entry, number>();
@@ -216,6 +227,10 @@ export class PublishQueue {
     private readonly ports: {
       identity: () => Promise<PublishingIdentity>;
       directory: (identity: PublishingIdentity) => string;
+      verificationUntil?: (
+        identity: PublishingIdentity,
+        requestKey: string,
+      ) => number | undefined;
       execute: (
         entry: VideoEntry,
         identity: PublishingIdentity,
@@ -419,7 +434,7 @@ export class PublishQueue {
         !!this.attempt &&
         this.context &&
         samePublisher(this.context, identity) &&
-        Date.now() - this.attempt.lastProgress >= 120000,
+        this.stalledFor(identity, 120000),
       historyCount: entries.filter((entry) => !live(entry)).length,
       // Include local failures before a cloud record existed, including attempts outside the history window.
       localFailedArtifacts: lastFailed
@@ -666,6 +681,20 @@ export class PublishQueue {
       );
       if (issue && !entry)
         throw new PublishingError("INVALID_SCHEDULE", issue, 422);
+      if (
+        !entry &&
+        data.entries.some(live) &&
+        validatePublishSchedule(
+          input.platform ?? "douyin",
+          input.scheduledAt,
+          Date.now() / 1000 + 300,
+        )
+      )
+        throw new PublishingError(
+          "INVALID_SCHEDULE",
+          "前方已有排队任务，请在平台最短预约时间外再预留至少 5 分钟，调整时间后提交",
+          422,
+        );
     }
     if (entry) {
       if (
@@ -951,7 +980,7 @@ export class PublishQueue {
       if (
         !this.context ||
         !samePublisher(identity, this.context) ||
-        Date.now() - this.attempt.lastProgress < 120000
+        !this.stalledFor(identity, 120000)
       )
         throw new PublishingError("DEVICE_BUSY", "当前任务仍有进展");
       this.attempt.controller.abort(
@@ -1191,7 +1220,7 @@ export class PublishQueue {
       const attempt = { id: entry.id, controller, lastProgress: Date.now() };
       this.attempt = attempt;
       const timer = setInterval(() => {
-        if (Date.now() - attempt.lastProgress >= 300000)
+        if (this.stalledFor(identity, 300000))
           controller.abort(
             new PublishingError(
               "EXECUTION_STALLED",
@@ -1208,24 +1237,23 @@ export class PublishQueue {
         ),
       );
       let record: DouyinPublishRecord;
+      const running = this.ports.execute(
+        entry,
+        identity,
+        assertCurrent,
+        (record) => {
+          controller.signal.throwIfAborted();
+          this.save(identity, data, () => {
+            entry.recordId = record.id;
+          });
+        },
+        controller.signal,
+      );
       try {
-        record = await Promise.race([
-          aborted,
-          this.ports.execute(
-            entry,
-            identity,
-            assertCurrent,
-            (record) => {
-              controller.signal.throwIfAborted();
-              this.save(identity, data, () => {
-                entry.recordId = record.id;
-              });
-            },
-            controller.signal,
-          ),
-        ]);
+        record = await Promise.race([running, aborted]);
       } finally {
         clearInterval(timer);
+        if (controller.signal.aborted) await running.catch(() => {});
         this.attempt = undefined;
       }
       this.save(identity, data, () => {
@@ -1352,6 +1380,9 @@ export class PublishQueue {
       });
   }
 
+  idle() {
+    return this.worker ?? Promise.resolve();
+  }
   stop() {
     clearTimeout(this.wake);
     this.epoch++;

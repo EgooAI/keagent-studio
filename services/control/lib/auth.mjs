@@ -13,9 +13,13 @@ export function getAuth() {
   }
   if (process.env.BETTER_AUTH_SECRET.length < 32)
     throw new Error("服务端密钥至少 32 字符");
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 15000,
+  });
   instance = betterAuth({
-    appName: "AI来客",
+    appName: "温度家",
     database: pool,
     secret: process.env.BETTER_AUTH_SECRET,
     baseURL: process.env.BETTER_AUTH_URL || "http://127.0.0.1:18080",

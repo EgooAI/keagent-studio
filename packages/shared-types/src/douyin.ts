@@ -52,6 +52,7 @@ export interface DouyinMessageStepLog extends DouyinPublishLog {
   errorMessage?: string;
 }
 export interface DouyinPublishRecord extends DouyinPublishInput {
+  remoteReconcile?: boolean;
   id: string;
   ownerId: string;
   deviceId: string;

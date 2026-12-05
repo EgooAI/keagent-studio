@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"slices"
@@ -100,7 +101,7 @@ func beikeCall(ctx context.Context, req beikeCallRequest) (object, error) {
 		OK    *bool  `json:"ok"`
 		Error string `json:"error"`
 	}
-	if json.Unmarshal(raw, &envelope) == nil && envelope.OK != nil {
+	if json.NewDecoder(bytes.NewReader(raw)).Decode(&envelope) == nil && envelope.OK != nil {
 		if !*envelope.OK {
 			return nil, fail(502, "贝壳命令失败: "+envelope.Error)
 		}

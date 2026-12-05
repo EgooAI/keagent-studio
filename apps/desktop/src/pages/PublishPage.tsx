@@ -1032,7 +1032,10 @@ function ArtifactPublishDetail({
                 </Button>
                 <Button
                   data-diag="ui.PublishPage.记录核对结果"
-                  disabled={record.deviceId !== desktop.data?.deviceId}
+                  disabled={
+                    !deviceId ||
+                    (record.deviceId !== deviceId && !record.remoteReconcile)
+                  }
                   onClick={() => {
                     setError(undefined);
                     setReconciling(record);

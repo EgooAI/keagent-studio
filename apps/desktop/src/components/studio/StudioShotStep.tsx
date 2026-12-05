@@ -10,7 +10,7 @@ import {
   Select,
   Space,
   Spin,
-  message,
+  App,
 } from "antd";
 import {
   ArrowLeft,
@@ -83,7 +83,7 @@ export function StudioShotStep({
     slot?: number;
   } | null>(null);
   const [downloading, setDownloading] = useState(false);
-  const [toast, holder] = message.useMessage();
+  const { message: toast } = App.useApp();
 
   const safePropIndex = Math.min(propIndex, Math.max(0, properties.length - 1));
   const property = properties[safePropIndex];
@@ -255,7 +255,6 @@ export function StudioShotStep({
       className="wizard-canvas-step"
       aria-label="第二步：导播台挑选 6 个实景镜头"
     >
-      {holder}
       <div className="wizard-step-header">
         <div>
           <h2>导播台挑选实景镜头（每套选满 6 镜）</h2>

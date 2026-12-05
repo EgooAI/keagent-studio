@@ -286,13 +286,8 @@ func (s *server) uploadDiagnostic(ctx context.Context, a actor, body []byte) (an
 	if e != nil {
 		return nil, e
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
-	if e != nil {
-		return nil, e
-	}
-	defer tx.Rollback()
 	var ready bool
-	e = tx.QueryRowContext(ctx, `SELECT ready FROM keagent_diagnostic_report WHERE id=$1 AND owner_id=$2 AND checksum=$3 AND expires_at>now() FOR UPDATE`, in.ID, a.UserID, checksum).Scan(&ready)
+	e = s.db.QueryRowContext(ctx, `SELECT ready FROM keagent_diagnostic_report WHERE id=$1 AND owner_id=$2 AND checksum=$3 AND expires_at>now()+interval '30 seconds'`, in.ID, a.UserID, checksum).Scan(&ready)
 	if e == sql.ErrNoRows {
 		return nil, fail(409, "反馈编号已失效或快照不一致")
 	}
@@ -308,10 +303,12 @@ func (s *server) uploadDiagnostic(ctx context.Context, a actor, body []byte) (an
 		if e != nil {
 			return nil, fail(503, "日志存储暂时无法写入，请重试原反馈")
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE keagent_diagnostic_report SET ready=true WHERE id=$1`, in.ID); e != nil {
-			return nil, e
-		}
 	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
 	var action, outcome string
 	for _, e := range in.Entries {
 		if e.Kind == "request" || e.Action == "" {
@@ -325,8 +322,14 @@ func (s *server) uploadDiagnostic(ctx context.Context, a actor, body []byte) (an
 			break
 		}
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE keagent_diagnostic_report SET action=$2,outcome=$3 WHERE id=$1`, in.ID, action, outcome); e != nil {
+	res, e := tx.ExecContext(ctx, `UPDATE keagent_diagnostic_report SET ready=true,action=$2,outcome=$3 WHERE id=$1 AND owner_id=$4 AND checksum=$5 AND expires_at>now()`, in.ID, action, outcome, a.UserID, checksum)
+	if e != nil {
 		return nil, e
+	}
+	if n, e := res.RowsAffected(); e != nil {
+		return nil, e
+	} else if n != 1 {
+		return nil, fail(409, "反馈编号已过期")
 	}
 	if in.Parts > 0 {
 		if _, e = tx.ExecContext(ctx, `DELETE FROM keagent_diagnostic_part WHERE owner_id=$1 AND report_id=$2`, a.UserID, in.ID); e != nil {
@@ -467,13 +470,9 @@ func (s *server) downloadDiagnostic(ctx context.Context, a actor, body []byte) (
 	return object{"url": link.URL}, nil
 }
 func (s *server) purgeDiagnostic(ctx context.Context) (bool, error) {
-	tx, e := s.db.BeginTx(ctx, nil)
-	if e != nil {
-		return false, e
-	}
-	defer tx.Rollback()
 	var id, owner string
-	e = tx.QueryRowContext(ctx, `SELECT id,owner_id FROM keagent_diagnostic_report WHERE expires_at<=now() AND (cleanup_after IS NULL OR cleanup_after<=now()) ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&id, &owner)
+	e := s.db.QueryRowContext(ctx, `WITH next AS (SELECT id FROM keagent_diagnostic_report WHERE expires_at<=now() AND (cleanup_after IS NULL OR cleanup_after<=now()) ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+	UPDATE keagent_diagnostic_report r SET cleanup_after=now()+interval '1 hour' FROM next WHERE r.id=next.id RETURNING r.id,r.owner_id`).Scan(&id, &owner)
 	if e == sql.ErrNoRows {
 		return false, nil
 	}
@@ -482,18 +481,17 @@ func (s *server) purgeDiagnostic(ctx context.Context) (bool, error) {
 	}
 	store := s.mediaStore
 	key := diagnosticKey(owner, id)
-	_, e = store.client.DeleteObject(ctx, &oss.DeleteObjectRequest{Bucket: &store.bucket, Key: &key})
+	c, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	_, e = store.client.DeleteObject(c, &oss.DeleteObjectRequest{Bucket: &store.bucket, Key: &key})
 	if e != nil {
 		// A single temporarily unavailable object must not block the rest of the expired reports.
-		if _, err := tx.ExecContext(ctx, `UPDATE keagent_diagnostic_report SET cleanup_after=now()+interval '1 hour' WHERE id=$1`, id); err != nil {
-			return false, err
-		}
-		return true, tx.Commit()
+		return true, nil
 	}
-	if _, e = tx.ExecContext(ctx, `DELETE FROM keagent_diagnostic_report WHERE id=$1`, id); e != nil {
+	if _, e = s.db.ExecContext(ctx, `DELETE FROM keagent_diagnostic_report WHERE id=$1 AND expires_at<=now()`, id); e != nil {
 		return false, e
 	}
-	return true, tx.Commit()
+	return true, nil
 }
 func (s *server) diagnosticJanitor(ctx context.Context) {
 	if s.mediaStore == nil {

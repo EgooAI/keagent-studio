@@ -1337,7 +1337,14 @@ app.whenReady().then(async () => {
     assert.ok(requests.includes("/creator-micro/content/upload"));
     assert.equal(service.publisher.active.externalId, "7612345678901234567");
     const publicState = await call("state");
-    assert.equal(records.get(input.requestKey).state, "accepted");
+    // State IPC schedules journal replay. Its response can arrive before the report is acknowledged.
+    async function waitForRecoveredRecord(key, expected) {
+      const deadline = Date.now() + 35000;
+      while (records.get(key)?.state === "submitting" && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(records.get(key)?.state, expected);
+    }
+    await waitForRecoveredRecord(input.requestKey, "accepted");
     const interrupted = {
       ...records.get(input.requestKey),
       requestKey: "interrupted-publish-key-001",
@@ -1367,15 +1374,7 @@ app.whenReady().then(async () => {
       JSON.stringify(interrupted),
     );
     await call("state");
-    // The state IPC starts journal recovery without waiting for the HTTP report.
-    const recoveryDeadline = Date.now() + 35000;
-    while (
-      records.get(interrupted.requestKey).state === "submitting" &&
-      Date.now() < recoveryDeadline
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    assert.equal(records.get(interrupted.requestKey).state, "unknown");
+    await waitForRecoveredRecord(interrupted.requestKey, "unknown");
     assert.equal(submits, 1);
     assert.ok(!JSON.stringify(publicState).includes("explicit-test-cookie"));
     assert.ok(!JSON.stringify(publicState).includes(root));

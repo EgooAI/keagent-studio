@@ -13,7 +13,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { previewMediaResponse } = require("./media-protocol.cjs");
-const productName = "AI来客";
+const {
+  watchRenderer,
+  editMenu,
+  drainTasks,
+} = require("./window-interactions.cjs");
+const productName = "温度家";
 const devPort = Number(
   (!app.isPackaged && app.commandLine.getSwitchValue("keagent-dev-port")) ||
     5173,
@@ -37,12 +42,14 @@ if (!app.requestSingleInstanceLock()) {
 let mainWindow;
 let tray;
 let closingForQuit = false;
+let trayNoticeShown = false;
 let updates;
 function showMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  if (mainWindow.webContents.isCrashed()) mainWindow.webContents.reload();
 }
 app.on("second-instance", showMainWindow);
 app.on("activate", showMainWindow);
@@ -192,6 +199,7 @@ function returnWindowSetup(window) {
   publishing = require("./publishing/dist/runtime.cjs").registerPublishing(
     window,
     {
+      renderBusy: () => identity.renderBusy,
       updateClosing: () => updates?.state().phase === "closing",
       identity: () => identity.publishingIdentity(),
       previewIdentity: () => identity.previewIdentity(),
@@ -232,7 +240,7 @@ function returnWindowSetup(window) {
       if (!window.isDestroyed()) window.webContents.send("updates:changed");
     },
   });
-  ipcMain.handle("updates:request", (event, action) => {
+  function assertWindowRequest(event) {
     const frame = event.senderFrame;
     const url = new URL(frame?.url || "about:blank");
     const trusted =
@@ -244,7 +252,18 @@ function returnWindowSetup(window) {
       frame !== window.webContents.mainFrame ||
       !trusted
     )
-      throw new Error("非法更新请求");
+      throw new Error("非法窗口请求");
+  }
+  ipcMain.handle("window:theme", (event, mode) => {
+    assertWindowRequest(event);
+    if (mode !== "light" && mode !== "dark") throw Error("未知主题");
+    if (process.platform === "win32")
+      window.setTitleBarOverlay({
+        symbolColor: mode === "light" ? "#1e293b" : "#c8d5ee",
+      });
+  });
+  ipcMain.handle("updates:request", (event, action) => {
+    assertWindowRequest(event);
     if (action === "state") return updates.state();
     if (action === "check") return updates.check();
     if (action === "install") return updates.install();
@@ -256,7 +275,10 @@ function returnWindowSetup(window) {
     timer.unref();
     window.once("closed", () => clearInterval(timer));
   }
-  window.once("closed", () => ipcMain.removeHandler("updates:request"));
+  window.once("closed", () => {
+    ipcMain.removeHandler("updates:request");
+    ipcMain.removeHandler("window:theme");
+  });
 }
 
 function createWindow() {
@@ -320,11 +342,11 @@ function createWindow() {
     }
   }
   window.on("show", () => identity?.lifecycle("window_show"));
-  window.webContents.on("render-process-gone", (_event, details) =>
-    identity?.lifecycle(
-      "renderer_gone",
-      details.reason === "clean-exit" ? "observed" : "interrupted",
-    ),
+  watchRenderer(
+    window,
+    dialog,
+    () => closingForQuit,
+    (code) => identity?.lifecycle("renderer_gone", code),
   );
   window.on("close", (event) => {
     if (closingForQuit) {
@@ -334,13 +356,26 @@ function createWindow() {
       event.preventDefault();
       identity?.lifecycle("window_tray");
       window.hide();
+      if (!trayNoticeShown) {
+        trayNoticeShown = true;
+        const notice = {
+          title: productName,
+          content: "温度家已最小化到系统托盘继续运行。点击托盘图标可重新打开。",
+        };
+        if (process.platform === "win32") tray.displayBalloon(notice);
+        else if (require("electron").Notification.isSupported())
+          new (require("electron").Notification)({
+            title: notice.title,
+            body: notice.content,
+          }).show();
+      }
     }
   });
   const { webContents } = window;
   const paste = () => webContents.paste();
-  const pasteMenu = Menu.buildFromTemplate([{ label: "粘贴", click: paste }]);
-  webContents.on("context-menu", (_event, { isEditable }) => {
-    if (isEditable) pasteMenu.popup({ window });
+  webContents.on("context-menu", (_event, details) => {
+    const items = editMenu(details);
+    if (items.length) Menu.buildFromTemplate(items).popup({ window });
   });
   if (process.platform === "darwin") {
     webContents.on("before-input-event", (event, input) => {
@@ -378,7 +413,7 @@ function createWindow() {
       buttons: ["继续编辑", "放弃修改并关闭"],
       defaultId: 0,
       cancelId: 0,
-      message: "还有未保存的文案修改",
+      message: "还有未保存的创作修改",
       detail: "关闭会丢弃尚未保存的修改。",
     });
     if (choice === 1) event.preventDefault();
@@ -446,6 +481,7 @@ app.whenReady().then(() => {
     devOrigin,
     (record, generation) => publishing?.reconciled(record, generation),
     releaseOrigin,
+    () => Boolean(publishing?.updateBusy),
   );
   identity.lifecycle("client_ready");
   require("electron").powerMonitor.on("resume", () => {
@@ -489,8 +525,26 @@ app.whenReady().then(() => {
   });
   createWindow();
 });
-app.on("window-all-closed", () => {
-  if (updates?.state().phase !== "closing") return app.quit();
+let quitDrain;
+let drained = false;
+app.on("will-quit", (event) => {
+  if (drained) return;
+  event.preventDefault();
+  // Defer re-calling app.quit() until after Electron unwinds the prevented will-quit event.
+  void drainDesktop().then(() => setImmediate(() => app.quit()));
+});
+function drainDesktop() {
+  return (quitDrain ??= drainTasks(
+    [() => identity?.shutdown(), () => publishing?.shutdown()],
+    8000,
+  ).then(() => {
+    drained = true;
+  }));
+}
+app.on("window-all-closed", async () => {
+  await drainDesktop();
+  if (updates?.state().phase !== "closing")
+    return setImmediate(() => app.quit());
   // macOS stages the verified ZIP asynchronously after the last window closes.
   const updater = require("./updater-runtime.cjs");
   updater.once("error", () => {

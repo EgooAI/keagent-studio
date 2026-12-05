@@ -3,13 +3,13 @@ import BaseLayout from "../../../layouts/BaseLayout.astro";
 
 export function getStaticPaths() {
   const lessons = [
-    ["60 秒看懂 AI来客", "1:26"],
+    ["60 秒看懂 温度家", "1:28"],
     ["登录与认识工作台", "2:14"],
-    ["绑定视频号、抖音与贝壳", "2:38"],
-    ["导入房源与下载 VR 素材", "3:13"],
-    ["5 步做出带看视频", "4:36"],
-    ["成片验收与一键发布双平台", "3:09"],
-    ["声音复刻、开场库与积分进阶", "3:12"],
+    ["绑定视频号、抖音与贝壳", "2:37"],
+    ["导入房源与下载 VR 素材", "3:08"],
+    ["5 步做出带看视频", "4:37"],
+    ["成片验收与一键发布双平台", "3:08"],
+    ["声音复刻、开场库与积分进阶", "3:13"],
   ].map(([title, duration], index) => {
     const id = String(index).padStart(2, "0");
     return { id, title, duration, href: index === 0 ? "/docs/tutorials/" : `/docs/tutorials/${id}/` };
@@ -24,7 +24,7 @@ const { lessons, lesson } = Astro.props;
 const videoUrl = `https://update.laike.zhaihealth.com/tutorials/getting-started/${lesson.id}.mp4`;
 ---
 
-<BaseLayout title={`${lesson.title} · 新手视频教程`} description="从登录工作台到制作和发布第一条带看视频，按集观看 AI来客操作演示。">
+<BaseLayout title={`${lesson.title} · 新手视频教程`} description="从登录工作台到制作和发布第一条带看视频，按集观看 温度家操作演示。">
   <section class="relative overflow-hidden py-9 sm:py-14">
     <div aria-hidden="true" class="pointer-events-none absolute inset-0 -z-10">
       <div class="bg-cinema-grid absolute inset-0 opacity-55 [mask-image:radial-gradient(ellipse_75%_55%_at_50%_0%,#000_35%,transparent_100%)]" />

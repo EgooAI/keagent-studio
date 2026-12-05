@@ -361,7 +361,7 @@ function useAccountOperations({
           <p>初始密码　0123456789</p>
           <Typography.Text
             copyable={{
-              text: `AI来客登录账号：${openedIdentifier}\n初始密码：0123456789`,
+              text: `温度家登录账号：${openedIdentifier}\n初始密码：0123456789`,
             }}
           >
             复制登录信息

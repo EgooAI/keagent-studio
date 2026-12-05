@@ -81,7 +81,10 @@ class PanoramaWorkflow {
     this.dialogs = dialogs;
     this.remote = remote;
     this.stores = new Map();
+    this.cachePins = new Set();
+    this.cachePinTimes = new Map();
     this.active = new Map();
+    this.releaseFlights = new Map();
     this.previews = new Set();
     this.capabilityPromise = null;
     this.sourceFlight = new Map();
@@ -197,7 +200,28 @@ class PanoramaWorkflow {
       this.observability.wake(owner);
     }
   }
+  pinCache(file, now = Date.now()) {
+    this.pruneCachePins(now);
+    this.cachePins.add(file);
+    this.cachePinTimes.delete(file);
+    this.cachePinTimes.set(file, now);
+    while (this.cachePinTimes.size > 200) {
+      const oldest = this.cachePinTimes.keys().next().value;
+      this.cachePinTimes.delete(oldest);
+      this.cachePins.delete(oldest);
+    }
+  }
+  pruneCachePins(now = Date.now(), ttlMs = 10 * 60_000) {
+    for (const [file, at] of this.cachePinTimes) {
+      if (now - at >= ttlMs) {
+        this.cachePinTimes.delete(file);
+        this.cachePins.delete(file);
+      }
+    }
+  }
   url(owner, relative) {
+    if (relative.startsWith("cache/"))
+      this.pinCache(path.join(this.directory(owner), relative));
     return `keagent://media/${owner}/${relative}`;
   }
   withPropertyCovers(userId, properties) {
@@ -985,8 +1009,11 @@ class PanoramaWorkflow {
     if (failure) throw failure;
     return result;
   }
-  readyOpeningFile(owner, id) {
-    return this.readSavedOpening(owner, id, media.playableIntro);
+  async readyOpeningFile(owner, id) {
+    const file = await this.readSavedOpening(owner, id, media.playableIntro);
+    if (file.startsWith(path.join(this.directory(owner), "cache") + path.sep))
+      this.pinCache(file);
+    return file;
   }
   openingVideoFile(owner, id) {
     domain.ensure(
@@ -2321,7 +2348,7 @@ class PanoramaWorkflow {
                         ),
                       }),
                 },
-                AbortSignal.any([signal, AbortSignal.timeout(65000)]),
+                AbortSignal.any([signal, AbortSignal.timeout(310000)]),
               ),
               expected,
               c.language,
@@ -2351,7 +2378,7 @@ class PanoramaWorkflow {
                     language: c.language,
                     segments: expected,
                   },
-                  AbortSignal.any([signal, AbortSignal.timeout(65000)]),
+                  AbortSignal.any([signal, AbortSignal.timeout(310000)]),
                 ),
                 expected,
               )
@@ -2507,16 +2534,50 @@ class PanoramaWorkflow {
     }
   }
   async releaseVideoHold(owner, taskId) {
-    if (
-      !this.remote ||
-      !taskId ||
-      (this.isCurrentOwner && !this.isCurrentOwner(owner))
-    )
-      return;
+    if (!this.remote || !taskId) return;
+    const state = this.store(owner);
+    const pending = (state.pendingVideoHoldReleases ??= {});
+    if (!pending[taskId]) {
+      pending[taskId] = crypto.randomUUID();
+      this.persist(owner);
+    }
     try {
-      await this.remote("release-video-hold", { taskId });
+      await this.flushVideoRelease(owner, taskId);
     } catch (error) {
       console.warn("视频任务积分释放未完成", error.message);
+    }
+  }
+  async flushVideoRelease(owner, taskId) {
+    const pending = this.store(owner).pendingVideoHoldReleases;
+    const releaseId = pending?.[taskId];
+    if (!releaseId) return;
+    if (this.isCurrentOwner && !this.isCurrentOwner(owner))
+      throw Error("请登录原账号释放冻结积分");
+    if (this.releaseFlights.has(releaseId))
+      return this.releaseFlights.get(releaseId);
+    const flight = (async () => {
+      await this.remote("release-video-hold", { taskId, releaseId });
+      delete pending[taskId];
+      try {
+        this.persist(owner);
+      } catch (error) {
+        pending[taskId] = releaseId;
+        throw error;
+      }
+    })().finally(() => this.releaseFlights.delete(releaseId));
+    this.releaseFlights.set(releaseId, flight);
+    return flight;
+  }
+  async retryVideoReleases(owner) {
+    for (const taskId of Object.keys(
+      this.store(owner).pendingVideoHoldReleases ?? {},
+    )) {
+      if (this.isCurrentOwner && !this.isCurrentOwner(owner)) return;
+      try {
+        await this.flushVideoRelease(owner, taskId);
+      } catch {
+        return;
+      }
     }
   }
   billingContext(draftId, productionItem) {
@@ -2535,6 +2596,16 @@ class PanoramaWorkflow {
       this.executeJob(owner, job, productionItem),
     );
   }
+  updateJobProgress(owner, job, stage, progress) {
+    const changed = job.stage !== stage;
+    job.stage = stage;
+    if (Number.isFinite(progress)) {
+      const clamped = Math.max(0, Math.min(100, Math.round(progress)));
+      const current = Number.isFinite(job.progress) ? job.progress : 0;
+      job.progress = Math.max(current, clamped);
+    }
+    if (changed) this.persist(owner);
+  }
   executeJob(owner, job, productionItem) {
     const billingContext = this.billingContext(job.draftId, productionItem);
     const controller = new AbortController();
@@ -2545,9 +2616,7 @@ class PanoramaWorkflow {
     const jobDir = path.join(dir, "jobs", job.id);
     const update = (stage, progress) => {
       signal.throwIfAborted();
-      job.stage = stage;
-      job.progress = Math.round(progress);
-      this.persist(owner);
+      this.updateJobProgress(owner, job, stage, progress);
     };
     const promise = (async () => {
       await fsp.mkdir(cache, { recursive: true });
@@ -2572,7 +2641,7 @@ class PanoramaWorkflow {
           captions: job.config.openingCaptions ?? [],
         });
       for (const [index, segment] of job.segments.entries()) {
-        update("tts", (index / job.segments.length) * 30);
+        update("tts", 10 + (index / job.segments.length) * 25);
         const narration = await media.synthesize(
           segment,
           job.config,
@@ -2582,6 +2651,7 @@ class PanoramaWorkflow {
           billingContext,
         );
         audio.push(narration);
+        update("tts", 10 + ((index + 1) / job.segments.length) * 25);
       }
       update("render", 40);
       let spatialClips;
@@ -2616,11 +2686,13 @@ class PanoramaWorkflow {
         jobDir,
         signal,
         (index, fraction, count = audio.length) => {
-          if (Date.now() - last > 1000) {
+          if (count <= 0 || !Number.isFinite(fraction)) return;
+          const unit = Math.max(0, Math.min(1, fraction));
+          if (unit === 0 || Date.now() - last > 1000) {
             last = Date.now();
             update(
               "render",
-              renderStart + ((index + fraction) / count) * (98 - renderStart),
+              renderStart + ((index + unit) / count) * (96 - renderStart),
             );
           }
         },
@@ -2702,6 +2774,7 @@ class PanoramaWorkflow {
     }
     const job = {
       source,
+      controller: new AbortController(),
       status: { phase: "downloading", completed: 0, total: 0 },
     };
     this.vrImports.set(key, job);
@@ -2712,7 +2785,10 @@ class PanoramaWorkflow {
         owner,
         property,
         input,
-        assertCurrent,
+        () => {
+          job.controller.signal.throwIfAborted();
+          assertCurrent();
+        },
         (phase, completed, total) => {
           if (phase !== job.status.phase)
             record?.(
@@ -2721,6 +2797,7 @@ class PanoramaWorkflow {
             );
           job.status = { phase, completed, total };
         },
+        job.controller,
       )
       .then((result) => {
         record?.("vr_finish", result.notice ? "partial" : "ok");
@@ -2757,7 +2834,10 @@ class PanoramaWorkflow {
     this.queue.stop();
     for (const token of this.openingReviews.keys())
       void this.discardOpeningReview(token);
+    for (const job of this.vrImports.values()) job.controller?.abort();
     this.vrImports.clear();
+    this.cachePins.clear();
+    this.cachePinTimes.clear();
     for (const { controller } of this.active.values()) controller.abort();
     for (const controller of this.previews) controller.abort();
   }

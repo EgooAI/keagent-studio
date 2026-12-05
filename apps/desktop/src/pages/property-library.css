@@ -326,6 +326,14 @@
 .library-table .table-property {
   color: var(--ink);
   font-weight: 600;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.library-table .table-property > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .library-table .table-property:hover {

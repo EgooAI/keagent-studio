@@ -203,7 +203,7 @@ if (mode) {
   ]);
   step("启动打包后的 Electron 和内置浏览器", bin, [
     "scripts/douyin-package-smoke.mjs",
-    path.resolve(root, output, "win-unpacked", "AI来客.exe"),
+    path.resolve(root, output, "win-unpacked", "温度家.exe"),
   ]);
 }
 const commit = git("rev-parse", "--short", "HEAD");

@@ -1,4 +1,4 @@
-import { Alert, Button, Input, Table, message } from "antd";
+import { App, Alert, Button, Input, Table } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -41,6 +41,7 @@ export function CreditsPanel() {
 }
 
 function CreditWallet() {
+  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [code, setCode] = useState("");
   const [redeeming, setRedeeming] = useState(false);
@@ -163,23 +164,25 @@ function CreditWallet() {
       <p className="muted">余额在冻结时扣减，结算时的实际消耗单独列示。</p>
       <Table
         size="small"
-        rowKey={(record) =>
-          `${record.kind}-${record.createdAt}-${record.amount}`
-        }
-        dataSource={summary.data?.ledger ?? []}
+        rowKey="ledgerKey"
+        tableLayout="fixed"
+        dataSource={(summary.data?.ledger ?? []).map((entry, index) => ({
+          ...entry,
+          ledgerKey: `${entry.kind}-${entry.createdAt}-${index}`,
+        }))}
         pagination={{ pageSize: 8, hideOnSinglePage: true }}
-        scroll={{ x: 600 }}
+        scroll={{ x: 560 }}
         columns={[
           {
             title: "类型",
             dataIndex: "kind",
-            width: 90,
+            width: 78,
             render: (kind: string) => ledgerLabels[kind] ?? kind,
           },
           {
             title: "余额变动",
             dataIndex: "amount",
-            width: 90,
+            width: 82,
             render: (amount: number) => (
               <span style={{ color: amount >= 0 ? "#12b76a" : "#f04438" }}>
                 {amount >= 0 ? `+${amount}` : amount}
@@ -188,12 +191,13 @@ function CreditWallet() {
           },
           {
             title: "实际消耗",
-            width: 90,
+            width: 82,
             render: (record: NonNullable<CreditSummary["ledger"]>[number]) =>
               record.kind === "capture" ? (record.metadata?.spent ?? "—") : "—",
           },
           {
             title: "说明",
+            ellipsis: true,
             render: (record: NonNullable<CreditSummary["ledger"]>[number]) =>
               sourceLabels[record.metadata?.source || ""] ||
               record.metadata?.note ||
@@ -204,6 +208,7 @@ function CreditWallet() {
           {
             title: "时间",
             dataIndex: "createdAt",
+            width: 146,
             render: (createdAt: string) =>
               new Date(createdAt).toLocaleString("zh-CN", {
                 timeZone: "Asia/Shanghai",

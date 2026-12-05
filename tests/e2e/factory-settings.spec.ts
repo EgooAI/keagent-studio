@@ -674,13 +674,34 @@ async function fixture(
               };
             }
             if (method === "panorama.factory-list") {
+              const activePhases = [
+                "pending",
+                "preparing",
+                "queued",
+                "running",
+              ];
+              const groups: Record<string, string[]> = {
+                actionable: [
+                  ...activePhases,
+                  "failed",
+                  "archiveFailed",
+                  "review",
+                ],
+                active_running: activePhases,
+                preparing: ["pending", "preparing"],
+                failed: ["failed", "archiveFailed"],
+                done: ["done", "archived", "archiving"],
+              };
               const rows = state.rows.filter(
-                (row) => !input.status || row.phase === input.status,
+                (row) =>
+                  !input.status ||
+                  (groups[input.status] ?? [input.status]).includes(row.phase),
               );
+              const page = input.page || 1;
               return {
-                rows,
+                rows: rows.slice((page - 1) * 50, page * 50),
                 total: rows.length,
-                page: 1,
+                page,
                 batches: state.batches,
                 paused: false,
                 interrupted: 0,
@@ -2158,6 +2179,46 @@ test("成片重做先确认最新单条积分，取消保留原片，连续确�
   ).toBe(100);
 });
 
+test("生产队列两个汇总视图都能翻到第 120 条，且只读取聚合分组", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/#/studio/create");
+  await page.evaluate(() => {
+    const state = (window as any).factorySettingsTest;
+    state.rows = Array.from({ length: 120 }, (_, i) => ({
+      id: "bulk-" + i,
+      revision: 1,
+      propertyTitle: "分页房源 " + (i + 1),
+      templateName: "带看模板",
+      templateVersion: "1",
+      phase: "queued",
+      progress: 0,
+      createdAt: new Date().toISOString(),
+    }));
+    state.calls = [];
+    location.hash = "/publish?tab=production";
+  });
+  const panel = page.locator(".production-queue-embedded");
+  for (const view of ["待处理与进行中", "制作与排队"]) {
+    await panel.getByRole("button", { name: new RegExp(view) }).click();
+    await expect(panel.getByText("共 120 条")).toBeVisible();
+    await panel.getByTitle("3", { exact: true }).click();
+    await expect(
+      panel.getByText("分页房源 120", { exact: true }),
+    ).toBeVisible();
+  }
+  const statuses = await page.evaluate(() =>
+    Array.from(
+      new Set(
+        (window as any).factorySettingsTest.calls
+          .filter((c: any) => c.method === "panorama.factory-list")
+          .map((c: any) => c.input.status),
+      ),
+    ),
+  );
+  expect(statuses.sort()).toEqual(["actionable", "active_running"]);
+});
 test("生产队列批量确认显示单价和合计，取消保留两条待核对任务", async ({
   page,
 }) => {
@@ -2699,6 +2760,15 @@ test("保存新增或更换的 VR 链接自动导入对应房源", async ({ page
     await form.getByLabel(label, { exact: true }).fill(value);
   await form.getByRole("button", { name: "保存房源" }).click();
   await expect(page).toHaveURL(/properties\/new-property$/);
+  await expect(form).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as any).factorySettingsTest.calls.find(
+          (c: any) => c.method === "panorama.property-vr-import",
+        ).input.background,
+    ),
+  ).toBe(true);
   await page.getByRole("tab", { name: "制作素材" }).click();
   await expect(page.getByText("1 张 VR 全景图", { exact: true })).toBeVisible();
 

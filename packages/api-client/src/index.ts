@@ -1146,7 +1146,9 @@ export const demoApi: typeof mockApi = isLive
         if (name === "subscribe")
           return (listener: () => void) => {
             remoteListeners.add(listener);
-            const timer = window.setInterval(listener, 10000);
+            const timer = window.setInterval(() => {
+              if (!document.hidden) listener();
+            }, 60000);
             return () => {
               remoteListeners.delete(listener);
               clearInterval(timer);

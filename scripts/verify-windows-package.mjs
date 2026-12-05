@@ -15,8 +15,12 @@ const builderRequire = createRequire(
 const yaml = builderRequire("js-yaml");
 const asar = builderRequire("@electron/asar");
 const directory = path.resolve(process.argv[2]);
-const { version } = JSON.parse(await readFile("package.json", "utf8"));
-const name = `AI-Laike-${version}-win-x64.exe`;
+const { version, build } = JSON.parse(await readFile("package.json", "utf8"));
+const name = build.artifactName
+  .replace("${version}", version)
+  .replace("${os}", "win")
+  .replace("${arch}", "x64")
+  .replace("${ext}", "exe");
 const installer = path.join(directory, name);
 const manifest = yaml.load(
   await readFile(path.join(directory, "latest.yml"), "utf8"),

@@ -32,7 +32,7 @@ test("查房和获取 VR 链接均显示浏览器并等待验证，按用户保�
             new URL(route.request().url()).pathname === "/"
               ? '<a href="/bj/ershoufang/">北京二手房</a>'
               : route.request().url().endsWith("/123.html")
-                ? '<script>window.__PRELOADED_STATE__ = {"ershoufangDetail":{"houseInfo":{"houseCode":"123","houseTitle":"测试房源","houseTotalPrice":"480万","houseArea":"59㎡","vrInfo":{"vrUrl":"https://realsee.cn/abc"}}}}</script>'
+                ? '<script>window.__PRELOADED_STATE__ = {"ershoufangDetail":{"houseInfo":{"houseCode":"123","houseTitle":"测试房源","houseTotalPrice":" 1.2 亿 ","houseArea":" 1,059.5 平方米 ","vrInfo":{"vrUrl":"https://realsee.cn/abc"}}}}</script>'
                 : signedIn
                   ? '<div class="user_comp"><span class="user_info">欢迎您，13812345678</span></div><a class="logout">退出</a>'
                   : '<a href="/login">登录</a>',
@@ -71,6 +71,8 @@ test("查房和获取 VR 链接均显示浏览器并等待验证，按用户保�
     listingPage = "interactive";
     const detail = await initial.run("detail", input, "A");
     assert.equal(detail.houses[0].id, "123");
+    assert.equal(detail.houses[0].totalPriceWan, 12000);
+    assert.equal(detail.houses[0].areaSqm, 1059.5);
     assert.deepEqual(modes, [true, true, false, false]);
     assert.equal((await initial.run("record", {}, "A")).loggedIn, true);
     await assert.rejects(restarted.run("detail", input, "A"), /浏览器启动失败/);
@@ -79,6 +81,56 @@ test("查房和获取 VR 链接均显示浏览器并等待验证，按用户保�
   }
 });
 
+test("重复点击找回现有窗口，退出时等到独占 Chromium 资料已关闭", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "beike-focus-"));
+  let front = 0,
+    launches = 0;
+  let ready,
+    finished = false;
+  const visible = new Promise((resolve) => {
+    ready = resolve;
+  });
+  const beike = browser.beikeBrowser("", dir, async (_, profile) => {
+    launches++;
+    const context = await launch(profile, true);
+    const page = context.pages()[0] || (await context.newPage());
+    const original = page.bringToFront.bind(page);
+    page.bringToFront = () => {
+      front++;
+      return original();
+    };
+    await context.route("https://m.ke.com/**", (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: "<p>人机验证</p>",
+      }),
+    );
+    const close = context.close.bind(context);
+    context.close = async () => {
+      await close();
+      finished = true;
+    };
+    return context;
+  });
+  try {
+    const one = beike.run("login", {}, "A", (stage) => {
+      if (stage === "beike_challenge") ready();
+    });
+    const first = assert.rejects(one);
+    await visible;
+    const two = assert.rejects(beike.run("login", {}, "A"));
+    for (let i = 0; i < 40 && !front; i++)
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    await beike.stop();
+    await Promise.all([first, two]);
+    assert.equal(front, 1);
+    assert.equal(launches, 1);
+    assert.equal(finished, true);
+  } finally {
+    await beike.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 test("每次先进入首页，等待人工验证，复用登录后仍先进入首页", async () => {
   const profile = await mkdtemp(path.join(os.tmpdir(), "beike-flow-"));
   const id = "101141001564";

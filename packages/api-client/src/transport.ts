@@ -29,12 +29,14 @@ export interface DesktopUpdateState {
   version: string;
   nextVersion?: string;
   releaseNotes?: string;
+  failureReason?: string;
   percent: number;
   busy: boolean;
 }
 declare global {
   interface Window {
     desktop?: {
+      setTheme?(mode: "light" | "dark"): Promise<void>;
       importMedia?: (
         method: string,
         files: File[],
@@ -160,7 +162,18 @@ export async function serviceRequest<T>(
             : JSON.stringify(body),
       redirect: "error",
       signal: AbortSignal.timeout(
-        multipart || responseType === "blob" ? 300000 : 65000,
+        [
+          "/v1/panorama/script-vision",
+          "/v1/panorama/script-narration",
+          "/v1/panorama/opening-asr",
+          "/v1/voices/create",
+          "/v1/admin/ai-config/test",
+          "/v1/admin/ai-config/verify-enable",
+        ].includes(path)
+          ? 310000
+          : multipart || responseType === "blob"
+            ? 300000
+            : 65000,
       ),
     });
   const token = business ? await getAccessToken() : "";

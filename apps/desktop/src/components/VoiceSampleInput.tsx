@@ -147,7 +147,7 @@ export function VoiceSampleInput({
         id,
         denied
           ? Error(
-              "麦克风权限未开启，请在系统设置中允许 AI来客 使用麦克风，或选择本地录音",
+              "麦克风权限未开启，请在系统设置中允许 温度家 使用麦克风，或选择本地录音",
             )
           : error,
       );

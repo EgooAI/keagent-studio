@@ -1,6 +1,6 @@
 import { recordAction } from "../lib/operationLog";
 import { useState, type ClipboardEvent } from "react";
-import { pastedVrLink } from "../lib/propertyVr";
+import { pastedVrLink, type VrImportStatus } from "../lib/propertyVr";
 import { Alert, App, Form, Input, InputNumber, Modal, Select } from "antd";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { demoApi } from "@keagent/api-client";
@@ -154,25 +154,37 @@ export function PropertyForm({
         : await demoApi.createProperty({ ...input, image: "", images: [] });
       const link = saved.details?.vrUrl;
       if (window.desktop && link && link !== previousLink) {
-        setPhase("importing");
-        try {
-          const { count, notice } = await importPropertyVr(
-            saved.id,
-            queryClient,
-          );
-          message.success(
-            notice ?? `已为「${saved.community}」导入 ${count} 张 VR 全景图`,
-          );
-        } catch (error) {
-          const reason = error instanceof Error ? error.message : "请稍后重试";
-          message.warning(`房源已保存，全景图导入失败（${reason}）。`, 8);
-        }
+        void productionRequest<VrImportStatus>("property-vr-import", {
+          propertyId: saved.id,
+          background: true,
+        })
+          .then(async (job) => {
+            const key = ["property-vr-status", saved.id];
+            await queryClient.cancelQueries({ queryKey: key });
+            queryClient.setQueryData(key, job);
+            if (job.phase === "succeeded")
+              await queryClient.invalidateQueries({
+                queryKey: ["property-production-material", saved.id],
+              });
+          })
+          .catch((error) => {
+            const reason =
+              error instanceof Error ? error.message : "请在房源详情中重试";
+            queryClient.setQueryData(["property-vr-status", saved.id], {
+              phase: "failed",
+              completed: 0,
+              total: 0,
+              error: reason,
+            });
+            message.warning(`房源已保存，全景图导入失败（${reason}）。`, 8);
+          });
+        message.success("房源已保存，可在制作素材中查看 VR 导入进度");
       } else {
         message.success(
           property ? "房源资料已更新" : "房源已保存，可继续添加素材",
         );
       }
-      await queryClient.invalidateQueries(
+      void queryClient.invalidateQueries(
         { queryKey: ["workspace"] },
         { cancelRefetch: false },
       );
@@ -203,13 +215,7 @@ export function PropertyForm({
       cancelButtonProps={{ disabled: busy }}
       onOk={() => form.submit()}
       confirmLoading={busy}
-      okText={
-        phase === "importing"
-          ? "正在导入全景图…"
-          : property
-            ? "保存修改"
-            : "保存房源"
-      }
+      okText={property ? "保存修改" : "保存房源"}
     >
       <Form
         form={form}

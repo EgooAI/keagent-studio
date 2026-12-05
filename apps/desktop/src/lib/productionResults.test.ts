@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { createInitialWorkspace } from "../../../../packages/api-client/src/fixtures";
-import { productionResults } from "./productionResults";
+import { productionResults, theaterProgress } from "./productionResults";
 
 it("新修订未完成时仍可访问旧成片，并分开显示各修订", () => {
   const task = createInitialWorkspace().tasks[0];
@@ -24,4 +24,14 @@ it("新修订未完成时仍可访问旧成片，并分开显示各修订", () =
   expect(
     productionResults(task).map((result) => result.productionRevision),
   ).toEqual([2, 1]);
+});
+
+it("keeps render theater progress monotonic across queued, running, archiving, and done phases", () => {
+  expect(theaterProgress({ phase: "queued", progress: 0 })).toBe(8);
+  expect(theaterProgress({ phase: "running", progress: 0 })).toBe(10);
+  expect(theaterProgress({ phase: "running", progress: Number.NaN })).toBe(10);
+  expect(theaterProgress({ phase: "running", progress: 54 })).toBe(54);
+  expect(theaterProgress({ phase: "running", progress: 100 })).toBe(96);
+  expect(theaterProgress({ phase: "archiving", progress: 100 })).toBe(98);
+  expect(theaterProgress({ phase: "done", progress: 100 })).toBe(100);
 });

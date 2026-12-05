@@ -318,7 +318,7 @@ export function StudioConfigStep({
             >
               {cover?.design !== "short-tour" &&
                 cover?.design !== "classic" && (
-                  <span className="cover-overlay-badge">AI来客 · 实景看房</span>
+                  <span className="cover-overlay-badge">温度家 · 实景看房</span>
                 )}
               <span className="cover-overlay-line1">{titleText}</span>
               {cover?.design === "short-tour" &&

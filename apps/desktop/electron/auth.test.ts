@@ -33,12 +33,14 @@ function desktopIdentity(beikeRoot?: string) {
             app: { getPath: () => "/test", isPackaged: false, on: vi.fn() },
             safeStorage: {
               isEncryptionAvailable: () => true,
+              encryptString: (val: string) => val,
               decryptString: () =>
                 JSON.stringify({
                   token: "session-token",
                   deviceId: "test-device",
                 }),
             },
+            BrowserWindow: { getAllWindows: () => [] },
             dialog: {},
           };
         if (name === "node:fs")
@@ -46,6 +48,7 @@ function desktopIdentity(beikeRoot?: string) {
             existsSync: (file: string) => file.endsWith("identity.enc"),
             readFileSync: () => "encrypted-test-identity",
             writeFileSync: vi.fn(),
+            renameSync: vi.fn(),
             unlinkSync,
           };
         if (beikeRoot && name === "./beike/browser.cjs") {
@@ -74,6 +77,9 @@ function desktopIdentity(beikeRoot?: string) {
               owner(userId: string) {
                 return userId;
               }
+              handle(_owner: string, method: string) {
+                return { method };
+              }
               stop() {}
             },
           };
@@ -92,6 +98,46 @@ function desktopIdentity(beikeRoot?: string) {
   return { handler, event, fetch, targetStopped, unlinkSync, identity, logs };
 }
 
+it("rotates only an explicitly revoked device during a fresh password login", async () => {
+  const { handler, event, fetch } = desktopIdentity();
+  const ids: string[] = [];
+  fetch.mockImplementation(async (url: string, options: RequestInit) => {
+    if (url.endsWith("/sign-in/email"))
+      return Response.json({}, { headers: { "set-auth-token": "new" } });
+    if (url.endsWith("/token")) return Response.json({ token: "access" });
+    if (url.endsWith("/register")) {
+      ids.push(JSON.parse(String(options.body)).id);
+      if (ids.length === 1)
+        return Response.json(
+          { error: { code: "DEVICE_REVOKED" } },
+          { status: 403 },
+        );
+    }
+    return Response.json({ userId: "u" });
+  });
+  expect(
+    await handler(event, "login", [{ email: "test", password: "test" }]),
+  ).toMatchObject({ userId: "u" });
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).not.toBe(ids[1]);
+});
+it("serves repeated production list and detail reads from the initialized local identity offline", async () => {
+  const { handler, event, fetch, identity } = desktopIdentity();
+  fetch
+    .mockResolvedValueOnce(Response.json({ token: "test-access" }))
+    .mockResolvedValueOnce(Response.json({ userId: "owner" }));
+  await identity.previewIdentity();
+  fetch.mockRejectedValue(new TypeError("offline"));
+  for (const method of [
+    "panorama.factory-list",
+    "panorama.factory-detail",
+    "panorama.factory-list",
+  ])
+    expect(await handler(event, method, [{}])).toMatchObject({
+      method: method.slice(9),
+    });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
 it("stores preview failures with an opaque reference and a fixed reason for the current account", async () => {
   const { handler, event, identity, fetch, logs } = desktopIdentity();
   fetch

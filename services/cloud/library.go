@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS keagent_music_category(owner_id text NOT NULL,name te
 CREATE TABLE IF NOT EXISTS keagent_library_item(owner_id text NOT NULL,kind text NOT NULL,item_id text NOT NULL,revision bigint NOT NULL,title text NOT NULL DEFAULT '',manifest jsonb NOT NULL DEFAULT '{}',deleted_at timestamptz,PRIMARY KEY(owner_id,kind,item_id));
 ALTER TABLE keagent_library_item ADD COLUMN IF NOT EXISTS removed_property jsonb;
 CREATE TABLE IF NOT EXISTS keagent_library_blob(owner_id text NOT NULL,hash text NOT NULL,bytes bigint NOT NULL,md5 text NOT NULL,verified boolean NOT NULL DEFAULT false,touched_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(owner_id,hash));
+ALTER TABLE keagent_library_blob ADD COLUMN IF NOT EXISTS delete_after timestamptz;
 CREATE INDEX IF NOT EXISTS keagent_library_blob_age ON keagent_library_blob(touched_at);
 `
 
@@ -122,7 +123,10 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 		key := libraryKey(a.UserID, f.Hash)
 		if op == "put" {
 			var ready bool
-			e := s.db.QueryRowContext(ctx, `INSERT INTO keagent_library_blob(owner_id,hash,bytes,md5) VALUES($1,$2,$3,$4) ON CONFLICT(owner_id,hash) DO UPDATE SET touched_at=now() WHERE keagent_library_blob.bytes=$3 AND keagent_library_blob.md5=$4 RETURNING verified`, a.UserID, f.Hash, f.Bytes, f.MD5).Scan(&ready)
+			e := s.db.QueryRowContext(ctx, `INSERT INTO keagent_library_blob(owner_id,hash,bytes,md5) VALUES($1,$2,$3,$4) ON CONFLICT(owner_id,hash) DO UPDATE SET touched_at=now() WHERE keagent_library_blob.bytes=$3 AND keagent_library_blob.md5=$4 AND keagent_library_blob.delete_after IS NULL RETURNING verified`, a.UserID, f.Hash, f.Bytes, f.MD5).Scan(&ready)
+			if errors.Is(e, sql.ErrNoRows) {
+				return nil, fail(409, "文件信息冲突或正在清理，请稍后重试")
+			}
 			if e != nil {
 				return nil, e
 			}
@@ -143,7 +147,7 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 		if head.ContentLength != f.Bytes || !(oss.ToString(head.ContentMD5) == f.MD5 || strings.EqualFold(strings.Trim(oss.ToString(head.ETag), "\""), hex.EncodeToString(md))) {
 			return nil, fail(409, "OSS 文件校验失败")
 		}
-		res, e := s.db.ExecContext(ctx, `UPDATE keagent_library_blob SET verified=true,touched_at=now() WHERE owner_id=$1 AND hash=$2 AND bytes=$3 AND md5=$4`, a.UserID, f.Hash, f.Bytes, f.MD5)
+		res, e := s.db.ExecContext(ctx, `UPDATE keagent_library_blob SET verified=true,touched_at=now() WHERE owner_id=$1 AND hash=$2 AND bytes=$3 AND md5=$4 AND delete_after IS NULL`, a.UserID, f.Hash, f.Bytes, f.MD5)
 		if e != nil {
 			return nil, e
 		}
@@ -367,7 +371,7 @@ func (s *server) removeUnusedLibraryBlob(ctx context.Context, store *ossLibrary)
 	}
 	defer tx.Rollback()
 	var owner, hash string
-	e = tx.QueryRowContext(ctx, `SELECT owner_id,hash FROM keagent_library_blob b WHERE touched_at<now()-interval '8 days' AND NOT EXISTS(SELECT 1 FROM keagent_library_item i WHERE i.owner_id=b.owner_id AND i.manifest->'files' @> jsonb_build_array(jsonb_build_object('hash',b.hash))) LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&owner, &hash)
+	e = tx.QueryRowContext(ctx, `SELECT owner_id,hash FROM keagent_library_blob b WHERE (delete_after IS NULL OR delete_after<=now()) AND touched_at<now()-interval '8 days' AND NOT EXISTS(SELECT 1 FROM keagent_library_item i WHERE i.owner_id=b.owner_id AND i.manifest->'files' @> jsonb_build_array(jsonb_build_object('hash',b.hash))) LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&owner, &hash)
 	if e != nil {
 		return false
 	}
@@ -376,15 +380,22 @@ func (s *server) removeUnusedLibraryBlob(ctx context.Context, store *ossLibrary)
 		return false
 	}
 	var used bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM keagent_library_item WHERE owner_id=$1 AND manifest->'files' @> jsonb_build_array(jsonb_build_object('hash',$2::text)))`, owner, hash).Scan(&used); e != nil || used {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM keagent_library_item WHERE owner_id=$1 AND manifest->'files' @> jsonb_build_array(jsonb_build_object('hash',$2::text)))`, owner, hash).Scan(&used); e != nil {
+		return false
+	}
+	if used {
+		return true
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE keagent_library_blob SET verified=false,delete_after=now()+interval '1 hour' WHERE owner_id=$1 AND hash=$2`, owner, hash); e != nil {
+		return false
+	}
+	if e = tx.Commit(); e != nil {
 		return false
 	}
 	key := libraryKey(owner, hash)
 	if _, e = store.client.DeleteObject(ctx, &oss.DeleteObjectRequest{Bucket: &store.bucket, Key: &key}); e != nil {
-		return false
+		return true
 	}
-	if _, e = tx.ExecContext(ctx, "DELETE FROM keagent_library_blob WHERE owner_id=$1 AND hash=$2", owner, hash); e != nil {
-		return false
-	}
-	return tx.Commit() == nil
+	_, e = s.db.ExecContext(ctx, "DELETE FROM keagent_library_blob WHERE owner_id=$1 AND hash=$2 AND delete_after IS NOT NULL", owner, hash)
+	return e == nil
 }

@@ -30,5 +30,6 @@ fi
 [[ "$run" =~ ^[0-9]+$ ]]
 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
   jq -e --arg repo "$GITHUB_REPOSITORY" '.head_repository.full_name == $repo and (.head_branch | IN("main","codex/desktop-packaging")) and .path == ".github/workflows/desktop-installers.yml" and (.event == "push" or .event == "workflow_dispatch")'
-gh run download "$run" --repo "$GITHUB_REPOSITORY" -n AI-Laike-mac-arm64 -D baseline
+gh run download "$run" --repo "$GITHUB_REPOSITORY" -n Wendujia-mac-arm64 -D baseline ||
+  gh run download "$run" --repo "$GITHUB_REPOSITORY" -n AI-Laike-mac-arm64 -D baseline
 echo "run=$run" >> "$GITHUB_OUTPUT"

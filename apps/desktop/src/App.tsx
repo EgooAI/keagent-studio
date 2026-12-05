@@ -92,6 +92,7 @@ const navigation = [
   { path: "/leads", label: "AI 获客", icon: UsersRound },
 ];
 
+import { DiagnosticUpload } from "./components/DiagnosticUpload";
 import diagnosticCatalog from "../../../services/cloud/diagnostic_catalog.json";
 
 export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
@@ -249,12 +250,23 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
       </a>
       <DesktopUpdateNotice state={update} />
       <aside className="sidebar">
-        <Link to="/dashboard" className="brand" aria-label="AI来客 工作台">
+        <Link to="/dashboard" className="brand" aria-label="温度家 工作台">
           <span className="brand-logo-wrap">
             <img src="./keagent-icon.png" width="40" height="40" alt="" />
           </span>
           <span>
-            <strong>AI来客</strong>
+            <strong className="brand-wordmark-slot">
+              <img
+                className="brand-wordmark"
+                src={
+                  themeMode === "dark"
+                    ? "./brand-wordmark-light.png"
+                    : "./brand-wordmark.png"
+                }
+                alt="温度家"
+                height="22"
+              />
+            </strong>
             <small>AI 房产创作引擎</small>
           </span>
         </Link>
@@ -402,16 +414,22 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
         <main id="main-content" className="app-main" tabIndex={-1}>
           {isLive && <ChannelsVerification />}
           {isLive && <DesktopDouyinVerificationNotice />}
-          {error ? (
+          {error && isLive && location.pathname === "/settings/diagnostics" ? (
+            <DiagnosticUpload />
+          ) : error && !data ? (
             <div className="panel error-boundary">
               <Alert
                 type="error"
                 showIcon
-                message="演示数据暂时无法读取"
+                title={
+                  isLive ? "工作区数据暂时无法读取" : "演示数据暂时无法读取"
+                }
                 description={error.message}
               />
               <p>
-                为保护已有草稿，系统不会自动清除数据。可先重试，或确认恢复初始演示数据。
+                {isLive
+                  ? "请检查网络连接并重试，或查看诊断与日志。"
+                  : "为保护已有草稿，系统不会自动清除数据。可先重试，或确认恢复初始演示数据。"}
               </p>
               <Button
                 onClick={() =>
@@ -422,22 +440,28 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
               >
                 重试读取
               </Button>{" "}
-              <Popconfirm
-                title="清空本浏览器的演示数据？"
-                description="房源、任务和草稿会恢复到初始演示状态。"
-                onConfirm={async () => {
-                  try {
-                    await demoApi.resetDemo();
-                    void queryClient.invalidateQueries({
-                      queryKey: ["workspace"],
-                    });
-                  } catch (e) {
-                    message.error((e as Error).message);
-                  }
-                }}
-              >
-                <Button danger>重置演示</Button>
-              </Popconfirm>
+              {isLive ? (
+                <Button onClick={() => navigate("/settings/diagnostics")}>
+                  前往诊断与日志
+                </Button>
+              ) : (
+                <Popconfirm
+                  title="清空本浏览器的演示数据？"
+                  description="房源、任务和草稿会恢复到初始演示状态。"
+                  onConfirm={async () => {
+                    try {
+                      await demoApi.resetDemo();
+                      void queryClient.invalidateQueries({
+                        queryKey: ["workspace"],
+                      });
+                    } catch (e) {
+                      message.error((e as Error).message);
+                    }
+                  }}
+                >
+                  <Button danger>重置演示</Button>
+                </Popconfirm>
+              )}
             </div>
           ) : isPending ? (
             <Skeleton active paragraph={{ rows: 12 }} />
@@ -529,10 +553,10 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
             </Suspense>
           )}
           <footer className="app-footer">
-            <span>AI来客</span>
+            <span>温度家</span>
             <span>
               {isLive
-                ? "云端联调 · 未接入的能力会明确提示"
+                ? "房产创作工作台"
                 : "前端交互演示 · 房源、生成与平台结果均为模拟"}
             </span>
           </footer>

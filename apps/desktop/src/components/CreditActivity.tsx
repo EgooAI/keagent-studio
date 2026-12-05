@@ -172,15 +172,17 @@ function ActivityList({
         <Table<CreditActivityItem>
           size="small"
           rowKey="id"
+          tableLayout="fixed"
           dataSource={data?.items ?? []}
           loading={activity.isPending}
           pagination={false}
           locale={{ emptyText: "暂无账单记录" }}
-          scroll={{ x: 760 }}
+          scroll={{ x: 640 }}
           columns={[
             {
               title: "计费阶段",
               key: "stage",
+              width: 124,
               render: (_, item) => (
                 <Space vertical size={2}>
                   <span>{stageLabels[item.stage ?? item.op] ?? item.op}</span>
@@ -218,6 +220,7 @@ function ActivityList({
             {
               title: "结算价目",
               key: "price",
+              width: 124,
               render: (_, item) => (
                 <Space vertical size={2}>
                   {item.unitPrice !== undefined && (
@@ -235,6 +238,7 @@ function ActivityList({
             {
               title: "积分结算",
               key: "settlement",
+              width: 136,
               render: (_, item) => (
                 <Space vertical size={2}>
                   <Tag color={stateColors[item.state]}>
@@ -258,6 +262,7 @@ function ActivityList({
             {
               title: "时间（北京时间）",
               key: "time",
+              width: 140,
               render: (_, item) =>
                 new Date(item.settledAt || item.createdAt).toLocaleString(
                   "zh-CN",

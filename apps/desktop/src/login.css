@@ -1,3 +1,14 @@
+.session-network-banner {
+  position: fixed;
+  inset: 30px 0 auto;
+  z-index: 1100;
+  padding: 4px 12px;
+  text-align: center;
+  background: #ffedba;
+  color: #593d00;
+  pointer-events: none;
+}
+
 .login-page.login-gate {
   min-height: 100dvh;
   padding: 20px;

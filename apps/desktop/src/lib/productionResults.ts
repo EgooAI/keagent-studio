@@ -21,3 +21,18 @@ export function productionResults(task: ProductionTask): ProductionTask[] {
     (a, b) => b.productionRevision - a.productionRevision,
   );
 }
+
+export function theaterProgress(row: {
+  phase: string;
+  progress?: number;
+}): number {
+  if (row.phase === "pending") return 10;
+  if (row.phase === "preparing") return 25;
+  if (row.phase === "queued") return 8;
+  if (row.phase === "archiving") return 98;
+  if (row.phase === "done" || row.phase === "archived") return 100;
+  const raw = Number.isFinite(row.progress)
+    ? Math.max(0, Math.min(100, Math.round(row.progress!)))
+    : 0;
+  return Math.max(10, Math.min(96, raw));
+}

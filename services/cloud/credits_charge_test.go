@@ -31,6 +31,60 @@ func chargeBalance(t *testing.T, s *server, ownerID string) (available, held int
 	return available, held
 }
 
+func TestChargeSyncConcurrentCancel(t *testing.T) {
+	s := chargeTestServer(t)
+	grantForTest(t, s, "sync", creditKindPurchased, 100, 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, e := s.chargeSync(ctx, "sync", "script", "", 10, "same", "v1", nil, func(ctx context.Context) (any, error) { close(started); <-ctx.Done(); return nil, ctx.Err() })
+		done <- e
+	}()
+	<-started
+	_, e := s.chargeSync(t.Context(), "sync", "script", "", 10, "same", "v1", nil, func(context.Context) (any, error) { t.Fatal("duplicate ran"); return nil, nil })
+	if e == nil {
+		t.Fatal("duplicate admitted")
+	}
+	cancel()
+	if <-done == nil {
+		t.Fatal("missing cancellation")
+	}
+	if a, h := chargeBalance(t, s, "sync"); a != 100 || h != 0 {
+		t.Fatalf("balance %d held %d", a, h)
+	}
+}
+func TestExpiredSyncClaimCannotReleaseNewWorker(t *testing.T) {
+	s := chargeTestServer(t)
+	ctx := t.Context()
+	grantForTest(t, s, "claims", creditKindPurchased, 50, 0)
+	started, finish := make(chan struct{}), make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		_, e := s.chargeSync(ctx, "claims", "script", "", 10, "retry", "v1", nil, func(context.Context) (any, error) { close(started); <-finish; return nil, errors.New("old worker") })
+		first <- e
+	}()
+	<-started
+	if _, e := s.db.Exec("UPDATE keagent_credit_hold SET metadata=metadata||jsonb_build_object('syncUntil', now()-interval '1 minute') WHERE owner_id='claims'"); e != nil {
+		close(finish)
+		t.Fatal(e)
+	}
+	_, e := s.chargeSync(ctx, "claims", "script", "", 10, "retry", "v1", nil, func(context.Context) (any, error) {
+		close(finish)
+		if <-first == nil {
+			t.Error("stale worker settled")
+		}
+		if a, h := chargeBalance(t, s, "claims"); a != 40 || h != 10 {
+			t.Errorf("balance %d held %d", a, h)
+		}
+		return "ok", nil
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
+	creditInvariant(t, s, "claims")
+}
 func TestChargeSyncSettlesReleasesAndReplays(t *testing.T) {
 	s := chargeTestServer(t)
 	grantForTest(t, s, "u1", creditKindPurchased, 100, 0)

@@ -1,6 +1,6 @@
-# AI来客 官方网站 (`website/`)
+# 温度家 官方网站 (`website/`)
 
-本目录为 **AI来客** 的独立产品介绍网站（Astro + React + Tailwind CSS v4），与仓库中的客户端、管理后台及后端功能代码完全隔离，不参与根目录的 workspace 依赖、类型检查、测试与 Electron 打包。
+本目录为 **温度家** 的独立产品介绍网站（Astro + React + Tailwind CSS v4），与仓库中的客户端、管理后台及后端功能代码完全隔离，不参与根目录的 workspace 依赖、类型检查、测试与 Electron 打包。
 
 ## 页面结构
 

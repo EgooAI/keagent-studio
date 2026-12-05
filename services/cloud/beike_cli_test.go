@@ -140,6 +140,8 @@ func init() {
 		os.Exit(3)
 	}
 	switch os.Args[6] {
+	case "upstream":
+		fmt.Fprint(os.Stdout, `{"ok":false,"error":"upstream unavailable"}`)
 	case "rejected":
 		fmt.Fprintln(os.Stdout, `{"ok":false,"error":"invalid cli request"}`)
 	case "credential":
@@ -157,6 +159,46 @@ func init() {
 	os.Exit(0)
 }
 
+func TestDuplicateBeikeFramesAndUncachedErrors(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEIKE_CLI_PATH", exe)
+	t.Setenv("BEIKE_MCP_API_KEY", beikeCLITestKey)
+	if _, err = beikeDetail(t.Context(), "北京", []string{"success"}); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := beikeCLIArgs("detail", "北京", "success")
+	key := func(args []string) string {
+		return exe + "\x00" + digestBytes([]byte(beikeCLITestKey)) + "\x00" + beikeCLISessionID() + "\x00" + strings.Join(args, "\x00")
+	}
+	beikeCacheStore.put(key([]string{"buy", "market"}), []byte(beikeCLITestStdout))
+	result, e := beikeCall(t.Context(), beikeCallRequest{Namespace: "buy", Command: "market"})
+	if e != nil || result["data"] != "synthetic fixture" {
+		t.Fatal(result, e)
+	}
+	for i, a := range args {
+		if a == "success" {
+			args[i] = "upstream"
+		}
+	}
+	if _, err = runBeikeCLIArgs(t.Context(), exe, beikeCLITestKey, args, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := beikeCacheStore.get(key(args)); ok {
+		t.Fatal("cached a business failure")
+	}
+	for _, sub := range []string{"contact", "appoint"} {
+		a := append([]string(nil), args...)
+		a[1] = sub
+		beikeCacheStore.put(key(a), []byte("stale"))
+		got, err := runBeikeCLIArgs(t.Context(), exe, beikeCLITestKey, a, false)
+		if err != nil || string(got) == "stale" {
+			t.Fatal(sub, err)
+		}
+	}
+}
 func TestRunBeikeCLISubprocess(t *testing.T) {
 	t.Setenv("BEIKE_MCP_BASE_URL", "https://unexpected.example")
 	t.Setenv("AI_CONFIG_ENCRYPTION_KEY", "unrelated-config-key")

@@ -91,7 +91,7 @@ func seedPublicMusic(ctx context.Context, db *sql.DB) error {
 			return errors.New("内置配乐文件与曲目清单不一致")
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO keagent_public_music(id,name,style,scene,license,duration,bytes,source_file,ready,published)
-		VALUES($1,$2,$3,$4,'AI来客原创合成配乐，供平台成片商用。',$5,$6,$7,true,true) ON CONFLICT(id) DO NOTHING`, t.ID, t.Name, t.Style, t.Scene, duration, len(data), t.File)
+		VALUES($1,$2,$3,$4,'温度家原创合成配乐，供平台成片商用。',$5,$6,$7,true,true) ON CONFLICT(id) DO NOTHING`, t.ID, t.Name, t.Style, t.Scene, duration, len(data), t.File)
 		if err != nil {
 			return err
 		}
@@ -170,13 +170,8 @@ func (s *server) uploadPublicMusic(r *http.Request, a actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
 	var ready, published bool
-	if err = tx.QueryRowContext(ctx, `SELECT ready,published FROM keagent_public_music WHERE id=$1 FOR UPDATE`, id).Scan(&ready, &published); err != nil {
+	if err = s.db.QueryRowContext(ctx, `SELECT ready,published FROM keagent_public_music WHERE id=$1`, id).Scan(&ready, &published); err != nil {
 		return nil, err
 	}
 	if ready {
@@ -188,6 +183,17 @@ func (s *server) uploadPublicMusic(r *http.Request, a actor) (any, error) {
 	defer cancel()
 	if _, err = store.client.PutObject(save, &oss.PutObjectRequest{Bucket: &store.bucket, Key: &key, Body: bytes.NewReader(data), ContentType: oss.Ptr(musicMIME(id)), Acl: oss.ObjectACLPrivate}); err != nil {
 		return nil, fail(503, "音乐写入 OSS 失败，可重新上传同一文件")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err = tx.QueryRowContext(ctx, `SELECT ready,published FROM keagent_public_music WHERE id=$1 FOR UPDATE`, id).Scan(&ready, &published); err != nil {
+		return nil, err
+	}
+	if ready {
+		return object{"id": id, "duplicate": true, "published": published}, nil
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE keagent_public_music SET name=$2,style=$3,scene=$4,license=$5,ready=true,published=true WHERE id=$1`, id, meta.Name, meta.Style, meta.Scene, meta.License)
 	if err != nil {

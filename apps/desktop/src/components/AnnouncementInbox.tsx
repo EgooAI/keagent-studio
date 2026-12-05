@@ -329,7 +329,7 @@ export default function AnnouncementInbox() {
           {isPopup
             ? items.length > 1
               ? `共 ${items.length} 条有效公告${unreadCount > 0 ? ` · ${unreadCount} 条未读` : ""}`
-              : "来自 AI来客 官方通知"
+              : "来自 温度家 官方通知"
             : items.length > 0
               ? `共 ${items.length} 条公告${unreadCount > 0 ? ` · ${unreadCount} 条未读` : " · 已全部阅读"}`
               : "及时了解版本更新与重要通知"}

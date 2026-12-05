@@ -185,6 +185,9 @@
 .publish-title-cell {
   min-width: 0;
 }
+.publish-queue-actions .ant-btn-link {
+  padding-inline: 4px;
+}
 .publish-title-cell small {
   display: block;
   margin-top: 3px;

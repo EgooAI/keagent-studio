@@ -738,8 +738,9 @@ export default function PropertiesPage() {
         <div className="panel library-table">
           <Table
             rowKey="id"
+            tableLayout="fixed"
             dataSource={sorted}
-            scroll={{ x: 720 }}
+            scroll={{ x: 740 }}
             pagination={pagination}
             onChange={(_pagination, _filters, sorter) => {
               if (Array.isArray(sorter)) return;
@@ -774,11 +775,13 @@ export default function PropertiesPage() {
             columns={[
               {
                 title: "房源",
+                ellipsis: true,
                 render: (_, p: Property) => (
                   <Link
                     to={`/properties/${p.id}`}
                     state={detailLinkState}
                     className="table-property"
+                    title={p.community}
                   >
                     <PropertyPhoto property={p} />
                     <span>
@@ -793,10 +796,16 @@ export default function PropertiesPage() {
                   </Link>
                 ),
               },
-              { title: "户型", dataIndex: "layout" },
+              {
+                title: "户型",
+                dataIndex: "layout",
+                width: 92,
+                ellipsis: true,
+              },
               {
                 key: "area",
                 title: "面积",
+                width: 84,
                 sorter: true,
                 sortDirections: ["descend", "ascend"],
                 sortOrder:
@@ -811,6 +820,7 @@ export default function PropertiesPage() {
               {
                 key: "price",
                 title: "总价",
+                width: 94,
                 sorter: true,
                 sortDirections: ["ascend", "descend"],
                 sortOrder:
@@ -826,6 +836,7 @@ export default function PropertiesPage() {
               {
                 key: "videos",
                 title: "成片",
+                width: 78,
                 sorter: true,
                 sortDirections: ["descend", "ascend"],
                 sortOrder:
@@ -838,10 +849,13 @@ export default function PropertiesPage() {
               },
               {
                 title: "发布",
+                width: 88,
                 render: (_, p: Property) => <Tag>{statusLabel(p.id)}</Tag>,
               },
               {
                 title: "操作",
+                width: 124,
+                fixed: "right",
                 align: "right",
                 render: (_, p: Property) => (
                   <div className="library-table-actions">

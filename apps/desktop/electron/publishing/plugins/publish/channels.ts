@@ -1,6 +1,6 @@
 import { app } from "electron";
 import path from "node:path";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
@@ -41,8 +41,8 @@ const errors: Record<string, string> = {
   LOGIN_PAGE_UNAVAILABLE: "视频号页面无法连接，请检查网络后重新打开",
   PAGE_TIMEOUT: "视频号页面加载超时，请重新打开",
   BROWSER_COMPONENT_UNAVAILABLE:
-    "视频号专用浏览器文件不可用，请修复或更新 AI来客",
-  BROWSER_PROFILE_NEWER: "当前视频号资料需要更新的浏览器，请更新 AI来客",
+    "视频号专用浏览器文件不可用，请修复或更新 温度家",
+  BROWSER_PROFILE_NEWER: "当前视频号资料需要更新的浏览器，请更新 温度家",
   BROWSER_START_FAILED: "视频号浏览器未能启动，请检查系统权限后重试",
   PROFILE_BUSY: "该账号的专用浏览器资料正在使用，请关闭对应账号窗口后重试",
   LOGIN_CLOSED: "视频号窗口已关闭",
@@ -102,10 +102,17 @@ export async function runChannelsChrome(
       ),
       [],
       {
-        stdio: ["pipe", "pipe", "ignore"],
+        stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       },
     );
+    let stderr = Buffer.alloc(0);
+    worker.stderr?.on("data", (chunk: Buffer) => {
+      stderr = Buffer.concat([
+        stderr,
+        Buffer.from(chunk).subarray(-4096),
+      ]).subarray(-4096);
+    });
     const exited = once(worker, "close").catch(() => {
       throw new PublishingError(
         "EXECUTION_FAILED",
@@ -331,6 +338,23 @@ export async function runChannelsChrome(
           label + "浏览器操作已中断",
         );
       return account;
+    } catch (error) {
+      stop();
+      await exited.catch(() => {});
+      if (job.action === "publish" && stderr.length) {
+        const tail = stderr
+          .toString("utf8")
+          .replace(
+            /(Bearer\s+|(?:access_token|cookie|authorization)[=:]\s*)[^\s]+/gi,
+            "$1[已隐藏]",
+          );
+        await writeFile(
+          path.join(diagnostics, `last-${platform}-publish-error.log`),
+          tail,
+          { mode: 0o600 },
+        ).catch(() => {});
+      }
+      throw error;
     } finally {
       signal.removeEventListener("abort", stop);
       stop();

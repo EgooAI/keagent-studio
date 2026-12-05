@@ -113,7 +113,7 @@ def bundled_binary():
                 raise ValueError("browser checksum mismatch")
         return binary, version
     except (OSError, KeyError, TypeError, ValueError) as error:
-        raise JobError("BROWSER_COMPONENT_UNAVAILABLE", "视频号专用浏览器文件不可用，请修复或更新 AI来客") from error
+        raise JobError("BROWSER_COMPONENT_UNAVAILABLE", "视频号专用浏览器文件不可用，请修复或更新 温度家") from error
 
 
 def chromium_profile(directory):
@@ -132,7 +132,7 @@ async def launch_chrome(playwright, directory, *, headless):
                 if not re.fullmatch(r"\d+(?:\.\d+){3}", previous):
                     raise JobError("BROWSER_PROFILE_NEWER", "无法确认视频号浏览器资料版本，已保留账号资料")
                 if tuple(map(int, previous.split("."))) > tuple(map(int, version.split("."))):
-                    raise JobError("BROWSER_PROFILE_NEWER", "该视频号资料来自更新的浏览器，请更新 AI来客")
+                    raise JobError("BROWSER_PROFILE_NEWER", "该视频号资料来自更新的浏览器，请更新 温度家")
         context = await launch_context(playwright, profile, headless, executable_path=str(binary))
         try:
             temporary = pin.with_suffix(".tmp")

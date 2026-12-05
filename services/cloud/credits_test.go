@@ -56,6 +56,38 @@ func creditTestServer(t *testing.T) *server {
 	return &server{db: db}
 }
 
+func TestExpiredPartialHoldAndIntegrity(t *testing.T) {
+	s := creditTestServer(t)
+	ctx := t.Context()
+	lot := grantForTest(t, s, "u", creditKindGranted, 100, time.Hour)
+	h, e := s.holdCredits(ctx, "u", "script", "", 40, "partial", "v1", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.db.Exec("UPDATE keagent_credit_lot SET expires_at=now()-interval '1 second' WHERE id=$1", lot); e != nil {
+		t.Fatal(e)
+	}
+	sum, e := s.creditSummary(ctx, "u")
+	if e != nil {
+		t.Fatal(e)
+	}
+	g := sum["granted"].(object)
+	if g["available"] != int64(0) || g["held"] != int64(40) || g["nextExpiry"] != nil {
+		t.Fatal(g)
+	}
+	if _, e = s.adjustCredits(ctx, "u", -1, "admin", "expired"); e == nil {
+		t.Fatal("spent expired credits")
+	}
+	if _, e = s.db.Exec("UPDATE keagent_credit_lot SET held=0 WHERE id=$1", lot); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.releaseHold(ctx, h.ID); e == nil {
+		t.Fatal("released missing held funds")
+	}
+	if e = s.captureHold(ctx, h.ID, 40); e == nil {
+		t.Fatal("captured missing held funds")
+	}
+}
 func grantForTest(t *testing.T, s *server, ownerID, kind string, amount int64, expiresIn time.Duration) string {
 	t.Helper()
 	tx, err := s.db.BeginTx(t.Context(), nil)

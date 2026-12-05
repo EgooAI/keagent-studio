@@ -108,7 +108,10 @@ CREATE TABLE IF NOT EXISTS keagent_factory_mix (
 );
 CREATE TABLE IF NOT EXISTS keagent_device (id text PRIMARY KEY, owner_id text NOT NULL, session_id text NOT NULL, name text NOT NULL, platform text NOT NULL, revoked boolean NOT NULL DEFAULT false, seen_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS keagent_setting (id text PRIMARY KEY, payload jsonb NOT NULL);
+INSERT INTO keagent_retired_desktop_session SELECT owner_id,session_id FROM keagent_device WHERE revoked ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS keagent_audit (id text PRIMARY KEY, actor_id text NOT NULL, action text NOT NULL, target_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS keagent_audit_actor_target_action ON keagent_audit(actor_id,target_id,action);
+CREATE INDEX IF NOT EXISTS keagent_audit_created ON keagent_audit(created_at);
 ALTER TABLE keagent_audit ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
 ` + channelCommercialSchema + governanceSchema + observabilitySchema + publicMusicSchema + announcementSchema + profileNameMigration
 
@@ -176,6 +179,20 @@ func respond(w http.ResponseWriter, value any, err error) {
 	}
 	_ = json.NewEncoder(w).Encode(value)
 }
+func requestBodyError(err error) error {
+	var limit *http.MaxBytesError
+	var timeout net.Error
+	switch {
+	case errors.As(err, &limit):
+		return fail(413, "请求过大")
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout():
+		return fail(408, "读取请求超时，请检查网络后重试")
+	case errors.Is(err, context.Canceled) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.As(err, &timeout):
+		return fail(499, "客户端已中断上传")
+	default:
+		return fail(400, "请求内容读取失败，请重新发送")
+	}
+}
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.cors(w, r) {
 		return
@@ -183,6 +200,12 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/health" {
 		respond(w, object{"status": "ok"}, nil)
 		return
+	}
+	switch r.URL.Path {
+	case "/v1/panorama/script-vision", "/v1/voices/create", "/v1/panorama/opening-asr", "/v1/admin/ai-config/test", "/v1/admin/ai-config/verify-enable", "/v1/panorama/script-narration", "/v1/admin/music/upload":
+		controller := http.NewResponseController(w)
+		_ = controller.SetReadDeadline(time.Now().Add(2 * time.Minute))
+		_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	}
 	limit := int64(1 << 20)
 	if r.URL.Path == "/v1/panorama/script-vision" {
@@ -215,7 +238,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
-			respond(w, nil, fail(413, "请求过大"))
+			respond(w, nil, requestBodyError(err))
 			return
 		}
 	}
@@ -939,12 +962,18 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 	case "devices/revoke":
 		action = "device.revoke"
 		var name, ownerID, platform string
-		if err = tx.QueryRowContext(ctx, `SELECT name,owner_id,platform FROM keagent_device WHERE id=$1 FOR UPDATE`, target).Scan(&name, &ownerID, &platform); errors.Is(err, sql.ErrNoRows) {
+		if err = tx.QueryRowContext(ctx, `SELECT name,owner_id,platform FROM keagent_device WHERE id=$1`, target).Scan(&name, &ownerID, &platform); errors.Is(err, sql.ErrNoRows) {
 			return nil, fail(404, "设备不存在")
 		} else if err != nil {
 			return nil, err
 		}
+		if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ownerID); err != nil {
+			return nil, err
+		}
 		metadata = object{"name": name, "ownerId": ownerID, "platform": platform}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_retired_desktop_session SELECT owner_id,session_id FROM keagent_device WHERE id=$1 ON CONFLICT DO NOTHING`, target); err != nil {
+			return nil, err
+		}
 		result, e := tx.ExecContext(ctx, `UPDATE keagent_device SET revoked=true WHERE id=$1`, target)
 		if e != nil {
 			return nil, e
@@ -1240,32 +1269,50 @@ func generateWithTemperature(ctx context.Context, content any, instruction strin
 	if service.State != "configured" {
 		return "", errors.New("云端 AI 服务未配置，请联系管理员")
 	}
-	client, transport := providerClient()
-	defer transport.CloseIdleConnections()
+	client := providerClient()
 	return completionWithContent(ctx, client, service.Endpoint+"/chat/completions", aiValue(ctx, "AI_MODEL"), aiValue(ctx, "AI_API_KEY"), content, instruction, temperature)
 }
-func providerClient() (*http.Client, *http.Transport) {
-	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
+
+// Each caller can set its own timeout while transports retain verified connections.
+func providerClient() *http.Client {
+	return &http.Client{Timeout: 55 * time.Second, Transport: providerTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }}
+}
+
+var providerTransport = &http.Transport{IdleConnTimeout: 90 * time.Second, MaxIdleConns: 64, MaxIdleConnsPerHost: 8, DialContext: dialProvider}
+
+func dialProvider(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	for _, ip := range ips {
+		if !publicProviderIP(ip.IP) {
+			return nil, errors.New("private target refused")
 		}
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, errors.New("no address")
+	}
+	return dialProviderAddresses(ctx, network, port, ips, (&net.Dialer{Timeout: 5 * time.Second}).DialContext)
+}
+
+func dialProviderAddresses(ctx context.Context, network, port string, ips []net.IPAddr, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	var last error
+	for _, ip := range ips {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		for _, ip := range ips {
-			if !publicProviderIP(ip.IP) {
-				return nil, errors.New("private target refused")
-			}
+		conn, err := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
 		}
-		if len(ips) == 0 {
-			return nil, errors.New("no address")
-		}
-		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
-	}}
-	client := &http.Client{Transport: transport, Timeout: 55 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }}
-	return client, transport
+		last = err
+	}
+	return nil, last
 }
 func publicProviderIP(ip net.IP) bool {
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {

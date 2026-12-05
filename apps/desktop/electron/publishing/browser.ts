@@ -70,6 +70,7 @@ export class DouyinBrowser {
   >();
   private pendingLogins = new Map<string, Promise<void>>();
   private qr?: {
+    expiresAt: number;
     accountId: string;
     file: string;
     identity: PublishingIdentity;
@@ -81,6 +82,16 @@ export class DouyinBrowser {
     string,
     { identity: PublishingIdentity; expiresAt: number; requestKey?: string }
   >();
+  verificationUntil(identity: PublishingIdentity, requestKey: string) {
+    if (
+      this.qr?.requestKey === requestKey &&
+      samePublisher(identity, this.qr.identity)
+    )
+      return this.qr.expiresAt;
+    return this.verificationState(identity).find(
+      (wait) => wait.requestKey === requestKey,
+    )?.expiresAt;
+  }
   verificationState(identity: PublishingIdentity) {
     return [...this.verificationWaits].flatMap(([accountId, wait]) =>
       samePublisher(wait.identity, identity)
@@ -565,6 +576,10 @@ export class DouyinBrowser {
     visible: boolean,
   ): void {
     if (accountId !== this.active) return;
+    if (!visible) {
+      for (const entry of this.views.values()) entry.view.setVisible(false);
+      return;
+    }
     const { view } = this.require(accountId);
     const [width, height] = this.window.getContentSize();
     const values = [input.x, input.y, input.width, input.height];
@@ -940,7 +955,13 @@ export class DouyinBrowser {
                     "更新实名验证提示",
                   );
                 this.qr = file
-                  ? { accountId, file, identity, requestKey: input.requestKey }
+                  ? {
+                      accountId,
+                      file,
+                      identity,
+                      requestKey: input.requestKey,
+                      expiresAt: Date.now() + 3600000,
+                    }
                   : undefined;
                 this.changed();
               },
@@ -1139,7 +1160,8 @@ export class DouyinBrowser {
       signal,
     );
   }
-  shutdown(): void {
+  shutdown() {
+    const jobs = [...this.chromeWindows.values()].map((job) => job.done);
     this.qr = undefined;
     this.loginError = undefined;
     this.confirmedLogin = undefined;
@@ -1156,6 +1178,7 @@ export class DouyinBrowser {
     this.views.clear();
     this.active = undefined;
     this.changed();
+    return Promise.allSettled(jobs);
   }
   dispose(): void {
     clearInterval(this.timer);

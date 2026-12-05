@@ -8,7 +8,12 @@ import {
 afterEach(() => vi.unstubAllGlobals());
 it("retains six shots for their owner, clears on submission and ignores malformed drafts", () => {
   const store = new Map<string, string>();
+  const old = new Map<string, string>();
   vi.stubGlobal("sessionStorage", {
+    getItem: old.get.bind(old),
+    removeItem: old.delete.bind(old),
+  });
+  vi.stubGlobal("localStorage", {
     getItem: store.get.bind(store),
     setItem: store.set.bind(store),
     removeItem: store.delete.bind(store),
@@ -23,6 +28,9 @@ it("retains six shots for their owner, clears on submission and ignores malforme
     musicVolume: 15,
     excluded: [],
   };
+  old.set("keagent.studio-draft.v1.a", JSON.stringify(d));
+  expect(readDraft("a")).toEqual(d);
+  expect(old.size).toBe(0);
   saveDraft("a", d);
   expect(readDraft("a")).toEqual(d);
   expect(readDraft("b")).toBeUndefined();

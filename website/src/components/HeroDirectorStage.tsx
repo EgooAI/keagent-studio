@@ -172,7 +172,7 @@ export default function HeroDirectorStage() {
               <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
             </div>
             <span className="ml-1.5 text-xs font-semibold tracking-wide text-slate-800">
-              AI来客 · 实时 360° VR 导播监视器
+              温度家 · 实时 360° VR 导播监视器
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />

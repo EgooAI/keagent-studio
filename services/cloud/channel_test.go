@@ -249,12 +249,24 @@ func TestWave1V3ProduceConcurrencyAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if _, err = s.releaseVideoHold(cancelCtx, a, []byte(`{"taskId":"cancelled"}`)); err != nil {
+		if _, err = s.releaseVideoHold(cancelCtx, a, []byte(`{"taskId":"cancelled","releaseId":"first-cancel"}`)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if n, held := chargeBalance(t, s, a.UserID); n != 1020 || held != 180 {
 		t.Fatal("release failed", n, held)
+	}
+	if err = s.ensureVideoProduceHold(cancelCtx, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.releaseVideoHold(cancelCtx, a, []byte(`{"taskId":"cancelled","releaseId":"first-cancel"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, held := chargeBalance(t, s, a.UserID); held != 360 {
+		t.Fatal("a delayed retry released a new hold", held)
+	}
+	if _, err = s.releaseVideoHold(cancelCtx, a, []byte(`{"taskId":"cancelled","releaseId":"second-cancel"}`)); err != nil {
+		t.Fatal(err)
 	}
 	in, _ := exchangeInputs(t, s, a)
 	in.Source.Producer = "panorama"

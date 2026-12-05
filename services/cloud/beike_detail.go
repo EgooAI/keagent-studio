@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"regexp"
@@ -226,7 +227,7 @@ func beikeDetail(ctx context.Context, city string, ids []string) (object, error)
 		Data string `json:"data"`
 		OK   bool   `json:"ok"`
 	}
-	if json.Unmarshal(raw, &envelope) != nil || !envelope.OK {
+	if json.NewDecoder(bytes.NewReader(raw)).Decode(&envelope) != nil || !envelope.OK {
 		return nil, fail(502, "贝壳返回格式不受支持")
 	}
 	details, incompleteIDs := parseBeikeDetail(envelope.Data)

@@ -23,7 +23,10 @@ const strings = (value: unknown): value is string[] =>
 const key = (owner: string) => "keagent.studio-draft.v1." + owner;
 export function readDraft(owner: string): StudioDraft | undefined {
   try {
-    const d = JSON.parse(sessionStorage.getItem(key(owner)) ?? "null");
+    const stored = localStorage.getItem(key(owner));
+    const d = JSON.parse(
+      stored ?? sessionStorage.getItem(key(owner)) ?? "null",
+    );
     if (
       !d ||
       ![1, 2, 3].includes(d.wizardStep) ||
@@ -56,6 +59,7 @@ export function readDraft(owner: string): StudioDraft | undefined {
     )
       delete d.manualRate;
     if (!["calm", "match", "brisk"].includes(d.pacePreset)) delete d.pacePreset;
+    if (stored == null) saveDraft(owner, d);
     return d;
   } catch {
     return undefined;
@@ -63,7 +67,8 @@ export function readDraft(owner: string): StudioDraft | undefined {
 }
 export function saveDraft(owner: string, draft?: StudioDraft) {
   try {
-    if (draft) sessionStorage.setItem(key(owner), JSON.stringify(draft));
-    else sessionStorage.removeItem(key(owner));
+    if (draft) localStorage.setItem(key(owner), JSON.stringify(draft));
+    else localStorage.removeItem(key(owner));
+    sessionStorage.removeItem(key(owner));
   } catch {}
 }

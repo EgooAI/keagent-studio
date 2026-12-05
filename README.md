@@ -1,6 +1,6 @@
-# AI来客 开发文档
+# 温度家 开发文档
 
-AI来客是面向房产经纪人的 AI 视频生产与营销桌面应用。用户通过房源资料批量生成视频，审核文案，查看成片，提交各平台草稿或发布流程，并分析评论线索。客户端支持 Windows 和 macOS，另有 Go 云端服务、本地执行器和独立 Web 管理后台。
+温度家是面向房产经纪人的 AI 视频生产与营销桌面应用。用户通过房源资料批量生成视频，审核文案，查看成片，提交各平台草稿或发布流程，并分析评论线索。客户端支持 Windows 和 macOS，另有 Go 云端服务、本地执行器和独立 Web 管理后台。
 
 版本：V1 开发基线。整理日期：2026 年 10 月 30 日。
 
@@ -93,7 +93,7 @@ pnpm build
 pnpm package:desktop  # 当前系统的未签名、未压缩 Electron 前端目录
 ```
 
-回归测试仅在本机执行。Windows 使用 `pnpm regression:local` 运行回归，发版使用 `pnpm package:desktop:installer` 自动执行回归、构建和安装包检查。构建时设置 `KEAGENT_PUBLIC_ORIGIN` 为测试服务器的 HTTPS 源，设置 `VITE_API_MODE=live`。安装包包含对应平台的 FFmpeg 和 FFprobe，安装包输出到 `release/`，文件名以 `AI-Laike-` 开头。正式打包分支的 Desktop installers 工作流生成 Windows x64 和 Apple 芯片 Mac 安装包。Mac 版本走异步公证，恢复与发布步骤见 [桌面更新发布](docs/desktop-updates.md)。
+回归测试仅在本机执行。Windows 使用 `pnpm regression:local` 运行回归，发版使用 `pnpm package:desktop:installer` 自动执行回归、构建和安装包检查。构建时设置 `KEAGENT_PUBLIC_ORIGIN` 为测试服务器的 HTTPS 源，设置 `VITE_API_MODE=live`。安装包包含对应平台的 FFmpeg 和 FFprobe，安装包输出到 `release/`，文件名以 `Wendujia-` 开头。正式打包分支的 Desktop installers 工作流生成 Windows x64 和 Apple 芯片 Mac 安装包。Mac 版本走异步公证，恢复与发布步骤见 [桌面更新发布](docs/desktop-updates.md)。
 
 新版沿用原应用 ID 和 `KeAgent Studio` 本地数据目录，供已有安装继续读取登录状态、平台账号和本地任务。
 
