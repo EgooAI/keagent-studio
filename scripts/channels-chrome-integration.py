@@ -1,4 +1,4 @@
-"""Run the original workflow in installed, headless Chrome against local HTML only."""
+"""Run the original workflow in the bundled Chromium against local HTML only."""
 import asyncio
 import os
 import sys
@@ -59,8 +59,8 @@ async def fixture_route(route):
     await route.fulfill(status=200 if html else 404, content_type="text/html; charset=utf-8", body=html)
 
 
-async def run_test(directory, bundled=False, scheduled=True):
-    original_launch = worker.launch_bundled if bundled else worker.launch_chrome
+async def run_test(directory, scheduled=True):
+    original_launch = worker.launch_chrome
     profile = directory / "account-a"
     commands = asyncio.Queue()
     events = []
@@ -135,7 +135,10 @@ async def run_login_fixture(directory):
           event.data === "approved") localStorage.fixtureLogin = "{account}";
     }});</script>"""
     scan = f"""<p>Local scan fixture</p><button onclick="parent.postMessage('approved', '{origin}')">Approve fixture</button>"""
+    release_navigation = asyncio.Event()
     async def routes(route):
+        if route.request.url == origin + "/login":
+            await release_navigation.wait()
         pages = {origin + "/login": main, frame_origin + "/scan": scan}
         body = pages.get(route.request.url)
         if body is None:
@@ -162,6 +165,18 @@ async def run_login_fixture(directory):
         "profileDir": str(directory / "chrome-profile"),
         "accountProbe": "() => localStorage.fixtureLogin ? {status:'logged_in',id:localStorage.fixtureLogin} : {status:'logged_out'}",
     }
+    # A headless owner of this account must block only this profile, with a useful error.
+    async with async_playwright() as driver:
+        holder = await launch(driver, Path(job["profileDir"]), headless=True)
+        try:
+            try:
+                await worker.run_job(dict(job, action="login"), asyncio.Queue())
+                raise AssertionError("expected occupied account profile")
+            except worker.JobError as error:
+                assert error.code == "PROFILE_BUSY", error.code
+        finally:
+            await holder.close()
+
     commands = asyncio.Queue()
     with patch.object(worker, "launch_chrome", routed), patch.object(worker, "TENCENT_HOME_URL", origin + "/login"), patch.object(worker, "emit", observe):
         login = asyncio.create_task(worker.run_job(dict(job, action="login"), commands))
@@ -169,6 +184,24 @@ async def run_login_fixture(directory):
             await asyncio.wait_for(opened.wait(), timeout=20)
             page = contexts[0][0].pages[0]
             assert not contexts[0][1]
+            session = await contexts[0][0].browser.new_browser_cdp_session()
+            try:
+                targets = (await session.send("Target.getTargets"))["targetInfos"]
+                target = next(item for item in targets if item["type"] == "page")
+                bounds = await session.send("Browser.getWindowForTarget", {"targetId": target["targetId"]})
+                window = {"windowId": bounds["windowId"]}
+                await session.send("Browser.setWindowBounds", {
+                    "windowId": bounds["windowId"], "bounds": {"windowState": "minimized"},
+                })
+                assert (await session.send("Browser.getWindowBounds", window))["bounds"]["windowState"] == "minimized"
+                commands.put_nowait({"focus": True})
+                async def wait_restored():
+                    while (await session.send("Browser.getWindowBounds", window))["bounds"]["windowState"] == "minimized":
+                        await asyncio.sleep(0.05)
+                await asyncio.wait_for(wait_restored(), timeout=8)
+            finally:
+                await session.detach()
+            release_navigation.set()
             await page.frame_locator("iframe").get_by_role("button", name="Approve fixture").click(timeout=8000)
             await asyncio.wait_for(login, timeout=15)
         finally:
@@ -192,7 +225,7 @@ if __name__ == "__main__":
                 for scheduled in (False, True):
                     directory = Path(root) / ("scheduled" if scheduled else "immediate")
                     directory.mkdir()
-                    asyncio.run(run_test(directory, bundled=sys.argv[1:] == ["--bundled"], scheduled=scheduled))
+                    asyncio.run(run_test(directory, scheduled=scheduled))
                 print("Headless browser passed upload, verification, submit retry, cold restart and account isolation.")
         finally:
             os.chdir(previous)

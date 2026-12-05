@@ -482,8 +482,17 @@ async def perform_on_page(context, page, job, commands, emit, visible):
             pass
 
     page.on("response", on_identity)
-    await ui(page.goto, HOME + "/", wait_until="domcontentloaded", wait_after=False)
-    if visible:
+    if action in ("login", "manage"):
+        emit("opened")
+    try:
+        await ui(page.goto, HOME + "/", wait_until="domcontentloaded", wait_after=False)
+    except BrowserError as error:
+        if action not in ("login", "manage", "check"):
+            raise
+        if page.is_closed():
+            raise DouyinError("LOGIN_CLOSED") from error
+        raise DouyinError("PAGE_TIMEOUT" if isinstance(error, BrowserTimeout) else "LOGIN_PAGE_UNAVAILABLE") from error
+    if visible and action == "publish":
         emit("opened")
     if action == "publish" and job["input"].get("scheduledAt"):
         session = await context.new_cdp_session(page)

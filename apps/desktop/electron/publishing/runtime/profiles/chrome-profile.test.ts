@@ -16,7 +16,6 @@ it("解绑只清理对应账号的 Chrome 目录，即使旧 Electron 会话需�
         const folder = path.join(root, "workspace", key.accountId, name);
         await mkdir(folder, { recursive: true });
         await writeFile(path.join(folder, "Local State"), "{}");
-        expect(manager.hasChannelsBrowserState(key)).toBe(true);
       }
       manager.save(key);
     }
@@ -27,10 +26,8 @@ it("解绑只清理对应账号的 Chrome 目录，即使旧 Electron 会话需�
     });
     expect(manager.isSaved(one)).toBe(false);
     expect(manager.isSaved(two)).toBe(true);
-    expect(manager.hasChannelsBrowserState(one)).toBe(false);
-    expect(manager.hasChannelsBrowserState(two)).toBe(true);
     await expect(
-      stat(path.join(root, "workspace", "one", "chromium-profile")),
+      stat(path.join(root, "workspace", "one", "chrome-profile")),
     ).rejects.toMatchObject({
       code: "ENOENT",
     });

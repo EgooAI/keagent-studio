@@ -30,9 +30,6 @@ class BrowserSelectionTests(unittest.IsolatedAsyncioTestCase):
         resources = patch.object(worker, "bundled_resources", return_value=self.bundle)
         resources.start()
         self.addCleanup(resources.stop)
-        alternate = patch.object(worker, "alternate_chrome_installation", return_value=None)
-        self.alternate = alternate.start()
-        self.addCleanup(alternate.stop)
         self.launch = AsyncMock(side_effect=self.create_context)
         self.driver = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=self.launch))
 
@@ -43,48 +40,21 @@ class BrowserSelectionTests(unittest.IsolatedAsyncioTestCase):
         Path(profile).mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(close=AsyncMock())
 
-    async def test_system_chrome_always_uses_original_account_and_channel(self):
-        self.binary.unlink()
-        for headless in (True, False):
-            await worker.launch_chrome(self.driver, self.system, headless=headless)
-            self.launch.assert_awaited_with(
-                str(self.system), headless=headless, channel="chrome", no_viewport=True, chromium_sandbox=True,
-            )
-        self.alternate.assert_not_called()
-
-    async def test_only_missing_chrome_creates_a_separate_pinned_profile(self):
-        def missing(profile, **options):
-            if "channel" in options:
-                raise worker.BrowserError("Chromium distribution 'chrome' is not found at the default path")
-            return self.create_context(profile)
-
+    async def test_every_job_uses_bundled_browser_without_touching_the_legacy_profile(self):
         self.system.mkdir(parents=True)
         old_state = self.system / "Local State"
-        old_state.write_text("original", encoding="utf-8")
-        self.launch.side_effect = missing
-        await worker.launch_chrome(self.driver, self.system, headless=False)
+        old_state.write_text("original session", encoding="utf-8")
         dedicated = self.system.with_name("chromium-profile")
-        executable_path = str(self.binary.resolve(strict=True))
-        self.launch.assert_awaited_with(str(dedicated), executable_path=executable_path, headless=False,
-                                       no_viewport=True, chromium_sandbox=True)
-        self.assertEqual((dedicated / ".ai-laike-browser-version").read_text(), self.manifest["version"])
-        self.assertEqual(old_state.read_text(), "original")
-        self.launch.reset_mock()
-        self.launch.side_effect = self.create_context
-        await worker.launch_chrome(self.driver, self.system, headless=True)
-        self.launch.assert_awaited_once_with(str(dedicated), executable_path=executable_path, headless=True,
-                                             no_viewport=True, chromium_sandbox=True)
+        for directory, headless in ((self.system, False), (dedicated, True)):
+            self.launch.reset_mock()
+            await worker.launch_chrome(self.driver, directory, headless=headless)
+            self.launch.assert_awaited_once_with(
+                str(dedicated), executable_path=str(self.binary.resolve()), headless=headless,
+                no_viewport=True, chromium_sandbox=True)
+            self.assertEqual((dedicated / ".ai-laike-browser-version").read_text(), self.manifest["version"])
+            self.assertEqual(old_state.read_text(), "original session")
 
-    async def test_registered_chrome_outside_default_path_stays_with_original_profile(self):
-        alternate = self.system.parent.parent / "alternate" / "chrome.exe"
-        self.alternate.return_value = alternate
-        self.launch.side_effect = [worker.BrowserError("Chromium distribution 'chrome' is not found"), object()]
-        await worker.launch_chrome(self.driver, self.system, headless=True)
-        self.launch.assert_awaited_with(str(self.system), executable_path=str(alternate), headless=True,
-                                       no_viewport=True, chromium_sandbox=True)
-        self.assertFalse(worker.chromium_profile(self.system).exists())
-
-    async def test_launch_failures_and_busy_profiles_do_not_switch_browser(self):
+    async def test_busy_account_and_missing_component_never_use_a_system_browser(self):
         for reason, code in [
             ("<process did exit: exitCode=21, signal=null>", "PROFILE_BUSY"),
             ("Failed to create ProcessSingleton", "PROFILE_BUSY"),
@@ -92,12 +62,19 @@ class BrowserSelectionTests(unittest.IsolatedAsyncioTestCase):
             ("access denied", "BROWSER_START_FAILED"),
         ]:
             with self.subTest(reason=reason):
+                self.launch.reset_mock()
                 self.launch.side_effect = worker.BrowserError(reason)
                 with self.assertRaises(worker.JobError) as raised:
-                    await worker.launch_chrome(self.driver, self.system, headless=True)
+                    await worker.launch_chrome(self.driver, self.system, headless=False)
                 self.assertEqual(raised.exception.code, code)
-                self.alternate.assert_not_called()
-                self.assertFalse(worker.chromium_profile(self.system).exists())
+                self.assertEqual(self.launch.await_count, 1)
+                self.assertEqual(self.launch.await_args.kwargs["executable_path"], str(self.binary))
+        self.binary.unlink()
+        self.launch.reset_mock()
+        with self.assertRaises(worker.JobError) as raised:
+            await worker.launch_chrome(self.driver, self.system, headless=False)
+        self.assertEqual(raised.exception.code, "BROWSER_COMPONENT_UNAVAILABLE")
+        self.launch.assert_not_awaited()
 
     async def test_dedicated_profile_rejects_downgrade_without_switching_browser(self):
         profile = worker.chromium_profile(self.system)
@@ -130,11 +107,18 @@ class BrowserSelectionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
-    def test_installed_but_inaccessible_chrome_is_not_treated_as_missing(self):
-        with patch.object(worker, "system_chrome_candidates", side_effect=PermissionError):
-            with self.assertRaises(worker.JobError) as raised:
-                worker.alternate_chrome_installation()
-            self.assertEqual(raised.exception.code, "BROWSER_START_FAILED")
+    async def test_window_is_reported_before_a_failed_or_stalled_navigation(self):
+        for error, code in ((worker.BrowserError("unreachable"), "LOGIN_PAGE_UNAVAILABLE"),
+                            (worker.BrowserTimeout("late"), "PAGE_TIMEOUT")):
+            with self.subTest(code=code), patch.object(worker, "emit") as emitted:
+                async def navigate(*args, **kwargs):
+                    emitted.assert_called_once_with("opened")
+                    raise error
+                page = SimpleNamespace(goto=navigate, is_closed=lambda: False)
+                with self.assertRaises(worker.JobError) as failure:
+                    await worker.perform_action(SimpleNamespace(pages=[page]), {"action": "login"}, asyncio.Queue())
+                self.assertEqual(failure.exception.code, code)
+
 
     def test_account_intervention_errors(self):
         for error, code in [

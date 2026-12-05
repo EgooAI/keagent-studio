@@ -610,12 +610,15 @@ export function registerPublishing(
             }[platform],
             loginStatus: "logged_out",
           });
-          await browser.open(id);
+          await browser.open(id, false, (code) => report?.("failed", code));
           data = { id };
         } else if (method === "account.open") {
           if (value.purpose === "verification")
             await browser.action(accountId, "manage");
-          else await browser.open(accountId, value.purpose === "social");
+          else
+            await browser.open(accountId, value.purpose === "social", (code) =>
+              report?.("failed", code),
+            );
           data = await state();
         } else if (method === "channels.verification") {
           const record = publisher.active;

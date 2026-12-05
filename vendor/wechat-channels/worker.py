@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import re
-import stat
 import sys
 import tempfile
 import threading
@@ -14,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from playwright.async_api import Error as BrowserError, async_playwright
+from playwright.async_api import Error as BrowserError, TimeoutError as BrowserTimeout, async_playwright
 from uploader.tencent_uploader.main import (
     TENCENT_HOME_URL,
     TENCENT_MANAGE_URL,
@@ -117,50 +116,12 @@ def bundled_binary():
         raise JobError("BROWSER_COMPONENT_UNAVAILABLE", "视频号专用浏览器文件不可用，请修复或更新 AI来客") from error
 
 
-def system_chrome_candidates():
-    if sys.platform == "win32":
-        import winreg
-        for name in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
-            if os.environ.get(name):
-                yield Path(os.environ[name]) / "Google" / "Chrome" / "Application" / "chrome.exe"
-        key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe"
-        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-            for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
-                try:
-                    with winreg.OpenKey(hive, key, access=winreg.KEY_READ | view) as handle:
-                        value = Path(os.path.expandvars(winreg.QueryValueEx(handle, "")[0].strip('"')))
-                except FileNotFoundError:
-                    continue
-                if value.is_absolute() and value.name.lower() == "chrome.exe":
-                    yield value
-    elif sys.platform == "darwin":
-        for apps in (Path("/Applications"), Path.home() / "Applications"):
-            yield apps / "Google Chrome.app" / "Contents" / "MacOS" / "Google Chrome"
-
-
-def alternate_chrome_installation():
-    # The driver reports "not found" for any access failure in its standard paths.
-    # Confirm absence and check nonstandard registered installations before fallback.
-    try:
-        for candidate in system_chrome_candidates():
-            try:
-                mode = candidate.stat().st_mode
-            except (FileNotFoundError, NotADirectoryError):
-                continue
-            if not stat.S_ISREG(mode):
-                raise JobError("BROWSER_START_FAILED", "系统 Chrome 安装路径不可用")
-            return candidate
-    except OSError as error:
-        raise JobError("BROWSER_START_FAILED", "无法访问系统 Chrome 安装位置") from error
-    return None
-
-
 def chromium_profile(directory):
     directory = Path(directory)
-    return directory.with_name("chromium-profile" if directory.name == "chrome-profile" else directory.name + "-chromium")
+    return directory.with_name("chromium-profile" if directory.name in ("chrome-profile", "chromium-profile") else directory.name + "-chromium")
 
 
-async def launch_bundled(playwright, directory, *, headless):
+async def launch_chrome(playwright, directory, *, headless):
     binary, version = bundled_binary()
     profile = chromium_profile(directory)
     pin = profile / ".ai-laike-browser-version"
@@ -185,10 +146,10 @@ async def launch_bundled(playwright, directory, *, headless):
         raise JobError("EXECUTION_FAILED", "无法打开视频号的专用浏览器资料目录") from error
 
 
-async def launch_context(playwright, directory, headless, **executable):
+async def launch_context(playwright, directory, headless, *, executable_path):
     try:
         return await playwright.chromium.launch_persistent_context(
-            str(directory), **executable, headless=headless,
+            str(directory), executable_path=executable_path, headless=headless,
             no_viewport=True, chromium_sandbox=True,
         )
     except BrowserError as error:
@@ -196,24 +157,41 @@ async def launch_context(playwright, directory, headless, **executable):
         if ("processsingleton" in detail or "user data directory is already in use" in detail
                 or re.search(r"process did exit: exitcode=(21|24),", detail)):
             raise JobError("PROFILE_BUSY", "此视频号的浏览器正在使用，请先关闭对应窗口") from error
-        if executable.get("channel") == "chrome" and "chromium distribution 'chrome' is not found" in detail:
-            raise JobError("CHROME_NOT_FOUND", "未找到系统 Chrome") from error
         raise JobError("BROWSER_START_FAILED", "视频号浏览器启动失败，请检查系统权限和账号窗口") from error
 
 
-async def launch_chrome(playwright, directory, *, headless):
-    dedicated = chromium_profile(directory)
-    if (dedicated / ".ai-laike-browser-version").is_file() or (dedicated / "Local State").is_file():
-        return await launch_bundled(playwright, directory, headless=headless)
-    try:
-        return await launch_context(playwright, directory, headless, channel="chrome")
-    except JobError as error:
-        if error.code != "CHROME_NOT_FOUND":
-            raise
-    alternate = alternate_chrome_installation()
-    if alternate:
-        return await launch_context(playwright, directory, headless, executable_path=str(alternate))
-    return await launch_bundled(playwright, directory, headless=headless)
+async def focus_requests(context, commands):
+    # Only login and management workers accept foreground requests. Publish owns its acknowledgement queue.
+    while True:
+        command = await commands.get()
+        if command.get("focus") is not True or not context.pages:
+            continue
+        page = context.pages[0]
+        try:
+            # A page-scoped CDP session may wait for a stalled login navigation to commit.
+            session = await context.browser.new_browser_cdp_session()
+            try:
+                targets = (await session.send("Target.getTargets"))["targetInfos"]
+                pages = [item for item in targets if item["type"] == "page"]
+                if not pages:
+                    continue
+                target = next((item for item in pages if item["url"] == page.url), pages[0])
+                target_id = {"targetId": target["targetId"]}
+                window = await session.send("Browser.getWindowForTarget", target_id)
+                if window["bounds"]["windowState"] == "minimized":
+                    await session.send("Browser.setWindowBounds", {
+                        "windowId": window["windowId"], "bounds": {"windowState": "normal"},
+                    })
+                await session.send("Target.activateTarget", target_id)
+            finally:
+                await session.detach()
+        except BrowserError:
+            if page.is_closed():
+                return
+            try:
+                await page.bring_to_front()
+            except BrowserError:
+                pass
 
 
 async def read_account(page, probe, timeout):
@@ -284,9 +262,15 @@ async def upload(page, job, commands):
 async def perform_action(context, job, commands):
     action = job["action"]
     page = context.pages[0] if context.pages else await context.new_page()
-    await page.goto(TENCENT_HOME_URL, wait_until="domcontentloaded", timeout=60000)
     if action in ("login", "manage"):
         emit("opened")
+    try:
+        await page.goto(TENCENT_HOME_URL, wait_until="domcontentloaded", timeout=60000)
+    except BrowserError as error:
+        if page.is_closed():
+            raise JobError("LOGIN_CLOSED", "视频号窗口已关闭") from error
+        code = "PAGE_TIMEOUT" if isinstance(error, BrowserTimeout) else "LOGIN_PAGE_UNAVAILABLE"
+        raise JobError(code, "视频号助手页面加载失败，请检查网络后重试") from error
     account = await read_account(page, job["accountProbe"], 300 if action in ("login", "manage") else 8)
     if action == "check":
         return {"event": "account", **account}
@@ -320,32 +304,32 @@ async def run_job(job, commands):
         os.chdir(absolute_directory(job["debugDir"]))
     async with async_playwright() as playwright:
         context = await launch_chrome(playwright, profile, headless=action in ("check", "publish") and not job.get("interactive"))
+        focus = asyncio.create_task(focus_requests(context, commands)) if action in ("login", "manage") else None
         try:
             if job.get("platform") == "douyin":
                 result = await douyin_publish.perform(context, job, commands, emit)
             else:
                 result = await perform_action(context, job, commands)
         finally:
+            if focus:
+                focus.cancel()
+                await asyncio.gather(focus, return_exceptions=True)
             await context.close()
     emit(**result)
 
 
-async def verify_browser(playwright, directory, bundled_only, live_login=False):
-    profile = Path(directory) / "chrome-profile"
-    launch = launch_bundled if bundled_only else launch_chrome
-    context = await launch(playwright, profile, headless=True)
+async def verify_browser(playwright, directory, live_login=False):
+    profile = Path(directory) / "chromium-profile"
+    context = await launch_chrome(playwright, profile, headless=True)
     try:
         page = context.pages[0]
         session = await context.new_cdp_session(page)
         product = (await session.send("Browser.getVersion"))["product"].split("/")[-1]
-        backend = "system"
-        if bundled_only or (chromium_profile(profile) / ".ai-laike-browser-version").is_file():
-            binary, version = bundled_binary()
-            await page.goto("chrome://version")
-            actual = Path((await page.locator("#executable_path").inner_text()).strip()).resolve()
-            if actual != binary or product != version:
-                raise RuntimeError("自检启动的浏览器与安装清单不匹配")
-            backend = "bundled"
+        binary, version = bundled_binary()
+        await page.goto("chrome://version")
+        actual = Path((await page.locator("#executable_path").inner_text()).strip()).resolve()
+        if actual != binary or product != version:
+            raise RuntimeError("自检启动的浏览器与安装清单不匹配")
         if live_login:
             await page.goto(TENCENT_HOME_URL, wait_until="domcontentloaded", timeout=60000)
             await page.wait_for_url("https://channels.weixin.qq.com/login.html**", timeout=30000)
@@ -357,7 +341,7 @@ async def verify_browser(playwright, directory, bundled_only, live_login=False):
             ), timeout=15)
             if not decoded or await page.locator(".qrcode-wrap .mask.show").first.is_visible():
                 raise RuntimeError("视频号助手未显示可用的登录二维码")
-            return {"browser": backend, "version": product, "loginPage": True, "qrImageLoaded": True}
+            return {"browser": "bundled", "version": product, "loginPage": True, "qrImageLoaded": True}
         sample = Path(__file__).with_name("browser-probe.mp4").read_bytes()
         html = '<title>Channels browser probe</title><video muted loop playsinline preload="auto" src="data:video/mp4;base64,' + base64.b64encode(sample).decode("ascii") + '"></video>'
         # WebCodecs requires a secure context. Fulfill the loopback URL entirely in memory.
@@ -408,7 +392,7 @@ async def verify_browser(playwright, directory, bundled_only, live_login=False):
             red = pixel[0] > 160 and pixel[1] < 50 and pixel[2] < 50 and pixel[3] == 255
         if not probe["presented"] or not red:
             raise RuntimeError(f"专用浏览器 H.264 测试帧颜色异常: {probe}")
-        return {"browser": backend, "version": product, "h264": True, "frameProbe": probe}
+        return {"browser": "bundled", "version": product, "h264": True, "frameProbe": probe}
     finally:
         await context.close()
 
@@ -418,8 +402,7 @@ async def main():
     if sys.argv[1:] in (["--chrome-self-test"], ["--bundled-chrome-self-test"], ["--bundled-chrome-login-check"]):
         with tempfile.TemporaryDirectory(prefix="keagent-browser-check-") as root:
             async with async_playwright() as playwright:
-                result = await verify_browser(playwright, root, bundled_only=sys.argv[1] != "--chrome-self-test",
-                                              live_login=sys.argv[1] == "--bundled-chrome-login-check")
+                result = await verify_browser(playwright, root, live_login=sys.argv[1] == "--bundled-chrome-login-check")
         emit("ready", **result)
         return
     if sys.argv[1:] == ["--self-test"]:

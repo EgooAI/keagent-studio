@@ -1,4 +1,7 @@
-import { BrowserExecutionCoordinator } from "./browser-execution-coordinator";
+import {
+  BrowserExecutionCoordinator,
+  type BrowserTurn,
+} from "./browser-execution-coordinator";
 import { renderDouyinCover } from "./douyin-cover";
 import {
   confirmContactAccount,
@@ -61,9 +64,11 @@ export class DouyinBrowser {
       workUrl?: string;
       controller: AbortController;
       ready: Promise<void>;
+      focus(): Promise<void>;
       done: Promise<DouyinAccount>;
     }
   >();
+  private pendingLogins = new Map<string, Promise<void>>();
   private qr?: {
     accountId: string;
     file: string;
@@ -71,6 +76,7 @@ export class DouyinBrowser {
     requestKey: string;
   };
   private loginError?: { accountId: string; message: string };
+  private confirmedLogin?: { at: number; name: string };
   private verificationWaits = new Map<
     string,
     { identity: PublishingIdentity; expiresAt: number; requestKey?: string }
@@ -129,6 +135,7 @@ export class DouyinBrowser {
         )
         .map(([id]) => id),
       channelsLoginError: this.loginError,
+      confirmedPublishingLogin: this.confirmedLogin,
       channelsVerificationAccountId: this.qr?.accountId,
     };
   }
@@ -295,6 +302,7 @@ export class DouyinBrowser {
     foreground: boolean,
     work: () => Promise<T>,
     signal?: AbortSignal,
+    turn?: BrowserTurn,
   ) {
     return this.coordinator.run(
       id,
@@ -303,33 +311,47 @@ export class DouyinBrowser {
       signal
         ? AbortSignal.any([signal, this.lifetime.signal])
         : this.lifetime.signal,
+      undefined,
+      turn,
     );
   }
-  async open(accountId: string, social = false) {
+  async open(
+    accountId: string,
+    social = false,
+    onWindowFailure?: (code: string) => void,
+  ) {
+    const signal = this.lifetime.signal;
     const account = await this.owned(accountId);
+    signal.throwIfAborted();
     if (!social || account.platform === "channels") {
-      const opened = this.chromeWindows.get(accountId);
-      if (opened) return opened.ready;
-      return this.run(accountId, true, async () => {
-        const identity = await this.identity();
-        const profile = this.profileFor(identity, accountId);
-        if (this.profiles.hasChannelsBrowserState(profile)) {
-          const state = await this.chrome(
-            {
-              platform: account.platform ?? "douyin",
-              action: "check",
-              profileDir: this.profiles.chromePath(profile),
-              expectedAccountId: account.platformUserId,
-            },
-            this.lifetime.signal,
-          );
-          if (state?.status === "logged_in") {
-            await this.registerAccount(account, profile, state, true, identity);
-            return;
-          }
-        }
-        await this.chromeWindow("login", account, identity).ready;
-      });
+      const identity = await this.identity();
+      signal.throwIfAborted();
+      const existing = this.chromeWindows.get(accountId);
+      if (existing) return existing.focus();
+      const pending = this.pendingLogins.get(accountId);
+      if (pending) return pending;
+      const opening = this.run(
+        accountId,
+        true,
+        () =>
+          this.chromeWindow(
+            "login",
+            account,
+            identity,
+            signal,
+            undefined,
+            onWindowFailure,
+          ).ready,
+        signal,
+        { login: true },
+      );
+      this.pendingLogins.set(accountId, opening);
+      try {
+        return await opening;
+      } finally {
+        if (this.pendingLogins.get(accountId) === opening)
+          this.pendingLogins.delete(accountId);
+      }
     }
     return this.run(accountId, true, async () => {
       const { view } = await this.ensure(accountId);
@@ -345,6 +367,7 @@ export class DouyinBrowser {
     identity: PublishingIdentity,
     signal = this.lifetime.signal,
     workUrl?: string,
+    onWindowFailure?: (code: string) => void,
   ) {
     const existing = this.chromeWindows.get(account.id);
     if (existing) {
@@ -359,6 +382,7 @@ export class DouyinBrowser {
       this.lifetime.signal,
     ]);
     const profile = this.profileFor(identity, account.id);
+    let requestFocus: (() => void) | undefined;
     let opened!: () => void, failed!: (error: unknown) => void;
     const ready = new Promise<void>((resolve, reject) => {
       opened = resolve;
@@ -376,7 +400,10 @@ export class DouyinBrowser {
       },
       lifetime,
       {
-        opened,
+        opened: (focus) => {
+          requestFocus = focus;
+          opened();
+        },
         verificationWait: this.verificationListener(
           account.id,
           identity,
@@ -397,6 +424,7 @@ export class DouyinBrowser {
           identity,
         );
         lifetime.throwIfAborted();
+        this.confirmedLogin = { at: Date.now(), name: saved.name };
         if (!this.window.isDestroyed()) this.window.show();
         return saved;
       })
@@ -405,8 +433,15 @@ export class DouyinBrowser {
         return value;
       })
       .catch((error: unknown) => {
-        failed(error);
-        if (!lifetime.aborted)
+        if (controller.signal.aborted) opened();
+        else failed(error);
+        if (!lifetime.aborted) {
+          if (requestFocus)
+            onWindowFailure?.(
+              error instanceof PublishingError
+                ? error.code
+                : "EXECUTION_FAILED",
+            );
           this.loginError = {
             accountId: account.id,
             message:
@@ -414,6 +449,7 @@ export class DouyinBrowser {
                 ? error.message
                 : "请检查发布登录窗口后重试",
           };
+        }
         throw error;
       })
       .finally(() => {
@@ -426,6 +462,10 @@ export class DouyinBrowser {
       action,
       workUrl,
       ready,
+      focus: async () => {
+        await ready;
+        if (!lifetime.aborted) requestFocus?.();
+      },
       done,
       controller,
       platform: account.platform ?? "douyin",
@@ -547,11 +587,24 @@ export class DouyinBrowser {
     signal?: AbortSignal,
   ): Promise<DouyinAccount> {
     const manual = reason === "manual" || reason === "save";
+    const publishing = reason === "publish" || reason === "queue";
+    const controller = new AbortController();
+    const checkSignal = signal
+      ? AbortSignal.any([signal, controller.signal])
+      : controller.signal;
     return this.run(
       accountId,
       manual,
-      () => this.checkAccount(accountId, reason, signal),
-      signal,
+      () => this.checkAccount(accountId, reason, checkSignal),
+      checkSignal,
+      publishing
+        ? { publishing: true }
+        : {
+            cancelCheck: () =>
+              controller.abort(
+                new PublishingError("CHECK_SUPERSEDED", "已转到账号登录窗口"),
+              ),
+          },
     );
   }
   private async checkAccount(
@@ -588,8 +641,9 @@ export class DouyinBrowser {
           ? AbortSignal.any([signal, this.lifetime.signal])
           : this.lifetime.signal,
       );
+      signal?.throwIfAborted();
       if (!result)
-        throw new PublishingError("LOGIN_REQUIRED", "未获取视频号登录状态");
+        throw new PublishingError("LOGIN_REQUIRED", "未获取发布账号登录状态");
       if (
         reason === "publish" &&
         (result.status === "expired" ||
@@ -942,6 +996,7 @@ export class DouyinBrowser {
         };
       },
       signal,
+      { publishing: true },
     );
   }
   observe<T>(
@@ -1087,8 +1142,10 @@ export class DouyinBrowser {
   shutdown(): void {
     this.qr = undefined;
     this.loginError = undefined;
+    this.confirmedLogin = undefined;
     for (const job of this.chromeWindows.values()) job.controller.abort();
     this.chromeWindows.clear();
+    this.pendingLogins.clear();
     this.verificationWaits.clear();
     this.lifetime.abort(new PublishingError("INTERRUPTED", "浏览器执行已中断"));
     this.lifetime = new AbortController();

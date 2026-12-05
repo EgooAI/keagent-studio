@@ -49,7 +49,7 @@ export class ProfileManager {
   chromePath(profile: ProfileKey): string {
     return path.join(
       this.accountPath(normalizeProfileKey(profile)),
-      "chrome-profile",
+      "chromium-profile",
     );
   }
 
@@ -57,12 +57,6 @@ export class ProfileManager {
     const root = this.accountPath(normalizeProfileKey(profile));
     return ["chrome-profile", "chromium-profile"].map((folder) =>
       path.join(root, folder),
-    );
-  }
-
-  hasChannelsBrowserState(profile: ProfileKey): boolean {
-    return this.channelsBrowserPaths(profile).some((folder) =>
-      existsSync(path.join(folder, "Local State")),
     );
   }
 

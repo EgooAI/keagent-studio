@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { App, Alert, Button, Empty, Modal, Space, Tag } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -36,6 +36,14 @@ export default function DouyinAccounts() {
     ...(desktop.data?.douyinLoginAccountIds ?? []),
   ];
   const loginError = desktop.data?.channelsLoginError;
+  const confirmed = desktop.data?.confirmedPublishingLogin;
+  const lastNotice = useRef(Date.now());
+  useEffect(() => {
+    if (confirmed && confirmed.at > lastNotice.current) {
+      lastNotice.current = confirmed.at;
+      void message.success("已登录 " + confirmed.name);
+    }
+  }, [confirmed, message]);
   async function run(
     method: string,
     accountId = "",
@@ -43,7 +51,8 @@ export default function DouyinAccounts() {
     action?: "close" | "closeLogin",
     purpose?: "social",
   ) {
-    setBusy(method + accountId);
+    const operation = method + (accountId || platform || "");
+    setBusy(operation);
     try {
       const result = await douyinDesktop<{ loginStatus?: string } | null>(
         method,
@@ -55,10 +64,11 @@ export default function DouyinAccounts() {
         else message.info("发布登录尚未确认，请打开发布登录窗口。");
       }
     } catch (error) {
-      message.error(publishingMessage(error, platform));
+      if ((error as { code?: string } | null)?.code !== "CHECK_SUPERSEDED")
+        message.error(publishingMessage(error, platform));
     } finally {
       await client.invalidateQueries({ queryKey: ["douyin"] });
-      setBusy("");
+      setBusy((current) => (current === operation ? "" : current));
     }
   }
   return (
@@ -89,6 +99,7 @@ export default function DouyinAccounts() {
                 ) ||
                 (platform === "channels" && !!loginIds.length)
               }
+              loading={busy === "account.add" + platform}
               onClick={() => void run("account.add", "", platform)}
             >
               添加{socialPlatformLabel(platform)}账号
@@ -119,16 +130,21 @@ export default function DouyinAccounts() {
           type="info"
           showIcon
           title={
-            channelsIds.includes(accountId)
-              ? "等待微信扫码登录"
-              : "等待抖音发布账号登录"
+            busy === "account.open" + accountId ||
+            busy ===
+              "account.add" +
+                (channelsIds.includes(accountId) ? "channels" : "douyin")
+              ? "正在打开登录窗口"
+              : channelsIds.includes(accountId)
+                ? "等待微信扫码登录"
+                : "等待抖音发布账号登录"
           }
-          description="请在平台的独立浏览器窗口完成登录。确认账号后会自动返回 AI来客。"
+          description="请在专用浏览器里完成登录。升级前使用系统浏览器的账号，请在这里重新登录原绑定账号。"
           action={
             <Button
               data-diag="ui.DouyinAccounts.取消登录"
               size="small"
-              disabled={!!busy}
+              disabled={busy === "browser.action" + accountId}
               onClick={() =>
                 void run(
                   "browser.action",
@@ -201,7 +217,10 @@ export default function DouyinAccounts() {
               </div>
               <Space wrap>
                 <Button
-                  disabled={unavailable}
+                  disabled={
+                    !local || (!!busy && busy !== "account.check" + account.id)
+                  }
+                  loading={busy === "account.open" + account.id}
                   onClick={() =>
                     void run(
                       "account.open",
@@ -210,7 +229,11 @@ export default function DouyinAccounts() {
                     )
                   }
                 >
-                  {account.platform === "channels" ? "扫码登录" : "发布登录"}
+                  {loginIds.includes(account.id)
+                    ? "显示登录窗口"
+                    : account.platform === "channels"
+                      ? "扫码登录"
+                      : "发布登录"}
                 </Button>
                 <Button
                   disabled={unavailable}

@@ -137,6 +137,24 @@ func TestChannelsAndDouyinMayPublishSameArtifact(t *testing.T) {
 	if list["total"] != 1 {
 		t.Fatalf("unexpected Channels record count %v", list["total"])
 	}
+	// Moving to a fresh bundled-browser profile checks out and signs back into the same binding.
+	for _, old := range []struct {
+		record               douyinRecord
+		platform, platformID string
+	}{{first, "douyin", "public-platform-id"}, {record, "channels", "fixture-channels"}} {
+		update := object{"id": old.record.AccountID, "platform": old.platform, "loginStatus": "logged_out", "name": "原账号"}
+		if old.platform == "douyin" {
+			update["sessionPurpose"] = "publish"
+		}
+		mustDouyin(t, s, a, "accounts/update", update)
+		update["loginStatus"], update["platformUserId"], update["savedProfile"] = "logged_in", old.platformID, true
+		account := mustDouyin(t, s, a, "accounts/update", update).(object)
+		history := mustDouyin(t, s, a, "records/get", object{"id": old.record.ID}).(douyinRecord)
+		if account["id"] != old.record.AccountID || account["platformUserId"] != old.platformID ||
+			history.AccountID != old.record.AccountID || history.State != "accepted" || history.CreatedAt != old.record.CreatedAt {
+			t.Fatalf("%s relogin changed binding or published history", old.platform)
+		}
+	}
 	if after, held := chargeBalance(t, s, a.UserID); after != before-120 || held != 0 {
 		t.Fatal("two successful platforms", after, held)
 	}

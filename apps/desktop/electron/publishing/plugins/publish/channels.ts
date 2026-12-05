@@ -26,7 +26,7 @@ interface ChromeJob {
 interface ChromeEvents {
   step?: (step: string) => void;
   receipt?: (id: string) => void;
-  opened?: () => void;
+  opened?: (focus: () => void) => void;
   beforeSubmit?: () => Promise<void>;
   verification?: (qr: string | undefined) => void;
   verificationWait?: (expiresAt?: number) => void;
@@ -38,12 +38,13 @@ const errors: Record<string, string> = {
   ACCOUNT_CHANGED: "当前视频号与已绑定账号不一致",
   INVALID_SHORT_TITLE: "请修改短标题中视频号无法原样保留的字符",
   VERIFICATION_REQUIRED: "视频号实名扫码验证未完成",
-  CHROME_NOT_FOUND: "未找到视频号浏览器，请修复或更新 AI来客",
+  LOGIN_PAGE_UNAVAILABLE: "视频号页面无法连接，请检查网络后重新打开",
+  PAGE_TIMEOUT: "视频号页面加载超时，请重新打开",
   BROWSER_COMPONENT_UNAVAILABLE:
     "视频号专用浏览器文件不可用，请修复或更新 AI来客",
   BROWSER_PROFILE_NEWER: "当前视频号资料需要更新的浏览器，请更新 AI来客",
   BROWSER_START_FAILED: "视频号浏览器未能启动，请检查系统权限后重试",
-  PROFILE_BUSY: "请关闭该账号正在使用的视频号窗口后重试",
+  PROFILE_BUSY: "该账号的专用浏览器资料正在使用，请关闭对应账号窗口后重试",
   LOGIN_CLOSED: "视频号窗口已关闭",
 };
 const douyinErrors: Record<string, string> = {
@@ -166,7 +167,14 @@ export async function runChannelsChrome(
         const event = JSON.parse(line);
         switch (event.event) {
           case "opened":
-            events.opened?.();
+            events.opened?.(() => {
+              if (
+                !signal.aborted &&
+                !worker.stdin.destroyed &&
+                !worker.stdin.writableEnded
+              )
+                worker.stdin.write('{"focus":true}\n');
+            });
             break;
           case "account":
             if (

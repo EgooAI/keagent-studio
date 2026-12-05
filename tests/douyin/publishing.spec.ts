@@ -795,7 +795,7 @@ test("已有抖音账号分别打开发布登录和评论登录", async ({ page 
   ]);
 });
 
-test("微信扫码使用独立 Chrome，完成后在平台账号显示已登录", async ({
+test("微信扫码使用随包浏览器，可找回窗口，完成后显示已登录", async ({
   page,
 }) => {
   await desktopFixture(page);
@@ -813,6 +813,8 @@ test("微信扫码使用独立 Chrome，完成后在平台账号显示已登录"
   await expect(
     page.getByRole("region", { name: "微信视频号账号浏览器" }),
   ).toHaveCount(0);
+  await page.getByRole("button", { name: "显示登录窗口" }).click();
+  await expect(add).toBeDisabled();
   await page.getByRole("button", { name: "取消登录" }).click();
   await expect(add).toBeDisabled();
   await page.getByRole("button", { name: "扫码登录", exact: true }).click();
@@ -831,7 +833,13 @@ test("微信扫码使用独立 Chrome，完成后在平台账号显示已登录"
         (call: { method: string }) => call.method,
       ),
     ),
-  ).toEqual(["account.add", "browser.action", "account.open", "account.check"]);
+  ).toEqual([
+    "account.add",
+    "account.open",
+    "browser.action",
+    "account.open",
+    "account.check",
+  ]);
 });
 
 test("抖音短信验证提示在工作台实时显示并在验证结束后清除", async ({ page }) => {

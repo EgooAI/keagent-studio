@@ -86,6 +86,7 @@ export interface DouyinDesktopState {
   douyinLoginAccountIds?: string[];
   channelsLoginAccountIds?: string[];
   channelsLoginError?: { accountId: string; message: string };
+  confirmedPublishingLogin?: { at: number; name: string };
   channelsVerificationAccountId?: string;
   douyinVerificationWaits?: {
     accountId: string;

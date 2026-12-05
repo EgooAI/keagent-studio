@@ -53,6 +53,31 @@ it("提交前校验失败不确认、退出保留 Chrome profile 和清理临时
   expect((await stat(profileDir)).isDirectory()).toBe(true);
   expect(await readdir(path.join(root, "debug"))).toEqual([]);
 });
+it("找回登录窗口通过已有 worker 发出前台请求", async () => {
+  const { profileDir, child } = await setup();
+  const controller = new AbortController();
+  const opened = vi.fn((focus: () => void) => focus());
+  const running = runChannelsChrome(
+    { action: "login", profileDir },
+    controller.signal,
+    { opened },
+  );
+  child.stdout.write('{"event":"opened"}\n');
+  await vi.waitFor(() => expect(opened).toHaveBeenCalledOnce());
+  const commands = child.stdin
+    .read()
+    .toString()
+    .trim()
+    .split("\n")
+    .map((line: string) => JSON.parse(line));
+  expect(commands).toEqual([
+    expect.objectContaining({ action: "login" }),
+    { focus: true },
+  ]);
+  controller.abort();
+  await expect(running).rejects.toMatchObject({ name: "AbortError" });
+});
+
 it("实名等待只提供固定二维码路径，取消用 EOF 关闭自己的进程", async () => {
   const { profileDir, child } = await setup();
   const controller = new AbortController(),

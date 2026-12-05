@@ -1,6 +1,13 @@
 import { PublishingError } from "./core";
 
+export interface BrowserTurn {
+  login?: boolean;
+  publishing?: boolean;
+  cancelCheck?: () => void;
+}
+
 interface Waiter {
+  foreground: boolean;
   grant(): void;
   cancel(error: Error): void;
 }
@@ -8,7 +15,7 @@ interface Waiter {
 /** A visible account workspace retains its turn even while a menu obscures the view. */
 export class BrowserExecutionCoordinator {
   private manual?: string;
-  private busy = new Set<string>();
+  private busy = new Map<string, BrowserTurn>();
   private waiting = new Map<string, Waiter[]>();
 
   occupied(id: string) {
@@ -22,7 +29,9 @@ export class BrowserExecutionCoordinator {
   }
 
   private next(id: string) {
-    if (!this.occupied(id)) this.waiting.get(id)?.[0]?.grant();
+    const next = this.waiting.get(id)?.[0];
+    if (next && !this.busy.has(id) && (next.foreground || this.manual !== id))
+      next.grant();
   }
 
   async run<T>(
@@ -31,14 +40,19 @@ export class BrowserExecutionCoordinator {
     work: () => Promise<T>,
     signal?: AbortSignal,
     waitMs = 30_000,
+    turn: BrowserTurn = {},
   ): Promise<T> {
     signal?.throwIfAborted();
-    if (foreground && this.busy.has(id))
+    const active = this.busy.get(id);
+    const handoff = turn.login && active?.cancelCheck;
+    if (foreground && active && !handoff)
       throw new PublishingError(
         "ACCOUNT_BUSY",
-        "该账号浏览器正在执行任务，请稍后再试",
+        active.publishing
+          ? "该账号正在准备或执行发布，请在任务完成后再登录"
+          : "该账号浏览器正在执行任务，请稍后再试",
       );
-    if (!foreground && this.occupied(id)) {
+    if (handoff || (!foreground && this.occupied(id))) {
       await new Promise<void>((resolve, reject) => {
         const queue = this.waiting.get(id) ?? [];
         this.waiting.set(id, queue);
@@ -49,9 +63,10 @@ export class BrowserExecutionCoordinator {
           if (!queue.length) this.waiting.delete(id);
         };
         const waiter: Waiter = {
+          foreground,
           grant: () => {
             remove();
-            this.busy.add(id);
+            this.busy.set(id, turn);
             resolve();
           },
           cancel: (error) => {
@@ -70,10 +85,12 @@ export class BrowserExecutionCoordinator {
             ),
           waitMs,
         );
-        queue.push(waiter);
+        if (handoff) queue.unshift(waiter);
+        else queue.push(waiter);
         signal?.addEventListener("abort", abort, { once: true });
+        if (handoff) handoff();
       });
-    } else this.busy.add(id);
+    } else this.busy.set(id, turn);
     try {
       signal?.throwIfAborted();
       return await work();
