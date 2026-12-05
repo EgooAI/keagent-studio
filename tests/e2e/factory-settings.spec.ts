@@ -3860,7 +3860,8 @@ test("工厂选满六镜后切换导航能恢复草稿并清空重来", async ({
   await expect(
     page.getByRole("button", { name: /下一步：导播选景/ }),
   ).toBeDisabled();
-  await page.goto("/#/studio?propertyId=user-property");
+  await page.getByRole("button", { name: /房源号 101140860601/ }).click();
+  await page.getByRole("button", { name: "下一步：导播选景" }).click();
   await selectSixViews(page);
   await page.getByRole("button", { name: /下一步：配置风格与配音/ }).click();
   await page

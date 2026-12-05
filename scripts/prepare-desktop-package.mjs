@@ -28,6 +28,7 @@ const files = [
   "apps/desktop/dist",
   "apps/desktop/electron/main.cjs",
   "apps/desktop/electron/media-protocol.cjs",
+  "apps/desktop/electron/window-interactions.cjs",
   "apps/desktop/electron/auth.cjs",
   "apps/desktop/electron/observability.cjs",
   "services/cloud/diagnostic_catalog.json",

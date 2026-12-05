@@ -97,8 +97,20 @@ test("公告响应格式异常时保留工作台，重试后可阅读恢复的�
   await page.evaluate(() => {
     const desktop = window.desktop!;
     const original = desktop.request.bind(desktop);
+    let retried = false;
+    window.addEventListener(
+      "click",
+      (event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('[data-diag="ui.AnnouncementInbox.重试"]')
+        )
+          retried = true;
+      },
+      { capture: true },
+    );
     desktop.request = async (method, args) =>
-      method === "announcements.list"
+      method === "announcements.list" && retried
         ? {
             ok: true,
             data: [

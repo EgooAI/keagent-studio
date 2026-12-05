@@ -109,7 +109,7 @@ test("作品与发布支持单条/批量放弃生产失败任务以及一键跳�
       const canceledCount = tasks.filter((t) => t.phase === "canceled").length;
       const rows = !status
         ? tasks
-        : status === "failed"
+        : status === "failed" || status === "actionable"
           ? tasks.filter(
               (t) => t.phase === "failed" || t.phase === "archiveFailed",
             )
