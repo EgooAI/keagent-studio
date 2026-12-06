@@ -33,9 +33,9 @@ export interface ReleaseDownloadConfig {
 }
 
 export const releaseDownloads: ReleaseDownloadConfig = {
-  version: "0.1.13",
+  version: "0.1.14",
   channel: "内测版",
-  releaseDate: "2026-12-05",
+  releaseDate: "2026-12-06",
   summary:
     "开箱即用的桌面级 AI 房产创作客户端，内置本机视频渲染引擎（FFmpeg / FFprobe）与配套浏览器运行时，支持后台静默检测更新、极夜影棚 / 明净工作台双外观与个人云素材库同步。",
   bundledRuntimeNotes: [
@@ -51,10 +51,10 @@ export const releaseDownloads: ReleaseDownloadConfig = {
       format: ".exe (NSIS)",
       minOs: "Windows 10 / 11 (64 位)",
       recommended: true,
-      filename: "Wendujia-0.1.13-win-x64.exe",
-      url: "https://update.laike.zhaihealth.com/desktop-updates/win32-x64/Wendujia-0.1.13-win-x64.exe",
+      filename: "Wendujia-0.1.14-win-x64.exe",
+      url: "https://update.laike.zhaihealth.com/desktop-updates/win32-x64/Wendujia-0.1.14-win-x64.exe",
       size: "364.8 MiB",
-      sha256: "7452d372c194530c4dc6b8e37e7e9ae930ba273dab1689457f1cf3eeaaa007f7",
+      sha256: "08876cb11c3c9d3edb5764e0377e957d69feb660d141017071ab8d0e97f78905",
       highlights: [
         "一键向导安装，支持后台检测新版本并空闲时一键重启更新",
         "内置 FFmpeg / FFprobe 本机合成引擎，自适应屏幕工作区防越界",
@@ -67,10 +67,10 @@ export const releaseDownloads: ReleaseDownloadConfig = {
       archLabel: "M1 / M2 / M3 / M4 原生",
       format: ".dmg (arm64)",
       minOs: "macOS 13 Ventura 及以上",
-      filename: "Wendujia-0.1.13-mac-arm64.dmg",
-      url: "https://update.laike.zhaihealth.com/desktop-updates/darwin-arm64/Wendujia-0.1.13-mac-arm64.dmg",
+      filename: "Wendujia-0.1.14-mac-arm64.dmg",
+      url: "https://update.laike.zhaihealth.com/desktop-updates/darwin-arm64/Wendujia-0.1.14-mac-arm64.dmg",
       size: "389.1 MiB",
-      sha256: "fa00decf74bd32f2254b48a6652cc9e8b7fceafe30354db071cc4b6a24d6deb6",
+      sha256: "157be27895f3785d08eec11df1f592412c82d884e7607ff0d3d7ea650677b2c5",
       highlights: [
         "原生适配 Apple 芯片，VR 全景 76° 横摇运镜与 1080p 编码更丝滑",
         "拖入「应用程序」文件夹即刻开拍，同步个人云素材库与积分账本",
