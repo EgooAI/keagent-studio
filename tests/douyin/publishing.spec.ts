@@ -41,7 +41,7 @@ test("AI 获客 opens the observation form and renders a controlled desktop resu
     .getByLabel("标准视频链接")
     .fill("https://www.douyin.com/video/12345");
   await page.getByRole("button", { name: "打开并核验作品" }).click();
-  await expect(page.getByText("明确为空").first()).toBeVisible();
+  await expect(page.getByText("暂无评论", { exact: true }).first()).toBeVisible();
   await expect(
     page.getByText("夹具作者", { exact: false }).first(),
   ).toBeVisible();
