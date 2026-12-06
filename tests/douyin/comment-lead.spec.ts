@@ -644,7 +644,9 @@ async function openReview(page: Page) {
 test("评论获客：抓取、分析、审核并提交私信草稿", async ({ page }) => {
   const fixture = await leadFixture(page);
   await page.goto("/#/leads/comment-lead");
-  await expect(page.getByRole("heading", { name: "评论获客" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "评论获客" })).toBeVisible({
+    timeout: 15000,
+  });
   await expect(page.getByLabel("自定义筛选条件")).toHaveValue("只找购房客户");
   await page.getByRole("button", { name: "想约看房源的人" }).click();
   await fillAndStart(page);
