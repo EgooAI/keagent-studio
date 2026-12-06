@@ -64,7 +64,15 @@ export interface Property {
   images: string[];
   panoramas?: string[];
   videoCount: number;
-  importStatus: "ready" | "incomplete";
+  importStatus: "ready" | "incomplete" | "importing" | "import_failed";
+  vrImport?: {
+    phase:
+      "idle" | "downloading" | "converting" | "saving" | "succeeded" | "failed";
+    completed: number;
+    total: number;
+    error?: string;
+    notice?: string;
+  };
   lastVerifiedAt: string;
 }
 export interface Resource {

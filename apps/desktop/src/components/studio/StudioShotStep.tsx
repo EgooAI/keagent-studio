@@ -6,6 +6,7 @@ import {
   Alert,
   Button,
   Empty,
+  Progress,
   Segmented,
   Select,
   Space,
@@ -22,6 +23,12 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { factoryRequest } from "../factoryClient";
+import {
+  isVrImporting,
+  vrProgressPercent,
+  vrStatusQuery,
+} from "../../lib/propertyVr";
+import { formatClientError } from "../../lib/userError";
 import { StationFramingModal } from "../StationFramingModal";
 import {
   closeShots,
@@ -94,17 +101,33 @@ export function StudioShotStep({
     setStationIndex(0);
   }, [property?.id]);
 
+  const vrStatus = useQuery({
+    ...vrStatusQuery(property?.id || "", false),
+    enabled:
+      !!window.desktop && !!property && property.id !== "panorama-cc0-sample",
+  });
+  const vrImporting = isVrImporting(vrStatus.data);
+  const vrFailed = vrStatus.data?.phase === "failed";
+
   const materials = useQuery({
     queryKey: ["factory-image-materials", property?.id],
     queryFn: () =>
       factoryRequest<{ scenes: Station[] }>("materials", {
         propertyId: property!.id,
       }),
-    enabled: !!property,
+    enabled: !!property && !vrImporting,
     retry: false,
     staleTime: 300_000,
     refetchOnWindowFocus: false,
   });
+
+  useEffect(() => {
+    if (property && vrStatus.data?.phase === "succeeded") {
+      void client.invalidateQueries({
+        queryKey: ["factory-image-materials", property.id],
+      });
+    }
+  }, [client, property, vrStatus.data?.phase]);
 
   const scenes = materials.data?.scenes || [];
   const station = scenes[stationIndex];
@@ -189,7 +212,7 @@ export function StudioShotStep({
       )
     ) {
       recordAction("blocked_shot_angle");
-      return "与同机位已选镜头角度过于接近，请拉开至少 5°";
+      return "这个角度和同一拍摄点已选的画面太接近了，请把画面多转动一点再选";
     }
     if (slot === undefined) updateCurrent([...selected, id]);
     else updateCurrent(selected.map((v, i) => (i === slot ? id : v)));
@@ -259,8 +282,8 @@ export function StudioShotStep({
         <div>
           <h2>导播台挑选实景镜头（每套选满 6 镜）</h2>
           <p className="muted">
-            按机位浏览前/右/后/左四向高清画面，点击即可加入底部胶片轨；也可打开
-            360° 自主取景精确构图，支持键盘 ← / → 切换机位。
+            按拍摄点浏览前/右/后/左四向高清画面，点击即可加入底部胶片轨；也可打开
+            360° 自主取景精确构图，支持键盘 ← / → 切换拍摄点。
           </p>
         </div>
         <div className="wizard-step-header-actions">
@@ -294,16 +317,61 @@ export function StudioShotStep({
         </div>
       )}
 
-      {materials.isPending ? (
+      {vrImporting ? (
         <div className="wizard-loading-box">
           <Spin size="large" />
-          <p className="muted">正在加载 VR 全景机位…</p>
+          <p style={{ marginTop: 12, fontWeight: 500 }}>
+            正在为您获取该房源的 VR 全景图
+            {vrStatus.data && vrStatus.data.total > 0
+              ? `（已完成 ${vrStatus.data.completed}/${vrStatus.data.total}）`
+              : "…"}
+          </p>
+          {vrStatus.data && vrStatus.data.total > 0 && (
+            <div style={{ width: 260, maxWidth: "80%" }}>
+              <Progress
+                percent={vrProgressPercent(vrStatus.data)}
+                size="small"
+                status="active"
+              />
+            </div>
+          )}
+          <p className="muted">请稍候，获取完成后会自动加载可选画面</p>
         </div>
+      ) : materials.isPending ? (
+        <div className="wizard-loading-box">
+          <Spin size="large" />
+          <p className="muted">正在加载 VR 全景拍摄点…</p>
+        </div>
+      ) : vrFailed && !scenes.length ? (
+        <Alert
+          type="warning"
+          showIcon
+          title="该房源的 VR 全景图获取失败"
+          description={
+            vrStatus.data?.error ||
+            "请前往房源详情重新获取 VR 全景图后再来挑选镜头。"
+          }
+          action={
+            <Space>
+              <Link to={`/properties/${property.id}?tab=materials`}>
+                <Button size="small" type="primary">
+                  前往房源详情重试
+                </Button>
+              </Link>
+              <Button size="small" onClick={() => void materials.refetch()}>
+                刷新检查
+              </Button>
+            </Space>
+          }
+        />
       ) : materials.isError ? (
         <Alert
           type="error"
           showIcon
-          title={materials.error.message}
+          title={formatClientError(
+            materials.error,
+            "暂时无法读取该房源的 VR 画面，请稍后重试",
+          )}
           action={
             <Space>
               <Button
@@ -313,30 +381,32 @@ export function StudioShotStep({
               >
                 重试
               </Button>
-              <Link to={`/properties/${property.id}`}>去房源详情补充素材</Link>
+              <Link to={`/properties/${property.id}?tab=materials`}>
+                去房源详情导入素材
+              </Link>
             </Space>
           }
         />
       ) : !scenes.length ? (
         <div className="wizard-empty-box">
-          <Empty description="这套房源还没有可用的 VR 机位素材">
-            <Link to={`/properties/${property.id}`}>
-              <Button type="primary">前往房源详情导入 VR 全景</Button>
+          <Empty description="这套房源还没有导入 VR 全景图">
+            <Link to={`/properties/${property.id}?tab=materials`}>
+              <Button type="primary">前往房源详情导入 VR 全景图</Button>
             </Link>
           </Empty>
         </div>
       ) : (
         <>
-          {/* 机位编号矩阵 */}
+          {/* 拍摄点编号矩阵 */}
           <div className="wizard-station-panel">
             <div className="wizard-station-head">
               <div>
                 <strong>
-                  机位 {String(stationIndex + 1).padStart(2, "0")} ·{" "}
+                  拍摄点 {String(stationIndex + 1).padStart(2, "0")} ·{" "}
                   {station?.room || "空间"}
                 </strong>
                 <span className="muted" style={{ marginLeft: 10 }}>
-                  共 {scenes.length} 个机位
+                  共 {scenes.length} 个拍摄点
                 </span>
               </div>
               <Space>
@@ -347,7 +417,7 @@ export function StudioShotStep({
                   disabled={stationIndex === 0}
                   onClick={() => setStationIndex((i) => Math.max(0, i - 1))}
                 >
-                  上一机位
+                  上一拍摄点
                 </Button>
                 <Button
                   data-diag="ui.StudioShotStep.下一机位"
@@ -357,7 +427,7 @@ export function StudioShotStep({
                     setStationIndex((i) => Math.min(scenes.length - 1, i + 1))
                   }
                 >
-                  下一机位 <ArrowRight size={14} />
+                  下一拍摄点 <ArrowRight size={14} />
                 </Button>
               </Space>
             </div>
@@ -365,7 +435,7 @@ export function StudioShotStep({
             <div
               className="wizard-station-matrix"
               role="listbox"
-              aria-label="机位列表"
+              aria-label="拍摄点列表"
             >
               {scenes.map((scene, idx) => {
                 const pickedHere = selected.filter(
@@ -535,7 +605,8 @@ export function StudioShotStep({
                     </div>
                     <div className="wizard-film-meta">
                       <strong title={st?.room}>
-                        {st?.room || "实景"} · {parsed?.yaw ?? 0}°
+                        {st?.room || "实景"}
+                        {parsed?.framing === "custom" ? " · 自定义视角" : ""}
                       </strong>
                       <div className="wizard-film-actions">
                         <button

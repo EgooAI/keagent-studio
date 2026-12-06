@@ -17,18 +17,10 @@ func decodeBeike(data []byte) (object, error) {
 		Data object `json:"data"`
 	}
 	if json.Unmarshal(data, &response) != nil {
-		snippet := strings.TrimSpace(string(data))
-		if len(snippet) > 200 {
-			snippet = snippet[:200]
-		}
-		return nil, fail(502, "贝壳图片验真返回无法解析："+snippet)
+		return nil, fail(502, "获取贝壳房源图片失败，请稍后重试或手动上传")
 	}
 	if response.Code == nil || *response.Code != 0 || response.Data == nil {
-		message := strings.TrimSpace(response.Msg)
-		if message == "" {
-			message = "未返回数据"
-		}
-		return nil, fail(502, "贝壳图片验真失败："+message)
+		return nil, fail(502, "未能获取到该房源的贝壳图片，请稍后重试或手动上传")
 	}
 	return response.Data, nil
 }
@@ -103,10 +95,10 @@ func (s *server) productionBody(ctx context.Context, method, endpoint string, he
 func (s *server) fetchBeike(ctx context.Context, input object) (object, error) {
 	token := strings.TrimSpace(aiValue(ctx, "BEIKE_ACCESS_TOKEN"))
 	if aiSnapshotFrom(ctx).locked["beike"] {
-		return nil, fail(503, "贝壳生效配置无法解密")
+		return nil, fail(503, "贝壳找房服务配置异常，请联系管理员处理")
 	}
 	if token == "" {
-		return nil, fail(503, "服务端未配置 BEIKE_ACCESS_TOKEN")
+		return nil, fail(503, "贝壳找房功能暂未开通，请联系管理员处理")
 	}
 	values := url.Values{}
 	for _, key := range []string{"cityName", "district", "address"} {

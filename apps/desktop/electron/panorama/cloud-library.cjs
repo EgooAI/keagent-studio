@@ -5,6 +5,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const { pipeline } = require("node:stream/promises");
 const { Readable } = require("node:stream");
 const { hash, ensure } = require("./domain.cjs");
+const { formatUserError } = require("../user-errors.cjs");
 
 const asset = /^[a-f0-9]{64}\.(jpg|png)$/;
 const digest = /^[a-f0-9]{64}$/;
@@ -151,15 +152,30 @@ async function fileNames(item, dir) {
       const work = item.data.spatial.workId;
       ensure(digest.test(work), "VR 素材记录无效");
       const base = "spatial/" + work + "/";
-      const workFile = await fs.readFile(path.join(dir, base, "work.json"));
-      ensure(hash(workFile) === work, "VR 素材版本与目录不一致");
+      let workFile;
+      try {
+        workFile = await fs.readFile(path.join(dir, base, "work.json"));
+      } catch (error) {
+        if (error?.code === "ENOENT")
+          throw Object.assign(
+            new Error(
+              "该房源的 VR 全景素材尚未准备好或本地文件缺失，请稍后重试",
+            ),
+            { code: "ENOENT", cause: error },
+          );
+        throw error;
+      }
+      ensure(hash(workFile) === work, "该房源的 VR 素材版本已变化，请重新获取");
       const assets = JSON.parse(workFile)._keagent?.assets;
-      ensure(Array.isArray(assets) && assets.length > 0, "VR 原始素材清单缺失");
+      ensure(
+        Array.isArray(assets) && assets.length > 0,
+        "VR 全景素材不完整，请重新获取",
+      );
       files.push(base + "work.json", base + "source.json");
       for (const f of assets) {
         ensure(
           spatialFile.test(f.file) && digest.test(f.sha256),
-          "VR 原始素材索引无效",
+          "VR 全景素材记录异常，请重新获取",
         );
         files.push(base + f.file);
       }
@@ -300,7 +316,12 @@ class CloudLibrary {
       }
       return this.sync(c);
     })
-      .catch((e) => this.errors.set("sync", e.message))
+      .catch((e) =>
+        this.errors.set(
+          "sync",
+          formatUserError(e, "云端素材同步失败，请检查网络后重试"),
+        ),
+      )
       .finally(() => {
         this.queued = false;
       });
@@ -474,7 +495,13 @@ class CloudLibrary {
               redirect: "error",
             });
             if (!h.ok && h.status !== 409)
-              throw Error("OSS 上传失败（" + h.status + "）");
+              throw Object.assign(
+                new Error("素材上传到云端失败，请检查网络后重试"),
+                {
+                  status: h.status,
+                  technicalDetail: "OSS 上传失败（" + h.status + "）",
+                },
+              );
             await h.body?.cancel();
             await c.api("seal", { file: f });
           }
@@ -497,7 +524,10 @@ class CloudLibrary {
         this.errors.delete(key);
       } catch (e) {
         c.assert();
-        this.errors.set(key, e.message);
+        this.errors.set(
+          key,
+          formatUserError(e, "素材同步失败，请检查网络后重试"),
+        );
       } finally {
         this.uploading = false;
       }

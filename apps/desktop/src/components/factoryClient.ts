@@ -170,6 +170,7 @@ export type FactoryProperty = Pick<
   | "areaSqm"
   | "image"
   | "importStatus"
+  | "vrImport"
   | "sample"
 >;
 export type FactoryProperties = {
@@ -186,13 +187,13 @@ export type FactoryPhase = keyof typeof phaseLabel;
 export const phaseLabel = {
   pending: "待准备",
   preparing: "准备文案",
-  review: "待审核",
+  review: "待核对",
   queued: "排队中",
   running: "制作中",
   done: "已成片",
-  archiving: "正在归档",
-  archived: "已入库作品",
-  archiveFailed: "归档失败",
+  archiving: "保存成片中",
+  archived: "已保存到作品库",
+  archiveFailed: "保存成片失败",
   failed: "制作失败",
   canceled: "已取消",
 };

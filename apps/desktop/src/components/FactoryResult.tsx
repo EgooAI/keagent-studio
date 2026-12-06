@@ -218,28 +218,28 @@ function renderTimelineState(row: FactoryDetail) {
       desc:
         activeIndex === 1
           ? isQueued
-            ? "已在队列中等待本机引擎调度"
-            : "正在合成配音并计算字幕时间轴"
+            ? "排队中，稍后将自动开始制作"
+            : "正在合成配音并匹配字幕时间"
           : activeIndex > 1
-            ? "语音与字幕时间轴已就绪"
+            ? "配音与字幕已就绪"
             : "等待执行",
     },
     {
       title: "本机运镜、字幕与成片合成",
       desc:
         activeIndex === 2
-          ? `本机 FFmpeg 引擎高速渲染中（${displayProgress}%）`
+          ? `正在制作视频（已完成 ${displayProgress}%）`
           : activeIndex > 2
-            ? "成片画面与音轨混音已完成"
+            ? "视频画面与配音合成已完成"
             : "等待执行",
     },
     {
-      title: "封面封装与入库作品",
+      title: "生成封面并保存到作品库",
       desc:
         activeIndex === 3
-          ? "正在输出封面并同步到作品与发布"
+          ? "正在生成封面并保存到「作品与发布」"
           : activeIndex > 3
-            ? "成片已就绪，可直接验收与分发"
+            ? "成片已就绪，可直接验收与发布"
             : "等待执行",
     },
   ];
@@ -1160,7 +1160,9 @@ export function FactoryTaskDetail({
                 <span>语速与运镜</span>
                 <strong>
                   {estRate}x 语速
-                  {!spatial && ` · ${effectiveConfig?.speed}%/秒`}
+                  {!spatial &&
+                    effectiveConfig?.speed &&
+                    ` · 每画面约 ${Math.round((100 / effectiveConfig.speed) * 10) / 10} 秒`}
                 </strong>
               </div>
               <div className="precheck-checklist-row">
@@ -1177,15 +1179,15 @@ export function FactoryTaskDetail({
             {blockers.length > 0 ? (
               <span className="precheck-blocker-note">
                 <AlertCircle size={15} aria-hidden="true" />
-                渲染前请先调整：{blockers[0]}
+                开始制作前请先调整：{blockers[0]}
                 {blockers.length > 1 && `（另有 ${blockers.length - 1} 项）`}
               </span>
             ) : (
               <span className="precheck-ready-note">
                 <CheckCircle2 size={15} aria-hidden="true" />
                 {row.sample || draft.sample
-                  ? "核对完成，可开始渲染本机示例"
-                  : "确认渲染后预留积分，成片成功入库时扣除"}
+                  ? "核对完成，可开始制作示例视频"
+                  : "确认开始制作后将先预扣积分，完成后正式扣除"}
               </span>
             )}
           </div>
@@ -1232,8 +1234,8 @@ export function FactoryTaskDetail({
               onClick={onConfirm}
             >
               {hasNextReview
-                ? "确认无误，开始渲染并核对下一条"
-                : "确认无误，开始渲染"}
+                ? "确认无误，开始制作并核对下一条"
+                : "确认无误，开始制作"}
             </Button>
           </Space>
         </div>
@@ -1242,23 +1244,23 @@ export function FactoryTaskDetail({
   }
 
   // =========================================================================
-  // 视图 2：炫酷 AI 渲染剧场（准备文案 / 排队 / 渲染中 / 归档中）
+  // 视图 2：制作进度（准备文案 / 排队 / 制作中 / 保存成片中）
   // =========================================================================
   if (inTheater) {
     const stageHeadline =
       row.phase === "pending" || row.phase === "preparing"
         ? "正在按所选文案模板生成口播…"
         : row.phase === "queued"
-          ? "已通过核对，等待本机引擎调度渲染"
+          ? "已通过核对，排队等待开始制作"
           : row.phase === "archiving"
-            ? "成片已输出，正在同步到发布中心"
+            ? "成片已制作完成，正在保存到「作品与发布」"
             : row.stage
               ? stageNames[row.stage]
-              : "本机引擎高速渲染中";
+              : "正在制作视频";
     return (
       <section
         className="factory-task-detail precheck-shell"
-        aria-label="AI 视频实时渲染剧场"
+        aria-label="视频制作进度"
       >
         {renderHeader}
         {batchStrip}
@@ -1277,7 +1279,7 @@ export function FactoryTaskDetail({
               <div className="render-deck-card is-left" />
               <div className="render-deck-card is-right" />
               <div className="render-deck-card is-front">
-                <span className="render-deck-badge">AI ENGINE</span>
+                <span className="render-deck-badge">AI 制作中</span>
                 <div className="render-waveform">
                   <i />
                   <i />

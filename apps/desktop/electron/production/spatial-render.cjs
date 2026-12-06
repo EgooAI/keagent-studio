@@ -47,17 +47,41 @@ async function verifyWorks(runs, ownerDir) {
     let saved = works.get(spatial.workId);
     if (!saved) {
       const directory = path.join(spatialRoot, spatial.workId);
-      const canonicalDirectory = await fs.realpath(directory);
+      let canonicalDirectory;
+      try {
+        canonicalDirectory = await fs.realpath(directory);
+      } catch (error) {
+        if (error?.code === "ENOENT")
+          throw Object.assign(
+            new Error(
+              "该房源的 VR 全景素材不完整或仍在获取中，请稍候或重新获取 VR 素材",
+            ),
+            { code: "ENOENT", cause: error },
+          );
+        throw error;
+      }
       ensure(
         canonicalDirectory.startsWith(
           (await fs.realpath(spatialRoot)) + path.sep,
         ),
-        "空间素材目录无效",
+        "VR 素材目录异常，请重新获取 VR 素材",
       );
-      const bytes = await fs.readFile(path.join(directory, "work.json"));
+      let bytes;
+      try {
+        bytes = await fs.readFile(path.join(directory, "work.json"));
+      } catch (error) {
+        if (error?.code === "ENOENT")
+          throw Object.assign(
+            new Error(
+              "该房源的 VR 全景素材不完整或仍在获取中，请稍候或重新获取 VR 素材",
+            ),
+            { code: "ENOENT", cause: error },
+          );
+        throw error;
+      }
       ensure(
         hash(bytes) === spatial.workId,
-        "空间模型记录已变更，请重新导入 VR 链接",
+        "VR 素材记录已变更，请重新获取 VR 素材",
       );
       const work = JSON.parse(bytes.toString("utf8"));
       const assets = work._keagent?.assets;
@@ -65,7 +89,7 @@ async function verifyWorks(runs, ownerDir) {
         Array.isArray(assets) &&
           assets.length >= 13 &&
           assets.length <= maxSpatialAssets,
-        "空间素材清单不完整",
+        "该房源的 VR 全景素材不完整，请重新获取 VR 素材",
       );
       const files = new Map([["work.json", path.join(directory, "work.json")]]);
       const assetsByFile = new Map();
@@ -78,17 +102,17 @@ async function verifyWorks(runs, ownerDir) {
             Number.isSafeInteger(asset.bytes) &&
             asset.bytes > 0 &&
             asset.bytes <= maxSpatialAssetBytes,
-          "空间素材文件名或校验信息无效",
+          "该房源的 VR 全景素材校验异常，请重新获取 VR 素材",
         );
         const file = path.join(directory, asset.file);
         ensure(
           (await fs.realpath(file)).startsWith(canonicalDirectory + path.sep),
-          "空间素材路径无效",
+          "VR 素材路径异常，请重新获取 VR 素材",
         );
         total += asset.bytes;
         ensure(
           total <= maxSpatialBytes,
-          "空间原始素材超过大小限制，请重新导入 VR 链接",
+          "VR 素材体积超过限制，请重新获取 VR 素材",
         );
         await readSpatialAsset(file, asset);
         files.set(asset.file, file);
@@ -97,9 +121,12 @@ async function verifyWorks(runs, ownerDir) {
       ensure(
         files.has(work.model?.file_url) &&
           work.model.material_textures?.every((file) => files.has(file)),
-        "空间模型或纹理缺失",
+        "该房源的 VR 画面素材缺失，请重新获取 VR 素材",
       );
-      ensure(Array.isArray(work.observers), "空间点位记录缺失");
+      ensure(
+        Array.isArray(work.observers),
+        "该房源的 VR 拍摄点数据缺失，请重新获取 VR 素材",
+      );
       const provenanceFile = path.join(directory, "source.json");
       ensure(
         (await fs.realpath(provenanceFile)).startsWith(
@@ -320,11 +347,24 @@ async function encode(window, file, shot, signal, onFrame) {
   const done = new Promise((resolve, reject) => {
     child.once("error", reject);
     child.stdin.on("error", reject);
-    child.once("close", (code) =>
-      code === 0
-        ? resolve()
-        : reject(new Error(`空间镜头编码失败（${code}）${errorText}`)),
-    );
+    child.once("close", (code) => {
+      if (code === 0) return resolve();
+      const diskFull = /No space left|ENOSPC/i.test(errorText);
+      reject(
+        Object.assign(
+          new Error(
+            diskFull
+              ? "电脑磁盘空间不足，请清理空间后重试"
+              : "视频合成失败，请稍后重试；如多次失败请检查 VR 素材是否完整",
+          ),
+          {
+            code,
+            diagnosticDetail: diskFull ? "ENOSPC" : "encoder_failed",
+            technicalDetail: `spatial ffmpeg exited (${code}): ${errorText}`,
+          },
+        ),
+      );
+    });
   });
   void done.catch(() => {});
   const positions = [];

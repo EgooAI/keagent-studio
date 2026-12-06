@@ -431,20 +431,20 @@ export async function sendSocialMessage(
   if (enter === "unobserved")
     throw new PublishingError(
       "DM_OUTCOME_UNKNOWN",
-      "应用已触发发送按键，但未观察到抖音输入框收到按键，回查也未核实消息",
+      "无法确认这条私信是否已发出，请打开抖音聊天记录核对，系统不会自动重发。",
     );
   if (draftStillPresent)
     throw new PublishingError(
       "DM_OUTCOME_UNKNOWN",
-      "触发发送后，抖音输入框仍保留原草稿，回查也未核实消息",
+      "私信似乎尚未发出（输入框仍保留草稿），请打开抖音聊天记录核对，系统不会自动重发。",
     );
   if (!reopened)
     throw new PublishingError(
       "DM_OUTCOME_UNKNOWN",
-      "已触发发送，重新打开收件人的会话失败，请到平台核对。",
+      "无法确认私信是否已发出，请打开抖音聊天记录核对，系统不会自动重发。",
     );
   throw new PublishingError(
     "DM_OUTCOME_UNKNOWN",
-    "已触发发送，重新打开目标会话后仍未核实消息，请人工核对",
+    "无法确认私信是否已发出，请打开抖音聊天记录核对，系统不会自动重发。",
   );
 }

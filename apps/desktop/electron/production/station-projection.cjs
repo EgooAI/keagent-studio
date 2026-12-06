@@ -21,7 +21,7 @@ async function ensureCubeStrip(dir, cubeFaces, size, signal) {
   const inputs = faces.map((f) => cubeFaces[f]);
   ensure(
     inputs.every((n) => assetName.test(n)),
-    "六面图素材无效",
+    "该拍摄点的 VR 全景图不完整，请重新获取 VR 素材",
   );
   const scales = inputs.map(
     (_, i) => `[${i}:v]scale=${size}:${size},setsar=1[c${i}]`,

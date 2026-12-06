@@ -17,6 +17,7 @@ const {
   errorDetail,
   desktopStage,
 } = require("./observability.cjs");
+const { formatUserError, toUserError } = require("./user-errors.cjs");
 
 function registerAuth(
   onTargetStopped,
@@ -296,7 +297,7 @@ function registerAuth(
   }
   function save() {
     if (!safeStorage.isEncryptionAvailable())
-      throw new Error("系统凭据保护不可用，无法保存登录");
+      throw new Error("当前电脑无法安全保存登录状态，请检查系统锁屏或凭据设置");
     const temp = file + ".tmp";
     fs.writeFileSync(
       temp,
@@ -323,7 +324,7 @@ function registerAuth(
     const pending = request("/api/auth/token").then(({ data }) => {
       if (generation !== identityGeneration) throw new Error("请重新登录");
       if (typeof data.token !== "string" || !data.token)
-        throw new Error("服务器未返回 Access Token");
+        throw new Error("登录状态已失效，请重新登录");
       accessToken = data.token;
       // Renew 30 seconds before the SDK's five-minute token lifetime.
       accessExpires = Date.now() + 270000;
@@ -399,7 +400,14 @@ function registerAuth(
             ? "canceled"
             : "network",
       );
-      throw error;
+      throw toUserError(
+        error,
+        error.name === "TimeoutError"
+          ? "请求处理超时，网络较慢或服务繁忙，请稍后重试"
+          : error.name === "AbortError"
+            ? "操作已取消，请重试"
+            : "网络连接异常，请检查网络后重试",
+      );
     });
     if (generation !== identityGeneration) {
       await response.body?.cancel();
@@ -1045,7 +1053,12 @@ function registerAuth(
         }
         if (generation === identityGeneration && error.status === 403) clear();
         // Electron discards custom fields on exceptions crossing IPC.
-        return { error: { status: error.status || 0, message: error.message } };
+        return {
+          error: {
+            status: error.status || 0,
+            message: formatUserError(error, "暂时无法验证登录状态，请稍后重试"),
+          },
+        };
       }
     }
     if (!token) throw new Error("请重新登录");
@@ -1191,7 +1204,7 @@ function registerAuth(
         return {
           ok: false,
           error: {
-            message: error.message,
+            message: formatUserError(error, "请求失败，请稍后重试"),
             status: error.status || 0,
             code: error.code,
           },
@@ -1231,7 +1244,7 @@ function registerAuth(
         return {
           ok: false,
           error: {
-            message: error.message,
+            message: formatUserError(error, "账户信息请求失败，请稍后重试"),
             status: error.status || 0,
             code: error.code,
           },
@@ -1259,7 +1272,7 @@ function registerAuth(
         return {
           ok: false,
           error: {
-            message: error.message,
+            message: formatUserError(error, "作品信息同步失败，请稍后重试"),
             status: error.status || 0,
             code: error.code,
           },
@@ -1352,7 +1365,12 @@ function registerAuth(
       )
         void library
           .action(identity.userId, "sync")
-          .catch((error) => library.errors.set("sync", error.message));
+          .catch((error) =>
+            library.errors.set(
+              "sync",
+              formatUserError(error, "云端素材同步失败，请稍后重试"),
+            ),
+          );
       return result;
     }
     if (method === "logout") {
@@ -1474,34 +1492,49 @@ function registerAuth(
         method !== "login" &&
         !(typeof method === "string" && method.startsWith("phone."))
       )
-        throw error;
+        throw toUserError(error);
       return {
         error: {
           status: error.status || 0,
-          message:
+          message: formatUserError(
+            error,
             error instanceof TypeError
               ? "暂时无法连接账号服务，请稍后重试"
-              : error.message,
+              : "操作失败，请稍后重试",
+          ),
           code: error.code,
         },
       };
     }
   });
-  ipcMain.handle("identity:files", (event, method, paths, input, clickId) => {
-    if (
-      ![
-        "panorama.opening-clip-import",
-        "panorama.music-import",
-        "voice.prepare",
-      ].includes(method) ||
-      !Array.isArray(paths) ||
-      paths.length < 1 ||
-      paths.length > (method === "panorama.music-import" ? 100 : 1) ||
-      paths.some((file) => typeof file !== "string" || !path.isAbsolute(file))
-    )
-      throw Error("拖入文件无效");
-    return observedDispatch(event, method, [input || {}], paths, clickId);
-  });
+  ipcMain.handle(
+    "identity:files",
+    async (event, method, paths, input, clickId) => {
+      if (
+        ![
+          "panorama.opening-clip-import",
+          "panorama.music-import",
+          "voice.prepare",
+        ].includes(method) ||
+        !Array.isArray(paths) ||
+        paths.length < 1 ||
+        paths.length > (method === "panorama.music-import" ? 100 : 1) ||
+        paths.some((file) => typeof file !== "string" || !path.isAbsolute(file))
+      )
+        throw Error("拖入文件无效");
+      try {
+        return await observedDispatch(
+          event,
+          method,
+          [input || {}],
+          paths,
+          clickId,
+        );
+      } catch (error) {
+        throw toUserError(error, "导入文件失败，请重试");
+      }
+    },
+  );
   return {
     shutdown() {
       const pending = [...workflow.active.values()].map((job) => job.promise);

@@ -56,7 +56,7 @@ func (s *server) openingASR(ctx context.Context, input object) (result any, call
 		return nil, fail(422, "请使用 30 秒以内的开场原声音轨")
 	}
 	if !qwenSpeechConfigured(ctx) {
-		return nil, fail(503, "请在管理后台的 AI 服务配置中启用百炼语音，并填写北京地域 API Key 和业务空间 ID")
+		return nil, fail(503, "开场字幕识别服务暂未开通，请联系管理员处理")
 	}
 	content := object{"type": "input_audio", "input_audio": object{"data": "data:audio/wav;base64," + encoded}}
 	payload := object{"model": openingASRModel, "input": object{"messages": []object{{"role": "user", "content": []object{content}}}}, "parameters": object{"format": "wav", "sample_rate": "24000", "keep_dialect": true}}

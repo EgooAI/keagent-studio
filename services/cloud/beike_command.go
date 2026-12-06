@@ -90,7 +90,7 @@ func beikeCall(ctx context.Context, req beikeCallRequest) (object, error) {
 	}
 	path, key, configured := beikeCLIConfig(ctx)
 	if !configured {
-		return nil, fail(503, "服务端未配置贝壳 CLI（BEIKE_CLI_PATH / BEIKE_MCP_API_KEY）")
+		return nil, fail(503, "贝壳快速查询服务暂未开通，请联系管理员处理")
 	}
 	raw, err := runBeikeCLIArgs(ctx, path, key, args, false)
 	if err != nil {
@@ -103,7 +103,7 @@ func beikeCall(ctx context.Context, req beikeCallRequest) (object, error) {
 	}
 	if json.NewDecoder(bytes.NewReader(raw)).Decode(&envelope) == nil && envelope.OK != nil {
 		if !*envelope.OK {
-			return nil, fail(502, "贝壳命令失败: "+envelope.Error)
+			return nil, fail(502, "贝壳查询暂时失败，请稍后重试")
 		}
 		if envelope.Data != "" {
 			return object{"namespace": req.Namespace, "command": req.Command, "data": envelope.Data, "ok": true}, nil

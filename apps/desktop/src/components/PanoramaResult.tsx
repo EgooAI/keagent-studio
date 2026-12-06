@@ -119,11 +119,13 @@ export function PanoramaResult({
                         job.id,
                       );
                       setRegistered(artifact.id);
-                      void message.success("成片已登记，验收通过后即可发布");
+                      void message.success(
+                        "成片已保存到作品库，验收通过后即可发布",
+                      );
                     })
                   }
                 >
-                  登记成片到发布中心
+                  保存到作品与发布
                 </Button>
               )}
             {registered && (
@@ -154,23 +156,23 @@ export function PanoramaResult({
                 {
                   title: "起始",
                   dataIndex: "start",
-                  render: (n: number) => `${n.toFixed(2)}s`,
+                  render: (n: number) => `${n.toFixed(1)} 秒`,
                 },
                 {
                   title: "时长",
                   dataIndex: "duration",
-                  render: (n: number) => `${n.toFixed(2)}s`,
+                  render: (n: number) => `${n.toFixed(1)} 秒`,
                 },
                 {
                   title: "镜头",
                   dataIndex: "camera",
                   render: (camera: { sweep: number } | null, row) =>
                     camera
-                      ? `${camera.sweep.toFixed(1)}°`
+                      ? `平移 ${camera.sweep.toFixed(0)}°`
                       : job.segments.find((s) => s.id === row.id)?.kind ===
                           "opening"
                         ? job.config.openingPhoto
-                          ? "MiniMax 开场"
+                          ? "AI 开场视频"
                           : "开场片段"
                         : job.config.materialMode === "expand"
                           ? "历史照片素材"

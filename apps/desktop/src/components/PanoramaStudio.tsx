@@ -1322,7 +1322,7 @@ function StudioWizard({ owner }: { owner: string }) {
       const msg = error instanceof Error ? error.message : String(error);
       if (msg.includes("未知的工厂操作")) {
         throw new Error(
-          "当前桌面主进程尚未加载最新代码，请从系统托盘退出 温度家 后重新启动桌面窗口，再点击重新生成文案",
+          "当前客户端需要重启以完成更新，请先退出温度家并重新打开后再点击重新生成文案",
         );
       }
       throw error;
@@ -1767,7 +1767,7 @@ function StudioWizard({ owner }: { owner: string }) {
           showIcon
           type="info"
           title="请在本地桌面客户端制作视频"
-          description="网页预览模式仅用于查看界面与房源资产，本机 FFmpeg 选镜、渲染与封面合成需在 温度家 桌面客户端中执行。"
+          description="网页预览模式仅用于查看房源与记录，视频选景、制作与封面合成需在 温度家 桌面客户端中完成。"
           action={<Link to="/properties">管理房源与素材</Link>}
         />
       ) : (
@@ -1777,7 +1777,7 @@ function StudioWizard({ owner }: { owner: string }) {
               type="error"
               showIcon
               title={list.data.storageError}
-              description="请检查本机存储空间，恢复可写后会继续生产。"
+              description="电脑磁盘空间不足，请清理空间后点击重试继续制作。"
             />
           )}
           {(catalog.error || list.error) && (
@@ -1969,9 +1969,9 @@ function StudioWizard({ owner }: { owner: string }) {
                           }}
                         />
                         <details>
-                          <summary>高级倍率</summary>
+                          <summary>高级语速微调</summary>
                           <label>
-                            百炼合成倍率{" "}
+                            配音语速微调{" "}
                             <InputNumber
                               aria-label="后段配音语速"
                               min={0.85}

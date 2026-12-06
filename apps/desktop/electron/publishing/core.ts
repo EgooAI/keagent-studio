@@ -77,13 +77,17 @@ export async function validateHandoff(
     throw new PublishingError("WRONG_DEVICE", "请在持有成片的原设备发布");
   const current = await exchange.getArtifact(handoff.artifact.id);
   if (current.id !== handoff.artifact.id || current.ownerId !== identity.userId)
-    throw new PublishingError("NOT_FOUND", "成片归属与交接不一致", 404);
+    throw new PublishingError(
+      "NOT_FOUND",
+      "成片信息不匹配，请刷新页面后重试",
+      404,
+    );
   if (current.review.state !== "approved")
     throw new PublishingError("NOT_APPROVED", "成片尚未通过验收或验收已撤回");
   if (current.review.revision !== handoff.artifact.review.revision)
     throw new PublishingError(
       "REVISION_CONFLICT",
-      "验收已变更，请重新接收成片",
+      "验收状态已更新，请重新打开预览验收",
     );
   if (
     Object.entries(current.assets).some(
@@ -91,7 +95,10 @@ export async function validateHandoff(
         handoff.artifact.assets[kind as keyof typeof current.assets] !== id,
     )
   )
-    throw new PublishingError("REVISION_CONFLICT", "成片资产与交接不一致");
+    throw new PublishingError(
+      "REVISION_CONFLICT",
+      "成片文件已更新，请刷新页面后重试",
+    );
   const assets = await Promise.all(
     handoff.assets.map((asset) => exchange.getAsset(asset.id)),
   );
@@ -100,11 +107,14 @@ export async function validateHandoff(
       asset.ownerId !== identity.userId ||
       asset.location.deviceId !== identity.deviceId
     )
-      throw new PublishingError("WRONG_DEVICE", "资产不属于当前用户或设备");
+      throw new PublishingError(
+        "WRONG_DEVICE",
+        "请在保存了该成片文件的原电脑上发布",
+      );
     if (asset.availability.state !== "available")
       throw new PublishingError(
         "ASSET_UNAVAILABLE",
-        "成片文件不可用，请先恢复并验证文件",
+        "本机成片文件不可用，请先在「更多」中恢复文件",
       );
     const frozen = handoff.assets.find((value) => value.id === asset.id)!;
     if (
@@ -112,7 +122,10 @@ export async function validateHandoff(
       asset.byteSize !== frozen.byteSize ||
       asset.location.fileToken !== frozen.location.fileToken
     )
-      throw new PublishingError("ASSET_CHANGED", "资产内容与交接不一致");
+      throw new PublishingError(
+        "ASSET_CHANGED",
+        "本机成片文件已变更，请重新恢复原文件",
+      );
   }
   if (
     !assets.some(
@@ -125,7 +138,7 @@ export async function validateHandoff(
       (asset) => asset.id === current.assets.cover && asset.kind === "cover",
     )
   )
-    throw new PublishingError("INVALID_INPUT", "交接缺少视频或封面", 422);
+    throw new PublishingError("INVALID_INPUT", "成片缺少视频或封面文件", 422);
   return assets;
 }
 

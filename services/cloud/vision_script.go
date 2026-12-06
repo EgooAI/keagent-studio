@@ -241,7 +241,7 @@ func generateAgentNarration(ctx context.Context, template, property object, shot
 	}
 	content = strings.TrimSpace(content)
 	if content == "" || utf8.RuneCountInString(content) > 2000 {
-		return nil, fail(502, "模型未返回有效的整篇口播")
+		return nil, fail(502, "本次未能生成有效口播，请点击重新生成")
 	}
 	return []object{{"id": "narration", "text": content}}, nil
 }
@@ -257,7 +257,7 @@ func generateVisionScript(ctx context.Context, template, property object, images
 	}
 	content, err := generateWithContent(ctx, parts, instruction)
 	if err != nil {
-		return nil, fail(502, "多模态文案生成失败："+err.Error())
+		return nil, fail(502, "文案生成失败："+err.Error())
 	}
 	return validateVisionSegments(content, ids)
 }
@@ -269,7 +269,7 @@ func validateVisionSegments(content string, ids []string) ([]object, error) {
 	content = strings.TrimSuffix(strings.TrimSpace(content), "```")
 	var segments []object
 	if json.Unmarshal([]byte(content), &segments) != nil || len(segments) != len(ids) {
-		return nil, fail(502, "多模态模型未返回完整的逐图文案")
+		return nil, fail(502, "本次生成的分段文案不完整，请点击重新生成")
 	}
 	for i, segment := range segments {
 		text := strings.TrimSpace(str(segment["text"]))

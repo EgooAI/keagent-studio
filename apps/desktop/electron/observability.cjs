@@ -61,31 +61,60 @@ const safeID = (value) =>
     ? value
     : undefined;
 
+function rawErrorText(error) {
+  if (!error) return "";
+  if (typeof error === "string") return error;
+  return [error.technicalDetail, error.cause?.message, error.message]
+    .filter((value) => typeof value === "string" && value.trim())
+    .join(" ");
+}
+
 function failureKind(error, stage) {
-  const message = String(error?.message || error || "");
+  const message = rawErrorText(error);
+  const code = error?.code || error?.cause?.code;
+  const diagnosticDetail = error?.diagnosticDetail;
   if (stage === "archive") return "archive";
   if (/退出导致中断|任务已中断|client interrupted/i.test(message))
     return "interrupted";
   if (
-    /codec|unsupported|invalid data|moov atom|格式|解码|缺少视频轨|没有视频|无法读取视频/i.test(
+    [
+      "invalid_container",
+      "missing_video",
+      "codec_error",
+      "probe_failed",
+    ].includes(diagnosticDetail) ||
+    /codec|unsupported|invalid data|moov atom|格式|解码|缺少视频轨|没有视频|无法读取视频|无法读取该视频/i.test(
       message,
     )
   )
     return "media_format";
   if (
-    error?.code === "PROVIDER_TIMEOUT" ||
+    code === "PROVIDER_TIMEOUT" ||
+    code === "ETIMEDOUT" ||
     /timeout|timed out|超时/i.test(message + " " + error?.name)
   )
     return ["script", "tts", "voice", "opening", "preparing"].includes(stage)
       ? "ai_timeout"
       : "network";
-  if (/ffmpeg|转码|编码器|渲染失败/i.test(message) || stage === "render")
-    return "transcode";
-  if (/素材|房源|图片|找不到|不存在|ENOENT/i.test(message))
-    return "asset_source";
-  if (/network|fetch failed|ECONN|网络|连接/i.test(message)) return "network";
   if (
-    /供应商|百炼|配音|AI 服务|文案/i.test(message) ||
+    diagnosticDetail === "encoder_failed" ||
+    /ffmpeg|转码|编码器|渲染失败|视频处理失败|视频合成失败/i.test(message) ||
+    stage === "render"
+  )
+    return "transcode";
+  if (
+    code === "VR_IMPORT_IN_PROGRESS" ||
+    code === "ENOENT" ||
+    /素材|房源|图片|找不到|不存在|ENOENT/i.test(message)
+  )
+    return "asset_source";
+  if (
+    ["ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"].includes(code) ||
+    /network|fetch failed|ECONN|网络|连接/i.test(message)
+  )
+    return "network";
+  if (
+    /供应商|百炼|配音|AI 服务|智能服务|文案/i.test(message) ||
     ["script", "tts", "voice", "opening"].includes(stage)
   )
     return "ai_service";
@@ -93,7 +122,20 @@ function failureKind(error, stage) {
 }
 // Convert diagnostic evidence into fixed tokens before writing anything to disk.
 function errorDetail(error) {
-  const code = error?.code;
+  const diagnosticDetail = error?.diagnosticDetail;
+  if (
+    [
+      "invalid_container",
+      "missing_video",
+      "codec_error",
+      "probe_failed",
+      "encoder_failed",
+      "ENOSPC",
+      "ENOENT",
+    ].includes(diagnosticDetail)
+  )
+    return diagnosticDetail;
+  const code = error?.code || error?.cause?.code;
   if (
     [
       "CREDITS_INSUFFICIENT",
@@ -114,7 +156,7 @@ function errorDetail(error) {
     ].includes(code)
   )
     return code;
-  const message = String(error?.message || "");
+  const message = rawErrorText(error);
   if (/moov atom/i.test(message)) return "invalid_container";
   if (/视频流|视频轨|有效画面|无画面/.test(message)) return "missing_video";
   if (/编解码|codec|解码|unsupported/i.test(message)) return "codec_error";

@@ -1764,7 +1764,7 @@ describe("production queue", () => {
           config: { ...draft.config, rate },
           segments: draft.segments,
         }),
-      ).rejects.toThrow("rate 超出范围");
+      ).rejects.toThrow("配音语速超出允许范围");
       expect({
         revision: draft.revision,
         config: draft.config,

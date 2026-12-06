@@ -124,13 +124,26 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
 
 
     def test_account_intervention_errors(self):
-        for error, code in [
-            (RuntimeError("视频号 cookie 已失效（被跳转到登录页），请重新扫码登录后再发布"), "LOGIN_REQUIRED"),
-            (TimeoutError("等待视频号管理员实名验证超时"), "VERIFICATION_REQUIRED"),
+        worker.current_platform = "channels"
+        for error, code, expected_snippet in [
+            (RuntimeError("视频号 cookie 已失效（被跳转到登录页），请重新扫码登录后再发布"), "LOGIN_REQUIRED", "视频号登录状态已失效"),
+            (RuntimeError("cookie文件已失效"), "LOGIN_REQUIRED", "视频号登录状态已失效"),
+            (TimeoutError("等待视频号管理员实名验证超时"), "VERIFICATION_REQUIRED", "等待视频号管理员实名验证超时"),
+            (TimeoutError("上传超时超过 3600 秒"), "VIDEO_UPLOAD_TIMEOUT", "视频号视频上传超时"),
+            (RuntimeError("视频上传连续失败 3 次"), "VIDEO_UPLOAD_FAILED", "视频号视频上传失败"),
         ]:
             with patch.object(worker, "emit") as emit:
                 worker.report_error(error)
-                emit.assert_called_once_with("error", message=str(error), code=code)
+                emit.assert_called_once()
+                args, kwargs = emit.call_args
+                self.assertEqual(args, ("error",))
+                self.assertEqual(kwargs["code"], code)
+                self.assertIn(expected_snippet, kwargs["message"])
+        worker.current_platform = "douyin"
+        with patch.object(worker, "emit") as emit:
+            worker.report_error(Exception("unexpected internal error"))
+            emit.assert_called_once_with("error", code="EXECUTION_FAILED", message="无法完成抖音浏览器操作，请稍后重试")
+        worker.current_platform = "channels"
 
     def test_publishing_requires_verified_matching_finder(self):
         result = {"status": "logged_in", "id": "fixture"}

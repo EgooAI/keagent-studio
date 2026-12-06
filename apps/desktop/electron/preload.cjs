@@ -50,26 +50,46 @@ function clickId() {
   return activeClick?.event.eventPhase ? activeClick.id : undefined;
 }
 
+function cleanIpcError(error) {
+  if (!(error instanceof Error)) return error;
+  let text = String(error.message || "").trim();
+  const ipcPrefix = /^Error invoking remote method '[^']+':\s*/i;
+  while (ipcPrefix.test(text)) text = text.replace(ipcPrefix, "").trim();
+  text = text
+    .replace(/^(?:Error|TypeError|RangeError|SyntaxError):\s*/i, "")
+    .trim();
+  const next = new Error(text || "操作失败，请稍后重试");
+  if (error.name) next.name = error.name;
+  if (error.code !== undefined) next.code = error.code;
+  if (error.status !== undefined) next.status = error.status;
+  return next;
+}
+function invoke(channel, ...args) {
+  return ipcRenderer.invoke(channel, ...args).catch((error) => {
+    throw cleanIpcError(error);
+  });
+}
+
 contextBridge.exposeInMainWorld(
   "desktop",
   Object.freeze({
     artifactMedia: Object.freeze({
       request: (method, input = {}) =>
-        ipcRenderer.invoke("artifact-media:request", method, input),
+        invoke("artifact-media:request", method, input),
     }),
     publishing: Object.freeze({
       request: (method, input = {}) =>
-        ipcRenderer.invoke("douyin:request", method, input, clickId()),
+        invoke("douyin:request", method, input, clickId()),
       subscribe: (listener) => {
         const handler = () => listener();
         ipcRenderer.on("douyin:changed", handler);
         return () => ipcRenderer.removeListener("douyin:changed", handler);
       },
     }),
-    setTheme: (mode) => ipcRenderer.invoke("window:theme", mode),
-    openExternal: (url) => ipcRenderer.invoke("window:open-external", url),
+    setTheme: (mode) => invoke("window:theme", mode),
+    openExternal: (url) => invoke("window:open-external", url),
     updates: Object.freeze({
-      request: (action) => ipcRenderer.invoke("updates:request", action),
+      request: (action) => invoke("updates:request", action),
       subscribe: (listener) => {
         const handler = () => listener();
         ipcRenderer.on("updates:changed", handler);
@@ -78,17 +98,11 @@ contextBridge.exposeInMainWorld(
     }),
     importMedia: (method, files, input = {}) => {
       const paths = files.map((file) => webUtils.getPathForFile(file));
-      return ipcRenderer.invoke(
-        "identity:files",
-        method,
-        paths,
-        input,
-        clickId(),
-      );
+      return invoke("identity:files", method, paths, input, clickId());
     },
     platform: process.platform,
     mode: "authenticated",
     request: (method, args) =>
-      ipcRenderer.invoke("identity:request", method, args, clickId()),
+      invoke("identity:request", method, args, clickId()),
   }),
 );

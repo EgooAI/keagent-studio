@@ -23,7 +23,7 @@ export function standardTarget(input: unknown) {
   )
     throw new PublishingError(
       "INVALID_TARGET",
-      "地址中的弹层作品与路径作品不一致。请打开目标作品的独立详情页后再复制地址。",
+      "复制的链接指向了多个视频，请点开目标视频的单独播放页后再复制链接。",
       422,
     );
   const id =
@@ -34,7 +34,7 @@ export function standardTarget(input: unknown) {
   if (!id || !/^\d{5,30}$/.test(id))
     throw new PublishingError(
       "INVALID_TARGET",
-      "此地址没有可确认的作品 ID。请点开具体作品，再复制浏览器地址。",
+      "该链接不是具体的抖音视频地址，请点开单个视频播放页后再复制。",
       422,
     );
   return { inputWorkId: id, targetUrl: "https://www.douyin.com/video/" + id };

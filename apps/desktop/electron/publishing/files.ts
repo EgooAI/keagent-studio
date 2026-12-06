@@ -58,7 +58,7 @@ export class PublishingFiles {
     if (!stat.isFile() || stat.size > 20 * 1024 * 1024)
       throw new PublishingError(
         "INVALID_COVER",
-        "封面应为不超过20MiB的JPG或PNG图片",
+        "封面应为不超过 20 MB 的 JPG 或 PNG 图片",
         422,
       );
     const data = await fsp.readFile(file);
@@ -131,7 +131,10 @@ export class PublishingFiles {
       resolved.byteSize !== asset.byteSize ||
       !path.isAbsolute(resolved.absolutePath)
     )
-      throw new PublishingError("ASSET_CHANGED", "文件解析结果与交接不一致");
+      throw new PublishingError(
+        "ASSET_CHANGED",
+        "本机成片文件与已验收版本不一致，请重新取回原文件",
+      );
     await fsp.mkdir(path.dirname(target), { recursive: true });
     await fsp.copyFile(resolved.absolutePath, target);
     const stat = await fsp.stat(target);
@@ -142,7 +145,7 @@ export class PublishingFiles {
       await fsp.unlink(target);
       throw new PublishingError(
         "ASSET_CHANGED",
-        "本机文件大小或哈希与已验收成片不一致",
+        "本机成片文件已被修改或损坏，请重新取回原文件",
       );
     }
   }
@@ -154,7 +157,11 @@ export class PublishingFiles {
     identity?: PublishingIdentity,
   ): Promise<PublishFiles> {
     if (!/^[A-Za-z0-9_-]{16,100}$/.test(requestKey))
-      throw new PublishingError("INVALID_INPUT", "请求键无效", 422);
+      throw new PublishingError(
+        "INVALID_INPUT",
+        "发布任务信息无效，请重试",
+        422,
+      );
     const root = identity
       ? this.directoryFor(identity)
       : await this.directory();

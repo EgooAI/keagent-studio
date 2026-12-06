@@ -239,7 +239,7 @@ export const DETAIL_LABELS: Record<string, string> = {
   ECONNRESET: "网络连接被重置",
   ECONNREFUSED: "无法连接到服务",
   ETIMEDOUT: "网络连接超时",
-  PROVIDER_TIMEOUT: "供应商响应超时",
+  PROVIDER_TIMEOUT: "云端服务响应超时",
   CREDITS_INSUFFICIENT: "积分不足",
   ACCOUNT_EXPIRED: "账号服务已到期",
   DEVICE_REPLACED: "设备登录已被替换",
@@ -326,9 +326,7 @@ export function resultTagColor(code?: string): string | undefined {
 
 export function detailLabel(detail?: string): string {
   if (!detail) return "";
-  return DETAIL_LABELS[detail]
-    ? `${DETAIL_LABELS[detail]} (${detail})`
-    : detail;
+  return DETAIL_LABELS[detail] || detail;
 }
 
 export function formatEventDetails(event: {
@@ -346,17 +344,18 @@ export function formatEventDetails(event: {
     event.count !== undefined && event.kind === "desktop"
       ? `数量 ${event.count}`
       : undefined,
-    event.status ? `HTTP ${event.status}` : undefined,
+    event.status && event.status >= 400
+      ? `服务返回异常（${event.status}）`
+      : undefined,
     event.durationMs !== undefined
       ? formatDuration(event.durationMs)
       : undefined,
     event.videoCodec
-      ? `视频轨 ${event.videoCodec === "none" ? "无" : event.videoCodec}`
+      ? `视频画面 ${event.videoCodec === "none" ? "无" : event.videoCodec}`
       : undefined,
     event.audioCodec
-      ? `音轨 ${event.audioCodec === "none" ? "无" : event.audioCodec}`
+      ? `声音 ${event.audioCodec === "none" ? "无" : event.audioCodec}`
       : undefined,
-    event.exitCode !== undefined ? `退出码 ${event.exitCode}` : undefined,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -379,8 +378,8 @@ export function formatShortDateTime(iso?: string): string {
 
 export function formatDuration(ms?: number): string {
   if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "—";
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+  if (ms < 1000) return `${Math.round(ms)} 毫秒`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} 秒`;
   const minutes = Math.floor(ms / 60_000);
   const seconds = Math.round((ms % 60_000) / 1000);
   return seconds ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`;
@@ -389,8 +388,8 @@ export function formatDuration(ms?: number): string {
 export function formatBytes(bytes?: number): string {
   if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return "0 B";
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function relatedEvents(a: DiagnosticEvent, b: DiagnosticEvent): boolean {

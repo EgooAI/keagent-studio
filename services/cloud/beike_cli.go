@@ -167,10 +167,10 @@ func validateBeikeCLIOutputLenient(stdout []byte) error {
 func beikeCLIArgs(operation, city, value string) ([]string, error) {
 	city, value = strings.TrimSpace(city), strings.TrimSpace(value)
 	if city == "" || !utf8.ValidString(city) || len(city) > 300 || strings.HasPrefix(city, "-") || strings.ContainsAny(city, "\x00\r\n") {
-		return nil, errors.New("请填写有效城市")
+		return nil, fail(422, "请选择或填写有效的城市")
 	}
 	if value == "" || !utf8.ValidString(value) || len(value) > 3000 || strings.HasPrefix(value, "-") || strings.ContainsAny(value, "\x00\r\n") {
-		return nil, errors.New("请填写有效查询条件或实体 ID")
+		return nil, fail(422, "请输入有效的查询条件或房源编号")
 	}
 	args := []string{"buy", operation, "--city", city}
 	switch operation {
@@ -182,14 +182,14 @@ func beikeCLIArgs(operation, city, value string) ([]string, error) {
 	case "detail", "material":
 		ids := beikeSplitIDs(value)
 		if len(ids) == 0 || len(ids) > 20 {
-			return nil, errors.New("请填写 1-20 个有效的房源实体 ID")
+			return nil, fail(422, "每次最多查询 20 套房源，请核对房源编号")
 		}
 		for _, id := range ids {
 			args = append(args, "--id", id)
 		}
 		args = append(args, "--entity-type", "house")
 	default:
-		return nil, errors.New("不支持的贝壳 CLI 操作")
+		return nil, fail(422, "不支持的贝壳查询方式")
 	}
 	return append(args, "--json"), nil
 }

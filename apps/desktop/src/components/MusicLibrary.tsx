@@ -29,7 +29,7 @@ type MusicTrack = {
 
 export function musicGroup(track: MusicTrack) {
   return track.cloud
-    ? "云端内置 · " + track.style + (track.scene ? " · " + track.scene : "")
+    ? ["云端曲库", track.style, track.scene].filter(Boolean).join(" · ")
     : track.builtin
       ? "内置音乐"
       : track.category || "未分类";

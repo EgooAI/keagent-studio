@@ -68,9 +68,11 @@ async function decodeImage(file, signal, execute) {
       });
     if (signal?.aborted || typeof error.code !== "number") throw error;
     throw Object.assign(
-      new Error("图片数据损坏或无法完整解码，请换用完整原图"),
+      new Error("这张图片已损坏或格式不支持，请换用其他清晰原图"),
       {
         code: "IMAGE_DECODE_FAILED",
+        diagnosticDetail: "codec_error",
+        technicalDetail: "图片数据损坏或无法完整解码",
         status: 422,
       },
     );

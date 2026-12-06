@@ -155,8 +155,8 @@ export function VoiceLibraryPanel() {
       setFile(undefined);
       void message.info(
         created.status === "ready"
-          ? "音色已创建，可以试听并在全景工厂使用"
-          : "提交已记录，请在音色列表中刷新状态；勿重复上传",
+          ? "音色已创建，可以试听并在「AI 视频工厂」中使用"
+          : "已提交创建，请稍后刷新列表查看状态，无需重复上传",
       );
     });
   }
@@ -207,7 +207,7 @@ export function VoiceLibraryPanel() {
           <p>管理员尚未上架公共音色。</p>
         )}
         {library.data && !library.data.cloudEnabled && (
-          <p>公共音色合成服务尚未配置。</p>
+          <p>云端配音服务暂未开通，请联系管理员处理。</p>
         )}
       </section>
       <div className="settings-section-head">
@@ -239,8 +239,8 @@ export function VoiceLibraryPanel() {
             <Alert
               type="info"
               showIcon
-              title="声音复刻尚未开通"
-              description="管理员配置阿里云百炼并启用声音复刻后，即可上传本人录音。"
+              title="声音复刻暂未开通"
+              description="请联系管理员开通云端声音复刻服务后，即可上传本人录音。"
               style={{ marginBottom: 16 }}
             />
           )}

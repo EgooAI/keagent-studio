@@ -31,8 +31,8 @@ export default function CreditPackOffers() {
   if (!offers.data?.packs.length) return null;
   const { packs, instructions, typicalVideoCredits } = offers.data;
   return (
-    <section className="settings-credit-packs" aria-label="试点积分包">
-      <h3>试点积分包</h3>
+    <section className="settings-credit-packs" aria-label="推荐积分包">
+      <h3>推荐积分包</h3>
       <div className="settings-credit-balances">
         {packs.map((pack) => {
           const videoCount = Math.floor(pack.credits / typicalVideoCredits);

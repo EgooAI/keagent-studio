@@ -86,8 +86,14 @@ export function PropertyPicker({
         ),
     );
     if (unavailable.length) {
+      const hasImporting = unavailable.some(
+        (id) =>
+          properties.find((p) => p.id === id)?.importStatus === "importing",
+      );
       void message.warning(
-        "所选房源中有素材不完整或已失效的房源，请取消选择或先补充素材。",
+        hasImporting
+          ? "所选房源中有 VR 全景图正在获取中，请等待获取完成后再选择。"
+          : "所选房源中有尚未导入 VR 全景图或获取失败的房源，请取消勾选或先到房源详情导入。",
       );
       return;
     }
@@ -237,9 +243,13 @@ export function PropertyPicker({
                   </div>
                   <div className="muted">
                     房源号 {property.propertyNumber}{" "}
-                    {property.importStatus !== "ready" && (
-                      <Tag color="orange">素材不足</Tag>
-                    )}
+                    {property.importStatus === "importing" ? (
+                      <Tag color="processing">VR 获取中</Tag>
+                    ) : property.importStatus === "import_failed" ? (
+                      <Tag color="error">VR 获取失败</Tag>
+                    ) : property.importStatus !== "ready" ? (
+                      <Tag color="orange">未导入全景图</Tag>
+                    ) : null}
                   </div>
                 </div>
               </article>

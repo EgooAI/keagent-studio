@@ -21,12 +21,12 @@ func parseCommentAnalysis(original, raw string, allowDraft bool) (commentAnalysi
 	if err != nil || !slices.Contains([]string{"buy", "rent", "sell", "let", "viewing", "question", "unrelated", "unclear"}, result.Intent) ||
 		len([]rune(result.Evidence)) > 320 || !strings.Contains(original, result.Evidence) ||
 		(result.Intent != "unclear" && strings.TrimSpace(result.Evidence) == "") {
-		return commentAnalysis{}, exchangeFail(502, "COMMENT_ANALYSIS_INVALID", "模型返回的意图或依据无法与评论原文核对")
+		return commentAnalysis{}, exchangeFail(502, "COMMENT_ANALYSIS_INVALID", "本次智能分析结果异常，请点击重试")
 	}
 	if !allowDraft || result.Intent == "unclear" || result.Intent == "unrelated" {
 		result.Draft = ""
 	} else if !validExchangeText(result.Draft, 320) {
-		return commentAnalysis{}, exchangeFail(502, "COMMENT_ANALYSIS_INVALID", "模型没有返回可核对的私信草稿")
+		return commentAnalysis{}, exchangeFail(502, "COMMENT_ANALYSIS_INVALID", "本次未能生成可用私信草稿，请点击重试")
 	}
 	return result, nil
 }
@@ -74,7 +74,7 @@ func (s *server) analyzeCommentUsing(ctx context.Context, a actor, body []byte, 
 	}
 	service := aiServicesFor(providerCtx)[0]
 	if service.State != "configured" {
-		return nil, exchangeFail(503, "COMMENT_AI_UNAVAILABLE", "请先在服务设置中配置文案模型")
+		return nil, exchangeFail(503, "COMMENT_AI_UNAVAILABLE", "智能分析服务暂未开启，请联系管理员处理")
 	}
 	if grant.AIEndpoint == "" || service.Endpoint != strings.TrimRight(grant.AIEndpoint, "/") {
 		return nil, exchangeFail(403, "COMMENT_AI_PROVIDER_UNAPPROVED", "当前模型的服务地址不在该作品的分析授权范围内")
@@ -96,7 +96,7 @@ func (s *server) analyzeCommentUsing(ctx context.Context, a actor, body []byte, 
 	providerCtx = s.withProviderUsageReference(providerCtx, a.UserID, "lead_analysis", in.ID, "")
 	raw, err := complete(providerCtx, string(content), prompt)
 	if err != nil {
-		return nil, exchangeFail(502, "COMMENT_AI_UNAVAILABLE", "模型服务未完成此次分析，请查看服务设置")
+		return nil, exchangeFail(502, "COMMENT_AI_UNAVAILABLE", "本次智能分析暂未完成，请稍后点击重试")
 	}
 	result, err := parseCommentAnalysis(*row.CommentText, raw, allowDraft)
 	if err != nil {

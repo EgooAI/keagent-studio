@@ -39,23 +39,23 @@ const stageLabels: Record<string, string> = {
   video_publish: "平台发布",
   script: "AI 文案",
   tts: "云端配音",
-  "opening-submit": "MiniMax 开场",
-  opening: "MiniMax 开场",
+  "opening-submit": "AI 开场视频",
+  opening: "AI 开场视频",
   voice_clone: "声音复刻",
   image_expand: "AI 扩图（已下线）",
 };
 
 const reasonLabels: Record<string, string> = {
   operation_failed: "操作未完成",
-  provider_rejected: "AI 服务拒绝请求",
-  provider_cancelled: "AI 服务取消任务",
+  provider_rejected: "智能服务暂未受理请求",
+  provider_cancelled: "智能服务已取消任务",
   manual: "管理员核对后退回",
-  stale_hold: "冻结超过处理期限",
+  stale_hold: "预扣超过处理期限已退回",
   removed: "已移除音色",
   unused: "退回未使用的积分",
 };
 
-const stateLabels = { held: "冻结中", captured: "已结算", released: "已退回" };
+const stateLabels = { held: "预扣中", captured: "已实扣", released: "已退回" };
 const stateColors = {
   held: "processing",
   captured: "success",
@@ -189,17 +189,15 @@ function ActivityList({
                   {item.taskId && !taskId && (
                     <Link
                       to={`/settings/credits?${new URLSearchParams({ taskId: item.taskId })}`}
-                      title={item.taskId}
                     >
-                      任务 {item.taskId.slice(0, 8)}
+                      查看对应视频任务
                     </Link>
                   )}
                   {item.batchId && !batchId && (
                     <Link
                       to={`/settings/credits?${new URLSearchParams({ batchId: item.batchId })}`}
-                      title={item.batchId}
                     >
-                      批次 {item.batchId.slice(0, 8)}
+                      查看所属批次
                     </Link>
                   )}
                 </Space>
@@ -213,8 +211,8 @@ function ActivityList({
                 if (item.unit !== "kilo_char")
                   return `${formatNumber(item.quantity)} 次`;
                 return item.characters === undefined
-                  ? `按 ${formatNumber(item.quantity)} 千字符计费`
-                  : `${formatNumber(item.characters)} 字符 · 按 ${formatNumber(item.quantity)} 千字符计费`;
+                  ? `按 ${formatNumber(item.quantity)} 千字计费`
+                  : `${formatNumber(item.characters)} 字 · 按 ${formatNumber(item.quantity)} 千字计费`;
               },
             },
             {
@@ -226,7 +224,7 @@ function ActivityList({
                   {item.unitPrice !== undefined && (
                     <span>
                       {formatNumber(item.unitPrice)} 积分 /{" "}
-                      {item.unit === "kilo_char" ? "千字符" : "次"}
+                      {item.unit === "kilo_char" ? "千字" : "次"}
                     </span>
                   )}
                   <span className="muted">

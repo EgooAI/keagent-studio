@@ -10,7 +10,9 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
 } from "antd";
+import { vrProgressText } from "../lib/propertyVr";
 import type { TableRef } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Search } from "lucide-react";
@@ -39,7 +41,12 @@ function propertySize(row: FactoryProperty) {
 }
 
 function MaterialStatus({ row }: { row: FactoryProperty }) {
-  if (row.importStatus !== "ready") return <Tag color="warning">缺少素材</Tag>;
+  if (row.importStatus === "importing")
+    return <Tag color="processing">{vrProgressText(row.vrImport)}</Tag>;
+  if (row.importStatus === "import_failed")
+    return <Tag color="error">VR 获取失败</Tag>;
+  if (row.importStatus !== "ready")
+    return <Tag color="warning">未导入全景图</Tag>;
   return <Tag color="success">{row.sample ? "测试素材" : "素材就绪"}</Tag>;
 }
 
@@ -170,6 +177,10 @@ export function FactoryPicker({
       factoryRequest<FactoryProperties>("properties", { ...query, page }),
     enabled: property,
     retry: false,
+    refetchInterval: (q) =>
+      q.state.data?.rows?.some((r) => r.importStatus === "importing")
+        ? 2000
+        : false,
   });
   const templateRows = property
     ? []
@@ -453,7 +464,11 @@ export function FactoryPicker({
             </Button>
           ) : (
             <Link to={`/properties/${propertyRows[0].id}?tab=materials`}>
-              去补素材
+              {propertyRows[0].importStatus === "importing"
+                ? "查看 VR 获取进度"
+                : propertyRows[0].importStatus === "import_failed"
+                  ? "去重新获取 VR 图"
+                  : "去导入全景图"}
             </Link>
           )}
         </div>
@@ -491,8 +506,19 @@ export function FactoryPicker({
             {
               title: "",
               width: 52,
-              render: (_, row) =>
-                check(row.id, row.title, row.importStatus !== "ready"),
+              render: (_, row) => {
+                const blocked = row.importStatus !== "ready";
+                const tip =
+                  row.importStatus === "importing"
+                    ? "该房源的 VR 全景图正在后台下载，完成后即可选择"
+                    : row.importStatus === "import_failed"
+                      ? "该房源的 VR 全景图获取失败，请先到房源详情重新获取"
+                      : blocked
+                        ? "该房源还没有导入 VR 全景图，请先到房源详情导入"
+                        : undefined;
+                const box = check(row.id, row.title, blocked);
+                return tip ? <Tooltip title={tip}>{box}</Tooltip> : box;
+              },
             },
             {
               title: "房源",

@@ -127,7 +127,7 @@ export default function CollectionPage() {
           title={
             isLive
               ? "请在桌面客户端打开目标管理"
-              : "Mock 演示模式 · 未连接真实目标和观察记录"
+              : "演示模式 · 未连接真实作品和观察记录"
           }
           description="目标管理与手动观察需要已登录的桌面客户端。"
         />
@@ -235,11 +235,7 @@ function CollectionWorkspace() {
       next.delete("observe");
       setParams(next, { replace: true });
       setTab("runs");
-      setActionError(
-        [run.reason || "作品观察未成功", run.errorCode]
-          .filter(Boolean)
-          .join(" · "),
-      );
+      setActionError(run.reason || "本次作品查看未完成，请稍后重试");
     }
   }, [pendingRun.data, pendingRunId]);
   const error =
@@ -918,14 +914,14 @@ function CollectionWorkspace() {
             !localAccounts.length && (
               <Alert
                 type="info"
-                title="请先在发布中心添加本机抖音账号"
+                title="还没有可用的本机抖音账号，请先前往绑定并登录"
                 action={
                   <Button
                     data-diag="ui.CollectionPage.发布中心"
                     type="link"
-                    onClick={() => navigate("/publish")}
+                    onClick={() => navigate("/settings/platforms")}
                   >
-                    发布中心
+                    前往绑定抖音账号
                   </Button>
                 }
               />

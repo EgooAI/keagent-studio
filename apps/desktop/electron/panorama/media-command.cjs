@@ -25,18 +25,32 @@ function run(command, args, cwd, signal, onTime, encoding = "utf8") {
         maxBuffer: 2 * 1024 * 1024,
       },
       (error, stdout) => {
-        if (error)
+        if (error) {
+          const binary = path.basename(command).toLowerCase();
+          const isProbe = binary.includes("ffprobe");
+          const isDiskFull =
+            error.code === "ENOSPC" ||
+            /ENOSPC|No space left/i.test(String(error.message || ""));
+          const message = signal?.aborted
+            ? "任务已取消"
+            : isDiskFull
+              ? "电脑磁盘空间不足，请清理空间后重试"
+              : isProbe
+                ? "无法读取媒体文件，请确认文件完整未损坏"
+                : "视频处理失败，请稍后重试；如多次失败请检查素材是否完整或重装温度家";
           reject(
-            Object.assign(
-              new Error(
-                signal?.aborted
-                  ? "任务已取消"
-                  : `${path.basename(command)} 执行失败（${error.code || "error"}）；请检查运行时和素材`,
-              ),
-              { code: error.code, cause: error },
-            ),
+            Object.assign(new Error(message), {
+              code: error.code,
+              cause: error,
+              diagnosticDetail: isDiskFull
+                ? "ENOSPC"
+                : isProbe
+                  ? "probe_failed"
+                  : "encoder_failed",
+              technicalDetail: `${path.basename(command)} exited (${error.code || "error"}): ${error.message || ""}`,
+            }),
           );
-        else resolve(stdout);
+        } else resolve(stdout);
       },
     );
     children.set(

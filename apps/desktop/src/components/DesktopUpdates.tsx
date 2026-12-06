@@ -30,16 +30,16 @@ export function DesktopUpdates() {
   const { phase, nextVersion, percent, busy } = data;
   const notes = nextVersion ? data.releaseNotes : __DESKTOP_RELEASE_NOTES__;
   const labels = {
-    unavailable: "当前开发版本不接收安装包更新",
+    unavailable: "当前版本暂不支持在线自动更新，请联系管理员获取新安装包",
     idle: "可检查是否有新版本",
     checking: "正在检查更新…",
     current: "已是最新版本",
     downloading: `正在下载 v${nextVersion}`,
     ready: busy
-      ? "任务进行中，完成或暂停队列后可重启更新"
-      : `v${nextVersion} 已下载，可以重启安装`,
+      ? "当前有制作或发布任务进行中，完成后可重启安装更新"
+      : `v${nextVersion} 已下载完成，可以重启安装`,
     closing: "正在重启并安装更新…",
-    error: data.failureReason || "更新失败，请稍后重试",
+    error: data.failureReason || "检查或下载更新失败，请稍后重试",
   };
   return (
     <Space direction="vertical">
@@ -70,7 +70,11 @@ export function DesktopUpdates() {
               .catch(() => message.error("暂时无法操作更新，请重试"));
           }}
         >
-          {phase === "ready" ? "重启并更新" : "检查更新"}
+          {phase === "ready"
+            ? "重启并更新"
+            : phase === "error"
+              ? "重新检查"
+              : "检查更新"}
         </Button>
       )}
       {isError && <Alert type="error" title="暂时无法读取更新状态" />}

@@ -47,10 +47,17 @@ export function VoiceSampleInput({
     dispose.current = () => {};
     setPhase("idle");
     onWorking(false);
-    if (error)
-      void message.error(
-        error instanceof Error ? error.message : "无法读取录音",
-      );
+    if (error) {
+      const text =
+        error instanceof DOMException && error.name === "NotFoundError"
+          ? "未检测到麦克风，请检查连接或直接上传本地录音文件"
+          : error instanceof DOMException && error.name === "NotReadableError"
+            ? "麦克风正被其他软件占用，请关闭后重试或直接上传本地录音文件"
+            : error instanceof Error && /[\u4e00-\u9fff]/.test(error.message)
+              ? error.message
+              : "无法读取录音文件，请换用常见的 MP3、WAV 或 M4A 录音重试";
+      void message.error(text);
+    }
   }
   async function prepare(source: File, id: number, mic = false) {
     setPhase("preparing");

@@ -1,7 +1,13 @@
 import { recordAction } from "../lib/operationLog";
 import { thumbnailURL } from "../components/MediaPreview";
 import { useBeikeListing } from "../lib/useBeikeListing";
-import { vrStatusQuery, type VrImportStatus } from "../lib/propertyVr";
+import {
+  isVrImporting,
+  vrProgressText,
+  vrStatusQuery,
+  type VrImportStatus,
+} from "../lib/propertyVr";
+import { formatClientError } from "../lib/userError";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -27,6 +33,7 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Upload,
 } from "antd";
 import {
@@ -105,8 +112,20 @@ function formatRangeLabel(
 
 export default function PropertiesPage() {
   const { data } = useWorkspace();
+  const queryClient = useQueryClient();
+  const { message } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
+  const hasImportingVr = Boolean(
+    data?.properties.some((p) => p.importStatus === "importing"),
+  );
+  useEffect(() => {
+    if (!hasImportingVr) return;
+    const timer = window.setInterval(() => {
+      void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [hasImportingVr, queryClient]);
   const activity = useQuery({
     queryKey: ["douyin", "property-activity"],
     queryFn: loadPropertyActivity,
@@ -715,7 +734,11 @@ export default function PropertiesPage() {
                   className="card-material-state"
                   data-status={property.importStatus}
                 >
-                  {property.details?.browserVr ? (
+                  {property.importStatus === "importing" ? (
+                    vrProgressText(property.vrImport)
+                  ) : property.importStatus === "import_failed" ? (
+                    "VR 获取失败"
+                  ) : property.details?.browserVr ? (
                     <BrowserVrStatus property={property} />
                   ) : property.importStatus === "ready" ? (
                     "素材已就绪"
@@ -724,12 +747,34 @@ export default function PropertiesPage() {
                   )}
                 </span>
                 <DeletePropertyButton property={property} compact iconOnly />
-                <Link
-                  to={`/studio/create?propertyId=${property.id}`}
-                  className="card-create-link"
-                >
-                  创建视频 <ArrowUpRight size={15} aria-hidden="true" />
-                </Link>
+                {property.importStatus === "importing" ? (
+                  <Tooltip title="这套房源的 VR 全景图正在后台下载，完成后会自动可制作">
+                    <button
+                      type="button"
+                      className="card-create-link"
+                      style={{
+                        border: "none",
+                        background: "transparent",
+                        cursor: "not-allowed",
+                        opacity: 0.65,
+                      }}
+                      onClick={() =>
+                        void message.info(
+                          "这套房源的 VR 全景图正在后台下载，完成后会自动可制作，请稍候",
+                        )
+                      }
+                    >
+                      {vrProgressText(property.vrImport)}
+                    </button>
+                  </Tooltip>
+                ) : (
+                  <Link
+                    to={`/studio/create?propertyId=${property.id}`}
+                    className="card-create-link"
+                  >
+                    创建视频 <ArrowUpRight size={15} aria-hidden="true" />
+                  </Link>
+                )}
               </footer>
             </article>
           ))}
@@ -860,9 +905,22 @@ export default function PropertiesPage() {
                 render: (_, p: Property) => (
                   <div className="library-table-actions">
                     <DeletePropertyButton property={p} compact iconOnly />
-                    <Link to={`/studio/create?propertyId=${p.id}`}>
-                      创建视频 <ArrowUpRight size={14} aria-hidden="true" />
-                    </Link>
+                    {p.importStatus === "importing" ? (
+                      <Tooltip title="这套房源的 VR 全景图正在后台下载，完成后会自动可制作">
+                        <Button
+                          size="small"
+                          type="link"
+                          disabled
+                          style={{ paddingInline: 0 }}
+                        >
+                          {vrProgressText(p.vrImport)}
+                        </Button>
+                      </Tooltip>
+                    ) : (
+                      <Link to={`/studio/create?propertyId=${p.id}`}>
+                        创建视频 <ArrowUpRight size={14} aria-hidden="true" />
+                      </Link>
+                    )}
                   </div>
                 ),
               },
@@ -1027,14 +1085,13 @@ function BrowserVrStatus({ property }: { property: Property }) {
   });
   if (data?.notice)
     return data.completed
-      ? `已导入 ${data.completed} 个完整机位`
-      : "已保留单方向原图";
-  if (data?.phase === "failed") return "全景图导入失败";
+      ? `已导入 ${data.completed} 个完整拍摄点`
+      : "已保留部分单视角画面";
+  if (data?.phase === "failed") return "全景图获取失败";
   const count =
     data?.phase === "succeeded" ? data.completed : property.panoramas?.length;
   if (count) return `已导入 ${count} 张全景图`;
-  if (data && data.phase !== "succeeded")
-    return data.phase === "downloading" ? "全景图下载中" : "正在处理全景图";
+  if (isVrImporting(data)) return vrProgressText(data);
   if (property.details?.vrUrl) return "已保存 VR 链接";
   return property.details?.browserVr === "absent"
     ? "暂无 VR"
@@ -1096,10 +1153,11 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
     job?.phase === "converting" ||
     job?.phase === "saving";
   useEffect(() => {
-    if (job?.phase === "succeeded") {
+    if (job?.phase === "succeeded" || job?.phase === "failed") {
       void queryClient.invalidateQueries({
         queryKey: ["property-production-material", propertyId],
       });
+      void queryClient.invalidateQueries({ queryKey: ["workspace"] });
     }
   }, [job?.phase, propertyId, queryClient]);
   const addMaterial = async (kind: MaterialImportKind) => {
@@ -1262,13 +1320,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
             } catch (error) {
               setVrLookupError({
                 id: property.id,
-                message:
-                  error instanceof Error
-                    ? error.message.replace(
-                        /^Error invoking remote method 'identity:request': (?:Error: )?/,
-                        "",
-                      )
-                    : "获取或保存 VR 链接失败",
+                message: formatClientError(error, "获取或保存 VR 链接失败"),
               });
             } finally {
               setActiveImport(null);
@@ -1339,13 +1391,22 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
         >
           添加户型图／参考图
         </Button>
-        <Button
-          data-diag="ui.PropertiesPage.制作视频"
-          type="primary"
-          onClick={() => navigate(`/studio?propertyId=${property.id}`)}
+        <Tooltip
+          title={
+            vrBusy
+              ? "这套房源的 VR 全景图正在后台下载，完成后即可制作视频"
+              : undefined
+          }
         >
-          制作视频
-        </Button>
+          <Button
+            data-diag="ui.PropertiesPage.制作视频"
+            type="primary"
+            disabled={vrBusy}
+            onClick={() => navigate(`/studio?propertyId=${property.id}`)}
+          >
+            {vrBusy ? vrProgressText(job) : "制作视频"}
+          </Button>
+        </Tooltip>
       </>
     );
   } else if (isLive) {
@@ -1394,15 +1455,30 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
             >
               {property.sample ? "内置测试资料" : "编辑房源"}
             </Button>
-            <Button
-              data-diag="ui.PropertiesPage.创建视频任务"
-              type="primary"
-              onClick={() =>
-                navigate(`/studio/create?propertyId=${property.id}`)
+            <Tooltip
+              title={
+                vrBusy
+                  ? "这套房源的 VR 全景图正在后台下载，完成后即可创建视频"
+                  : undefined
               }
             >
-              创建视频任务 <ArrowUpRight size={16} aria-hidden="true" />
-            </Button>
+              <Button
+                data-diag="ui.PropertiesPage.创建视频任务"
+                type="primary"
+                disabled={vrBusy}
+                onClick={() =>
+                  navigate(`/studio/create?propertyId=${property.id}`)
+                }
+              >
+                {vrBusy ? (
+                  vrProgressText(job)
+                ) : (
+                  <>
+                    创建视频任务 <ArrowUpRight size={16} aria-hidden="true" />
+                  </>
+                )}
+              </Button>
+            </Tooltip>
           </>
         }
       />

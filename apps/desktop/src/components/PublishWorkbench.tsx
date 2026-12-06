@@ -115,11 +115,11 @@ const artifactPrimaryTabs: {
   { id: "todo", label: "待处理成片" },
   { id: "ready_publish", label: "可立即发布" },
   { id: "pending_review", label: "待验收" },
+  { id: "issues", label: "发布失败", urgent: true },
+  { id: "unknown", label: "结果待核对", urgent: true },
 ];
 
 const artifactArchiveTabs: { id: ArtifactViewKey; label: string }[] = [
-  { id: "issues", label: "发布失败" },
-  { id: "unknown", label: "结果待核对" },
   { id: "scheduled", label: "已排期" },
   { id: "accepted", label: "已发布" },
   { id: "all", label: "全部历史" },
@@ -1269,7 +1269,7 @@ export function PublishWorkbench({
                   </div>
                   <span className="status-group-divider" aria-hidden="true" />
                   <div className="status-filter-group is-archive">
-                    <span className="status-group-label">归档</span>
+                    <span className="status-group-label">状态与历史</span>
                     {artifactArchiveTabs.map(({ id, label }) => (
                       <button
                         type="button"
@@ -1327,7 +1327,9 @@ export function PublishWorkbench({
                       <span>
                         仅看本机可发
                         {hiddenRemoteCount > 0 && (
-                          <small>（已隐藏 {hiddenRemoteCount} 条旧设备）</small>
+                          <small>
+                            （已隐藏 {hiddenRemoteCount} 条本机未就绪）
+                          </small>
                         )}
                       </span>
                     </label>
@@ -1428,7 +1430,7 @@ export function PublishWorkbench({
                           </strong>
                           <p>
                             {onlyLocalReady && hiddenRemoteCount > 0
-                              ? `另有 ${hiddenRemoteCount} 条成片位于原制作设备，关闭「仅看本机可发」即可查看。`
+                              ? `另有 ${hiddenRemoteCount} 条成片可能在其他电脑制作或本机文件已移动，关闭「仅看本机可发」即可查看。`
                               : "可以去 AI 视频工厂创作新视频，或切到右侧「已发布 / 全部历史」查阅过往作品。"}
                           </p>
                           <Space wrap>
@@ -1438,7 +1440,7 @@ export function PublishWorkbench({
                                 type="primary"
                                 onClick={() => setOnlyLocalReady(false)}
                               >
-                                显示全部设备成片
+                                显示全部成片
                               </Button>
                             ) : (
                               <Button

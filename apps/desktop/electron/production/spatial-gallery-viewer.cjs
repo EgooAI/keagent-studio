@@ -108,9 +108,7 @@ async function readViewerGallery(source, signal) {
   }
   signal.throwIfAborted();
   if (best) return best;
-  throw new Error(
-    "已尝试读取页面和公开查看器，仍未取得可下载的全景原图，请确认房源仍可公开看房",
-  );
+  throw new Error("未能获取到该房源的 VR 全景图，请确认该房源仍可公开看房");
 }
 
 module.exports = { readViewerGallery, viewerGallery };

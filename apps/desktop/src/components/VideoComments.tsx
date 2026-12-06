@@ -25,9 +25,10 @@ import { CommentFollowup } from "./CommentFollowup";
 import { panelLabels } from "../lib/douyin";
 
 const unavailable = {
-  unconfigured: "该账号尚未接入这条作品的获准评论来源。",
-  expired: "这条作品的评论授权已过期。",
-  revoked: "这条作品的评论授权已撤回。",
+  unconfigured:
+    "该账号尚未开通这条作品的评论读取权限，请先在「作品与评论」重新添加该作品。",
+  expired: "这条作品的评论读取权限已过期，请重新读取。",
+  revoked: "这条作品的评论读取权限已取消。",
 };
 const coverageLabels = {
   unknown: "最近同步覆盖范围未知",

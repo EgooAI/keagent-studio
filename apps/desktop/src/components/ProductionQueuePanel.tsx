@@ -427,8 +427,8 @@ export function ProductionQueuePanel({
       <Alert
         showIcon
         type="info"
-        title="本地视频生产队列仅在桌面客户端可用"
-        description="打开 温度家 桌面客户端后，可在此实时追踪待核对文案、本地 FFmpeg 渲染进度与归档状态。"
+        title="本地视频制作列表仅在桌面客户端可用"
+        description="打开 温度家 桌面客户端后，可在此实时查看待核对文案、视频制作进度与保存状态。"
       />
     );
   }
@@ -439,11 +439,11 @@ export function ProductionQueuePanel({
         <Alert
           showIcon
           type="warning"
-          title={list.data.storageError || "生产任务之前已暂停"}
+          title={list.data.storageError || "视频制作任务之前已暂停"}
           description={
             list.data.storageError
-              ? "请检查本机存储空间，恢复可写后会继续生产。"
-              : "可以继续处理已排队的任务。"
+              ? "电脑磁盘空间不足，请清理空间后点击「重新检查」即可继续制作。"
+              : "可以继续处理已排队的制作任务。"
           }
           action={
             <Button
@@ -455,7 +455,7 @@ export function ProductionQueuePanel({
                 })
               }
             >
-              {list.data.storageError ? "重新检查" : "继续生产"}
+              {list.data.storageError ? "重新检查" : "继续制作"}
             </Button>
           }
         />

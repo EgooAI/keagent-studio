@@ -134,7 +134,7 @@ func (s *server) activePublicVoice(ctx context.Context, voiceID string) (adminVo
 		return v, err
 	}
 	if !supportedPublicVoice(v) {
-		return v, fail(404, "该公共音色不适用于千问 3.1 Plus，请重新选择")
+		return v, fail(404, "该系统音色已下架，请重新选择")
 	}
 	return v, nil
 }

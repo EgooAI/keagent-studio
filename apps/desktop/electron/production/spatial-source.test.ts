@@ -238,7 +238,7 @@ describe("Realsee spatial import", () => {
     );
     await expect(
       spatial.download(pageURL, signal, { bytes: 0 }, 100),
-    ).rejects.toThrow("HTTP 302");
+    ).rejects.toThrow("跳转异常");
   });
   it("follows public redirects, remembers the canonical URL and retries only temporary failures", async () => {
     const fetcher = vi
@@ -316,7 +316,7 @@ describe("Realsee spatial import", () => {
       );
     const partial = await run();
     expect(partial.count).toBe(2);
-    expect(partial.notice).toContain("5 张单方向原图");
+    expect(partial.notice).toContain("5 张单视角画面");
     expect(Object.keys(partial.scenes[0].cubeFaces)).toHaveLength(6);
     const saved = await sources.handle(workflow, owner, "source-restore", {
       propertyId: "p",
@@ -363,7 +363,7 @@ describe("Realsee spatial import", () => {
       property,
     );
     expect(result.count).toBe(0);
-    expect(result.notice).toContain("1 张单方向原图");
+    expect(result.notice).toContain("1 张单视角画面");
     expect(workflow.store(owner).imports.p.scenes).toEqual(previous.scenes);
     const saved = await sources.handle(workflow, owner, "source-restore", {
       propertyId: "p",
@@ -517,7 +517,7 @@ describe("Realsee spatial import", () => {
     await vi.waitFor(async () =>
       expect(await status()).toMatchObject({
         phase: "failed",
-        error: "network interruption",
+        error: "VR 全景图获取失败，请稍后重试",
       }),
     );
     expect(download).toHaveBeenCalledTimes(1);

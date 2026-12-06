@@ -7,11 +7,11 @@ export async function request<T>(method: string, input?: unknown): Promise<T> {
 }
 export const stageNames = {
   images: "正在处理房源图片",
-  tts: "生成分段配音",
-  avatar: "旧版开场",
-  opening: "旧版开场",
-  render: "渲染镜头与合成",
-  cover: "成片校验与封面",
+  tts: "正在生成配音",
+  avatar: "正在处理开场视频",
+  opening: "正在处理开场视频",
+  render: "正在制作镜头与合成视频",
+  cover: "正在生成封面并检查视频",
 };
 export const statusNames = {
   running: "执行中",

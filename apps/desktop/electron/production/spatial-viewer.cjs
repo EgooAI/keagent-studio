@@ -9,7 +9,7 @@ async function prepareViewer(shot, expected) {
       (instance) => instance.work?.workCode === expected.code,
     );
     if (Date.now() > deadline)
-      throw new Error("原始 VR 查看器未就绪或房源已变更");
+      throw new Error("房源 VR 页面未加载完成或内容已变更，请稍后重试");
     if (!five) await new Promise((resolve) => setTimeout(resolve, 50));
   }
   const previous = window.__keagentSpatial;
@@ -18,7 +18,7 @@ async function prepareViewer(shot, expected) {
   await five.ready({ tile: true });
   await five.model.loadedReady;
   if (!five.model.loaded || five.model.empty)
-    throw new Error("真实空间模型未加载完成");
+    throw new Error("房源 VR 画面未加载完成，请稍后重试");
   const close = (a, b) =>
     a.length === b.length &&
     a.every((value, i) => Math.abs(value - b[i]) < 0.000001);
@@ -28,14 +28,14 @@ async function prepareViewer(shot, expected) {
     five.work.observers.length !== expected.observers.length ||
     five.work.getURL(five.work.model?.file) !== expected.modelURL
   )
-    throw new Error("原始 VR 模型与已导入房源不一致，请重新导入");
+    throw new Error("线上房源 VR 内容已更新，请重新获取 VR 素材");
   if (
     !equalNodes(
       five.work.model.textures.map((url) => five.work.getURL(url)),
       expected.textureURLs,
     )
   )
-    throw new Error("原始 VR 模型纹理已变更，请重新导入");
+    throw new Error("线上房源 VR 内容已更新，请重新获取 VR 素材");
   const indices = new Set(expected.observers.map((point) => point.index));
   const knownNodes = (nodes) =>
     [...new Set(nodes)].filter((index) => indices.has(index));
@@ -58,13 +58,13 @@ async function prepareViewer(shot, expected) {
         knownNodes(point.accessible_nodes),
       )
     )
-      throw new Error("原始 VR 点位几何已变更，请重新导入");
+      throw new Error("线上房源 VR 拍摄点已更新，请重新获取 VR 素材");
     const images = expected.panoramas.find(
       (pano) => pano.index === point.index,
     );
     for (const face of ["right", "left", "up", "down", "front", "back"]) {
       if (five.work.getURL(live.images[face]) !== images[face])
-        throw new Error("原始 VR 点位图片已变更，请重新导入");
+        throw new Error("线上房源 VR 画面已更新，请重新获取 VR 素材");
     }
   }
   five.updateConfiguration({ panorama: { minFov: 30, maxFov: 140 } });
@@ -108,7 +108,7 @@ async function prepareViewer(shot, expected) {
         state.start = state.clock;
       },
       moveCancelCallback: () => {
-        state.error = new Error("空间镜头被原始查看器中断");
+        state.error = new Error("VR 运镜画面制作中断，请重试");
       },
     })
     .catch((error) => {
@@ -116,7 +116,7 @@ async function prepareViewer(shot, expected) {
     });
   while (!state.started) {
     if (state.error) throw state.error;
-    if (Date.now() > deadline) throw new Error("空间镜头加载超时");
+    if (Date.now() > deadline) throw new Error("VR 运镜画面加载超时，请重试");
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   return {

@@ -201,9 +201,17 @@ export function phoneAuth(pool, sms = sendPhoneSms) {
           method: "POST",
           body: z.object({
             purpose,
-            challengeId: z.string().uuid(),
-            code: z.string().regex(/^\d{6}$/),
-            newPassword: z.string().min(8).max(128).optional(),
+            challengeId: z
+              .string({ message: "验证码已失效，请重新获取" })
+              .uuid("验证码已失效，请重新获取"),
+            code: z
+              .string({ message: "请输入 6 位数字验证码" })
+              .regex(/^\d{6}$/, "请输入 6 位数字验证码"),
+            newPassword: z
+              .string()
+              .min(8, "新密码需为 8–128 位字符")
+              .max(128, "新密码需为 8–128 位字符")
+              .optional(),
           }),
         },
         async (ctx) => {

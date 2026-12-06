@@ -74,7 +74,9 @@ it("rejects public plaintext service URLs", async () => {
 
 it("rejects malformed tokens and successful non-JSON responses", async () => {
   fetchMock.mockResolvedValueOnce(json({ token: 123 }));
-  await expect(serviceRequest("/v1/workspace")).rejects.toThrow("Access Token");
+  await expect(serviceRequest("/v1/workspace")).rejects.toThrow(
+    "登录状态已失效",
+  );
   expect(fetchMock).toHaveBeenCalledTimes(1);
   fetchMock
     .mockResolvedValueOnce(json({ token: "jwt" }))
@@ -154,7 +156,7 @@ it("does not replay writes after forbidden, server, or network errors", async ()
     .mockRejectedValueOnce(new Error("offline"));
   await expect(
     serviceRequest("/v1/commands/createProperty", [{}]),
-  ).rejects.toThrow("offline");
+  ).rejects.toThrow("网络连接异常");
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 

@@ -207,18 +207,18 @@ export function CoverRenderStage({
         <div className="cover-stage-header">
           <strong>
             <Eye size={15} aria-hidden="true" />
-            封面准备渲染样式
+            封面效果预览
           </strong>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <Tag color={titleValid ? "success" : "error"} style={{ margin: 0 }}>
-              {titleValid ? "标题合规" : "标题待调整"}
+              {titleValid ? "字数合适" : "字数需调整"}
             </Tag>
             <Button
               size="small"
               icon={<Expand size={13} />}
               onClick={() => setZoomOpen(true)}
             >
-              单独精看
+              放大查看
             </Button>
           </div>
         </div>
@@ -228,6 +228,7 @@ export function CoverRenderStage({
             {styleName} · {config.aspectRatio}
           </span>
           <label
+            title="开启后可参考防遮挡框线，避免封面文字被抖音/视频号底部按钮遮挡"
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -235,7 +236,7 @@ export function CoverRenderStage({
               cursor: "pointer",
             }}
           >
-            <span>安全区</span>
+            <span>防遮挡参考线</span>
             <Switch
               size="small"
               checked={showSafeZone}
@@ -249,7 +250,7 @@ export function CoverRenderStage({
         open={zoomOpen}
         centered
         width={landscape ? 760 : 540}
-        title="封面准备渲染样式 · 独立精看"
+        title="封面效果预览 · 放大查看"
         onCancel={() => setZoomOpen(false)}
         footer={
           <div
@@ -271,8 +272,8 @@ export function CoverRenderStage({
               }}
             >
               <ShieldCheck size={14} aria-hidden="true" />
-              渲染将严格按当前标题与画幅（{config.aspectRatio} ·{" "}
-              {config.resolution}）输出
+              制作时将按当前标题与画幅（{config.aspectRatio} ·{" "}
+              {config.resolution}）输出封面
             </span>
             <Button type="primary" onClick={() => setZoomOpen(false)}>
               确认封面样式
@@ -295,8 +296,8 @@ export function CoverRenderStage({
               value={backdropMode}
               onChange={(val) => setBackdropMode(val as "real" | "contrast")}
               options={[
-                { label: "实景首帧底图", value: "real" },
-                { label: "高对比纯暗底（检字）", value: "contrast" },
+                { label: "实景底图", value: "real" },
+                { label: "深色背景（方便核对文字）", value: "contrast" },
               ]}
             />
             <label

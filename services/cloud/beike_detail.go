@@ -213,11 +213,11 @@ func beikeDetail(ctx context.Context, city string, ids []string) (object, error)
 		}
 	}
 	if len(cleaned) == 0 || len(cleaned) > 20 {
-		return nil, fail(422, "请填写 1-20 个有效的房源 ID")
+		return nil, fail(422, "每次最多查询 20 套房源，请核对房源编号")
 	}
 	path, key, configured := beikeCLIConfig(ctx)
 	if !configured {
-		return nil, fail(503, "服务端未配置贝壳 CLI（BEIKE_CLI_PATH / BEIKE_MCP_API_KEY）")
+		return nil, fail(503, "贝壳快速查询服务暂未开通，请联系管理员处理或改用浏览器查询")
 	}
 	raw, err := runBeikeCLI(ctx, path, key, "detail", city, strings.Join(cleaned, ","))
 	if err != nil {
@@ -228,7 +228,7 @@ func beikeDetail(ctx context.Context, city string, ids []string) (object, error)
 		OK   bool   `json:"ok"`
 	}
 	if json.NewDecoder(bytes.NewReader(raw)).Decode(&envelope) != nil || !envelope.OK {
-		return nil, fail(502, "贝壳返回格式不受支持")
+		return nil, fail(502, "贝壳房源数据格式异常，请稍后重试")
 	}
 	details, incompleteIDs := parseBeikeDetail(envelope.Data)
 	result := object{"city": city, "returned": len(details), "houses": details}

@@ -88,7 +88,7 @@ export function CloudLibrary() {
       {list.data && !list.data.configured && (
         <Alert
           type="info"
-          title="当前服务尚未配置阿里云 OSS，文件保存在本机。"
+          title="当前暂未开启云端同步，您的房源素材和视频都保存在本机。"
         />
       )}
       {list.data?.error && <Alert type="warning" title={list.data.error} />}
@@ -117,7 +117,9 @@ export function CloudLibrary() {
         >
           清理临时缓存
         </Button>
-        <span>渲染缓存 {cache.data ? size(cache.data.total) : "统计中…"}</span>
+        <span>
+          制作临时文件 {cache.data ? size(cache.data.total) : "统计中…"}
+        </span>
       </Space>
       <Table<Item>
         size="small"
@@ -149,13 +151,13 @@ export function CloudLibrary() {
             width: 108,
             render: (_, i) => (
               <>
-                <Tag>
+                <Tag color={i.error ? "error" : undefined}>
                   {i.deleted
                     ? "回收站"
                     : i.uploading
                       ? "上传中"
                       : i.error
-                        ? "同步待处理"
+                        ? "同步失败"
                         : i.revision && !i.pending
                           ? "已同步"
                           : "等待上传"}

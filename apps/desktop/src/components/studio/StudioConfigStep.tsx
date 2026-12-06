@@ -12,6 +12,7 @@ import {
   Space,
   Spin,
   Switch,
+  Tooltip,
 } from "antd";
 import {
   AudioLines,
@@ -45,6 +46,7 @@ import {
   type FactoryTemplate,
 } from "../factoryClient";
 import { OpeningCaptions } from "../OpeningCaptions";
+import { isVrImporting, vrStatusQuery } from "../../lib/propertyVr";
 
 const partIcons = {
   edit: Scissors,
@@ -201,6 +203,12 @@ export function StudioConfigStep({
   const shortTour = editPart?.config?.design === "short-tour";
   const hasRealShot = !isFrameOnly && !!property && !!sceneIds?.length;
 
+  const vrStatus = useQuery({
+    ...vrStatusQuery(property?.id || "", false),
+    enabled: !!window.desktop && !!property && !property.sample,
+  });
+  const vrImporting = isVrImporting(vrStatus.data);
+
   const coverImageQuery = useQuery({
     queryKey: [
       "factory-cover-image",
@@ -218,7 +226,7 @@ export function StudioConfigStep({
         aspectRatio: ratio,
         shortTour,
       }),
-    enabled: hasRealShot && !!cover,
+    enabled: hasRealShot && !!cover && !vrImporting,
     staleTime: 300_000,
     retry: false,
   });
@@ -296,9 +304,48 @@ export function StudioConfigStep({
                     "radial-gradient(circle at 50% 30%, #1e293b 0%, #060913 100%)",
                 }}
               />
+            ) : vrImporting ? (
+              <div
+                className="wizard-view-loading"
+                style={{
+                  height: "100%",
+                  flexDirection: "column",
+                  gap: 8,
+                  padding: 16,
+                  textAlign: "center",
+                }}
+              >
+                <Spin />
+                <span style={{ fontSize: 12, color: "rgba(255,255,255,0.85)" }}>
+                  VR 全景图获取中，完成后将显示真实房源封面
+                </span>
+              </div>
             ) : coverImageQuery.isPending && hasRealShot ? (
               <div className="wizard-view-loading" style={{ height: "100%" }}>
                 <Spin />
+              </div>
+            ) : property && hasRealShot && !realImg ? (
+              <div
+                className="wizard-view-loading"
+                style={{
+                  height: "100%",
+                  flexDirection: "column",
+                  gap: 8,
+                  padding: 16,
+                  textAlign: "center",
+                  background:
+                    "radial-gradient(circle at 50% 30%, #1e293b 0%, #060913 100%)",
+                }}
+              >
+                <span style={{ fontSize: 12, color: "rgba(255,255,255,0.85)" }}>
+                  暂时无法加载房源封面
+                </span>
+                <Button
+                  size="small"
+                  onClick={() => void coverImageQuery.refetch()}
+                >
+                  点击重试
+                </Button>
               </div>
             ) : (
               <img
@@ -458,7 +505,7 @@ export function StudioConfigStep({
               {/* 模块 2：剪辑 / 封面 / 文案 部件直选（平铺展开，无弹窗） */}
               <div className="wizard-config-card">
                 <div className="wizard-config-card-head">
-                  <h3>2. 剪辑 · 封面 · 文案部件自由组合</h3>
+                  <h3>2. 自由搭配画面风格、封面与文案</h3>
                   <span className="muted">点击任意卡片即刻切换</span>
                 </div>
                 <div className="wizard-parts-unfolded">
@@ -716,14 +763,14 @@ export function StudioConfigStep({
         <aside className="wizard-config-preview">
           <div className="cover-stage-card">
             <div className="cover-stage-header">
-              <strong>封面准备渲染样式（实景实时预演）</strong>
+              <strong>封面效果预览</strong>
               <Button
                 data-diag="ui.StudioConfigStep.单独精看"
                 size="small"
                 icon={<Expand size={13} />}
                 onClick={() => setZoomCover(true)}
               >
-                单独精看
+                放大查看
               </Button>
             </div>
             <div style={{ marginBottom: 10 }}>
@@ -733,8 +780,8 @@ export function StudioConfigStep({
                 value={backdropMode}
                 onChange={(val) => setBackdropMode(val as "real" | "contrast")}
                 options={[
-                  { label: "实景首镜底图", value: "real" },
-                  { label: "高对比检字暗底", value: "contrast" },
+                  { label: "实景底图", value: "real" },
+                  { label: "深色背景（方便核对文字）", value: "contrast" },
                 ]}
               />
             </div>
@@ -743,25 +790,26 @@ export function StudioConfigStep({
               <span>
                 {ratio} · {editPart?.config?.resolution || "1080p"}
               </span>
-              <label
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  cursor: "pointer",
-                }}
-              >
-                <span>安全区</span>
-                <Switch
-                  size="small"
-                  checked={showSafeZone}
-                  onChange={setShowSafeZone}
-                />
-              </label>
+              <Tooltip title="开启后可参考防遮挡框线，避免封面文字被抖音/视频号底部按钮遮挡">
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    cursor: "pointer",
+                  }}
+                >
+                  <span>防遮挡参考线</span>
+                  <Switch
+                    size="small"
+                    checked={showSafeZone}
+                    onChange={setShowSafeZone}
+                  />
+                </label>
+              </Tooltip>
             </div>
             <p className="muted" style={{ margin: "10px 0 0", fontSize: 12 }}>
-              点击下一步生成文案后，将在 Step 4
-              统一核对每一行标题与口播字数，确认无误再开始渲染。
+              点击下一步生成文案后，可统一核对每一行标题与口播字数，确认无误再开始制作。
             </p>
           </div>
 
@@ -807,7 +855,7 @@ export function StudioConfigStep({
         open={zoomCover}
         centered
         width={landscape ? 740 : 480}
-        title="封面准备渲染样式 · 单独精看"
+        title="封面效果预览 · 放大查看"
         onCancel={() => setZoomCover(false)}
         footer={
           <Button

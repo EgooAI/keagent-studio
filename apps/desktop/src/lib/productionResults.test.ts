@@ -26,10 +26,12 @@ it("新修订未完成时仍可访问旧成片，并分开显示各修订", () =
   ).toEqual([2, 1]);
 });
 
-it("keeps render theater progress monotonic across queued, running, archiving, and done phases", () => {
-  expect(theaterProgress({ phase: "queued", progress: 0 })).toBe(8);
-  expect(theaterProgress({ phase: "running", progress: 0 })).toBe(10);
-  expect(theaterProgress({ phase: "running", progress: Number.NaN })).toBe(10);
+it("keeps render theater progress monotonic across pending, preparing, queued, running, archiving, and done phases", () => {
+  expect(theaterProgress({ phase: "pending", progress: 0 })).toBe(5);
+  expect(theaterProgress({ phase: "preparing", progress: 0 })).toBe(15);
+  expect(theaterProgress({ phase: "queued", progress: 0 })).toBe(20);
+  expect(theaterProgress({ phase: "running", progress: 0 })).toBe(25);
+  expect(theaterProgress({ phase: "running", progress: Number.NaN })).toBe(25);
   expect(theaterProgress({ phase: "running", progress: 54 })).toBe(54);
   expect(theaterProgress({ phase: "running", progress: 100 })).toBe(96);
   expect(theaterProgress({ phase: "archiving", progress: 100 })).toBe(98);

@@ -168,7 +168,9 @@ function validWorkspace(value: unknown): value is Workspace {
     numbers(row, ["priceCents", "areaSqm", "videoCount"]) &&
     strings(row.images) &&
     strings(row.sellingPoints) &&
-    ["ready", "incomplete"].includes(String(row.importStatus));
+    ["ready", "incomplete", "importing", "import_failed"].includes(
+      String(row.importStatus),
+    );
   if (
     !fields(value.profile, [
       "name",

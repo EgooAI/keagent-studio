@@ -118,7 +118,7 @@ ALTER TABLE keagent_audit ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAU
 func (s *server) verify(r *http.Request, body []byte) (actor, error) {
 	var a actor
 	if s.secret == "" {
-		return a, fail(401, "请使用 Access Token 登录")
+		return a, fail(401, "登录状态已失效，请重新登录")
 	}
 	contextHeader := r.Header.Get("X-Keagent-Context")
 	digest := sha256.Sum256(body)
@@ -126,11 +126,11 @@ func (s *server) verify(r *http.Request, body []byte) (actor, error) {
 	fmt.Fprintf(h, "%s\n%s\n%s\n%x", r.Method, r.URL.RequestURI(), contextHeader, digest)
 	signature, err := hex.DecodeString(r.Header.Get("X-Keagent-Signature"))
 	if err != nil || !hmac.Equal(signature, h.Sum(nil)) {
-		return a, fail(401, "无效的网关签名")
+		return a, fail(401, "登录状态校验失败，请重新登录")
 	}
 	b, err := base64.RawURLEncoding.DecodeString(contextHeader)
 	if err != nil || json.Unmarshal(b, &a) != nil || a.UserID == "" || a.SessionID == "" || a.Nonce == "" || time.Now().Unix()-a.Timestamp > 60 || a.Timestamp-time.Now().Unix() > 5 {
-		return a, fail(401, "无效的身份上下文")
+		return a, fail(401, "登录状态已失效，请重新登录")
 	}
 	s.nonces.Range(func(k, v any) bool {
 		if time.Now().Unix()-v.(int64) > 65 {
@@ -156,7 +156,7 @@ func respond(w http.ResponseWriter, value any, err error) {
 	w.Header().Set("Cache-Control", "no-store")
 	if err != nil {
 		status := 500
-		message := "业务服务错误"
+		message := "服务暂时繁忙，请稍后重试"
 		var f fault
 		if errors.As(err, &f) {
 			status = f.status
@@ -1348,28 +1348,34 @@ func completionWithContent(ctx context.Context, client *http.Client, endpoint, m
 	defer func() { finish(callErr) }()
 	response, err := client.Do(req)
 	if err != nil {
-		return "", transportFailure(errors.New("供应商结果未知，请核查后再处理，不要直接重试"), err)
+		return "", transportFailure(errors.New("云端智能服务连接中断，请稍后核对后再试"), err)
 	}
 	defer response.Body.Close()
 	usage.ProviderRef = response.Header.Get("X-Request-Id")
 	if response.StatusCode/100 != 2 {
 
 		if response.StatusCode >= 500 {
-			return "", providerStatusFailure(response.StatusCode, errors.New("供应商结果未知：服务异常，请先核查，不要直接重试"))
+			return "", providerStatusFailure(response.StatusCode, errors.New("云端智能服务暂时繁忙，请稍后重试"))
 		}
 		usage.Status = "failed"
-		return "", providerStatusFailure(response.StatusCode, fmt.Errorf("AI 服务返回 HTTP %d，请检查服务端配置", response.StatusCode))
+		if response.StatusCode == 429 {
+			return "", providerStatusFailure(response.StatusCode, errors.New("当前使用人数较多，请稍后重试"))
+		}
+		if response.StatusCode == 401 || response.StatusCode == 403 {
+			return "", providerStatusFailure(response.StatusCode, errors.New("云端智能服务暂不可用，请联系管理员处理"))
+		}
+		return "", providerStatusFailure(response.StatusCode, errors.New("云端智能服务暂时异常，请稍后重试"))
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
 	if err != nil || len(data) > 1<<20 {
-		return "", transportFailure(errors.New("供应商结果未知：读取响应失败"), err)
+		return "", transportFailure(errors.New("云端智能服务响应中断，请稍后重试"), err)
 	}
 	var output struct {
 		Choices []struct{ Message struct{ Content string } }
 	}
 	usage.readCompletion(data)
 	if json.Unmarshal(data, &output) != nil || len(output.Choices) == 0 || strings.TrimSpace(output.Choices[0].Message.Content) == "" {
-		return "", errors.New("供应商结果未知：未取得有效文案")
+		return "", errors.New("本次未能生成有效文案，请点击重试")
 	}
 	usage.Status = "succeeded"
 	return output.Choices[0].Message.Content, nil

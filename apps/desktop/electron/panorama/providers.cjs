@@ -29,24 +29,36 @@ async function publicURL(value) {
       !url.username &&
       !url.password &&
       (!url.port || url.port === "443"),
-    "供应商地址必须为 HTTPS",
+    "图片链接格式不支持",
   );
   const addresses = await dns.lookup(url.hostname, { all: true });
   ensure(
     addresses.length && addresses.every((a) => !privateAddress(a.address)),
-    "供应商地址不能指向内网",
+    "图片链接地址不可访问",
   );
   return url;
 }
 async function limitedBody(response, limit = 2 * 1024 * 1024) {
-  ensure(response.ok, `供应商 HTTP ${response.status}`);
+  if (!response.ok) {
+    const status = response.status;
+    const message =
+      status === 403 || status === 404 || status === 410
+        ? "该房源图片链接已失效或暂无访问权限，请重新从贝壳获取"
+        : status === 429
+          ? "当前请求较多，请稍后重试"
+          : "图片下载失败，请检查网络后重试";
+    throw Object.assign(new Error(message), {
+      status,
+      technicalDetail: `供应商 HTTP ${status}`,
+    });
+  }
   const chunks = [];
   let length = 0;
   for await (const chunk of response.body) {
     length += chunk.length;
     if (length > limit) {
       await response.body.cancel().catch(() => {});
-      throw new Error("供应商响应过大");
+      throw new Error("图片文件过大，无法下载");
     }
     chunks.push(chunk);
   }

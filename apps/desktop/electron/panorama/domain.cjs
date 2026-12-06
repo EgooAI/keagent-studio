@@ -85,6 +85,11 @@ function text(value, label, max = 1000) {
   return value.trim();
 }
 const renderLimits = { speed: [0.5, 45], rate: [0.5, 2], maxSweep: [1, 180] };
+const renderLimitLabels = {
+  speed: "镜头平移速度",
+  rate: "配音语速",
+  maxSweep: "单镜头最大转角",
+};
 const renderOverrideKeys = Object.keys(renderLimits);
 function validateRenderValue(key, value) {
   const [min, max] = renderLimits[key];
@@ -93,7 +98,7 @@ function validateRenderValue(key, value) {
       Number.isFinite(value) &&
       value >= min &&
       value <= max,
-    `${key} 超出范围`,
+    `${renderLimitLabels[key] || "制作参数"}超出允许范围（${min}–${max}）`,
   );
 }
 function renderOverrides(input) {

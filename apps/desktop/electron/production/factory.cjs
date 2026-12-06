@@ -41,10 +41,20 @@ async function load(
       ? !saved.remoteSceneIds.includes(scene.id)
       : !saved.remoteFingerprint,
   );
-  domain.ensure(
-    scenes.length + images.length > 0,
-    "这套房源还没有 VR 全景图，请先到房源详情补充素材",
-  );
+  if (scenes.length + images.length === 0) {
+    const vr = workflow.vrImportStatus?.(owner, property.id);
+    if (vr && ["downloading", "converting", "saving"].includes(vr.phase))
+      throw Object.assign(
+        new Error("该房源的 VR 全景图正在获取中，请等待获取完成后再制作视频"),
+        { code: "VR_IMPORT_IN_PROGRESS", status: 409 },
+      );
+    if (vr?.phase === "failed")
+      throw Object.assign(
+        new Error("该房源的 VR 全景图上次获取失败，请先到房源详情重新获取"),
+        { code: "VR_IMPORT_FAILED", status: 422 },
+      );
+    domain.ensure(false, "这套房源还没有 VR 全景图，请先到房源详情导入");
+  }
   domain.ensure(images.length <= 20, "每套房源最多使用20张制作图片");
   const controller = new AbortController();
   workflow.previews.add(controller);

@@ -4,6 +4,7 @@ const path = require("node:path");
 const { renderShotFrame, previewShot } = require("./station-projection.cjs");
 const stationViews = require("./station-views.cjs");
 const { taskContext, failureKind } = require("../observability.cjs");
+const { formatUserError } = require("../user-errors.cjs");
 const { randomUUID } = require("node:crypto");
 const { operationContext } = require("../observability.cjs");
 const { scriptChanged, reuseReview } = require("./review-copy.cjs");
@@ -67,7 +68,8 @@ const groupOf = Object.fromEntries(
   ),
 );
 const now = () => new Date().toISOString();
-const reason = (error) => (error instanceof Error ? error.message : "操作失败");
+const reason = (error) =>
+  formatUserError(error, "制作过程出现异常，请稍后重试");
 const validID = (id) =>
   typeof id === "string" && id.length > 0 && id.length <= 160;
 const mixKey = ({ id, version }) => JSON.stringify([id, version]);
@@ -652,6 +654,18 @@ class ProductionQueue {
           const scene = state.imports[row.id]?.scenes?.[0];
           if (scene?.asset)
             row.image = this.workflow.url(owner, "assets/" + scene.asset);
+          const vrImport = this.workflow.vrImportStatus?.(owner, row.id);
+          if (vrImport) {
+            row.vrImport = vrImport;
+            if (row.importStatus !== "ready") {
+              if (
+                ["downloading", "converting", "saving"].includes(vrImport.phase)
+              )
+                row.importStatus = "importing";
+              else if (vrImport.phase === "failed")
+                row.importStatus = "import_failed";
+            }
+          }
         }
       }
       return result;
@@ -1072,7 +1086,17 @@ class ProductionQueue {
         ) &&
         (property.importStatus !== "ready" || !remoteMedia)
       ) {
-        issue("缺少 VR 全景图，请补充房源素材");
+        const vrImport = this.workflow.vrImportStatus?.(owner, property.id);
+        if (
+          vrImport &&
+          ["downloading", "converting", "saving"].includes(vrImport.phase)
+        ) {
+          issue("该房源的 VR 全景图正在获取中，请等待获取完成后再制作视频");
+        } else if (vrImport?.phase === "failed") {
+          issue("该房源的 VR 全景图获取失败，请先到房源详情重新获取");
+        } else {
+          issue("该房源还没有导入 VR 全景图，请先到房源详情导入");
+        }
         continue;
       }
       if (!template) {

@@ -42,7 +42,7 @@ export function ScriptHistory({
                   style={{ minWidth: 240 }}
                   options={versions.map((item) => ({
                     value: item.revision,
-                    label: `文案修订 ${item.scriptRevision ?? item.revision} · 产物修订 ${item.revision}`,
+                    label: `第 ${item.scriptRevision ?? item.revision} 版文案 · 第 ${item.revision} 版视频`,
                   }))}
                 />
                 <Button icon={<Copy size={15} />} onClick={() => void copy()}>

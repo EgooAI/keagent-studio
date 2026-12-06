@@ -303,7 +303,7 @@ export function OpeningCaptions({
         </div>
         <div className="opening-transcript">
           <div className="opening-transcript-heading">
-            <strong>转录字幕</strong>
+            <strong>识别出的字幕</strong>
             {dirty && (
               <Space size="small">
                 <Button
@@ -372,7 +372,7 @@ export function OpeningCaptions({
             />
           )}
           {cues && !cues.length && (
-            <span className="muted">使用原片，无新增字幕</span>
+            <span className="muted">不添加新字幕（保持原片）</span>
           )}
           <Space wrap>
             {!cues?.length && (
@@ -432,7 +432,7 @@ export function OpeningCaptions({
                 disabled={pending || dirty}
                 onClick={() => void action(() => save([]))}
               >
-                使用原片字幕
+                不添加字幕（保持原片）
               </Button>
             )}
             {onStore && (

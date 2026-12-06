@@ -370,10 +370,10 @@ export function BeikeImportModal({
       >
         <p role="status">
           {status.isFetching
-            ? "正在检查贝壳 CLI 状态…"
+            ? "正在检查贝壳快速查询服务…"
             : status.isError
               ? "暂时无法连接贝壳找房，请重试。"
-              : "云端尚未配置贝壳 CLI。"}
+              : "暂未开通贝壳快速查询，请改用浏览器查询或手动添加。"}
         </p>
         <Button
           onClick={() => {
@@ -468,10 +468,10 @@ export function BeikeImportModal({
             options={[
               {
                 value: "cli",
-                label: "贝壳 CLI",
+                label: "快速查询",
                 disabled: status.data?.reason !== "ready",
               },
-              { value: "browser", label: "贝壳浏览器" },
+              { value: "browser", label: "浏览器查询（可同步 VR）" },
             ]}
             onChange={(value) => {
               setSource(value);
@@ -646,16 +646,18 @@ export function BeikeImportModal({
         />
       )}
       {localOnly && !localMatch && (
-        <p role="status">可核对已入库房源号。查询新房源需配置贝壳 CLI。</p>
+        <p role="status">
+          可核对已有房源号；查询新房源请改用浏览器查询或联系管理员开通快速查询。
+        </p>
       )}
       {result && (
         <>
           {searchResult && (
             <p className="beike-summary" role="status">
-              召回 {searchResult.totalRecalled} 套，展示 {searchResult.returned}{" "}
-              套
+              共找到 {searchResult.totalRecalled} 套相关房源，当前展示{" "}
+              {searchResult.returned} 套
               {searchResult.strictBudgetWan != null &&
-                `（已按 ${searchResult.strictBudgetWan} 万严格过滤）`}
+                `（已筛选 ${searchResult.strictBudgetWan} 万以内）`}
             </p>
           )}
           {matchedHouse && (
@@ -711,8 +713,8 @@ export function BeikeImportModal({
           ) : (
             <p className="beike-empty" role="status">
               {incomplete
-                ? "贝壳官方 CLI 已匹配到该房源，但未返回完整详情。" +
-                  (window.desktop ? "可切换到「贝壳浏览器」继续查询。" : "")
+                ? "已查到该房源，但暂未返回完整详情。" +
+                  (window.desktop ? "可切换到「浏览器查询」继续获取。" : "")
                 : byNumber
                   ? "未查到该房源，请核对城市与房源号是否正确。"
                   : "没有符合条件的结果，请调整搜索条件。"}

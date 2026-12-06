@@ -19,6 +19,20 @@ export interface AccountTask {
   receipt?: Receipt;
 }
 
+const messageCodeLabels: Record<string, string> = {
+  DM_RECIPIENT_UNVERIFIED: "无法核实接收人账号，为避免发错已停止发送",
+  DM_OUTCOME_UNKNOWN: "无法确认是否已发出，请打开抖音聊天记录核对",
+  DM_NOT_DISPATCHED: "私信未能发出，请检查账号状态后重试",
+  LOGIN_REQUIRED: "抖音登录状态已失效，请重新登录后重试",
+  EXECUTION_FAILED: "发送未能完成，请检查网络和抖音账号状态后重试",
+};
+
+function messageFailureDetail(message?: string, code?: string) {
+  if (message && /[\u4e00-\u9fff]/.test(message)) return message;
+  if (code && messageCodeLabels[code]) return messageCodeLabels[code];
+  return code ? "发送未能完成，请检查抖音账号状态后重试" : "";
+}
+
 export function accountTasks(
   rows: DouyinQueueRow[],
   receipts: Receipt[],
@@ -59,7 +73,7 @@ export function accountTasks(
       title: local.title,
       createdAt: local.createdAt ?? receipt?.createdAt,
       checkedAt: local.checkedAt,
-      detail: local.errorMessage || local.errorCode || "",
+      detail: messageFailureDetail(local.errorMessage, local.errorCode),
       local,
       receipt,
     };

@@ -59,8 +59,8 @@ export function WorkMonitors({
       if (!reply) throw new Error("请选择评论");
       return creatorHubApi.reply(reply);
     },
-    onSuccess: (task) => {
-      setReceipt("已加入账号队列，可在发布中心查看结果。任务 " + task.id);
+    onSuccess: () => {
+      setReceipt("已加入发送队列，可在「作品与发布」查看结果。");
       setReply(undefined);
     },
   });
@@ -127,7 +127,9 @@ export function WorkMonitors({
                 <strong>抖音 · {row.workId}</strong>
                 <span className="monitor-metadata">
                   {accounts.find((a) => a.id === row.accountId)?.nickname ??
-                    "账号未登录"}{" "}
+                    (accounts.length
+                      ? "原账号（已解绑或未登录）"
+                      : "账号信息加载中…")}{" "}
                   ·{" "}
                   {row.lastScan
                     ? new Date(row.lastScan).toLocaleString()

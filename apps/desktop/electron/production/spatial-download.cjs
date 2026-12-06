@@ -101,8 +101,14 @@ async function download(value, signal, budget, limit, asset = false, base) {
             if (location) next = sourceURL(location, asset, url);
           } catch {}
           if (!next || seen.has(next.href) || seen.size >= 4)
-            throw new Error(
-              `${label}跳转无效或超出支持范围（HTTP ${response.status}），请从如视看房页面复制最终链接`,
+            throw Object.assign(
+              new Error(
+                `${label}地址跳转异常，请重新从贝壳或如视看房页面复制链接`,
+              ),
+              {
+                status: response.status,
+                technicalDetail: `HTTP ${response.status} redirect invalid`,
+              },
             );
           seen.add(next.href);
           url = next;
@@ -110,13 +116,16 @@ async function download(value, signal, budget, limit, asset = false, base) {
         }
         const hint =
           {
-            401: "需要访问权限，请确认已取得可公开访问的房源链接",
-            403: "访问受限，请确认链接及素材仍可公开访问",
-            404: "资源不存在，请重新获取该房源的 VR 链接",
-            410: "资源已下线，请重新获取该房源的 VR 链接",
-            429: "访问频率受限，请稍后重试",
-          }[response.status] || "请稍后重试";
-        throw new Error(`${label}下载失败（HTTP ${response.status}），${hint}`);
+            401: "需要访问权限，请确认该房源的 VR 链接仍可公开查看",
+            403: "访问受限，请确认该房源的 VR 链接仍可公开查看",
+            404: "该房源 VR 内容已失效或不存在，请重新从贝壳获取",
+            410: "该房源 VR 内容已下线，请重新从贝壳获取",
+            429: "当前获取频率较高，请稍后重试",
+          }[response.status] || "请检查网络后稍后重试";
+        throw Object.assign(new Error(`${label}下载失败：${hint}`), {
+          status: response.status,
+          technicalDetail: `HTTP ${response.status}`,
+        });
       }
       const chunks = [];
       let length = 0;
@@ -125,19 +134,23 @@ async function download(value, signal, budget, limit, asset = false, base) {
         budget.bytes += chunk.byteLength;
         if (length > limit || budget.bytes > maxSpatialBytes) {
           retryable = false;
-          throw new Error("VR 素材超过导入大小限制");
+          throw new Error("VR 素材体积超过导入大小限制");
         }
         chunks.push(chunk);
       }
-      if (!length) throw new Error(`${label}返回了空文件`);
+      if (!length) throw new Error(`${label}图片内容为空`);
       if (!asset) budget.pageURL = url.href;
       return Buffer.concat(chunks, length);
     } catch (error) {
       signal.throwIfAborted();
       if (!retryable) throw error;
       if (++failures >= 3) {
-        const reason = timeout.aborted ? "连接超时" : error.message;
-        throw new Error(`${label}多次下载失败（${reason}），请检查网络后重试`, {
+        const reason = timeout.aborted
+          ? "连接超时"
+          : /[\u4e00-\u9fff]/.test(String(error.message || ""))
+            ? error.message
+            : "网络波动";
+        throw new Error(`${label}下载中断（${reason}），请检查网络后点击重试`, {
           cause: error,
         });
       }

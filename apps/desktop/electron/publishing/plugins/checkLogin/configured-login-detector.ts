@@ -52,12 +52,12 @@ export class ConfiguredPlatformLoginDetector implements PlatformLoginDetector {
     } catch {
       return this.result("profile_unavailable", [], {
         errorCode: "PROFILE_OPEN_FAILED",
-        errorMessage: "本地浏览器 Profile 无法启动，请检查本地环境",
+        errorMessage: "该账号的发布浏览器无法启动，请检查电脑权限或重启温度家",
       });
     }
     return this.result("profile_unavailable", [], {
       errorCode: "PROFILE_NOT_FOUND",
-      errorMessage: "本地浏览器 Profile 不存在，请先前往登录",
+      errorMessage: "该平台账号尚未在本机登录，请先打开账号窗口完成登录",
     });
   }
 
@@ -173,27 +173,27 @@ export class ConfiguredPlatformLoginDetector implements PlatformLoginDetector {
         5_000,
       );
     } catch {
-      return this.result("unknown", ["当前用户接口请求失败"], {
+      return this.result("unknown", ["当前账号状态查询失败"], {
         errorCode: "ACCOUNT_API_FAILED",
-        errorMessage: "平台账号接口暂时不可用",
+        errorMessage: "暂时无法检测账号状态，请稍后重试",
       });
     }
     if (response.status === 401) {
-      return this.result("expired", ["当前用户接口拒绝了本地登录凭证"], {
+      return this.result("expired", ["登录凭证已失效"], {
         errorCode: "ACCOUNT_API_UNAUTHORIZED",
-        errorMessage: "平台服务端不再认可当前登录凭证",
+        errorMessage: "登录状态已失效，请重新登录",
       });
     }
     if (response.status === 403) {
-      return this.result("unknown", ["当前用户接口请求被平台拒绝"], {
+      return this.result("unknown", ["账号状态查询被平台拒绝"], {
         errorCode: "ACCOUNT_API_FORBIDDEN",
-        errorMessage: "平台账号接口请求被拒绝，请打开平台页面后重试",
+        errorMessage: "暂时无法检测账号状态，请打开平台页面确认后再试",
       });
     }
     if (!response.ok) {
-      return this.result("unknown", ["当前用户接口返回异常状态"], {
+      return this.result("unknown", ["账号状态查询返回异常"], {
         errorCode: "ACCOUNT_API_FAILED",
-        errorMessage: "平台账号接口暂时不可用",
+        errorMessage: "暂时无法检测账号状态，请稍后重试",
       });
     }
 
@@ -212,9 +212,9 @@ export class ConfiguredPlatformLoginDetector implements PlatformLoginDetector {
       ? success
       : Boolean(accountId || nickname) || success;
     if (!accepted) {
-      return this.result("unknown", ["当前用户接口响应无法确认账号身份"], {
+      return this.result("unknown", ["无法确认当前账号身份"], {
         errorCode: "ACCOUNT_API_UNRECOGNIZED",
-        errorMessage: "平台账号接口响应无法识别",
+        errorMessage: "无法确认平台账号登录状态，请打开平台页面确认后再试",
       });
     }
     let displayBody = response.body;

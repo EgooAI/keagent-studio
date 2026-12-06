@@ -9,7 +9,10 @@ export async function stationRenderer(
   signal: AbortSignal,
 ) {
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: false });
-  if (!gl) throw Error("当前设备无法打开 WebGL2 全景预览");
+  if (!gl)
+    throw Error(
+      "当前电脑显卡暂不支持 3D 全景预览，您可以直接选图制作，或更新显卡驱动后重试",
+    );
   const program = gl.createProgram()!;
   const shaders: WebGLShader[] = [];
   const textures: WebGLTexture[] = [];
@@ -32,7 +35,9 @@ export async function stationRenderer(
     }
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS))
-      throw Error("全景预览着色器初始化失败");
+      throw Error(
+        "3D 全景预览暂时无法启动，您可以直接选图制作，或更新显卡驱动后重试",
+      );
     const urls =
       pano.kind === "cubemap" ? faces.map((f) => pano.faces[f]) : [pano.url];
     const images = await Promise.all(
@@ -40,7 +45,11 @@ export async function stationRenderer(
         const image = new Image();
         image.crossOrigin = "anonymous";
         image.src = url;
-        await image.decode();
+        try {
+          await image.decode();
+        } catch {
+          throw Error("全景画面加载失败（可能素材仍在下载中），请稍后重试");
+        }
         return image;
       }),
     );

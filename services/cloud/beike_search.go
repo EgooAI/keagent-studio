@@ -178,7 +178,7 @@ func filterBeikeHouses(houses []beikeHouse, budget *float64) (within, over []bei
 func beikeSearch(ctx context.Context, city, query string) (object, error) {
 	path, key, configured := beikeCLIConfig(ctx)
 	if !configured {
-		return nil, fail(503, "服务端未配置贝壳 CLI（BEIKE_CLI_PATH / BEIKE_MCP_API_KEY）")
+		return nil, fail(503, "贝壳快速查询服务暂未开通，请联系管理员处理或改用浏览器查询")
 	}
 	raw, err := runBeikeCLI(ctx, path, key, "search", city, query)
 	if err != nil {
@@ -190,11 +190,11 @@ func beikeSearch(ctx context.Context, city, query string) (object, error) {
 	}
 	// runBeikeCLI already validated the frame and any identical duplicate.
 	if json.NewDecoder(bytes.NewReader(raw)).Decode(&envelope) != nil || !envelope.OK {
-		return nil, fail(502, "贝壳返回格式不受支持")
+		return nil, fail(502, "贝壳房源数据格式异常，请稍后重试")
 	}
 	houses, err := parseBeikeHouses(envelope.Data)
 	if err != nil {
-		return nil, fail(502, "贝壳房源回包无法解析")
+		return nil, fail(502, "未能解析贝壳返回的房源信息，请稍后重试")
 	}
 	budget := parseBeikeBudget(query)
 	within, over := filterBeikeHouses(houses, budget)
@@ -211,19 +211,23 @@ func beikeSearch(ctx context.Context, city, query string) (object, error) {
 }
 
 func beikeCLIError(err error) error {
+	var f fault
+	if errors.As(err, &f) {
+		return f
+	}
 	switch {
 	case errors.Is(err, errBeikeCLIRejected):
-		return fail(502, "贝壳拒绝当前客户端请求，请检查服务端客户端身份配置")
+		return fail(502, "贝壳查询服务受限，请联系管理员处理")
 	case errors.Is(err, errBeikeCLIExecution):
-		return fail(502, "贝壳 CLI 执行失败")
+		return fail(502, "贝壳快速查询暂时失败，请稍后重试或改用浏览器查询")
 	case errors.Is(err, errBeikeCLIBusiness):
-		return fail(502, "贝壳返回业务错误")
+		return fail(502, "贝壳暂时无法返回该条件下的房源，请调整关键词后重试")
 	case errors.Is(err, errBeikeCLIInvalidOutput):
-		return fail(502, "贝壳返回格式不受支持")
+		return fail(502, "贝壳房源数据格式异常，请稍后重试")
 	case errors.Is(err, errBeikeCLIOutputLimit):
-		return fail(502, "贝壳输出超过上限")
+		return fail(502, "查询返回的房源信息过多，请缩小搜索范围后重试")
 	case errors.Is(err, context.DeadlineExceeded):
-		return fail(504, "贝壳查询超时")
+		return fail(504, "贝壳查询超时，请稍后重试")
 	}
-	return fail(502, "贝壳查询失败")
+	return fail(502, "贝壳查询失败，请稍后重试")
 }

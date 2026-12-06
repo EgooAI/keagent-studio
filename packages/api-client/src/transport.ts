@@ -75,7 +75,7 @@ function serviceBaseURL(value: string) {
         ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
       ))
   )
-    throw new Error("服务地址必须使用 HTTPS 或本机回环 HTTP");
+    throw new Error("服务连接地址配置不安全，请联系管理员处理（需使用 HTTPS）");
   return base;
 }
 export const authBaseURL = serviceBaseURL(
@@ -105,7 +105,7 @@ async function getAccessToken(): Promise<string> {
       if (generation !== identityGeneration)
         throw new Error("登录状态已变更，请重新登录");
       if (typeof data.token !== "string" || !data.token)
-        throw new Error("服务器未返回 Access Token");
+        throw new Error("登录状态已失效，请重新登录");
       accessToken = data.token;
       // Renew 30 seconds before the SDK's five-minute token lifetime.
       accessExpires = Date.now() + 270000;
@@ -145,38 +145,59 @@ export async function serviceRequest<T>(
   const business = path.startsWith("/v1/");
   const multipart = typeof FormData !== "undefined" && body instanceof FormData;
   const generation = identityGeneration;
-  const send = (token: string) =>
-    fetch((business ? businessBaseURL : authBaseURL) + path, {
-      method,
-      credentials: business ? "omit" : "include",
-      headers: {
-        ...(body === undefined || multipart
-          ? {}
-          : { "Content-Type": "application/json" }),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body:
-        body === undefined
-          ? undefined
-          : multipart
-            ? body
-            : JSON.stringify(body),
-      redirect: "error",
-      signal: AbortSignal.timeout(
-        [
-          "/v1/panorama/script-vision",
-          "/v1/panorama/script-narration",
-          "/v1/panorama/opening-asr",
-          "/v1/voices/create",
-          "/v1/admin/ai-config/test",
-          "/v1/admin/ai-config/verify-enable",
-        ].includes(path)
-          ? 310000
-          : multipart || responseType === "blob"
-            ? 300000
-            : 65000,
-      ),
-    });
+  const send = async (token: string) => {
+    try {
+      return await fetch((business ? businessBaseURL : authBaseURL) + path, {
+        method,
+        credentials: business ? "omit" : "include",
+        headers: {
+          ...(body === undefined || multipart
+            ? {}
+            : { "Content-Type": "application/json" }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body:
+          body === undefined
+            ? undefined
+            : multipart
+              ? body
+              : JSON.stringify(body),
+        redirect: "error",
+        signal: AbortSignal.timeout(
+          [
+            "/v1/panorama/script-vision",
+            "/v1/panorama/script-narration",
+            "/v1/panorama/opening-asr",
+            "/v1/voices/create",
+            "/v1/admin/ai-config/test",
+            "/v1/admin/ai-config/verify-enable",
+          ].includes(path)
+            ? 310000
+            : multipart || responseType === "blob"
+              ? 300000
+              : 65000,
+        ),
+      });
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError")
+        throw new ServiceRequestError(
+          "请求处理超时，网络较慢或服务繁忙，请稍后重试",
+          0,
+          "NETWORK_TIMEOUT",
+        );
+      if (error instanceof Error && error.name === "AbortError")
+        throw new ServiceRequestError(
+          "操作已取消，请重试",
+          0,
+          "REQUEST_ABORTED",
+        );
+      throw new ServiceRequestError(
+        "网络连接异常，请检查网络后重试",
+        0,
+        "NETWORK_ERROR",
+      );
+    }
+  };
   const token = business ? await getAccessToken() : "";
   if (generation !== identityGeneration) throw new Error("请重新登录");
   let response = await send(token);
@@ -289,7 +310,7 @@ export async function authRequest<T>(
       };
       if (!envelope.ok)
         throw new ServiceRequestError(
-          envelope.error?.message || "交接请求失败",
+          envelope.error?.message || "作品信息同步失败，请稍后重试",
           envelope.error?.status || 0,
           envelope.error?.code,
         );

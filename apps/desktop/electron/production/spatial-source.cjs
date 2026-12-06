@@ -185,13 +185,21 @@ function normalizeWork(raw, pageURL) {
       "VR 全景与点位编号不匹配",
     );
     seen.add(p.index);
+    const faceLabels = {
+      front: "正面",
+      back: "背面",
+      left: "左侧",
+      right: "右侧",
+      up: "顶部",
+      down: "地面",
+    };
     return {
       index: p.index,
       ...Object.fromEntries(
         faces.map((face) => {
           domain.ensure(
             typeof p[face] === "string" && p[face],
-            `VR 点位 ${p.index + 1} 缺少 ${face} 面原图，请检查或重新获取房源链接`,
+            `VR 拍摄点 ${p.index + 1} 缺少${faceLabels[face] || "部分"}画面，请重新获取房源 VR 链接`,
           );
           return [
             face,
@@ -537,9 +545,17 @@ async function importProperty(
             .download(asset.source, signal, budget, maxSpatialAssetBytes, true)
             .catch((error) => {
               signal.throwIfAborted();
-              throw new Error(`${asset.file}：${error.message}`, {
-                cause: error,
-              });
+              throw Object.assign(
+                new Error(
+                  /[\u4e00-\u9fff]/.test(String(error.message || ""))
+                    ? error.message
+                    : "部分房间的 VR 图片下载失败，请检查网络后重试",
+                ),
+                {
+                  cause: error,
+                  technicalDetail: `${asset.file}: ${error.message}`,
+                },
+              );
             });
           domain.ensure(bytes.length > 32, "VR 素材为空或损坏");
           if (asset.file.endsWith(".img")) {
@@ -570,7 +586,7 @@ async function importProperty(
                 stream.height > 0 &&
                 stream.width <= 8192 &&
                 stream.height <= 8192,
-              `VR 图片尺寸无效（${asset.file}）`,
+              "部分 VR 画面图片异常，无法识别尺寸",
             );
             asset.width = stream.width;
             asset.height = stream.height;
@@ -604,7 +620,7 @@ async function importProperty(
           images.every(
             (a) => a.width === a.height && a.width === images[0].width,
           ),
-          `点位 ${pano.index + 1} 的 VR 六面图尺寸不一致`,
+          `拍摄点 ${pano.index + 1} 的 VR 全景图画面不完整`,
         );
         if (images[0].width < 256) fallbackReason ??= "全景图分辨率仅适合选景";
         pano.size_list = [images[0].width];
@@ -720,7 +736,7 @@ async function importProperty(
         throw (
           firstError || new Error(fallbackReason || "没有取得完整的全景点位")
         );
-      notice = `已保存 ${scenes.length}/${raw.panorama.list.length} 个完整机位${fragments.length ? `，另保留 ${fragments.length} 张单方向原图` : ""}。${scenes.length ? "完整机位可选景和旋转。" : ""}本次未导入空间运镜。`;
+      notice = `已获取到 ${scenes.length}/${raw.panorama.list.length} 个完整拍摄点的 VR 画面${fragments.length ? `（另有 ${fragments.length} 张单视角画面已保留）` : ""}。${scenes.length ? "可直接用于普通全景视频制作；如需补全其余房间，可稍后点击重新获取。" : "暂未获取到完整全景画面，可稍后点击重新获取。"}`;
     }
     const state = workflow.store(owner);
     const previous = state.imports[property.id];

@@ -1171,32 +1171,46 @@ function CommentLeadWorkspace() {
               </Typography.Text>
             )}
             <div>
-              <Button
-                type="primary"
-                size="large"
-                disabled={
-                  !lead.settingsHydrated ||
-                  !criteria.trim() ||
-                  (step === 0
-                    ? !url.trim() ||
-                      !accountId ||
-                      !accepted ||
-                      status.data?.health !== "ready"
-                    : !consentActive)
-                }
-                loading={start.isPending || analyze.isPending}
-                onClick={() =>
-                  step === 0 ? start.mutate(true) : analyze.mutate()
-                }
-              >
-                {start.isPending
-                  ? "正在读取评论"
-                  : analyze.isPending
-                    ? "正在开始分析"
+              {(() => {
+                const blockedReason = !lead.settingsHydrated
+                  ? "正在加载筛选条件，请稍候"
+                  : !criteria.trim()
+                    ? "请先填写筛选条件"
                     : step === 0
-                      ? "从评论中找客户"
-                      : "开始分析"}
-              </Button>
+                      ? !accountId
+                        ? "请先选择本机抖音账号"
+                        : !url.trim()
+                          ? "请先粘贴抖音作品链接"
+                          : !accepted
+                            ? "请先勾选同意评论读取说明"
+                            : status.data?.health !== "ready"
+                              ? "当前发布与读取组件正在准备中，请稍候"
+                              : undefined
+                      : !consentActive
+                        ? "请先开启评论读取授权"
+                        : undefined;
+                return (
+                  <Tooltip title={blockedReason}>
+                    <Button
+                      type="primary"
+                      size="large"
+                      disabled={Boolean(blockedReason)}
+                      loading={start.isPending || analyze.isPending}
+                      onClick={() =>
+                        step === 0 ? start.mutate(true) : analyze.mutate()
+                      }
+                    >
+                      {start.isPending
+                        ? "正在读取评论"
+                        : analyze.isPending
+                          ? "正在开始分析"
+                          : step === 0
+                            ? "从评论中找客户"
+                            : "开始分析"}
+                    </Button>
+                  </Tooltip>
+                );
+              })()}
             </div>
             {step === 0 && (
               <Button

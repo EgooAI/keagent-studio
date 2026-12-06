@@ -124,6 +124,9 @@ export default function DouyinAccounts() {
           }
         />
       )}
+      <p className="muted" style={{ marginBottom: 12 }}>
+        说明：抖音发视频需要登录创作者中心（发视频用），读取评论与发私信需要登录抖音网页版（获客用），两者互不影响。
+      </p>
       {loginIds.map((accountId) => (
         <Alert
           key={accountId}
@@ -137,9 +140,9 @@ export default function DouyinAccounts() {
               ? "正在打开登录窗口"
               : channelsIds.includes(accountId)
                 ? "等待微信扫码登录"
-                : "等待抖音发布账号登录"
+                : "等待抖音账号登录"
           }
-          description="请在温度家专用浏览器里完成登录。升级前使用系统浏览器的账号，请在这里重新登录原绑定账号。"
+          description="请在弹出的温度家内置浏览器中完成登录。如更新版本后登录状态失效，重新登录原账号即可。"
           action={
             <Button
               data-diag="ui.DouyinAccounts.取消登录"
@@ -233,7 +236,7 @@ export default function DouyinAccounts() {
                     ? "显示登录窗口"
                     : account.platform === "channels"
                       ? "扫码登录"
-                      : "发布登录"}
+                      : "登录（发视频用）"}
                 </Button>
                 <Button
                   disabled={unavailable}
@@ -242,7 +245,7 @@ export default function DouyinAccounts() {
                     void run("account.check", account.id, account.platform)
                   }
                 >
-                  {account.platform === "channels" ? "检查并保存" : "检查"}
+                  {account.platform === "channels" ? "检查并保存" : "检查状态"}
                 </Button>
                 {account.platform !== "channels" && (
                   <Button
@@ -258,7 +261,7 @@ export default function DouyinAccounts() {
                       )
                     }
                   >
-                    评论登录
+                    登录（获客用）
                   </Button>
                 )}
                 <Button

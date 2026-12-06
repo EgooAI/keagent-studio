@@ -125,6 +125,8 @@ export async function localVoiceSample(
   let decoded: AudioBuffer;
   try {
     decoded = await decoder.decodeAudioData(await file.arrayBuffer());
+  } catch {
+    throw Error("无法识别这段录音文件，请换用常见的 MP3、WAV 或 M4A 录音重试");
   } finally {
     await decoder.close();
   }

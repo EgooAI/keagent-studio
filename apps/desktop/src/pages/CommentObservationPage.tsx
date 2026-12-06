@@ -103,11 +103,9 @@ export default function CommentObservationPage() {
           showIcon
           type="info"
           title={
-            isLive
-              ? "请在桌面客户端打开评论观察"
-              : "Mock 演示模式 · 未执行真实观察"
+            isLive ? "请在桌面客户端打开评论观察" : "演示模式 · 未执行真实查看"
           }
-          description="真实观察需要已登录的桌面账号和本机抖音 Profile。"
+          description="查看真实评论区状态需要已登录的桌面客户端和本机抖音账号。"
         />
       ) : (
         <Space orientation="vertical" size="large" style={{ width: "100%" }}>
@@ -208,8 +206,7 @@ export default function CommentObservationPage() {
                 </Descriptions.Item>
                 {current.reason && (
                   <Descriptions.Item label="原因" span={2}>
-                    {current.reason}{" "}
-                    {current.errorCode && <code>{current.errorCode}</code>}
+                    {current.reason}
                   </Descriptions.Item>
                 )}
               </Descriptions>

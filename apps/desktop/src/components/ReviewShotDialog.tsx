@@ -70,7 +70,12 @@ function RouteMap({
   const first = points.find((p) => p.index === from),
     last = points.find((p) => p.index === to);
   if (!first || !last)
-    return <Alert type="warning" title="缺少所选路线的本地坐标" />;
+    return (
+      <Alert
+        type="warning"
+        title="暂时无法显示路线示意图，可直接调整画面角度或切换目标点"
+      />
+    );
   const xs = points.map((p) => p.position[0]),
     zs = points.map((p) => p.position[2]);
   const dx = Math.max(...xs) - Math.min(...xs),

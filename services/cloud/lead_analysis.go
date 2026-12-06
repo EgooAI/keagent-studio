@@ -37,7 +37,7 @@ func parseLeadAnalysis(original, raw string, requireRealEstate, allowDraft bool)
 		LegacyDraft json.RawMessage `json:"draft"`
 	}{leadAnalysisResult: &result}
 	if err := strictCommentJSON(strings.NewReader(raw), &response, 16384); err != nil {
-		return leadAnalysisResult{}, exchangeFail(502, "COMMENT_ANALYSIS_INVALID", "模型返回的结构无效")
+		return leadAnalysisResult{}, exchangeFail(502, "COMMENT_ANALYSIS_INVALID", "本次智能分析结果异常，请点击重试")
 	}
 	if requireRealEstate && (result.Intent == "unrelated" || result.Intent == "unclear") {
 		result.Qualified = false
@@ -46,7 +46,7 @@ func parseLeadAnalysis(original, raw string, requireRealEstate, allowDraft bool)
 		len([]rune(result.Evidence)) > 320 || !strings.Contains(original, result.Evidence) ||
 		((result.Qualified || result.Intent != "unclear") && strings.TrimSpace(result.Evidence) == "") ||
 		len([]rune(result.Reason)) > 320 || (result.Qualified && strings.TrimSpace(result.Reason) == "") {
-		return leadAnalysisResult{}, exchangeFail(502, "COMMENT_ANALYSIS_INVALID", "模型返回的依据无法与原文核对")
+		return leadAnalysisResult{}, exchangeFail(502, "COMMENT_ANALYSIS_INVALID", "本次智能分析结果异常，请点击重试")
 	}
 	if result.Qualified && allowDraft {
 		result.DraftError = "草稿尚未生成，可单独重试或自行填写。"
@@ -68,10 +68,10 @@ func (s *server) completeLead(ctx context.Context, grant *commentGrant, ownerID 
 	}
 	service := aiServicesFor(providerCtx)[0]
 	if service.State != "configured" {
-		return "", exchangeFail(503, "COMMENT_AI_UNAVAILABLE", "请先在服务设置中配置文案模型")
+		return "", exchangeFail(503, "COMMENT_AI_UNAVAILABLE", "智能分析服务暂未开启，请联系管理员处理")
 	}
 	if grant.AIEndpoint == "" || service.Endpoint != strings.TrimRight(grant.AIEndpoint, "/") {
-		return "", exchangeFail(403, "COMMENT_AI_PROVIDER_UNAPPROVED", "模型服务不在授权范围内，请重新确认授权")
+		return "", exchangeFail(403, "COMMENT_AI_PROVIDER_UNAPPROVED", "当前作品的智能分析授权已变更，请重新确认授权")
 	}
 	providerCtx, cancel := context.WithDeadline(providerCtx, grant.ExpiresAt)
 	defer cancel()
@@ -87,7 +87,7 @@ func (s *server) completeLead(ctx context.Context, grant *commentGrant, ownerID 
 	providerCtx = s.withProviderUsageReference(providerCtx, ownerID, operation.providerOperation(), taskID, jobID)
 	raw, err := s.leadCompleter()(providerCtx, string(content), prompt)
 	if err != nil {
-		return "", exchangeFail(502, "COMMENT_AI_UNAVAILABLE", "模型服务未完成此次请求")
+		return "", exchangeFail(502, "COMMENT_AI_UNAVAILABLE", "本次智能分析暂未完成，请稍后重试")
 	}
 	return raw, nil
 }
@@ -666,7 +666,8 @@ func (s *server) runAnalysisJob(ctx context.Context, jobID string) {
 	ORDER BY (o.fields->>'comment_time') DESC NULLS LAST, o.seq DESC
 	LIMIT $2`, source, job.Total, hash, jobID)
 	if err != nil {
-		s.finishAnalysisJob(jobID, "failed", err.Error())
+		log.Printf("analysis job %s query failed: %v", jobID, err)
+		s.finishAnalysisJob(jobID, "failed", sanitizeAnalysisError(err))
 		return
 	}
 	type item struct {
@@ -705,7 +706,8 @@ func (s *server) runAnalysisJob(ctx context.Context, jobID string) {
 	}
 	rows.Close()
 	if err != nil {
-		s.finishAnalysisJob(jobID, "failed", err.Error())
+		log.Printf("analysis job %s scan failed: %v", jobID, err)
+		s.finishAnalysisJob(jobID, "failed", sanitizeAnalysisError(err))
 		return
 	}
 	if len(items) == 0 {
@@ -824,9 +826,22 @@ func sanitizeAnalysisError(err error) string {
 	if err == nil {
 		return ""
 	}
-	message := err.Error()
-	if len([]rune(message)) > 300 {
-		message = string([]rune(message)[:300])
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "智能分析超时，请稍后点击重试"
 	}
-	return message
+	if errors.Is(err, context.Canceled) {
+		return "分析任务已取消"
+	}
+	var f fault
+	if errors.As(err, &f) {
+		message := strings.TrimSpace(f.message)
+		if len([]rune(message)) > 300 {
+			message = string([]rune(message)[:300])
+		}
+		if message != "" {
+			return message
+		}
+	}
+	log.Printf("lead analysis internal error: %v", err)
+	return "分析过程出现异常，请稍后点击重试"
 }

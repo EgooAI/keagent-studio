@@ -12,8 +12,8 @@ import CreditPackOffers from "./CreditPackOffers";
 const ledgerLabels: Record<string, string> = {
   grant: "发放",
   redeem: "兑换",
-  hold: "冻结",
-  capture: "消耗",
+  hold: "预扣",
+  capture: "实扣",
   release: "退回",
   adjust: "调整",
   expire: "过期",
@@ -25,7 +25,7 @@ const sourceLabels: Record<string, string> = {
   topup_order: "账号充值",
 };
 const opLabels: Record<string, string> = {
-  opening: "MiniMax 开场",
+  opening: "AI 开场视频",
   voice_clone: "声音复刻",
   video_produce: "视频制作",
   video_publish: "平台发布",
@@ -87,8 +87,7 @@ function CreditWallet() {
         </Button>
       </header>
       <p>
-        AI
-        每条视频制作完成后扣费，每成功发布到一个平台再扣一次。失败或取消且未生成成片的任务会退回冻结积分。
+        每条视频制作完成后正式扣费，每成功发布到一个平台再扣一次。失败或取消且未生成成片的任务会自动退回预扣积分。
       </p>
       {summary.error && (
         <Alert
@@ -161,7 +160,9 @@ function CreditWallet() {
       <CreditUsage opLabels={opLabels} />
       <CreditActivity />
       <h3>最近流水</h3>
-      <p className="muted">余额在冻结时扣减，结算时的实际消耗单独列示。</p>
+      <p className="muted">
+        开始制作时会先预扣积分，制作完成后正式扣除；失败或取消会自动退回。
+      </p>
       <Table
         size="small"
         rowKey="ledgerKey"
@@ -218,7 +219,7 @@ function CreditWallet() {
       />
       {summary.data && (summary.data.ledger?.length ?? 0) === 0 && (
         <p className="muted">
-          暂无流水。积分不足时可在管理后台充值或使用兑换码。
+          暂无流水。积分不足时请联系管理员充值，或在上方输入兑换码兑换。
         </p>
       )}
     </>

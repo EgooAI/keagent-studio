@@ -113,12 +113,12 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 		return object{"configured": store != nil, "items": items, "musicCategories": names}, e
 	}
 	if store == nil {
-		return nil, fail(503, "个人云素材库尚未配置 OSS")
+		return nil, fail(503, "云端素材同步暂未开通，素材仅保存在本机")
 	}
 	if op == "put" || op == "seal" {
 		f := in.File
 		if !validLibraryFile(f) {
-			return nil, fail(422, "文件摘要或大小无效")
+			return nil, fail(422, "素材文件信息异常，请重试")
 		}
 		key := libraryKey(a.UserID, f.Hash)
 		if op == "put" {
@@ -141,11 +141,11 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 		}
 		head, e := store.client.HeadObject(ctx, &oss.HeadObjectRequest{Bucket: &store.bucket, Key: &key})
 		if e != nil {
-			return nil, fail(409, "OSS 尚未确认文件上传")
+			return nil, fail(409, "云端尚未收到上传文件，请检查网络后重试")
 		}
 		md, _ := base64.StdEncoding.DecodeString(f.MD5)
 		if head.ContentLength != f.Bytes || !(oss.ToString(head.ContentMD5) == f.MD5 || strings.EqualFold(strings.Trim(oss.ToString(head.ETag), "\""), hex.EncodeToString(md))) {
-			return nil, fail(409, "OSS 文件校验失败")
+			return nil, fail(409, "文件上传校验失败，请检查网络后重新同步")
 		}
 		res, e := s.db.ExecContext(ctx, `UPDATE keagent_library_blob SET verified=true,touched_at=now() WHERE owner_id=$1 AND hash=$2 AND bytes=$3 AND md5=$4 AND delete_after IS NULL`, a.UserID, f.Hash, f.Bytes, f.MD5)
 		if e != nil {

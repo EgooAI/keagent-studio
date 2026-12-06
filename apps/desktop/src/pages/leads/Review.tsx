@@ -51,17 +51,17 @@ const intents: Record<string, string> = {
   unrelated: "与房产无关",
 };
 const delivery: Record<OutreachStatus, string> = {
-  approved: "待入队",
-  submitted: "已入队",
+  approved: "等待排队",
+  submitted: "已加入发送队列",
   sending: "发送中",
-  sent: "已有发送记录",
+  sent: "已发送",
   uncertain: "待核实",
   failed: "发送失败",
   canceled: "已取消",
 };
 const filterOptions = [
   { value: "all", label: "全部状态" },
-  { value: "pending", label: "待审核" },
+  { value: "pending", label: "待核对" },
   { value: "missingDraft", label: "待补草稿" },
   { value: "skipped", label: "暂不联系" },
   { value: "queued", label: "已有私信任务" },

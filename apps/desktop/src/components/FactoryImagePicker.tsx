@@ -7,6 +7,7 @@ import {
   Checkbox,
   Empty,
   Modal,
+  Progress,
   Segmented,
   Select,
   Space,
@@ -16,6 +17,12 @@ import {
 import { Link } from "react-router-dom";
 import { factoryRequest } from "./factoryClient";
 import { StationFramingModal } from "./StationFramingModal";
+import {
+  isVrImporting,
+  vrProgressPercent,
+  vrStatusQuery,
+} from "../lib/propertyVr";
+import { formatClientError } from "../lib/userError";
 import {
   parseShotId,
   formatCustomShotId,
@@ -66,16 +73,30 @@ export function FactoryImagePicker({
   const [downloading, setDownloading] = useState(false);
   const { message: toast } = App.useApp();
   const property = properties[index];
+  const vrStatus = useQuery({
+    ...vrStatusQuery(property.id, false),
+    enabled: !!window.desktop && property.id !== "panorama-cc0-sample",
+  });
+  const vrImporting = isVrImporting(vrStatus.data);
+  const vrFailed = vrStatus.data?.phase === "failed";
   const materials = useQuery({
     queryKey: ["factory-image-materials", property.id],
     queryFn: () =>
       factoryRequest<{ scenes: Station[] }>("materials", {
         propertyId: property.id,
       }),
+    enabled: !vrImporting,
     retry: false,
     staleTime: 300000,
     refetchOnWindowFocus: false,
   });
+  useEffect(() => {
+    if (vrStatus.data?.phase === "succeeded") {
+      void client.invalidateQueries({
+        queryKey: ["factory-image-materials", property.id],
+      });
+    }
+  }, [client, property.id, vrStatus.data?.phase]);
   const scenes = materials.data?.scenes || [];
   const station = scenes[stationIndex];
   const pictures = useQuery({
@@ -135,7 +156,7 @@ export function FactoryImagePicker({
         (s, i) => i !== slot && readShot(s) && closeShots(parseShotId(s), shot),
       )
     )
-      return "与同机位已选镜头过于接近，请将水平或俯仰拉开至少 5°";
+      return "这个角度和同一拍摄点已选的画面太接近了，请把画面多转动一点再选";
     if (slot === undefined) update([...selected, id]);
     else update(selected.map((v, i) => (i === slot ? id : v)));
   }
@@ -229,13 +250,64 @@ export function FactoryImagePicker({
           />
         </Space>
       </div>
-      {materials.isPending ? (
+      {vrImporting ? (
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 10,
+            padding: "36px 16px",
+          }}
+        >
+          <Spin size="large" />
+          <strong>
+            正在为您获取该房源的 VR 全景图
+            {vrStatus.data && vrStatus.data.total > 0
+              ? `（已完成 ${vrStatus.data.completed}/${vrStatus.data.total}）`
+              : "…"}
+          </strong>
+          {vrStatus.data && vrStatus.data.total > 0 && (
+            <div style={{ width: 260, maxWidth: "80%" }}>
+              <Progress
+                percent={vrProgressPercent(vrStatus.data)}
+                size="small"
+                status="active"
+              />
+            </div>
+          )}
+          <span className="muted">请稍候，获取完成后会自动加载可选画面</span>
+        </div>
+      ) : materials.isPending ? (
         <Spin />
+      ) : vrFailed && !scenes.length ? (
+        <Alert
+          type="warning"
+          showIcon
+          title="该房源的 VR 全景图获取失败"
+          description={
+            vrStatus.data?.error ||
+            "请前往房源详情重新获取 VR 全景图后再来挑选镜头。"
+          }
+          action={
+            <Link
+              to={`/properties/${property.id}?tab=materials`}
+              onClick={onClose}
+            >
+              <Button size="small" type="primary">
+                前往房源详情重试
+              </Button>
+            </Link>
+          }
+        />
       ) : materials.error ? (
         <Alert
           type="error"
-          title="素材读取失败"
-          description={materials.error.message}
+          title="暂时无法加载 VR 画面"
+          description={formatClientError(
+            materials.error,
+            "请稍后重试或前往房源详情导入 VR 全景图",
+          )}
           action={
             <Button
               data-diag="ui.FactoryImagePicker.重试"
@@ -248,19 +320,22 @@ export function FactoryImagePicker({
       ) : !station ? (
         <Empty
           description={
-            <Link to={"/properties/" + property.id} onClick={onClose}>
-              补充全景素材
+            <Link
+              to={"/properties/" + property.id + "?tab=materials"}
+              onClick={onClose}
+            >
+              去房源详情导入 VR 全景图
             </Link>
           }
         />
       ) : (
         <>
-          <nav className="factory-stations" aria-label="选择机位">
+          <nav className="factory-stations" aria-label="选择拍摄点">
             {scenes.map((s, i) => (
               <Button
                 key={s.id}
                 type={stationIndex === i ? "primary" : "default"}
-                aria-label={`机位 ${i + 1} · ${s.room}`}
+                aria-label={`拍摄点 ${i + 1} · ${s.room}`}
                 aria-current={stationIndex === i}
                 onClick={() => setStationIndex(i)}
               >
@@ -272,7 +347,7 @@ export function FactoryImagePicker({
             ))}
           </nav>
           <strong>
-            机位 {String(stationIndex + 1).padStart(2, "0")} · {station.room}
+            拍摄点 {String(stationIndex + 1).padStart(2, "0")} · {station.room}
           </strong>
           {pictures.isPending ? (
             <div className="factory-image-loading">

@@ -20,7 +20,7 @@ export const probeMedia: MediaProbe = async (file, kind) => {
     } catch {
       throw new ArtifactMediaError(
         "MEDIA_PROBE_FAILED",
-        "无法验证视频，请检查FFprobe配置和成片文件",
+        "无法读取该视频文件，请确认视频完整未损坏",
         422,
       );
     }
@@ -50,11 +50,19 @@ export const probeMedia: MediaProbe = async (file, kind) => {
     };
   }
   if (kind === "cover" && (await fs.stat(file)).size > 20 * 1024 * 1024)
-    throw new ArtifactMediaError("INVALID_MEDIA", "封面超过20MiB", 422);
+    throw new ArtifactMediaError(
+      "INVALID_MEDIA",
+      "封面图片大小不能超过 20 MB",
+      422,
+    );
   const data = await fs.readFile(file);
   if (kind === "cover") {
     if (data.length > 20 * 1024 * 1024)
-      throw new ArtifactMediaError("INVALID_MEDIA", "封面超过20MiB", 422);
+      throw new ArtifactMediaError(
+        "INVALID_MEDIA",
+        "封面图片大小不能超过 20 MB",
+        422,
+      );
     const png = data
       .subarray(0, 8)
       .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));

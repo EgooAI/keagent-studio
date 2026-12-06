@@ -35,7 +35,7 @@ func qwenSpeechEndpoint(workspace, operation string) string {
 
 func (s *server) qwenSpeechRequest(ctx context.Context, operation, model string, input object, stream bool) ([]byte, error) {
 	if !qwenSpeechConfigured(ctx) {
-		return nil, fail(503, "云端未配置可用的阿里云百炼语音密钥和业务空间")
+		return nil, fail(503, "云端配音服务暂未开通，请联系管理员处理")
 	}
 	endpoint := qwenSpeechEndpoint(aiValue(ctx, "DASHSCOPE_WORKSPACE_ID"), operation)
 	headers := http.Header{"Content-Type": {"application/json"}}
@@ -46,7 +46,7 @@ func (s *server) qwenSpeechRequest(ctx context.Context, operation, model string,
 	}
 	body, err := json.Marshal(object{"model": model, "input": input})
 	if err != nil {
-		return nil, fail(422, "百炼语音请求参数无效")
+		return nil, fail(422, "配音请求参数无效，请稍后重试")
 	}
 	return providerBody(ctx, http.MethodPost, endpoint, headers, body, maxSpeechResponse)
 }
@@ -222,7 +222,7 @@ func speechEventUsage(data []byte, usage *providerUsage) {
 
 func (s *server) synthesizePCM(ctx context.Context, language, text, voice, resource string, rate float64) (result any, callErr error) {
 	if resource != qwenAudioModel || !qwenVoiceID.MatchString(voice) {
-		return nil, fail(503, "百炼配音模型或音色无效")
+		return nil, fail(503, "当前所选音色暂不可用，请切换其他音色重试")
 	}
 	input := object{"text": text, "voice": voice, "format": "pcm", "sample_rate": 24000, "rate": rate}
 	switch language {

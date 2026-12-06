@@ -64,7 +64,7 @@ export function PhoneVerification({
       }}
       onFinish={async (values) => {
         if (!challenge) {
-          setError("请先获取验证码");
+          setError("请先点击「获取验证码」");
           return;
         }
         setBusy(true);
@@ -184,13 +184,7 @@ export function PhoneVerification({
         </>
       )}
       {error && <Alert type="error" showIcon title={error} />}
-      <Button
-        type="primary"
-        block
-        htmlType="submit"
-        loading={busy}
-        disabled={!challenge}
-      >
+      <Button type="primary" block htmlType="submit" loading={busy}>
         {purpose === "login"
           ? "手机号登录"
           : purpose === "bind"

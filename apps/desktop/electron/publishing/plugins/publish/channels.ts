@@ -42,9 +42,10 @@ const errors: Record<string, string> = {
   PAGE_TIMEOUT: "视频号页面加载超时，请重新打开",
   BROWSER_COMPONENT_UNAVAILABLE:
     "视频号专用浏览器文件不可用，请修复或更新 温度家",
-  BROWSER_PROFILE_NEWER: "当前视频号资料需要更新的浏览器，请更新 温度家",
+  BROWSER_PROFILE_NEWER:
+    "当前账号数据由更高版本的温度家生成，请先升级温度家后再操作",
   BROWSER_START_FAILED: "视频号浏览器未能启动，请检查系统权限后重试",
-  PROFILE_BUSY: "该账号的专用浏览器资料正在使用，请关闭对应账号窗口后重试",
+  PROFILE_BUSY: "该账号的浏览器窗口正在使用，请先关闭对应窗口后重试",
   LOGIN_CLOSED: "视频号窗口已关闭",
 };
 const douyinErrors: Record<string, string> = {
@@ -60,9 +61,11 @@ const douyinErrors: Record<string, string> = {
   COVER_UPLOAD_FAILED: "抖音未确认竖版封面",
   PUBLISH_BUTTON_BLOCKED: "抖音发布按钮无法点击，本次尚未提交",
   PUBLISH_TEXT_MISMATCH: "抖音页面的标题、正文或话题与任务不一致",
-  DESKTOP_ACK_TIMEOUT: "等待桌面端确认提交超时，本次尚未点击发布",
-  PUBLISH_CLICK_TIMEOUT: "点击抖音发布按钮超时，请核对作品状态",
-  RECEIPT_UNCONFIRMED: "尚未取得抖音作品回执",
+  DESKTOP_ACK_TIMEOUT: "提交前状态核对超时，本次尚未发布，请稍后重试",
+  PUBLISH_CLICK_TIMEOUT: "点击抖音发布按钮超时，请到创作者中心核对作品状态",
+  RECEIPT_UNCONFIRMED: "暂未确认抖音发布结果，请到创作者中心核对",
+  FORM_FILL_TIMEOUT: "发布页面填写标题或设置超时，请稍后重试",
+  ACCOUNT_NOT_SAVED: "请前往「设置 → 平台账号」重新登录并保存抖音发布账号",
 };
 export class ChannelsLoginExpired extends PublishingError {
   constructor() {

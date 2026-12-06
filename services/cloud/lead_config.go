@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const defaultLeadCriteria = "判断评论者是否有明确的购房、租房、卖房、出租或看房需求。有明确需求且可以合理回应时 qualified=true；不要根据昵称、头像、地区或身份特征推测。"
+const defaultLeadCriteria = "判断评论者是否有明确的购房、租房、卖房、出租或看房需求。有明确需求且可以合理回应时标记为有意向客户；不要根据昵称、头像、地区或身份特征推测。"
 const customLeadCriteriaVersion = "v2"
 
 func leadCriteriaVersion(criteria string) string {

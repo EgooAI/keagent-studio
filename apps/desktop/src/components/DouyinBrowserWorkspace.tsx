@@ -195,7 +195,7 @@ export default function DouyinBrowserWorkspace() {
             void action("account.save", { accountId: tab.accountId })
           }
         >
-          {tab.saved ? "重新检查评论账号" : "保存评论账号"}
+          {tab.saved ? "重新检查当前账号" : "保存当前抖音账号"}
         </Button>
       </div>
       {locked && (

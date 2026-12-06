@@ -194,11 +194,13 @@ export default function AccountQueue(
         <Alert
           type="warning"
           showIcon
-          title="本机私信队列已暂停"
+          title="本机私信发送已暂停"
           description={
             queue.messageResumeAvailable
-              ? "恢复后将继续执行本机已排队的私信。"
-              : undefined
+              ? "恢复后将继续发送本机已排队的私信。"
+              : hasUncertainMessage
+                ? "有私信发送结果待核实，请先核实确认后再继续发送，避免重复打扰客户。"
+                : "请在「作品与发布」确认发布队列状态后再继续。"
           }
           action={
             queue.messageResumeAvailable ? (
@@ -207,7 +209,7 @@ export default function AccountQueue(
                 loading={resuming}
                 onClick={() => void resumeMessages()}
               >
-                恢复私信队列
+                恢复发送
               </Button>
             ) : hasUncertainMessage ? (
               <Button
@@ -217,7 +219,7 @@ export default function AccountQueue(
                 查看待核实私信
               </Button>
             ) : (
-              <Link to="/publish">前往发布中心</Link>
+              <Link to="/publish">前往作品与发布</Link>
             )
           }
         />

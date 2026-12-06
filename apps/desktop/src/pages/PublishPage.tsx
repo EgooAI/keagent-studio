@@ -23,6 +23,7 @@ import {
   Select,
   Space,
   Tag,
+  Tooltip,
   type MenuProps,
 } from "antd";
 import { ArrowLeft, ChevronDown, Film, RotateCcw, Send } from "lucide-react";
@@ -611,7 +612,10 @@ function ArtifactPublishDetail({
   )
     previewStatus = "暂时无法预览成片";
   else if (video && deviceId && !canPreview)
-    previewStatus = "可通过「更多」取回已同步的成片";
+    previewStatus =
+      video.location.deviceId === deviceId
+        ? "本机视频文件已移动或丢失，请点击「更多 → 恢复视频文件」重新找回"
+        : "该成片保存在其他电脑上，请点击「更多 → 取回已同步成片」后再预览发布";
   const restoreLabels = {
     video: "恢复视频文件",
     cover: "恢复封面文件",
@@ -632,7 +636,7 @@ function ArtifactPublishDetail({
               client.resetQueries({ queryKey: previewKey, exact: true }),
               client.resetQueries({ queryKey: coverKey, exact: true }),
             ]);
-            message.success("文件已验证并恢复登记");
+            message.success("文件已检查并恢复可用");
           }),
       }))
     : [];
@@ -695,13 +699,14 @@ function ArtifactPublishDetail({
           title="请使用桌面客户端接收文件、管理账号并发布。网页版可以查看成片与记录。"
         />
       )}
-      {desktopPublishingAvailable() && !desktop.data?.resolverAvailable && (
-        <Alert
-          type="info"
-          title="等待制作侧文件解析器"
-          description="成片信息与交接可正常查看；解析器接入后才启用真实预览和发布。"
-        />
-      )}
+      {desktopPublishingAvailable() &&
+        desktop.data?.resolverAvailable === false && (
+          <Alert
+            type="info"
+            title="视频预览与发布功能暂未就绪"
+            description="当前可先查看视频标题和记录，请稍后重试或重启温度家后再发布。"
+          />
+        )}
       {error && !configuring && !reconciling && (
         <Alert
           type="error"
@@ -779,47 +784,75 @@ function ArtifactPublishDetail({
             </Tag>
             <div className="publish-review-actions">
               {approved ? (
-                <Button
-                  data-diag="ui.PublishPage.配置发布"
-                  key="configure"
-                  ref={returnFocus}
-                  type="primary"
-                  aria-label="配置发布"
-                  aria-busy={handoffQuery.isFetching}
-                  loading={handoffQuery.isFetching}
-                  disabled={!canConfigure || busy}
-                  onClick={() => {
-                    attempts.current.clear();
-                    setSubmitted([]);
-                    form.resetFields();
-                    form.setFieldsValue({
-                      platforms: [defaultPlatform],
-                      title: current.content.title,
-                      description: current.content.script,
-                      hashtags: [],
-                    });
-                    setError(undefined);
-                    setConfigurationRevision(current.review.revision);
-                  }}
-                >
-                  配置发布
-                </Button>
-              ) : (
-                <Button
-                  data-diag="ui.PublishPage.验收通过"
-                  key="approve"
-                  type="primary"
-                  disabled={
-                    !previewSource ||
-                    !assetsReadyForPublish ||
-                    playbackFailed ||
-                    busy ||
-                    artifactInUse
+                <Tooltip
+                  title={
+                    !canConfigure && !busy
+                      ? playbackFailed
+                        ? "视频播放异常，请先恢复或重新检查视频文件"
+                        : !previewSource || !assetsReadyForPublish
+                          ? "本机成片文件暂不可用，请先在「更多」中恢复文件"
+                          : "正在准备成片信息，请稍候"
+                      : undefined
                   }
-                  onClick={() => review("approved")}
                 >
-                  验收通过
-                </Button>
+                  <Button
+                    data-diag="ui.PublishPage.配置发布"
+                    key="configure"
+                    ref={returnFocus}
+                    type="primary"
+                    aria-label="配置发布"
+                    aria-busy={handoffQuery.isFetching}
+                    loading={handoffQuery.isFetching}
+                    disabled={!canConfigure || busy}
+                    onClick={() => {
+                      attempts.current.clear();
+                      setSubmitted([]);
+                      form.resetFields();
+                      form.setFieldsValue({
+                        platforms: [defaultPlatform],
+                        title: current.content.title,
+                        description: current.content.script,
+                        hashtags: [],
+                      });
+                      setError(undefined);
+                      setConfigurationRevision(current.review.revision);
+                    }}
+                  >
+                    配置发布
+                  </Button>
+                </Tooltip>
+              ) : (
+                <Tooltip
+                  title={
+                    !busy &&
+                    (!previewSource ||
+                      !assetsReadyForPublish ||
+                      playbackFailed ||
+                      artifactInUse)
+                      ? artifactInUse
+                        ? "该成片正在发布或处理中，请稍候"
+                        : playbackFailed
+                          ? "视频暂时无法播放，请先恢复视频文件"
+                          : "请等待视频预览加载完成后再验收"
+                      : undefined
+                  }
+                >
+                  <Button
+                    data-diag="ui.PublishPage.验收通过"
+                    key="approve"
+                    type="primary"
+                    disabled={
+                      !previewSource ||
+                      !assetsReadyForPublish ||
+                      playbackFailed ||
+                      busy ||
+                      artifactInUse
+                    }
+                    onClick={() => review("approved")}
+                  >
+                    验收通过
+                  </Button>
+                </Tooltip>
               )}
               {!!moreItems.length && (
                 <Dropdown trigger={["click"]} menu={{ items: moreItems }}>
@@ -1112,7 +1145,7 @@ function ArtifactPublishDetail({
           <Send size={17} aria-hidden="true" />
           <span>
             {channels
-              ? "视频号将在后台提交。如需管理员扫码，工作台会提示。"
+              ? "视频号将在后台提交。如需微信视频号管理员扫码验证，工作台会及时提示。"
               : "发布时会打开抖音浏览器，如需验证，请在窗口内完成。可见范围、下载权限和同步选项沿用页面当前设置。成片封面将上传为抖音竖封面。"}
           </span>
         </p>

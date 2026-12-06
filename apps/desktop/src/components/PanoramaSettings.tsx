@@ -191,10 +191,11 @@ export function PanoramaSettings({
             label: "编辑文案模板",
             children: (
               <>
-                <p>
-                  可用变量：
-                  {"{title} {facts} {sellingPoints} {room} {description}"}
-                  。修改后需重新生成文案。
+                <p className="muted">
+                  文案中可自动替换为房源信息：
+                  {"{title}"}（标题）、{"{facts}"}（户型面积总价）、
+                  {"{sellingPoints}"}（核心卖点）、{"{room}"}（房间名）、
+                  {"{description}"}（房源说明）。修改后需重新生成文案。
                 </p>
                 {(
                   [
@@ -230,7 +231,8 @@ export function PanoramaSettings({
                 )}
                 <Form.Item
                   hidden={config.cameraMode === "spatial"}
-                  label="平移速度"
+                  label="画面移动速度"
+                  extra="数值越大画面移动越快；默认 25 约每画面 4 秒"
                 >
                   <InputNumber
                     min={0.5}
@@ -238,7 +240,6 @@ export function PanoramaSettings({
                     step={0.5}
                     value={config.speed}
                     onChange={(speed) => patch({ speed: speed ?? 4 })}
-                    addonAfter="%/秒"
                   />
                 </Form.Item>
                 <Form.Item label="画幅">
@@ -261,7 +262,7 @@ export function PanoramaSettings({
                     onChange={(resolution) => patch({ resolution })}
                   />
                 </Form.Item>
-                <Form.Item label="句级字幕">
+                <Form.Item label="显示字幕">
                   <Switch
                     checked={config.subtitles}
                     onChange={(subtitles) => patch({ subtitles })}

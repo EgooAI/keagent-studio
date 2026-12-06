@@ -27,7 +27,7 @@ func TestRespondPreservesBusinessErrors(t *testing.T) {
 		{"validation", fail(422, "请选择房源"), 422, "请选择房源", ""},
 		{"exchange", exchangeFail(409, "CONFLICT", "成片已更新"), 409, "成片已更新", "CONFLICT"},
 		{"provider", providerHTTPError{fault: fault{502, "配音服务返回错误"}}, 502, "配音服务返回错误", ""},
-		{"unknown", fmt.Errorf("private database connection details"), 500, "业务服务错误", ""},
+		{"unknown", fmt.Errorf("private database connection details"), 500, "服务暂时繁忙，请稍后重试", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			w := httptest.NewRecorder()

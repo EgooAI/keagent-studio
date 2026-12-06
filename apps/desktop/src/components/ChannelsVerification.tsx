@@ -59,8 +59,8 @@ function VerificationTask({
         title="视频号发布等待实名验证"
         description={
           title
-            ? `请管理员为《${title}》扫码。验证通过后将继续发布。`
-            : "请管理员扫码，验证通过后将继续发布。"
+            ? `请微信视频号管理员为《${title}》扫码验证，验证通过后将继续发布。`
+            : "请微信视频号管理员扫码验证，验证通过后将继续发布。"
         }
         action={
           <Button
@@ -104,7 +104,7 @@ function VerificationTask({
         ) : image ? (
           <div className="channels-verification-code">
             <img src={image} alt="当前发布任务的视频号实名验证二维码" />
-            <p>请管理员使用微信扫码并按手机提示完成验证。</p>
+            <p>请微信视频号管理员使用微信扫码并按手机提示完成验证。</p>
             <Button
               data-diag="ui.ChannelsVerification.刷新二维码"
               type="link"

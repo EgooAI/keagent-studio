@@ -62,6 +62,7 @@ const {
   taskContext,
   failureKind,
 } = require("../observability.cjs");
+const { formatUserError } = require("../user-errors.cjs");
 function removeOpeningScratch(scratch) {
   // Cleanup can fail after a successful save or while reporting the original error.
   return openingStep("opening_cleanup", () =>
@@ -224,6 +225,20 @@ class PanoramaWorkflow {
       this.pinCache(path.join(this.directory(owner), relative));
     return `keagent://media/${owner}/${relative}`;
   }
+  vrImportStatus(owner, propertyId) {
+    const job = this.vrImports.get(owner + ":" + propertyId);
+    if (!job?.status) return undefined;
+    const phase = job.status.phase;
+    if (
+      job.pending ||
+      phase === "downloading" ||
+      phase === "converting" ||
+      phase === "saving" ||
+      phase === "failed"
+    )
+      return { ...job.status };
+    return undefined;
+  }
   withPropertyCovers(userId, properties) {
     const owner = this.owner(userId);
     let imports;
@@ -244,10 +259,24 @@ class PanoramaWorkflow {
       const hasPanorama =
         scenes.some((scene) => !scene.kind || scene.kind === "panorama") ||
         !!property.panoramas?.length;
+      const vrImport = this.vrImportStatus(owner, property.id);
+      const vrActive =
+        vrImport &&
+        ["downloading", "converting", "saving"].includes(vrImport.phase);
+      const vrFailed = vrImport?.phase === "failed";
+      const importStatus =
+        property.sample || hasPanorama
+          ? "ready"
+          : vrActive
+            ? "importing"
+            : vrFailed
+              ? "import_failed"
+              : "incomplete";
       return {
         ...property,
         image,
-        importStatus: property.sample || hasPanorama ? "ready" : "incomplete",
+        importStatus,
+        ...(vrImport ? { vrImport } : {}),
       };
     });
   }
@@ -2716,8 +2745,8 @@ class PanoramaWorkflow {
             ? "interrupted"
             : failureKind(error, job.stage);
           job.error = signal.aborted
-            ? "任务已中断；可重试并复用已完成素材"
-            : error.message;
+            ? "任务已中断；可点击重试并继续使用已完成素材"
+            : formatUserError(error, "视频制作失败，请稍后重试");
         }
         this.persist(owner);
       })
@@ -2818,7 +2847,7 @@ class PanoramaWorkflow {
         job.status = {
           ...job.status,
           phase: "failed",
-          error: error.message || "导入失败",
+          error: formatUserError(error, "VR 全景图获取失败，请稍后重试"),
         };
         throw error;
       })

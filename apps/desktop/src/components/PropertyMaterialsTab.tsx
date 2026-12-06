@@ -80,14 +80,14 @@ export function PropertyMaterialsTab({
         </div>
       )}
       {vrFragments.length > 0 && (
-        <section aria-label="单方向原图">
-          <h3>单方向原图（{vrFragments.length} 张）</h3>
+        <section aria-label="单视角画面">
+          <h3>单视角画面（{vrFragments.length} 张）</h3>
           <ul className="property-material-gallery">
             {vrFragments.map(({ index, face, url }) => (
               <MaterialThumbnail
                 key={index + "-" + face}
                 src={url}
-                label={`机位 ${index + 1} · ${({ front: "前", back: "后", left: "左", right: "右", up: "上", down: "下" } as Record<string, string>)[face] ?? face}方`}
+                label={`拍摄点 ${index + 1} · ${({ front: "正", back: "背", left: "左", right: "右", up: "顶", down: "地" } as Record<string, string>)[face] ?? ""}面`}
               />
             ))}
           </ul>

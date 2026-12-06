@@ -121,7 +121,7 @@ func (v *jwtVerifier) key(ctx context.Context, kid string) (ed25519.PublicKey, e
 func (v *jwtVerifier) verify(ctx context.Context, raw string) (accessClaims, error) {
 	var claims accessClaims
 	if len(raw) > 16384 {
-		return claims, fail(401, "无效的 Access Token")
+		return claims, fail(401, "登录状态无效，请重新登录")
 	}
 	_, err := jwt.ParseWithClaims(raw, &claims, func(token *jwt.Token) (any, error) {
 		kid, _ := token.Header["kid"].(string)
@@ -131,10 +131,10 @@ func (v *jwtVerifier) verify(ctx context.Context, raw string) (accessClaims, err
 		return v.key(ctx, kid)
 	}, jwt.WithValidMethods([]string{"EdDSA"}), jwt.WithIssuer(v.issuer), jwt.WithAudience(v.audience), jwt.WithExpirationRequired(), jwt.WithIssuedAt(), jwt.WithLeeway(5*time.Second), jwt.WithStrictDecoding())
 	if errors.Is(err, errJWKSUnavailable) {
-		return claims, fail(503, "认证公钥暂不可用")
+		return claims, fail(503, "登录校验服务暂时繁忙，请稍后重试")
 	}
 	if err != nil || claims.Subject == "" || claims.SessionID == "" || claims.IssuedAt == nil || claims.ExpiresAt == nil || !claims.ExpiresAt.After(claims.IssuedAt.Time) || claims.ExpiresAt.Sub(claims.IssuedAt.Time) > 5*time.Minute {
-		return claims, fail(401, "Access Token 无效或已过期")
+		return claims, fail(401, "登录状态已失效，请重新登录")
 	}
 	return claims, nil
 }
@@ -146,7 +146,7 @@ func (s *server) authenticate(r *http.Request, body []byte) (actor, error) {
 	var a actor
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || s.jwt == nil {
-		return a, fail(401, "请使用 Access Token 登录")
+		return a, fail(401, "登录状态已失效，请重新登录")
 	}
 	claims, err := s.jwt.verify(r.Context(), parts[1])
 	if err != nil {

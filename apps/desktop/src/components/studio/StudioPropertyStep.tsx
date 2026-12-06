@@ -2,6 +2,7 @@ import { thumbnailURL } from "../MediaPreview";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  App,
   Button,
   Empty,
   Input,
@@ -9,17 +10,21 @@ import {
   Segmented,
   Select,
   Spin,
+  Tooltip,
 } from "antd";
 import {
+  AlertCircle,
   Building2,
   Check,
   CheckCircle2,
+  Loader2,
   Plus,
   Search,
   Sparkles,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { Property } from "@keagent/shared-types";
+import { vrProgressText } from "../../lib/propertyVr";
 import {
   factoryRequest,
   type FactoryProperties,
@@ -42,6 +47,7 @@ export function StudioPropertyStep({
   onChange,
   onProperties,
 }: StudioPropertyStepProps) {
+  const { message } = App.useApp();
   const [search, setSearch] = useState("");
   const [district, setDistrict] = useState<string>();
   const [material, setMaterial] = useState<"all" | "ready">("all");
@@ -58,6 +64,10 @@ export function StudioPropertyStep({
       }),
     retry: false,
     placeholderData: (prev) => prev,
+    refetchInterval: (q) =>
+      q.state.data?.rows?.some((r) => r.importStatus === "importing")
+        ? 2000
+        : false,
   });
 
   const rows = query.data?.rows;
@@ -75,9 +85,26 @@ export function StudioPropertyStep({
     if (disabled) return;
     if (selectedSet.has(row.id)) {
       onChange(selectedIds.filter((id) => id !== row.id));
-    } else {
-      onChange([...selectedIds, row.id]);
+      return;
     }
+    const ready = row.importStatus === "ready" || row.sample;
+    if (!ready) {
+      if (row.importStatus === "importing") {
+        void message.info(
+          "这套房源的 VR 全景图正在后台下载，完成后会自动变为可选，请稍候",
+        );
+      } else if (row.importStatus === "import_failed") {
+        void message.warning(
+          "这套房源的 VR 全景图获取失败，请先到房源详情页重新获取",
+        );
+      } else {
+        void message.warning(
+          "这套房源还没有导入 VR 全景图，请先到房源详情页导入后再制作视频",
+        );
+      }
+      return;
+    }
+    onChange([...selectedIds, row.id]);
   }
 
   return (
@@ -177,82 +204,107 @@ export function StudioPropertyStep({
               const inv = inventoryMap.get(row.id);
               const cover = row.image || inv?.image;
               const ready = row.importStatus === "ready" || row.sample;
+              const importing = row.importStatus === "importing";
+              const importFailed = row.importStatus === "import_failed";
+              const unreadyHint = importing
+                ? "正在后台下载 VR 全景图，完成后自动可选"
+                : importFailed
+                  ? "VR 全景图获取失败，请前往房源详情重新获取"
+                  : "未导入 VR 全景图，请前往房源详情导入";
               return (
-                <button
-                  key={row.id}
-                  type="button"
-                  disabled={disabled}
-                  className={`wizard-property-card${selected ? " is-selected" : ""}${!ready ? " is-unready" : ""}`}
-                  aria-pressed={selected}
-                  onClick={() => toggle(row)}
-                >
-                  <div className="wizard-property-cover">
-                    {cover ? (
-                      <img
-                        src={thumbnailURL(cover)}
-                        alt={row.title}
-                        loading="lazy"
-                      />
-                    ) : (
-                      <div className="wizard-property-placeholder">
-                        <Building2 size={28} />
-                        <span>暂无实景图</span>
-                      </div>
-                    )}
-                    <span
-                      className={`wizard-material-badge${ready ? " is-ready" : ""}`}
-                    >
-                      {row.sample ? (
-                        <>
-                          <Sparkles size={12} /> 测试样板房
-                        </>
-                      ) : ready ? (
-                        <>
-                          <CheckCircle2 size={12} /> VR 素材就绪
-                        </>
+                <Tooltip key={row.id} title={!ready ? unreadyHint : undefined}>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    className={`wizard-property-card${selected ? " is-selected" : ""}${!ready ? " is-unready" : ""}`}
+                    aria-pressed={selected}
+                    onClick={() => toggle(row)}
+                  >
+                    <div className="wizard-property-cover">
+                      {cover ? (
+                        <img
+                          src={thumbnailURL(cover)}
+                          alt={row.title}
+                          loading="lazy"
+                        />
                       ) : (
-                        "缺少 VR 素材"
+                        <div className="wizard-property-placeholder">
+                          <Building2 size={28} />
+                          <span>暂无实景图</span>
+                        </div>
                       )}
-                    </span>
-                    <span
-                      className={`wizard-check-circle${selected ? " is-checked" : ""}`}
-                      aria-hidden="true"
-                    >
-                      {selected && <Check size={14} strokeWidth={2.8} />}
-                    </span>
-                  </div>
-                  <div className="wizard-property-body">
-                    <div className="wizard-property-head">
-                      <strong title={row.community || row.title}>
-                        {row.community || row.title}
-                      </strong>
-                      {row.priceCents > 0 && (
-                        <span className="wizard-property-price">
-                          {formatPrice(row.priceCents)}
-                        </span>
-                      )}
-                    </div>
-                    <p className="wizard-property-specs">
-                      {[
-                        row.layout,
-                        row.areaSqm > 0 && `${row.areaSqm}㎡`,
-                        row.district,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ") || row.title}
-                    </p>
-                    <div className="wizard-property-foot">
-                      <small>
-                        {row.propertyNumber
-                          ? `房源号 ${row.propertyNumber}`
-                          : "本地房源"}
-                      </small>
-                      <span className="wizard-pick-hint">
-                        {selected ? "已入选本批" : "点击选中"}
+                      <span
+                        className={`wizard-material-badge${ready ? " is-ready" : ""}`}
+                      >
+                        {row.sample ? (
+                          <>
+                            <Sparkles size={12} /> 测试样板房
+                          </>
+                        ) : ready ? (
+                          <>
+                            <CheckCircle2 size={12} /> VR 素材就绪
+                          </>
+                        ) : importing ? (
+                          <>
+                            <Loader2 size={12} className="spin-icon" />{" "}
+                            {vrProgressText(row.vrImport)}
+                          </>
+                        ) : importFailed ? (
+                          <>
+                            <AlertCircle size={12} /> VR 获取失败
+                          </>
+                        ) : (
+                          "未导入全景图"
+                        )}
+                      </span>
+                      <span
+                        className={`wizard-check-circle${selected ? " is-checked" : ""}`}
+                        aria-hidden="true"
+                      >
+                        {selected && <Check size={14} strokeWidth={2.8} />}
                       </span>
                     </div>
-                  </div>
-                </button>
+                    <div className="wizard-property-body">
+                      <div className="wizard-property-head">
+                        <strong title={row.community || row.title}>
+                          {row.community || row.title}
+                        </strong>
+                        {row.priceCents > 0 && (
+                          <span className="wizard-property-price">
+                            {formatPrice(row.priceCents)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="wizard-property-specs">
+                        {[
+                          row.layout,
+                          row.areaSqm > 0 && `${row.areaSqm}㎡`,
+                          row.district,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || row.title}
+                      </p>
+                      <div className="wizard-property-foot">
+                        <small>
+                          {row.propertyNumber
+                            ? `房源号 ${row.propertyNumber}`
+                            : "本地房源"}
+                        </small>
+                        <span className="wizard-pick-hint">
+                          {selected
+                            ? "已入选本批"
+                            : importing
+                              ? "获取中，请稍候"
+                              : importFailed
+                                ? "需重新获取"
+                                : !ready
+                                  ? "需先导入 VR 图"
+                                  : "点击选中"}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                </Tooltip>
               );
             })}
           </div>

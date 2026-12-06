@@ -207,14 +207,19 @@ async def set_portrait_cover(page, form):
     raise DouyinError("COVER_UPLOAD_FAILED")
 
 
-async def fill_form(page, job, emit):
+async def fill_form(page, job, emit, step_state=None):
+    def mark(step):
+        if step_state is not None:
+            step_state["step"] = step
+        emit("step", step=step)
+
     data = job["input"]
     form = DouyinForm()
     form.thumbnail_portrait_path = job["coverPath"]
     form.thumbnail_landscape_path = None
     if not all(Path(job[key]).is_file() for key in ("videoPath", "coverPath")):
         raise DouyinError("MEDIA_UNAVAILABLE")
-    emit("step", step="upload_video")
+    mark("upload_video")
     await ui(page.goto, HOME + "/creator-micro/content/upload", wait_until="domcontentloaded")
     video_input = page.locator('input[type=file][accept*="video"],input.upload-btn-input').first
     upload_button = page.get_by_role("button", name="上传视频", exact=True)
@@ -229,7 +234,7 @@ async def fill_form(page, job, emit):
     if await failed.is_visible():
         raise DouyinError("VIDEO_UPLOAD_FAILED")
     emit("progress", value=45)
-    emit("step", step="fill_publish_form")
+    mark("fill_publish_form")
     tags = [tag.lstrip("#") for tag in data["hashtags"]]
     title = page.locator('input[placeholder*="填写作品标题"]').first
     await ui(title.wait_for, state="visible")
@@ -245,10 +250,14 @@ async def fill_form(page, job, emit):
         await page.keyboard.insert_text(" ".join(filter(None, [data["description"], *("#" + tag for tag in tags)])))
     await ui(expect(title).to_have_value, data["title"])
     emit("progress", value=55)
-    emit("step", step="upload_cover")
+    mark("upload_cover")
     try:
         await set_portrait_cover(page, form)
     except (RuntimeError, BrowserError) as error:
+        if page.is_closed():
+            raise DouyinError("LOGIN_CLOSED") from error
+        if isinstance(error, BrowserTimeout):
+            raise DouyinError("PAGE_TIMEOUT") from error
         raise DouyinError("COVER_UPLOAD_FAILED") from error
     scheduled = data.get("scheduledAt")
     if scheduled is None:
@@ -259,7 +268,7 @@ async def fill_form(page, job, emit):
                 raise DouyinError("SCHEDULE_TIME_MISMATCH")
             await ui(immediate.check)
     else:
-        emit("step", step="set_scheduled_time")
+        mark("set_scheduled_time")
         when = datetime.fromtimestamp(scheduled, timezone(timedelta(hours=8)))
         if await page.locator('[class^="radio"]').filter(has_text="定时发布").count():
             await form.set_schedule_time_douyin(page, when)
@@ -273,7 +282,7 @@ async def fill_form(page, job, emit):
         except AssertionError as error:
             raise DouyinError("SCHEDULE_TIME_MISMATCH") from error
     emit("progress", value=80)
-    emit("step", step="wait_publish_ready")
+    mark("wait_publish_ready")
     try:
         await ui(expect(page.get_by_role("button", name="发布", exact=True)).to_be_enabled, timeout=READY_TIMEOUT_MS)
     except AssertionError as error:
@@ -288,16 +297,18 @@ async def wait_for_challenge(page, stage="preflight"):
 
 
 async def prepare(page, job, emit, visible):
+    step_state = {"step": "upload_video"}
+    timeout_code = lambda: "VIDEO_UPLOAD_TIMEOUT" if step_state["step"] == "upload_video" else "FORM_FILL_TIMEOUT"
     if visible:
         try:
-            return await wait_active(lambda: fill_form(page, job, emit), 360)
+            return await wait_active(lambda: fill_form(page, job, emit, step_state), 360)
         except asyncio.TimeoutError as error:
-            raise DouyinError("VIDEO_UPLOAD_TIMEOUT") from error
-    tasks = {asyncio.create_task(fill_form(page, job, emit)), asyncio.create_task(wait_for_challenge(page))}
+            raise DouyinError(timeout_code()) from error
+    tasks = {asyncio.create_task(fill_form(page, job, emit, step_state)), asyncio.create_task(wait_for_challenge(page))}
     try:
         done, _ = await asyncio.wait(tasks, timeout=360, return_when=asyncio.FIRST_COMPLETED)
         if not done:
-            raise DouyinError("VIDEO_UPLOAD_TIMEOUT")
+            raise DouyinError(timeout_code())
         for task in done:
             task.result()
     finally:
@@ -487,8 +498,6 @@ async def perform_on_page(context, page, job, commands, emit, visible):
     try:
         await ui(page.goto, HOME + "/", wait_until="domcontentloaded", wait_after=False)
     except BrowserError as error:
-        if action not in ("login", "manage", "check"):
-            raise
         if page.is_closed():
             raise DouyinError("LOGIN_CLOSED") from error
         raise DouyinError("PAGE_TIMEOUT" if isinstance(error, BrowserTimeout) else "LOGIN_PAGE_UNAVAILABLE") from error
@@ -518,7 +527,7 @@ async def perform_on_page(context, page, job, commands, emit, visible):
         await page.wait_for_event("close", timeout=0)
         return {"event": "closed"}
     if not job.get("expectedAccountId"):
-        raise DouyinError("ACCOUNT_MISMATCH")
+        raise DouyinError("ACCOUNT_NOT_SAVED")
     await prepare(page, job, emit, visible)
     identity = await submit_once(page, job, commands, emit)
     return {"event": "accepted", "externalId": identity}

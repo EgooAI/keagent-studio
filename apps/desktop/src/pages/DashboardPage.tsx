@@ -259,25 +259,25 @@ export default function DashboardPage() {
       <section className="command-quick-strip" aria-label="核心工作流快捷入口">
         <Link to="/properties?import=1" className="command-flow-card">
           <div>
-            <span className="command-flow-step">Step 01 · 素材</span>
-            <strong>房源与 VR 全景入库</strong>
-            <p>支持贝壳链接采集、本机 VR 全景导入与素材整理</p>
+            <span className="command-flow-step">第 1 步 · 素材</span>
+            <strong>导入房源与 VR 全景</strong>
+            <p>支持贝壳链接导入、本机 VR 全景导入与素材整理</p>
           </div>
           <ArrowRight size={18} aria-hidden="true" />
         </Link>
         <Link to="/studio/create" className="command-flow-card">
           <div>
-            <span className="command-flow-step">Step 02 · 核对与渲染</span>
-            <strong>选镜 · 封面预演 · 统一核对</strong>
-            <p>生成前预览封面渲染样式并严控标题口播字数，确认再合成</p>
+            <span className="command-flow-step">第 2 步 · 核对与制作</span>
+            <strong>选景 · 封面预览 · 统一核对</strong>
+            <p>制作前预览封面效果并核对标题与口播字数，确认后再制作</p>
           </div>
           <ArrowRight size={18} aria-hidden="true" />
         </Link>
         <Link to="/publish" className="command-flow-card">
           <div>
-            <span className="command-flow-step">Step 03 · 分发与获客</span>
-            <strong>成片验收与平台分发</strong>
-            <p>一键推送抖音、视频号草稿，联动 AI 获客追踪意向评论</p>
+            <span className="command-flow-step">第 3 步 · 发布与获客</span>
+            <strong>成片验收与平台发布</strong>
+            <p>一键发布到抖音、视频号，联动 AI 获客追踪意向评论</p>
           </div>
           <ArrowRight size={18} aria-hidden="true" />
         </Link>
@@ -290,7 +290,7 @@ export default function DashboardPage() {
         >
           <h2 id="dashboard-todos-title">待你核对与处理</h2>
           <p className="dashboard-counts">
-            {pendingReviewCount} 条待渲染前核对 · {activeCount} 条正在处理中
+            {pendingReviewCount} 条待制作前核对 · {activeCount} 条正在处理中
           </p>
           {isDesktop ? (
             desktopTodos.length ? (
@@ -316,12 +316,12 @@ export default function DashboardPage() {
                           <strong>{row.propertyTitle}</strong>
                           <span>
                             {review
-                              ? `${row.templateName} · 封面与文案已就绪，核对无误即可开始渲染`
-                              : `${row.templateName} · 成片已完成，可验收并推送发布`}
+                              ? `${row.templateName} · 封面与文案已就绪，核对无误即可开始制作`
+                              : `${row.templateName} · 成片已完成，可验收并发布`}
                           </span>
                         </span>
                         <span className="dashboard-action">
-                          {review ? "统一核对并渲染" : "验收成片"}{" "}
+                          {review ? "核对并开始制作" : "验收成片"}{" "}
                           <ArrowUpRight aria-hidden="true" size={16} />
                         </span>
                       </Link>
@@ -331,8 +331,8 @@ export default function DashboardPage() {
               </ul>
             ) : (
               <div className="dashboard-empty">
-                <h3>当前队列清爽无积压</h3>
-                <p>直接启动视频创作，或先前往房源库导入新房源。</p>
+                <h3>暂时没有待处理的视频任务</h3>
+                <p>可以直接开始创作新视频，或先前往房源库导入新房源。</p>
               </div>
             )
           ) : demoTodos.length ? (

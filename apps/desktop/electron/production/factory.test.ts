@@ -629,7 +629,7 @@ describe("simple video factory", () => {
         },
         property,
       ),
-    ).rejects.toThrow("补充素材");
+    ).rejects.toThrow("还没有 VR 全景图");
   });
   it("attaches imported files to an owned property and makes them available to the two-choice flow", async () => {
     const { workflow, property, config, bytes } = await fixture();
@@ -807,7 +807,7 @@ describe("simple video factory", () => {
           config: { ...draft.config, ...invalid },
           segments: draft.segments,
         }),
-      ).rejects.toThrow("超出范围");
+      ).rejects.toThrow("超出允许范围");
     const saved = await workflow.handle("a", "save", {
       id: draft.id,
       revision: draft.revision,
@@ -977,5 +977,62 @@ describe("simple video factory", () => {
     expect(
       after.rows.find((r: any) => r.id === "archive-failed-task-1")?.error,
     ).toBe("上传云库失败");
+  });
+
+  it("reports importing and import_failed VR status clearly instead of missing materials", async () => {
+    const { workflow, property } = await fixture();
+    const owner = workflow.owner("a");
+    const unready = { ...property, id: "vr-loading-prop", panoramas: [] };
+    workflow.vrImports.set(owner + ":" + unready.id, {
+      pending: Promise.resolve(),
+      status: { phase: "downloading", completed: 3, total: 8 },
+    });
+
+    const covered = workflow.withPropertyCovers("a", [unready])[0];
+    expect(covered.importStatus).toBe("importing");
+    expect(covered.vrImport).toEqual({
+      phase: "downloading",
+      completed: 3,
+      total: 8,
+    });
+
+    workflow.factoryProperties = async () => ({
+      rows: [{ ...unready, importStatus: "incomplete" }],
+      total: 1,
+      page: 1,
+      districts: [],
+    });
+    const list = await workflow.handle("a", "factory-properties", { page: 1 });
+    expect(list.rows[0].importStatus).toBe("importing");
+    expect(list.rows[0].vrImport).toEqual({
+      phase: "downloading",
+      completed: 3,
+      total: 8,
+    });
+
+    await expect(
+      workflow.handle("a", "factory-materials", { propertyId: unready.id }),
+    ).rejects.toMatchObject({
+      code: "VR_IMPORT_IN_PROGRESS",
+      message: expect.stringContaining("VR 全景图正在获取中"),
+    });
+
+    workflow.vrImports.set(owner + ":" + unready.id, {
+      status: {
+        phase: "failed",
+        completed: 3,
+        total: 8,
+        error: "网络中断",
+      },
+    });
+    expect(workflow.withPropertyCovers("a", [unready])[0].importStatus).toBe(
+      "import_failed",
+    );
+    await expect(
+      workflow.handle("a", "factory-materials", { propertyId: unready.id }),
+    ).rejects.toMatchObject({
+      code: "VR_IMPORT_FAILED",
+      message: expect.stringContaining("上次获取失败"),
+    });
   });
 });

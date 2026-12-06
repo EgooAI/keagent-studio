@@ -100,7 +100,7 @@ async function readCubeFaces(dir, scene, assertCurrent, signal) {
   if (!station) {
     ensure(
       !scene.spatial || !scene.views || scene.views.front !== scene.asset,
-      "此机位缺少原始六面图，请重新获取 VR 素材",
+      "该拍摄点的 VR 全景图不完整，请重新获取 VR 素材",
     );
     return null;
   }
@@ -115,7 +115,7 @@ async function readCubeFaces(dir, scene, assertCurrent, signal) {
     ) {
       ensure(
         scene.asset !== scene.views?.front,
-        "此机位缺少原始六面图，请重新获取 VR 素材",
+        "该拍摄点的 VR 全景图不完整，请重新获取 VR 素材",
       );
       return null;
     }

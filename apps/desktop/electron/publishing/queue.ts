@@ -14,6 +14,7 @@ import {
   type DouyinQueueRow,
 } from "@keagent/shared-types";
 import { PublishingError, type PublishingIdentity } from "./core";
+import { desktopErrorMessage } from "./errors";
 import { atomicJSON } from "./files";
 
 import {
@@ -1312,7 +1313,9 @@ export class PublishQueue {
           entry.errorCode = code;
           if (entry.kind !== "message")
             entry.errorMessage =
-              error instanceof Error ? error.message : undefined;
+              error instanceof PublishingError
+                ? error.message
+                : desktopErrorMessage(error);
           if (entry.kind !== "message" && !entry.recordId) {
             const accountBlocked = [
               "LOGIN_REQUIRED",

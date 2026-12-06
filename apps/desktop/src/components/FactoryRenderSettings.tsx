@@ -5,7 +5,13 @@ export const renderKeys = ["speed", "rate"] as const;
 export type RenderSettings = Pick<PanoramaConfig, (typeof renderKeys)[number]>;
 export type RenderEdits = Partial<Record<keyof RenderSettings, string>>;
 const fields = {
-  speed: { label: "平移速度", unit: "%/秒", min: 0.5, max: 45, step: 0.5 },
+  speed: {
+    label: "画面移动速度",
+    unit: "默认 25 约每画面 4 秒",
+    min: 0.5,
+    max: 45,
+    step: 0.5,
+  },
   rate: { label: "配音语速", unit: "倍", min: 0.5, max: 2, step: 0.1 },
 };
 
@@ -20,7 +26,7 @@ export function renderSettingsError(edits: RenderEdits, spatial = false) {
       value < field.min ||
       value > field.max
     )
-      return `请填写${field.min}–${field.max}${field.unit}的${field.label}，或恢复模板值。`;
+      return `请填写 ${field.min}–${field.max} 范围内的${field.label}，或恢复模板值。`;
   }
   return "";
 }

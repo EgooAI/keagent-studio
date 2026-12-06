@@ -43,3 +43,35 @@ test("auth CORS preserves cookies and rejects untrusted origins and headers", as
     assert.equal(result.status, status);
   }
 });
+
+test("authResponse localizes Better Auth English error messages into Chinese", async () => {
+  const res = await authResponse(
+    new Request("http://127.0.0.1:18080/api/auth/sign-in/email", {
+      method: "POST",
+    }),
+    () =>
+      Response.json(
+        {
+          code: "INVALID_EMAIL_OR_PASSWORD",
+          message: "Invalid email or password",
+        },
+        { status: 401 },
+      ),
+  );
+  assert.equal(res.status, 401);
+  const body = await res.json();
+  assert.equal(body.message, "手机号/邮箱或密码错误，请核对后重试");
+
+  const rateLimited = await authResponse(
+    new Request("http://127.0.0.1:18080/api/auth/phone/send", {
+      method: "POST",
+    }),
+    () =>
+      Response.json(
+        { message: "Too many requests. Please try again later." },
+        { status: 429 },
+      ),
+  );
+  assert.equal(rateLimited.status, 429);
+  assert.equal((await rateLimited.json()).message, "操作过于频繁，请稍后再试");
+});

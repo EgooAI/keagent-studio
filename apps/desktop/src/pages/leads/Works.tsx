@@ -382,9 +382,9 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
                       : "—",
                 },
                 {
-                  title: "来源授权",
+                  title: "评论读取权限",
                   key: "grant",
-                  width: 95,
+                  width: 108,
                   render: (_, w) =>
                     w.cloud ? (
                       <Tag
@@ -397,7 +397,7 @@ function WorksView({ accountId, accountName, platform, canOperate }: Props) {
                         {grants[w.cloud.sourceState]}
                       </Tag>
                     ) : (
-                      "待查询"
+                      "未开启"
                     ),
                 },
                 {

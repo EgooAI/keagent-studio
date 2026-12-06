@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -30,7 +29,13 @@ func (e providerHTTPError) Unwrap() error { return e.fault }
 
 func providerResponseFailure(response *http.Response) providerHTTPError {
 	status := response.StatusCode
-	err := providerHTTPError{fault: fault{502, fmt.Sprintf("供应商 HTTP %d；请检查云端配置，提交结果请先核对", status)}, httpStatus: status}
+	message := "云端智能服务暂时繁忙，请稍后重试"
+	if status == 429 {
+		message = "当前使用人数较多，请稍后重试"
+	} else if status == 401 || status == 403 {
+		message = "云端智能服务暂不可用，请联系管理员处理"
+	}
+	err := providerHTTPError{fault: fault{502, message}, httpStatus: status}
 	var payload struct {
 		Code      json.RawMessage `json:"code"`
 		RequestID string          `json:"request_id"`

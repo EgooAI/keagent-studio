@@ -295,7 +295,12 @@ async def perform_action(context, job, commands):
     return {"event": "accepted"}
 
 
+current_platform = "channels"
+
+
 async def run_job(job, commands):
+    global current_platform
+    current_platform = job.get("platform") or "channels"
     action = job["action"]
     if action not in ("check", "login", "manage", "publish"):
         raise ValueError("未知的视频号操作")
@@ -439,12 +444,20 @@ def report_error(error):
         return
     # Driver exceptions may include local filenames, raw URLs or private page content.
     public_types = (RuntimeError, TimeoutError, ValueError, FileNotFoundError)
-    message = str(error) if type(error) in public_types else "无法完成视频号浏览器操作"
+    platform_label = "抖音" if current_platform == "douyin" else "视频号"
+    message = str(error) if type(error) in public_types else f"无法完成{platform_label}浏览器操作，请稍后重试"
     code = "EXECUTION_FAILED"
-    if isinstance(error, RuntimeError) and message.startswith("视频号 cookie 已失效"):
+    if isinstance(error, RuntimeError) and ("cookie" in message.lower() and "失效" in message):
         code = "LOGIN_REQUIRED"
+        message = f"{platform_label}登录状态已失效，请前往「设置 → 平台账号」重新登录"
     elif isinstance(error, TimeoutError) and message == "等待视频号管理员实名验证超时":
         code = "VERIFICATION_REQUIRED"
+    elif isinstance(error, TimeoutError) or "上传超时" in message:
+        code = "VIDEO_UPLOAD_TIMEOUT"
+        message = f"{platform_label}视频上传超时，请检查网络后重试"
+    elif "上传失败" in message or "连续失败" in message:
+        code = "VIDEO_UPLOAD_FAILED"
+        message = f"{platform_label}视频上传失败，请检查网络和视频文件后重试"
     emit("error", code=code, message=message)
 
 

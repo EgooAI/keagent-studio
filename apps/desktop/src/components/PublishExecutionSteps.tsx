@@ -18,7 +18,7 @@ const primaryLabels: Record<string, string> = {
   wait_publish_ready: "等待页面可提交",
   submit_page_request: "提交抖音发布",
   verify_publish_form: "核对发布文案和时间",
-  wait_desktop_ack: "等待桌面端确认提交",
+  wait_desktop_ack: "提交前状态核对",
   click_publish_button: "点击抖音发布按钮",
   verify_publish_receipt: "核验抖音提交结果",
 };
@@ -28,13 +28,13 @@ const detailLabels: Record<string, string> = {
   set_visibility: "设置作品可见范围",
   set_download: "设置下载权限",
   set_schedule: "选择发布方式",
-  safety_precheck_unavailable: "抖音预检不可用",
-  wait_page_navigation: "等待网页跳转",
-  wait_page_control: "等待页面控件",
-  click_page_control: "操作页面控件",
-  upload_media: "选择本地素材",
-  input_text: "输入文字",
-  press_key: "发送按键",
+  safety_precheck_unavailable: "抖音内容预检不可用",
+  wait_page_navigation: "等待页面跳转",
+  wait_page_control: "等待页面加载",
+  click_page_control: "操作发布页面",
+  upload_media: "选择本地视频/封面",
+  input_text: "填写标题与文案",
+  press_key: "确认页面输入",
 };
 
 interface Step extends DouyinPublishLog {

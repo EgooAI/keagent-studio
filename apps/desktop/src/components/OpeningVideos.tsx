@@ -86,9 +86,9 @@ export function OpeningVideos() {
       </Modal>
       <h2>开场视频库</h2>
       <p className="muted">
-        开场视频可保存到个人素材库，制作时手动选择。支持 2–30 秒、50 MB 以内的
-        MP4、MOV 或
-        MKV。配置云存储后，已保存的视频会同步；字幕识别仅将原声音轨提交至阿里云百炼。
+        开场视频可保存到个人素材库，制作视频时选用。支持 2–30 秒、50 MB 以内的
+        MP4、MOV 或 MKV
+        视频；开启云同步后会自动同步到云端，字幕识别仅提交视频原声。
       </p>
       {!window.desktop && (
         <Alert type="info" showIcon title="请在桌面客户端管理开场视频" />
@@ -257,7 +257,7 @@ export function OpeningVideos() {
                         }
                       }}
                     >
-                      导出原声 WAV
+                      提取原声（用于复刻声音）
                     </Button>
                     <OpeningCaptions
                       clip={clip}

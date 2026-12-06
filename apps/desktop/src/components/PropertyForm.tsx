@@ -178,7 +178,9 @@ export function PropertyForm({
             });
             message.warning(`房源已保存，全景图导入失败（${reason}）。`, 8);
           });
-        message.success("房源已保存，可在制作素材中查看 VR 导入进度");
+        message.success(
+          "房源已保存，正在后台下载 VR 全景图，下载完成后即可制作视频（可在房源详情查看进度）",
+        );
       } else {
         message.success(
           property ? "房源资料已更新" : "房源已保存，可继续添加素材",
@@ -354,7 +356,8 @@ export function PropertyForm({
         </div>
         {!property && (
           <p className="muted">
-            保存后可在详情页添加室内照片、全景原图和户型图。
+            保存后可在房源详情页导入 VR
+            全景图和户型图（户型图仅用于辅助生成文案）。
           </p>
         )}
       </Form>
