@@ -241,7 +241,7 @@ test("侧栏账号卡片展示可用积分和兑换入口，积分与兑换可�
   );
 
   const activity = page.getByRole("region", { name: "任务账单" });
-  await activity.getByRole("link", { name: "任务 video-1" }).click();
+  await activity.getByRole("link", { name: "查看对应视频任务" }).click();
   await expect(page).toHaveURL(/#\/settings\/credits\?taskId=video-1$/);
   await expect(
     activity.getByText("视频任务账单", { exact: true }),
@@ -249,7 +249,7 @@ test("侧栏账号卡片展示可用积分和兑换入口，积分与兑换可�
   await expect(
     activity.getByText(/当前已结算 10 积分.*预估 15 积分/),
   ).toBeVisible();
-  await expect(activity.getByText(/1,500 字符.*2 千字符/)).toBeVisible();
+  await expect(activity.getByText(/1,500 字.*2 千字/)).toBeVisible();
   await expect(activity.getByText("价目 v4")).toBeVisible();
   await expect(activity.getByText(/退回 10 积分.*未使用/)).toBeVisible();
   await expect
