@@ -1319,7 +1319,7 @@ test("音色样音无法播放时说明解码原因，重试复用已收到的�
 
 async function selectSixViews(page: Page) {
   const shots = page.locator(".wizard-view-image-btn");
-  const stations = page.getByLabel("机位列表").getByRole("button");
+  const stations = page.getByLabel("拍摄点列表").getByRole("button");
   await stations.first().click();
   await expect(shots).toHaveCount(4);
   for (let i = 0; i < 4; i++) await shots.nth(i).click();
@@ -1446,7 +1446,7 @@ test("单机位自主取景、编辑与下载规格", async ({ page }) => {
   const save = modal.getByRole("button", { name: "确认选用" });
   await expect(save).toBeEnabled();
   await save.click();
-  await expect(modal.getByText(/过于接近/)).toBeVisible();
+  await expect(modal.getByText(/太接近了/)).toBeVisible();
   const box = (await modal.locator("canvas").boundingBox())!;
   const x = box.x + box.width * 0.7,
     y = box.y + box.height * 0.5;
@@ -2006,7 +2006,7 @@ test("房源封面短句沿用到统一核对，可换一句并保存", async ({
   await page.getByText("换一句推荐卖点", { exact: true }).click();
   await expect(reason).not.toHaveValue(original);
   await reason.fill("字");
-  const confirm = page.getByRole("button", { name: /确认无误，开始渲染/ });
+  const confirm = page.getByRole("button", { name: /确认无误，开始制作/ });
   await expect(confirm).toBeDisabled();
   await reason.fill("换房方便照顾爸妈");
   await page.getByRole("button", { name: "保存草稿" }).click();
@@ -2056,7 +2056,7 @@ test("竖版短视频使用每秒 25% 的平移速度并保留模板语速", asy
   await submitReview(page);
   const input = await submission(page);
   expect(input.pairs[0].renderOverrides).toEqual({ speed: 25 });
-  await expect(page.getByText(/1\.1x 语速.*25%\/秒/)).toBeVisible();
+  await expect(page.getByText("1.1x 语速 · 每画面约 4 秒")).toBeVisible();
   const row = await page.evaluate(
     () => (window as any).factorySettingsTest.rows[0],
   );
@@ -2077,7 +2077,7 @@ test("多模板同批提交只将手动配音倍率应用于经纪人开场", as
   ]);
   await expect(createButton(page, 2)).toBeDisabled();
   await page.getByRole("button", { name: "临时上传视频" }).click();
-  await page.getByText("高级倍率", { exact: true }).click();
+  await page.getByText("高级语速微调", { exact: true }).click();
   const rate = page.getByRole("spinbutton", { name: "后段配音语速" });
   await rate.fill("1.3");
   await rate.press("Tab");
@@ -2330,7 +2330,7 @@ test("统一核对校验口播字数，离开提醒后可保存并按最新修�
   );
   const script = page.getByLabel("开场介绍");
   const save = page.getByRole("button", { name: "保存草稿" });
-  const confirm = page.getByRole("button", { name: /确认无误，开始渲染/ });
+  const confirm = page.getByRole("button", { name: /确认无误，开始制作/ });
   await script.fill("太短");
   await expect(save).toBeDisabled();
   await expect(confirm).toBeDisabled();
@@ -2346,7 +2346,7 @@ test("统一核对校验口播字数，离开提醒后可保存并按最新修�
   await expect(save).toBeDisabled();
   await confirm.click();
   await expect(
-    page.getByRole("heading", { name: "AI 视频实时渲染剧场" }),
+    page.getByRole("region", { name: "视频制作进度" }),
   ).toBeVisible();
   const state = await page.evaluate(() => (window as any).factorySettingsTest);
   expect(state.rows[0].draft.segments[0].text).toBe(edited);
@@ -2499,7 +2499,7 @@ test("空间走动审核可单独保存目标拍摄点并隐藏旋转方向", as
 test("内置房源没有核验日期时仍可查看素材", async ({ page }) => {
   await fixture(page);
   await page.goto("/#/properties/panorama-cc0-sample");
-  await expect(page.getByText("资料核验 未提供")).toBeVisible();
+  await expect(page.getByText("资料核验 —")).toBeVisible();
   await page.getByRole("tab", { name: "制作素材", exact: true }).click();
   await expect(page.getByRole("heading", { name: "房源素材" })).toBeVisible();
 });
@@ -2529,7 +2529,7 @@ test("缺面 VR 的原图在制作素材可见，并保留重新获取入口", a
     });
   });
   await page.goto("/#/properties/user-property?tab=materials");
-  await expect(page.getByRole("img", { name: "机位 3 · 左方" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "拍摄点 3 · 左面" })).toBeVisible();
   await expect(
     page.getByText("已保留 1 张单方向原图", { exact: true }),
   ).toBeVisible();
@@ -2801,7 +2801,7 @@ test("贝壳未配置时可从正式房源导入切换到手动添加", async ({
   await fixture(page);
   await page.goto("/#/properties?import=1");
   const dialog = page.getByRole("dialog", { name: "从贝壳找房", exact: true });
-  await expect(dialog.getByRole("status")).toHaveText("云端尚未配置贝壳 CLI。");
+  await expect(dialog.getByRole("status")).toHaveText("暂未开通贝壳快速查询，请改用浏览器查询或手动添加。");
   await expect(
     dialog.getByRole("button", { name: "开始模拟导入" }),
   ).toHaveCount(0);
@@ -2980,7 +2980,7 @@ test("贝壳按房源号查询并确认导入精确匹配的房源", async ({ pa
   await submit.click();
   await expect(
     dialog.getByText(
-      "贝壳官方 CLI 已匹配到该房源，但未返回完整详情。可切换到「贝壳浏览器」继续查询。",
+      "已查到该房源，但暂未返回完整详情。可切换到「浏览器查询」继续获取。",
     ),
   ).toBeVisible();
   await expect(add).toHaveCount(0);
@@ -3054,7 +3054,7 @@ test("贝壳同一房源经两种方式导入后共用详情展示", async ({ pa
     ],
   };
   const summaries: string[] = [];
-  for (const source of ["贝壳 CLI", "贝壳浏览器"]) {
+  for (const source of ["快速查询", "浏览器查询（可同步 VR）"]) {
     await page.goto("/#/properties");
     await page.evaluate(
       ({ cli, browser }) => {
@@ -3085,8 +3085,8 @@ test("贝壳同一房源经两种方式导入后共用详情展示", async ({ pa
           (c: any) => c.method === "panorama.property-vr-import",
         ).length,
     );
-    expect(starts).toBe(source === "贝壳浏览器" ? 1 : 0);
-    if (source === "贝壳 CLI")
+    expect(starts).toBe(source === "浏览器查询（可同步 VR）" ? 1 : 0);
+    if (source === "快速查询")
       await dialog
         .getByRole("button", { name: "关闭", exact: true })
         .last()
@@ -3099,7 +3099,7 @@ test("贝壳同一房源经两种方式导入后共用详情展示", async ({ pa
     const sheet = page.locator(".property-info-sheet");
     await expect(sheet).toContainText("新燕花园");
     await expect(sheet.getByText("VR 看房链接", { exact: true })).toHaveCount(
-      source === "贝壳浏览器" ? 1 : 0,
+      source === "浏览器查询（可同步 VR）" ? 1 : 0,
     );
     summaries.push(
       (await sheet.innerText())
@@ -3290,7 +3290,7 @@ for (const scenario of ["absent", "unresolved", "failed"] as const) {
         ? "暂无 VR"
         : scenario === "unresolved"
           ? "暂未读到 VR 链接"
-          : "全景图导入失败",
+          : "全景图获取失败",
     );
     const methods = () =>
       page.evaluate(() =>
@@ -3647,7 +3647,7 @@ test("诊断与日志独立页支持日志列表查看、详情抽屉、上传�
   ).toHaveCount(0);
   await expect(
     page.getByText(
-      "保存的个人素材和完成的成片可同步到私有云库。草稿、渲染进度和平台登录资料保存在本机。",
+      "保存的个人素材和完成的成片可同步到云端素材库。草稿、制作进度和平台登录状态保存在本机。",
       { exact: true },
     ),
   ).toBeVisible();
@@ -3681,7 +3681,7 @@ test("批量选择跨页保留，统一核对可切换任务并连续开始渲�
   await expect(page).toHaveURL(/taskId=review-0(?:&|$)/);
   await page.getByLabel("开场介绍").fill("已审核第一套房源的带看文案。");
   await expect(page.getByRole("button", { name: "保存草稿" })).toBeEnabled();
-  await page.getByRole("button", { name: /开始渲染并核对下一条/ }).click();
+  await page.getByRole("button", { name: /开始制作并核对下一条/ }).click();
   await expect(page).toHaveURL(/taskId=review-1(?:&|$)/);
   await expect(tasks.nth(1)).toHaveClass(/is-active/);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -3715,7 +3715,7 @@ test("制作入口保留选房草稿，房源直达链接进入导播", async ({
       .toBe(true);
   }
   await page.goto("/#/studio?propertyId=user-property");
-  await expect(page.getByLabel("机位列表")).toBeVisible();
+  await expect(page.getByLabel("拍摄点列表")).toBeVisible();
   await expect(nextConfig(page)).toBeDisabled();
 });
 
@@ -3733,7 +3733,7 @@ test("房源中心可直接制作，工厂支持按房源号和素材筛选后�
     .filter({ has: page.getByText("房源号 SH100", { exact: true }) })
     .getByRole("link", { name: "创建视频" })
     .click();
-  await expect(page.getByLabel("机位列表")).toBeVisible();
+  await expect(page.getByLabel("拍摄点列表")).toBeVisible();
   await page.getByRole("button", { name: "上一步", exact: true }).click();
   const search = page.getByRole("textbox", { name: "搜索房源" });
   await search.fill("SH1000");
@@ -3795,7 +3795,7 @@ test("手动选图从空列表开始并按用户调序提交", async ({ page }) 
 test("封面首镜预览失败可单独重试并保留六镜的顺序", async ({ page }) => {
   await fixture(page, false, false, true);
   await page.goto("/#/studio?propertyId=user-property");
-  await page.getByLabel("机位列表").waitFor();
+  await page.getByLabel("拍摄点列表").waitFor();
   await page.evaluate(() => {
     const bridge = window.desktop!;
     const request = bridge.request.bind(bridge);
@@ -3983,11 +3983,11 @@ test("云南选城、最近城市、已有房源和空壳详情", async ({ page 
   ).toHaveAttribute("href", "#/properties/user-property");
   await field.press("Enter");
   await expect(search).toBeDisabled();
-  await dialog.getByText("贝壳浏览器", { exact: true }).click();
+  await dialog.getByText("浏览器查询（可同步 VR）", { exact: true }).click();
   await field.press("Enter");
   await expect(search).toBeDisabled();
   expect(await remoteCalls()).toEqual([]);
-  await dialog.getByText("贝壳 CLI", { exact: true }).click();
+  await dialog.getByText("快速查询", { exact: true }).click();
   await field.fill("101140860602");
   await expect(dialog.getByText("已在房源中心", { exact: true })).toHaveCount(
     0,
@@ -4065,9 +4065,9 @@ test("统一核对用当前前两句试听，调速后可恢复自动并按最�
   await expect(slider).toHaveAttribute("aria-valuenow", "2");
   await slider.press("ArrowLeft");
   await expect(slider).toHaveAttribute("aria-valuenow", "1.99");
-  await page.getByRole("button", { name: /确认无误，开始渲染/ }).click();
+  await page.getByRole("button", { name: /确认无误，开始制作/ }).click();
   await expect(
-    page.getByRole("heading", { name: "AI 视频实时渲染剧场" }),
+    page.getByRole("region", { name: "视频制作进度" }),
   ).toBeVisible();
   expect(
     await page.evaluate(

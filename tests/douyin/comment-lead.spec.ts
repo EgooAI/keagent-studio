@@ -1351,10 +1351,10 @@ test("抖音账号队列可恢复已人工核对的私信暂停", async ({ page 
   });
   await page.goto("/#/leads/queue?platform=douyin&accountId=" + account.id);
   await expect(
-    page.getByText("恢复后将继续执行本机已排队的私信。"),
+    page.getByText("恢复后将继续发送本机已排队的私信。"),
   ).toBeVisible();
-  await page.getByRole("button", { name: "恢复私信队列" }).click();
-  await expect(page.getByText("本机私信队列已暂停")).toHaveCount(0);
+  await page.getByRole("button", { name: "恢复发送" }).click();
+  await expect(page.getByText("本机私信发送已暂停")).toHaveCount(0);
   expect(fixture.queueActions).toEqual(["resume-message"]);
 });
 

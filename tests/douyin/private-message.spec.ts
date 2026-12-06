@@ -682,7 +682,7 @@ for (const scenario of receipts) {
       await expect(f.run()).rejects.toMatchObject({
         code: "DM_OUTCOME_UNKNOWN",
         ...(scenario.keepDraft && {
-          message: expect.stringContaining("仍保留原草稿"),
+          message: expect.stringContaining("输入框仍保留草稿"),
         }),
       });
     expect(f.submits()).toBe(1);

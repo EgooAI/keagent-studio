@@ -768,11 +768,11 @@ test("已有抖音账号分别打开发布登录和评论登录", async ({ page 
     .filter({ hasText: account.name });
   await expect(row.getByText("发布：待确认")).toBeVisible();
   await expect(row.getByText("评论：已登录")).toBeVisible();
-  await row.getByRole("button", { name: "发布登录" }).click();
+  await row.getByRole("button", { name: "登录（发视频用）" }).click();
   await expect(
     page.getByRole("region", { name: "抖音账号浏览器" }),
   ).toHaveCount(0);
-  await row.getByRole("button", { name: "评论登录" }).click();
+  await row.getByRole("button", { name: "登录（获客用）" }).click();
   await expect(
     page.getByRole("region", { name: "抖音账号浏览器" }),
   ).toBeVisible();
@@ -1018,7 +1018,7 @@ test("missing production resolver clearly blocks actual publishing", async ({
   await desktopFixture(page, false);
   await page.goto(`/#/publish/${fixture.artifact.id}`);
   await expect(
-    page.getByText("等待制作侧文件解析器", { exact: true }),
+    page.getByText("视频预览与发布功能暂未就绪", { exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "配置发布" })).toBeDisabled();
   await expect(page.locator("video")).toHaveCount(0);

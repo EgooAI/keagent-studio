@@ -168,6 +168,7 @@ it.each([
   },
 );
 
+// The four sources play sequentially, with a separate deadline for each seek and end check.
 it("seeks forward, backward and plays through the end of workspace and published videos, local WAV and MP3 in Electron", async ({
   onTestFinished,
 }) => {
@@ -253,4 +254,4 @@ it("seeks forward, backward and plays through the end of workspace and published
   } finally {
     await desktop.close();
   }
-}, 30000);
+}, 60000);

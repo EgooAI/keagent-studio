@@ -159,7 +159,7 @@ test("侧栏账号卡片展示可用积分和兑换入口，积分与兑换可�
   await expect(
     page.locator(".settings-credit-balances").getByText("100", { exact: true }),
   ).toBeVisible();
-  const packs = page.getByRole("region", { name: "试点积分包" });
+  const packs = page.getByRole("region", { name: "推荐积分包" });
   await expect(packs.getByText("约 2 条普通房源视频")).toBeVisible();
   await expect(packs.getByText("约 10 条普通房源视频")).toBeVisible();
   await expect(packs.getByText(/本机开场视频不另计费/)).toBeVisible();
@@ -200,7 +200,7 @@ test("侧栏账号卡片展示可用积分和兑换入口，积分与兑换可�
   await ledger.scrollIntoViewIfNeeded();
   const capture = ledger
     .getByRole("row")
-    .filter({ has: page.getByRole("cell", { name: "消耗", exact: true }) });
+    .filter({ has: page.getByRole("cell", { name: "实扣", exact: true }) });
   await expect(capture.getByRole("cell").nth(1)).toHaveText("+0");
   await expect(capture.getByRole("cell").nth(2)).toHaveText("15");
   await expect(capture.getByRole("cell").nth(3)).toHaveText("AI 文案");

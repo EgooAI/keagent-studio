@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import manifest from "../../package.json" with { type: "json" };
 
 export default defineConfig({
+  // The live and mock Playwright servers run concurrently with different defines.
+  cacheDir: process.env.KEAGENT_VITE_CACHE_DIR,
   plugins: [react(), tailwindcss()],
   base: "./",
   define: {

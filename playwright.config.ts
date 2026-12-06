@@ -35,7 +35,10 @@ export default defineConfig({
     {
       command:
         "pnpm --filter @keagent/desktop exec vite --host 127.0.0.1 --port 5184 --strictPort",
-      env: { VITE_API_MODE: "mock" },
+      env: {
+        VITE_API_MODE: "mock",
+        KEAGENT_VITE_CACHE_DIR: "node_modules/.vite-e2e-mock",
+      },
       url: mockDesktop,
       reuseExistingServer: !localRegression && !process.env.CI,
       timeout: 60000,
@@ -43,7 +46,10 @@ export default defineConfig({
     {
       command:
         "pnpm --filter @keagent/desktop exec vite --host 127.0.0.1 --port 5183 --strictPort",
-      env: { VITE_API_MODE: "live" },
+      env: {
+        VITE_API_MODE: "live",
+        KEAGENT_VITE_CACHE_DIR: "node_modules/.vite-e2e-live",
+      },
       url: liveDesktop,
       reuseExistingServer: !localRegression && !process.env.CI,
       timeout: 60000,

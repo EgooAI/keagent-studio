@@ -383,7 +383,7 @@ test("快捷入口仅需作品与账号，复用目标和运行，刷新后自�
   await submit(canonical);
   const comments = page.getByRole("dialog", { name: "评论明细" });
   await expect(comments).toContainText("作品 ID " + workId);
-  await expect(comments).toContainText("尚未接入这条作品的获准评论来源");
+  await expect(comments).toContainText("尚未开通这条作品的评论读取权限");
   expect(fixture.targets.size).toBe(1);
   expect(fixture.runKeys).toHaveLength(1);
   await comments.getByRole("button", { name: /close|关闭/i }).click();
@@ -547,7 +547,7 @@ test("获准来源的评论明细可同步、重试、分页和重开，撤回�
   const refresh = dialog.getByRole("button", { name: "刷新记录" });
   await expect(dialog).toContainText("作品 ID 23456 · 受控作者");
   await expect(dialog).toContainText("上次观察评论区：可见");
-  await expect(dialog).toContainText("尚未接入这条作品的获准评论来源");
+  await expect(dialog).toContainText("尚未开通这条作品的评论读取权限");
   await expect(sync).toHaveCount(0);
   sourceState = "active";
   await refresh.click();
@@ -625,7 +625,7 @@ test("获准来源的评论明细可同步、重试、分页和重开，撤回�
     .click();
   sourceState = "revoked";
   await refresh.click();
-  await expect(dialog).toContainText("评论授权已撤回");
+  await expect(dialog).toContainText("评论读取权限已取消");
   await expect(main).toHaveCount(0);
   await expect(sync).toHaveCount(0);
 });
