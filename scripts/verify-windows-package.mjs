@@ -51,16 +51,10 @@ assert.equal(
   JSON.parse(asar.extractFile(archive, "package.json")).version,
   version,
 );
-const windowModule = path.join(
-  "apps",
-  "desktop",
-  "electron",
-  "window-interactions.cjs",
-);
-assert.deepEqual(
-  asar.extractFile(archive, windowModule),
-  await readFile(windowModule),
-);
+for (const filename of ["window-interactions.cjs", "user-errors.cjs"]) {
+  const modulePath = path.join("apps", "desktop", "electron", filename);
+  assert.deepEqual(asar.extractFile(archive, modulePath), await readFile(modulePath));
+}
 const origin = JSON.parse(
   asar.extractFile(archive, "desktop-release.json"),
 ).publicOrigin;
