@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +16,13 @@ func TestOpeningASRTiming(t *testing.T) {
 	if err != nil || len(cues) != 2 || len(cues[0]) != 1 || len(cues[1]) != 2 || cues[0][0].Text != "今天，" || cues[0][0].Start != .8 || cues[0][0].End != 1.2 || cues[1][0].End != 2.14 || cues[1][1].Start != 2.15 || cues[1][1].Text != "房" {
 		t.Fatalf("%v %v", cues, err)
 	}
-	for _, bad := range []string{last, strings.Replace(string(raw), "2140", "3101", 1), strings.Replace(string(raw), "2150", "1130", 1), `{"output":{"text":"missing timing"}}`} {
+	for _, bad := range []string{
+		last,
+		strings.Replace(string(raw), "2140", "3101", 1),
+		strings.Replace(string(raw), "2150", "1130", 1),
+		strings.Replace(string(raw), "2000", "1100", 1),
+		`{"output":{"text":"missing timing"}}`,
+	} {
 		if _, err := openingASRPhrases([]byte(bad), 3000); err == nil {
 			t.Fatal("accepted incomplete timing")
 		}
@@ -24,9 +31,33 @@ func TestOpeningASRTiming(t *testing.T) {
 		t.Fatal(err, cues)
 	}
 }
+
+func TestOpeningASRRevisedWordTiming(t *testing.T) {
+	for _, tc := range []struct {
+		name                                     string
+		duration, start, firstEnd, draftEnd, end int
+	}{
+		{"9.98s clip", 9967, 1160, 1520, 4800, 9960},
+		{"9.70s clip", 9704, 400, 560, 6600, 9703},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			draft := fmt.Sprintf(`data: {"output":{"text":"公园","sentence":{"sentence_id":1,"sentence_end":true,"text":"公园","words":[{"text":"公园","begin_time":%d,"end_time":%d,"fixed":false}]}}}`, tc.start, tc.draftEnd)
+			final := fmt.Sprintf(`data: {"output":{"text":"公寓到了。","sentence":{"sentence_id":2,"sentence_end":true,"text":"公寓到了。","words":[{"text":"公寓","begin_time":%d,"end_time":%d,"fixed":true},{"text":"到了","punctuation":"。","begin_time":%d,"end_time":%d,"fixed":true}]}}}`, tc.start, tc.firstEnd, tc.draftEnd, tc.end)
+			interim := strings.ReplaceAll(final, "true", "false")
+			events := strings.Join([]string{draft, interim, final}, "\n\n")
+			phrases, err := openingASRPhrases([]byte(events), tc.duration)
+			if err != nil || len(phrases) != 2 ||
+				!slices.Equal(phrases[0], []openingCue{{"公寓", float64(tc.start) / 1000, float64(tc.firstEnd) / 1000}}) ||
+				!slices.Equal(phrases[1], []openingCue{{"到了。", float64(tc.draftEnd) / 1000, float64(tc.end) / 1000}}) {
+				t.Fatalf("unexpected revised timing: %v, %v", phrases, err)
+			}
+		})
+	}
+}
+
 func TestOpeningASRFormattingSpaces(t *testing.T) {
 	raw := `{"output":{"text":"看 A 12 区。","sentence":{"sentence_id":0,"sentence_end":true,"text":"看 A 12 区。","words":[
-		{"text":"看","begin_time":800,"end_time":950},{"text":" ","begin_time":950,"end_time":1000},
+		{"text":"看","begin_time":800,"end_time":950,"fixed":true},{"text":" ","begin_time":950,"end_time":1000,"fixed":false},
 		{"text":"A","begin_time":1000,"end_time":1200},{"text":" ","begin_time":1200,"end_time":1280},
 		{"text":"12","begin_time":1300,"end_time":1500},{"text":" ","begin_time":1500,"end_time":1600},
 		{"text":"区","punctuation":"。","begin_time":2000,"end_time":2250}
@@ -43,6 +74,7 @@ func TestOpeningASRFormattingSpaces(t *testing.T) {
 		t.Fatalf("lost the explicit separator between Latin letters and numbers: %v, %v", phrases, err)
 	}
 	for _, bad := range []string{
+		strings.Replace(raw, `"fixed":true`, `"fixed":false`, 1),
 		strings.Replace(raw, `"text":"A"`, `"text":" "`, 1),
 		strings.Replace(raw, `"text":"A"`, `"text":""`, 1),
 		strings.Replace(raw, `"text":" "`, `"text":" ","punctuation":"，"`, 1),

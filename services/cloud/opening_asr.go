@@ -88,6 +88,7 @@ type openingWord struct {
 	Punctuation string `json:"punctuation"`
 	Start       *int   `json:"begin_time"`
 	End         *int   `json:"end_time"`
+	Fixed       *bool  `json:"fixed"`
 }
 type openingSentence struct {
 	ID    int           `json:"sentence_id"`
@@ -116,8 +117,14 @@ func openingASRPhrases(raw []byte, duration int) ([][]openingCue, error) {
 			fullText = *e.Output.Text
 			received = true
 		}
-		if v := e.Output.Sentence; v != nil && v.Done {
-			sentences[v.ID] = *v
+		if sentence := e.Output.Sentence; sentence != nil && sentence.Done {
+			// Bailian can reissue a closed sentence under a new ID until its word times are fixed.
+			for _, word := range sentence.Words {
+				if word.Fixed != nil && !*word.Fixed && strings.TrimSpace(word.Text) != "" {
+					return true
+				}
+			}
+			sentences[sentence.ID] = *sentence
 		}
 		return true
 	}
