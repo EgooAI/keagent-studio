@@ -1,7 +1,9 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -128,6 +130,7 @@ func (s *server) adminAnnouncements(r *http.Request, a actor, body []byte) (any,
 	}
 	defer tx.Rollback()
 	var count int64
+	var notifyUser string
 	switch in.Action {
 	case "save":
 		in.Title = strings.TrimSpace(in.Title)
@@ -170,11 +173,11 @@ func (s *server) adminAnnouncements(r *http.Request, a actor, body []byte) (any,
 		if in.Action == "withdraw" {
 			query = `UPDATE keagent_announcement SET state='withdrawn',revision=revision+1,updated_at=now() WHERE id=$1 AND state='published' AND revision=$2`
 		}
-		result, e := tx.ExecContext(ctx, query, in.ID, in.Revision)
-		if e != nil {
-			return nil, e
+		err = tx.QueryRowContext(ctx, query+" RETURNING CASE WHEN audience='user' THEN target_id ELSE '*' END", in.ID, in.Revision).Scan(&notifyUser)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fail(409, "公告已变更，请刷新后重试")
 		}
-		count, err = result.RowsAffected()
+		count = 1
 	default:
 		return nil, fail(422, "公告操作无效")
 	}
@@ -187,5 +190,11 @@ func (s *server) adminAnnouncements(r *http.Request, a actor, body []byte) (any,
 	if err = writeCreditAudit(ctx, tx, a.UserID, "announcement."+in.Action, in.ID, object{}); err != nil {
 		return nil, err
 	}
-	return object{"id": in.ID}, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	if notifyUser != "" {
+		s.emitEvent(ctx, realtimeEvent{Type: "announcements.changed", UserID: notifyUser})
+	}
+	return object{"id": in.ID}, nil
 }

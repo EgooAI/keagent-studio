@@ -22,6 +22,7 @@ BEGIN
   INSERT INTO keagent_session_end SELECT id,"userId",'PASSWORD_CHANGED',"expiresAt" FROM "session" WHERE "userId"=NEW."userId" ON CONFLICT DO NOTHING;
   DELETE FROM "session" WHERE "userId"=NEW."userId";
   UPDATE keagent_phone_code SET used=true WHERE owner_id=NEW."userId" AND NOT used;
+  PERFORM pg_notify('keagent_events', json_build_object('type','session.revoked','userId',NEW."userId",'code','PASSWORD_CHANGED','message','密码已修改，请重新登录')::text);
   RETURN NEW;
 END;
 $fn$;

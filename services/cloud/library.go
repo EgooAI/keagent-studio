@@ -168,6 +168,7 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 		return nil, e
 	}
 	defer tx.Rollback()
+	changed := realtimeEvent{Type: "library.changed", UserID: a.UserID, ExcludeDeviceID: a.DeviceID}
 	var active bool
 	e = tx.QueryRowContext(ctx, `SELECT true FROM keagent_active_desktop WHERE owner_id=$1 AND device_id=$2 AND session_id=$3 FOR SHARE`, a.UserID, a.DeviceID, a.SessionID).Scan(&active)
 	if errors.Is(e, sql.ErrNoRows) {
@@ -201,7 +202,10 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 		if e != nil {
 			return nil, e
 		}
-		return names, tx.Commit()
+		if len(in.Changes) == 0 {
+			return names, tx.Commit()
+		}
+		return names, s.commitEvent(ctx, tx, changed)
 	}
 	var rev int64
 	var deleted, recoverable bool
@@ -246,7 +250,7 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 				return nil, e
 			}
 		}
-		return object{"id": artifactID}, tx.Commit()
+		return object{"id": artifactID}, s.commitEvent(ctx, tx, changed)
 	case "get":
 		if rev == 0 || deleted {
 			return nil, fail(404, "素材已删除或不存在")
@@ -347,7 +351,7 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 	if e != nil {
 		return nil, e
 	}
-	return object{"revision": rev + 1}, tx.Commit()
+	return object{"revision": rev + 1}, s.commitEvent(ctx, tx, changed)
 }
 
 // Tombstones survive expiration so an offline installation cannot resurrect an old item.

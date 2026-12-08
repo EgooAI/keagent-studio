@@ -77,5 +77,13 @@ func (s *server) registerDesktop(ctx context.Context, a actor, body []byte) (any
 	if e != nil {
 		return nil, e
 	}
-	return object{"id": registered}, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if (device != "" && device != in.ID) || (session != "" && session != a.SessionID) {
+		ev := revokedEvent(a.UserID, "DEVICE_REPLACED")
+		ev.ExcludeDeviceID, ev.ExcludeSessionID = in.ID, a.SessionID
+		s.emitEvent(ctx, ev)
+	}
+	return object{"id": registered}, nil
 }

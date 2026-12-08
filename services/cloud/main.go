@@ -38,6 +38,10 @@ type actor struct {
 	Nonce     string `json:"nonce"`
 }
 type server struct {
+	events        eventHub
+	pingInterval  time.Duration
+	seenInterval  time.Duration
+	maxStreamAge  time.Duration
 	mediaStore    *ossLibrary
 	db            *sql.DB
 	secret        string
@@ -247,6 +251,37 @@ func respond(w http.ResponseWriter, value any, err error) {
 	}
 	_ = json.NewEncoder(w).Encode(value)
 }
+func respondETag(w http.ResponseWriter, r *http.Request, value any, err error) {
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	body, err := json.Marshal(value)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	sum := sha256.Sum256(body)
+	tag := fmt.Sprintf(`W/"%x"`, sum[:16])
+	w.Header().Set("ETag", tag)
+	w.Header().Set("Cache-Control", "no-store")
+	// ServeHTTP already varies JSON responses by Accept-Encoding.
+	for _, line := range r.Header.Values("If-None-Match") {
+		for candidate := range strings.SplitSeq(line, ",") {
+			candidate = strings.TrimSpace(candidate)
+			if candidate == "*" || strings.TrimPrefix(candidate, "W/") == tag[2:] {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if gz, ok := w.(*gzipResponseWriter); ok {
+		gz.jsonStatus = http.StatusOK
+	}
+	_, _ = w.Write(append(body, '\n'))
+}
+
 func requestBodyError(err error) error {
 	var limit *http.MaxBytesError
 	var timeout net.Error
@@ -264,6 +299,10 @@ func requestBodyError(err error) error {
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	bodyLimitWriter := w // MaxBytesReader uses the original net/http writer on overflow.
 	if !s.cors(w, r) {
+		return
+	}
+	if r.URL.Path == "/v1/events/stream" {
+		s.eventStream(w, r)
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, "/v1/music/file/") {
@@ -362,7 +401,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v, e := s.library(r.Context(), a, op, body)
-		respond(w, v, e)
+		if op == "list" {
+			respondETag(w, r, v, e)
+		} else {
+			respond(w, v, e)
+		}
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/panorama/") || strings.HasPrefix(r.URL.Path, "/v1/voices/") || strings.HasPrefix(r.URL.Path, "/v1/beike-cli/") {
@@ -502,7 +545,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "GET" && r.URL.Path == "/v1/workspace" {
 		v, e := s.workspace(r.Context(), a)
-		respond(w, v, e)
+		respondETag(w, r, v, e)
 		return
 	}
 	if r.Method == "POST" && r.URL.Path == "/v1/factory/properties" {
@@ -1041,6 +1084,7 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 	target := str(input["id"])
 	metadata := object{}
 	action := kind
+	var revokedOwner string
 	switch kind {
 	case "devices/revoke":
 		action = "device.revoke"
@@ -1054,6 +1098,7 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 			return nil, err
 		}
 		metadata = object{"name": name, "ownerId": ownerID, "platform": platform}
+		revokedOwner = ownerID
 		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_retired_desktop_session SELECT owner_id,session_id FROM keagent_device WHERE id=$1 ON CONFLICT DO NOTHING`, target); err != nil {
 			return nil, err
 		}
@@ -1234,6 +1279,11 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
+	}
+	if revokedOwner != "" {
+		ev := revokedEvent(revokedOwner, "DEVICE_REVOKED")
+		ev.DeviceID = target
+		s.emitEvent(ctx, ev)
 	}
 	return object{"id": target}, nil
 }
@@ -1552,6 +1602,7 @@ func main() {
 		origins = "http://127.0.0.1:5174,http://127.0.0.1:5173"
 	}
 	s := &server{mediaStore: configuredLibrary(), db: db, secret: secret, jwt: verifier, origins: strings.Split(origins, ",")}
+	go s.startEventListener(context.Background(), os.Getenv("DATABASE_URL"))
 	go s.diagnosticJanitor(context.Background())
 	go s.libraryJanitor(context.Background())
 	go s.work(context.Background())

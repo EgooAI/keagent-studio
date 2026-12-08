@@ -355,6 +355,7 @@ func (s *server) chargeSync(ctx context.Context, ownerID, op, refID string, amou
 	if hold.State == creditStateCaptured {
 		return run(ctx)
 	}
+	s.emitEvent(ctx, creditsChanged(ownerID))
 	runCtx, stop := context.WithTimeout(ctx, 4*time.Minute)
 	defer stop()
 	result, runErr := run(runCtx)
@@ -375,7 +376,7 @@ func (s *server) chargeSync(ctx context.Context, ownerID, op, refID string, amou
 	if runErr != nil {
 		releaseErr := releaseHoldWithReasonTx(settleCtx, settle, hold.ID, "operation_failed")
 		if releaseErr == nil {
-			releaseErr = settle.Commit()
+			releaseErr = s.commitEvent(settleCtx, settle, creditsChanged(ownerID))
 		}
 		if releaseErr != nil {
 			log.Printf("credit release after failed %s: %v", op, releaseErr)
@@ -385,7 +386,7 @@ func (s *server) chargeSync(ctx context.Context, ownerID, op, refID string, amou
 	if err = captureHoldTx(settleCtx, settle, hold.ID, hold.Amount); err != nil {
 		return nil, err
 	}
-	return result, settle.Commit()
+	return result, s.commitEvent(settleCtx, settle, creditsChanged(ownerID))
 }
 
 // chargedScript AI 文案生成的扣费封装：幂等键取请求内容哈希，同内容重放不重复扣费。
@@ -511,7 +512,11 @@ func (s *server) holdCredits(ctx context.Context, ownerID, op, refID string, amo
 	if err != nil {
 		return h, err
 	}
-	return h, tx.Commit()
+	return h, s.commitEvent(ctx, tx, creditsChanged(ownerID))
+}
+
+func creditsChanged(ownerID string) realtimeEvent {
+	return realtimeEvent{Type: "credits.changed", UserID: ownerID}
 }
 
 func holdCreditsTx(ctx context.Context, tx *sql.Tx, ownerID, op, refID string, amount int64, idemKey, priceVersion string, meta object) (creditHold, error) {
@@ -606,13 +611,26 @@ func (s *server) captureHold(ctx context.Context, holdID string, actual int64) e
 	if actual < 0 {
 		return fail(422, "结算金额无效")
 	}
+	return s.settleCreditHold(ctx, holdID, func(tx *sql.Tx, h creditHold) error {
+		return captureLockedHold(ctx, tx, h, actual)
+	})
+}
+
+func (s *server) settleCreditHold(ctx context.Context, holdID string, settle func(*sql.Tx, creditHold) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = captureHoldTx(ctx, tx, holdID, actual); err != nil {
+	h, err := lockHold(ctx, tx, holdID)
+	if err != nil {
 		return err
+	}
+	if err = settle(tx, h); err != nil {
+		return err
+	}
+	if h.State == creditStateHeld {
+		return s.commitEvent(ctx, tx, creditsChanged(h.OwnerID))
 	}
 	return tx.Commit()
 }
@@ -621,6 +639,11 @@ func captureHoldTx(ctx context.Context, tx *sql.Tx, holdID string, actual int64)
 	if err != nil {
 		return err
 	}
+	return captureLockedHold(ctx, tx, hold, actual)
+}
+
+func captureLockedHold(ctx context.Context, tx *sql.Tx, hold creditHold, actual int64) error {
+	var err error
 	switch hold.State {
 	case creditStateCaptured:
 		return nil
@@ -655,7 +678,7 @@ func captureHoldTx(ctx context.Context, tx *sql.Tx, holdID string, actual int64)
 	if err = recordVideoCommissionTx(ctx, tx, hold, captured); err != nil {
 		return err
 	}
-	return writeCreditAudit(ctx, tx, hold.OwnerID, "credit.captureHold", holdID, hold.Metadata)
+	return writeCreditAudit(ctx, tx, hold.OwnerID, "credit.captureHold", hold.ID, hold.Metadata)
 }
 
 // releaseHold 全额释放冻结单。已释放的重复释放直接返回成功（幂等）。
@@ -664,21 +687,20 @@ func (s *server) releaseHold(ctx context.Context, holdID string) error {
 }
 
 func (s *server) releaseHoldWithReason(ctx context.Context, holdID, releaseReason string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err = releaseHoldWithReasonTx(ctx, tx, holdID, releaseReason); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.settleCreditHold(ctx, holdID, func(tx *sql.Tx, h creditHold) error {
+		return releaseLockedHold(ctx, tx, h, releaseReason)
+	})
 }
 func releaseHoldWithReasonTx(ctx context.Context, tx *sql.Tx, holdID string, releaseReason string) error {
 	hold, err := lockHold(ctx, tx, holdID)
 	if err != nil {
 		return err
 	}
+	return releaseLockedHold(ctx, tx, hold, releaseReason)
+}
+
+func releaseLockedHold(ctx context.Context, tx *sql.Tx, hold creditHold, releaseReason string) error {
+	var err error
 	switch hold.State {
 	case creditStateReleased:
 		return nil
@@ -691,7 +713,7 @@ func releaseHoldWithReasonTx(ctx context.Context, tx *sql.Tx, holdID string, rel
 	if _, err = tx.ExecContext(ctx, `UPDATE keagent_credit_hold SET state=$2, settled_at=now(), metadata=metadata || $3::jsonb WHERE id=$1`, hold.ID, creditStateReleased, mustJSON(object{"releaseReason": releaseReason})); err != nil {
 		return err
 	}
-	return writeCreditAudit(ctx, tx, hold.OwnerID, "credit.releaseHoldWithReason", holdID, hold.Metadata)
+	return writeCreditAudit(ctx, tx, hold.OwnerID, "credit.releaseHoldWithReason", hold.ID, hold.Metadata)
 }
 
 // adjustCredits 后台差错调整：正数发放充值积分，负数按“先扣将过期的”从可用余额直接扣减（不动冻结中的额度）。
@@ -772,6 +794,7 @@ func (s *server) adjustCredits(ctx context.Context, ownerID string, delta int64,
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.emitEvent(ctx, creditsChanged(ownerID))
 	return object{"balance": balance}, nil
 }
 
@@ -810,6 +833,7 @@ func (s *server) redeemCreditCode(ctx context.Context, ownerID, rawCode string) 
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.emitEvent(ctx, creditsChanged(ownerID))
 	return object{"amount": amount, "batchId": batchID}, nil
 }
 

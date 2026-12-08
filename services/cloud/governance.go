@@ -232,7 +232,16 @@ func (s *server) governance(r *http.Request, a actor, body []byte) (any, error) 
 	if err = writeCreditAudit(ctx, tx, a.UserID, "governance."+path, target, audit); err != nil {
 		return nil, err
 	}
-	return object{"id": target}, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	switch path {
+	case "archive":
+		s.emitEvent(ctx, revokedEvent(target, "ACCOUNT_ARCHIVED"))
+	case "disable", "restore": // Restoring an archived account leaves it disabled.
+		s.emitEvent(ctx, revokedEvent(target, "ACCOUNT_DISABLED"))
+	}
+	return object{"id": target}, nil
 }
 func insertCredentialUser(ctx context.Context, tx *sql.Tx, target, name, email, role, hash string) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO "user"(id,name,email,"emailVerified","createdAt","updatedAt",role,banned) VALUES($1,$2,$3,false,now(),now(),$4,false)`, target, name, email, role)
