@@ -29,6 +29,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("forces a sync during cooldown and coalesces overlapping wakes", async () => {
+  const { api, library, wakeAt } = setup();
+  await wakeAt(0);
+  library.wake(user, true);
+  library.wake(user, true);
+  await setImmediate();
+  expect(api).toHaveBeenCalledTimes(2);
+  await wakeAt(1);
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
 it("syncs on the first wake and then once per two minutes of session heartbeats", async () => {
   const { api, wakeAt } = setup();
   await wakeAt(0);

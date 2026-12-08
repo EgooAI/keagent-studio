@@ -30,6 +30,7 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
     if (!monitorSession) return;
     let active = true;
     let pending = false;
+    let fullCheckQueued = false;
     let resumeTimer: ReturnType<typeof setTimeout>;
     const invalidate = (event?: Event) => {
       if (event instanceof CustomEvent && event.detail?.message)
@@ -37,11 +38,17 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
       active = false;
       lock();
     };
-    const check = async () => {
-      if (!active || pending) return;
+    const check = async (background = false) => {
+      if (!active) return;
+      if (pending) {
+        if (!background) fullCheckQueued = true;
+        return;
+      }
       pending = true;
       try {
-        const session = await authRequest<SessionUser>("session");
+        const session = background
+          ? await authRequest<SessionUser>("session", [{ background: true }])
+          : await authRequest<SessionUser>("session");
         if (!active) return;
         setUser((prev) =>
           prev &&
@@ -68,12 +75,20 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
         }
       } finally {
         pending = false;
+        if (fullCheckQueued) {
+          fullCheckQueued = false;
+          void check();
+        }
       }
     };
     void check();
     const timer = setInterval(() => {
-      void check();
+      void check(true);
     }, 15000);
+    const fullCheck = () => void check();
+    const sseState = (event: Event) => {
+      if ((event as CustomEvent).detail?.state === "degraded") fullCheck();
+    };
     const visible = () => {
       if (document.visibilityState === "visible") void check();
     };
@@ -81,8 +96,9 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
       clearTimeout(resumeTimer);
       resumeTimer = setTimeout(check, 1500);
     };
-    window.addEventListener("online", check);
-    window.addEventListener("focus", check);
+    window.addEventListener("online", fullCheck);
+    window.addEventListener("focus", fullCheck);
+    window.addEventListener("keagent:sse-state", sseState);
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("keagent:unauthorized", invalidate);
     window.addEventListener("keagent:check-session", resume);
@@ -90,8 +106,9 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
       active = false;
       clearInterval(timer);
       clearTimeout(resumeTimer);
-      window.removeEventListener("online", check);
-      window.removeEventListener("focus", check);
+      window.removeEventListener("online", fullCheck);
+      window.removeEventListener("focus", fullCheck);
+      window.removeEventListener("keagent:sse-state", sseState);
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("keagent:unauthorized", invalidate);
       window.removeEventListener("keagent:check-session", resume);

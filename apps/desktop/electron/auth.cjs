@@ -2,6 +2,7 @@ const { ipcMain, safeStorage, app, dialog } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { DesktopEventStream } = require("./sse-client.cjs");
 
 const {
   DesktopObservability,
@@ -199,6 +200,63 @@ function registerAuth(
     () => verifiedUserId,
   );
   identityListeners.add(() => library.stop());
+  const etagCache = new Map();
+  let lastSessionData;
+  let lastReportedPendingWork;
+  let sessionFlight;
+  let shuttingDown = false;
+  function broadcast(channel, payload) {
+    for (const win of require("electron").BrowserWindow.getAllWindows())
+      if (!win.isDestroyed()) win.webContents.send(channel, payload);
+  }
+  const eventStream = new DesktopEventStream({
+    fetchFn: fetch,
+    apiBase,
+    getAuth: async (generation, refreshToken) => {
+      if (generation !== identityGeneration || !token)
+        throw new Error("请重新登录");
+      if (refreshToken) accessToken = "";
+      return { accessToken: await getAccessToken(), deviceId };
+    },
+    onUnauthorized(generation) {
+      if (generation === identityGeneration) {
+        accessToken = "";
+        accessExpires = 0;
+      }
+    },
+    onRevoked({ status, code, message }, generation) {
+      if (generation !== identityGeneration) return;
+      if (
+        // A terminal session.revoked frame needs no HTTP status.
+        status === undefined ||
+        status === 401 ||
+        (status === 403 &&
+          [
+            "DEVICE_REPLACED",
+            "DEVICE_REVOKED",
+            "ACCOUNT_DISABLED",
+            "ACCOUNT_ARCHIVED",
+            "PASSWORD_CHANGED",
+          ].includes(code))
+      ) {
+        clear();
+        broadcast("identity:expired", message);
+      }
+    },
+    onEvent(type, _payload, generation) {
+      if (generation !== identityGeneration || !verifiedUserId) return;
+      if (type === "library.changed") library.wake(verifiedUserId, true);
+      else broadcast("desktop:sse-event", { type });
+    },
+    onStateChange({ healthy, state }) {
+      broadcast("desktop:sse-state", { healthy, state });
+    },
+  });
+  async function verifiedSessionIdentity() {
+    if (eventStream.isHealthy() && token && verifiedUserId)
+      return { userId: verifiedUserId };
+    return (await request("/v1/session")).data;
+  }
   const { PublicMusic } = require("./panorama/public-music.cjs");
   workflow.publicMusic = new PublicMusic(
     workflow,
@@ -279,6 +337,11 @@ function registerAuth(
   if (!fs.existsSync(installationFile))
     fs.writeFileSync(installationFile, installation, { mode: 0o600 });
   function clearAccess() {
+    eventStream.stop();
+    etagCache.clear();
+    lastSessionData = undefined;
+    lastReportedPendingWork = undefined;
+    sessionFlight = undefined;
     require("./media-protocol.cjs").clearMediaCache();
     offlineSince = undefined;
     workflow.stop();
@@ -379,10 +442,19 @@ function registerAuth(
     const timeout = AbortSignal.timeout(
       longRequest ? 310000 : binary ? 240000 : 65000,
     );
+    if (route === "/v1/library/list" && body === undefined) body = {};
+    const cacheable =
+      !binary &&
+      ((route === "/v1/workspace" && body === undefined) ||
+        (route === "/v1/library/list" &&
+          Object.prototype.toString.call(body) === "[object Object]" &&
+          !Object.keys(body).length));
+    const cached = cacheable && etagCache.get(route);
     const response = await fetch((business ? apiBase : base) + route, {
       method: body === undefined ? "GET" : "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(cached ? { "If-None-Match": cached.etag } : {}),
         ...(trace ? { "X-Request-Id": trace } : {}),
         ...(business && taskId ? { "X-Keagent-Task": taskId } : {}),
         ...(!business ? { Origin: origin.origin } : {}),
@@ -421,6 +493,10 @@ function registerAuth(
       if (accessToken === credential) accessToken = "";
       return request(route, body, false, signal, binary);
     }
+    if (cached && response.status === 304) {
+      logResult(304, "ok");
+      return { data: JSON.parse(cached.json) };
+    }
     if (binary && response.ok) {
       logResult(response.status, "ok");
       return { data: response };
@@ -458,11 +534,13 @@ function registerAuth(
         "ACCOUNT_ARCHIVED",
         "PASSWORD_CHANGED",
       ].includes(data.error?.code);
-      if (expired && token) {
-        for (const win of require("electron").BrowserWindow.getAllWindows())
-          if (!win.isDestroyed())
-            win.webContents.send("identity:expired", data.error.message);
-      }
+      if (expired && token) broadcast("identity:expired", data.error.message);
+      else if (
+        route === "/api/auth/token" &&
+        response.status === 401 &&
+        verifiedUserId
+      )
+        broadcast("identity:expired", data.error?.message || "请重新登录");
       if (response.status === 401 || expired) clear();
       else if (
         business &&
@@ -476,11 +554,19 @@ function registerAuth(
         { status: response.status, code: data.error?.code },
       );
     }
+    if (cacheable && response.status === 200) {
+      const etag = response.headers.get("etag");
+      if (etag) etagCache.set(route, { etag, json: JSON.stringify(data) });
+      else etagCache.delete(route);
+    }
     if (route === "/v1/session") {
       if (verifiedUserId && verifiedUserId !== data.userId) startup.length = 0;
       verifiedUserId = data.userId;
+      lastSessionData = data;
       offlineSince = undefined;
       if (workflow.stores) {
+        if (!shuttingDown && verifiedUserId && token)
+          eventStream.start(generation);
         const userId = data.userId;
         try {
           workflow.queue.wake({
@@ -1017,21 +1103,44 @@ function registerAuth(
     if (method === "session") {
       if (!token) return { error: { status: 401, message: "请重新登录" } };
       const generation = identityGeneration;
-      try {
+      // Serialize reports from multiple windows so pendingWork reaches the server in order.
+      const check = async () => {
+        if (generation !== identityGeneration)
+          throw Object.assign(new Error("登录状态已变更"), { status: 401 });
+        const pendingWork = Boolean(
+          workflow.active?.size ||
+          workflow.queue?.preparing?.size ||
+          workflow.queue?.rendering ||
+          library.uploading,
+        );
+        const reuse =
+          args[0]?.background === true &&
+          eventStream.isHealthy() &&
+          verifiedUserId &&
+          lastSessionData?.userId === verifiedUserId;
+        if (reuse && pendingWork === lastReportedPendingWork) {
+          offlineSince = undefined;
+          return lastSessionData;
+        }
         await request("/v1/devices/register", {
           id: deviceId,
           name: require("node:os").hostname(),
           platform: process.platform,
-          pendingWork: Boolean(
-            workflow.active?.size ||
-            workflow.queue?.preparing.size ||
-            workflow.queue?.rendering ||
-            library.uploading,
-          ),
+          pendingWork,
         });
         if (generation !== identityGeneration)
           throw new Error("登录状态已变更");
+        lastReportedPendingWork = pendingWork;
+        if (reuse && eventStream.isHealthy()) {
+          offlineSince = undefined;
+          return lastSessionData;
+        }
         return (await request("/v1/session")).data;
+      };
+      const flight = sessionFlight ? sessionFlight.then(check, check) : check();
+      sessionFlight = flight;
+      try {
+        return await flight;
       } catch (error) {
         if (
           generation === identityGeneration &&
@@ -1060,12 +1169,14 @@ function registerAuth(
             message: formatUserError(error, "暂时无法验证登录状态，请稍后重试"),
           },
         };
+      } finally {
+        if (sessionFlight === flight) sessionFlight = undefined;
       }
     }
     if (!token) throw new Error("请重新登录");
     if (method === "voice.prepare" && selectedFiles?.length === 1) {
       const generation = identityGeneration;
-      await request("/v1/session");
+      await verifiedSessionIdentity();
       const audio = await require("./panorama/music.cjs").prepareVoice(
         selectedFiles[0],
       );
@@ -1078,7 +1189,7 @@ function registerAuth(
         method,
       )
         ? (await previewIdentity()).userId
-        : (await request("/v1/session")).data.userId;
+        : (await verifiedSessionIdentity()).userId;
       return library.action(user, method.slice(8), args[0]);
     }
     if (
@@ -1094,7 +1205,7 @@ function registerAuth(
       const owner =
         method === "beikeBrowser.record" && verifiedUserId
           ? verifiedUserId
-          : (await request("/v1/session")).data.userId;
+          : (await verifiedSessionIdentity()).userId;
       if (generation !== identityGeneration) throw new Error("请重新登录");
       const result = await beike.run(
         method.slice("beikeBrowser.".length),
@@ -1300,7 +1411,8 @@ function registerAuth(
               token &&
               verifiedUserId)
           ? { userId: verifiedUserId }
-          : (await request("/v1/session")).data;
+          : await verifiedSessionIdentity();
+      if (generation !== identityGeneration) throw new Error("请重新登录");
       let property;
       if (
         [
@@ -1538,6 +1650,8 @@ function registerAuth(
   );
   return {
     shutdown() {
+      shuttingDown = true;
+      eventStream.stop();
       const pending = [...workflow.active.values()].map((job) => job.promise);
       for (const job of workflow.vrImports.values())
         if (job.pending) pending.push(job.pending);

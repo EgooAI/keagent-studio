@@ -1,18 +1,24 @@
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-function desktopIdentity(beikeRoot?: string) {
+function desktopIdentity(beikeRoot?: string, withStores = false) {
   const require = createRequire(import.meta.url);
   const handle = vi.fn();
   const fetch = vi.fn();
   const unlinkSync = vi.fn();
   const logs = vi.fn();
   const targetStopped = vi.fn();
+  const active = new Map();
+  const send = vi.fn();
+  const libraryWake = vi.fn();
+  const clearMediaCache = vi.fn(
+    require("./media-protocol.cjs").clearMediaCache,
+  );
   const exports = {
     exports: {} as { registerAuth: (onStop: typeof targetStopped) => unknown },
   };
@@ -40,7 +46,15 @@ function desktopIdentity(beikeRoot?: string) {
                   deviceId: "test-device",
                 }),
             },
-            BrowserWindow: { getAllWindows: () => [] },
+            BrowserWindow: {
+              getAllWindows: () =>
+                withStores
+                  ? [
+                      { isDestroyed: () => false, webContents: { send } },
+                      { isDestroyed: () => true },
+                    ]
+                  : [],
+            },
             dialog: {},
           };
         if (name === "node:fs")
@@ -62,18 +76,34 @@ function desktopIdentity(beikeRoot?: string) {
               }),
           };
         }
+        if (name === "./media-protocol.cjs") return { clearMediaCache };
+        if (withStores && name === "./panorama/cloud-library.cjs") {
+          return {
+            CloudLibrary: class {
+              wake = libraryWake;
+              stop() {}
+            },
+          };
+        }
         if (name === "./observability.cjs") {
           const original = require(name);
           return {
             ...original,
             DesktopObservability: class extends original.DesktopObservability {
               log = logs;
+              wake = vi.fn();
             },
           };
         }
         if (name === "./panorama/workflow.cjs")
           return {
             PanoramaWorkflow: class {
+              stores = withStores ? new Map() : undefined;
+              active = active;
+              queue = { preparing: new Map(), wake: vi.fn(), steps: [] };
+              vrImports = new Map();
+              sourceFlight = new Map();
+              retryVideoReleases = async () => {};
               owner(userId: string) {
                 return userId;
               }
@@ -89,13 +119,31 @@ function desktopIdentity(beikeRoot?: string) {
   );
   const identity = exports.exports.registerAuth(targetStopped) as {
     previewIdentity(): Promise<{ userId: string; generation: number }>;
+    publishingIdentity(): Promise<unknown>;
+    businessRequest(
+      route: string,
+      input?: unknown,
+    ): Promise<{ items: string[] }>;
+    shutdown(): Promise<unknown>;
   };
   const handler = handle.mock.calls.find(
     ([channel]) => channel === "identity:request",
   )![1];
   const frame = { url: "http://127.0.0.1:5173" };
   const event = { senderFrame: frame, sender: { mainFrame: frame } };
-  return { handler, event, fetch, targetStopped, unlinkSync, identity, logs };
+  return {
+    handler,
+    event,
+    fetch,
+    targetStopped,
+    unlinkSync,
+    identity,
+    logs,
+    active,
+    send,
+    libraryWake,
+    clearMediaCache,
+  };
 }
 
 it("rotates only an explicitly revoked device during a fresh password login", async () => {
@@ -501,3 +549,222 @@ it.each(["login", "check"])(
     }
   },
 );
+
+async function streamingIdentity() {
+  vi.useFakeTimers();
+  const desktop = desktopIdentity(undefined, true);
+  onTestFinished(async () => {
+    try {
+      await desktop.identity.shutdown();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+  desktop.fetch.mockImplementation(async (url: string) => {
+    const route = new URL(url).pathname;
+    if (route === "/api/auth/token") return Response.json({ token: "jwt" });
+    if (route === "/v1/events/stream")
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controllers.push(controller);
+          },
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    if (route === "/v1/session")
+      return Response.json({ userId: "user", name: "owner" });
+    if (route === "/v1/devices/register") return Response.json({});
+    throw new Error("Unexpected endpoint " + route);
+  });
+  const call = (method: string, ...args: unknown[]) =>
+    desktop.handler(desktop.event, method, args);
+  const emit = async (type: string, payload = {}) => {
+    controllers
+      .at(-1)!
+      .enqueue(
+        new TextEncoder().encode(
+          "event: " + type + "\ndata: " + JSON.stringify(payload) + "\n\n",
+        ),
+      );
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  await call("session");
+  await emit("ready");
+  desktop.fetch.mockClear();
+  return {
+    ...desktop,
+    call,
+    emit,
+    controllers,
+    routes: () =>
+      desktop.fetch.mock.calls.map(([url]) => new URL(url).pathname),
+  };
+}
+
+it("skips the panorama precheck only while healthy and keeps publishing checks online", async () => {
+  const { call, fetch, routes, send, controllers, identity } =
+    await streamingIdentity();
+  await call("panorama.music-categories");
+  expect(routes()).toEqual([]);
+  await identity.publishingIdentity();
+  expect(routes()).toEqual(["/v1/session"]);
+  controllers[0].close();
+  await vi.advanceTimersByTimeAsync(0);
+  await call("panorama.music-categories");
+  expect(routes()).toEqual(["/v1/session", "/v1/session"]);
+  fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(send).toHaveBeenCalledWith("desktop:sse-state", {
+    healthy: false,
+    state: "degraded",
+  });
+  fetch.mockClear();
+  await call("panorama.music-categories");
+  await call("session", { background: true });
+  expect(routes()).toEqual([
+    "/v1/session",
+    "/v1/devices/register",
+    "/v1/session",
+  ]);
+});
+
+it("routes invalidations and synchronously clears the identity and media cache on revocation", async () => {
+  const {
+    call,
+    emit,
+    identity,
+    libraryWake,
+    send,
+    unlinkSync,
+    clearMediaCache,
+    routes,
+  } = await streamingIdentity();
+  await emit("credits.changed");
+  await emit("announcements.changed");
+  await emit("library.changed");
+  expect(libraryWake).toHaveBeenCalledWith("user", true);
+  for (const type of ["credits.changed", "announcements.changed"])
+    expect(send).toHaveBeenCalledWith("desktop:sse-event", { type });
+  await emit("session.revoked", {
+    code: "DEVICE_REPLACED",
+    message: "已切换设备",
+  });
+  expect(unlinkSync).toHaveBeenCalledOnce();
+  expect(clearMediaCache).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledWith("identity:expired", "已切换设备");
+  await expect(identity.previewIdentity()).rejects.toMatchObject({
+    status: 401,
+  });
+  expect(await call("session", { background: true })).toMatchObject({
+    error: { status: 401 },
+  });
+  expect(routes()).toEqual([]);
+});
+
+it("reuses the verified background session and reports each pendingWork transition once", async () => {
+  const { call, fetch, routes, active } = await streamingIdentity();
+  const heartbeat = () => call("session", { background: true });
+  expect(await heartbeat()).toEqual({ userId: "user", name: "owner" });
+  expect(routes()).toEqual([]);
+  active.set("job", {});
+  await Promise.all([heartbeat(), heartbeat()]);
+  active.clear();
+  await heartbeat();
+  expect(routes()).toEqual(["/v1/devices/register", "/v1/devices/register"]);
+  expect(
+    fetch.mock.calls.map(([, init]) => JSON.parse(init.body).pendingWork),
+  ).toEqual([true, false]);
+  fetch.mockClear();
+  await call("session");
+  expect(routes()).toEqual(["/v1/devices/register", "/v1/session"]);
+});
+
+it("refreshes the cached JWT on a server reconnect and locks all windows if renewal is rejected", async () => {
+  const { emit, fetch, routes, send, identity } = await streamingIdentity();
+  await emit("reconnect", { reason: "token_refresh" });
+  expect(routes()).toEqual(["/api/auth/token", "/v1/events/stream"]);
+  await emit("ready");
+  fetch.mockResolvedValueOnce(
+    Response.json({ error: { message: "会话已过期" } }, { status: 401 }),
+  );
+  await emit("reconnect", { reason: "token_refresh" });
+  expect(send).toHaveBeenCalledWith("identity:expired", "会话已过期");
+  await expect(identity.previewIdentity()).rejects.toMatchObject({
+    status: 401,
+  });
+});
+
+it("conditionally revalidates workspace and unfiltered library JSON and discards both caches on logout", async () => {
+  const { handler, event, identity, fetch, logs } = desktopIdentity();
+  let account = "first";
+  let issued304 = 0;
+  fetch.mockImplementation(async (url: string, init: RequestInit) => {
+    const route = new URL(url).pathname;
+    if (route === "/api/auth/token") return Response.json({ token: "jwt" });
+    if (route === "/api/auth/sign-in/email")
+      return Response.json({}, { headers: { "set-auth-token": "next" } });
+    if (["/api/session", "/v1/session"].includes(route))
+      return Response.json({ userId: account });
+    if (["/v1/workspace", "/v1/library/list"].includes(route)) {
+      const filtered = JSON.parse(String(init.body ?? "{}")).filter;
+      const etag = '"' + account + route + '"';
+      const validator = new Headers(init.headers).get("If-None-Match");
+      expect(init.method).toBe(route.endsWith("list") ? "POST" : "GET");
+      if (validator) {
+        expect(filtered).toBeFalsy();
+        expect(validator).toBe(etag);
+        issued304++;
+        return new Response(null, { status: 304 });
+      }
+      return Response.json(
+        { items: [filtered || account] },
+        { headers: { ETag: etag } },
+      );
+    }
+    return Response.json({});
+  });
+  await identity.previewIdentity();
+  for (const route of ["/v1/workspace", "/v1/library/list"]) {
+    (await identity.businessRequest(route)).items.push("mutation");
+    if (route.endsWith("list"))
+      expect(
+        await identity.businessRequest(route, { filter: "filtered" }),
+      ).toEqual({ items: ["filtered"] });
+    const read = () =>
+      identity.businessRequest(route, route.endsWith("list") ? {} : undefined);
+    (await read()).items.pop();
+    expect(await read()).toEqual({ items: ["first"] });
+  }
+  expect(issued304).toBe(4);
+  expect(logs).toHaveBeenCalledWith(
+    "first",
+    expect.objectContaining({ status: 304, code: "ok" }),
+  );
+  // Hold a validated response in flight across the account switch.
+  let finish!: (response: Response) => void;
+  let started!: () => void;
+  const requested = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  fetch.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+        started();
+      }),
+  );
+  const lateResponse = identity.businessRequest("/v1/workspace");
+  await requested;
+  await handler(event, "logout");
+  account = "second";
+  await handler(event, "login", [{ email: "test", password: "password" }]);
+  finish(new Response(null, { status: 304 }));
+  await expect(lateResponse).rejects.toThrow("请重新登录");
+  for (const route of ["/v1/workspace", "/v1/library/list"])
+    expect(await identity.businessRequest(route)).toEqual({
+      items: ["second"],
+    });
+  expect(issued304).toBe(4);
+});

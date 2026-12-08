@@ -7,6 +7,16 @@ ipcRenderer.on("identity:expired", (_, message) =>
     new CustomEvent("keagent:unauthorized", { detail: { message } }),
   ),
 );
+ipcRenderer.on("desktop:sse-event", (_, { type }) =>
+  window.dispatchEvent(
+    new CustomEvent("keagent:sse-event", { detail: { type } }),
+  ),
+);
+ipcRenderer.on("desktop:sse-state", (_, { healthy, state }) =>
+  window.dispatchEvent(
+    new CustomEvent("keagent:sse-state", { detail: { healthy, state } }),
+  ),
+);
 ipcRenderer.on("credits:problem", (_, code) => {
   if (code === "CREDITS_INSUFFICIENT")
     window.dispatchEvent(new Event("keagent:insufficient-credits"));

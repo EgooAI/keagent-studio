@@ -303,8 +303,12 @@ class CloudLibrary {
     this.tail = work.catch(() => {});
     return work;
   }
-  wake(user) {
-    if (!user || this.queued || Date.now() - this.last < this.wakeCooldownMs)
+  wake(user, force = false) {
+    if (
+      !user ||
+      this.queued ||
+      (!force && Date.now() - this.last < this.wakeCooldownMs)
+    )
       return;
     this.last = Date.now();
     this.queued = true;
