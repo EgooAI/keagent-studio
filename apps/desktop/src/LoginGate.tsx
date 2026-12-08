@@ -1,5 +1,11 @@
 import { PhoneVerification } from "./components/PhoneVerification";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Alert, Button, Form, Input, Spin, Segmented } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
@@ -15,12 +21,17 @@ import "./login.css";
 export default function LoginGate({ children }: { children?: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [checking, setChecking] = useState(true);
+  const [calibrating, setCalibrating] = useState(false);
+  const coldStart = useRef(true);
   const [retrying, setRetrying] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const client = useQueryClient();
   const lock = useCallback(() => {
+    coldStart.current = false;
+    setCalibrating(false);
+    setRetrying(false);
     setUser(null);
     setChecking(false);
     client.clear();
@@ -31,6 +42,7 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
     let active = true;
     let pending = false;
     let fullCheckQueued = false;
+    let cachedUser: SessionUser | null = null;
     let resumeTimer: ReturnType<typeof setTimeout>;
     const invalidate = (event?: Event) => {
       if (event instanceof CustomEvent && event.detail?.message)
@@ -50,6 +62,15 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
           ? await authRequest<SessionUser>("session", [{ background: true }])
           : await authRequest<SessionUser>("session");
         if (!active) return;
+        if (cachedUser) {
+          if (cachedUser.userId !== session.userId) client.clear();
+          else
+            void client.refetchQueries({
+              type: "active",
+              predicate: (query) => query.state.status === "error",
+            });
+          cachedUser = null;
+        }
         setUser((prev) =>
           prev &&
           prev.userId === session.userId &&
@@ -61,6 +82,7 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
             : session,
         );
         setChecking(false);
+        setCalibrating(false);
         setRetrying(false);
       } catch (e) {
         if (!active) return;
@@ -72,8 +94,15 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
           invalidate();
         } else {
           setRetrying(true);
+          if (cachedUser) {
+            const cached = await authRequest<SessionUser | null>(
+              "session-cache",
+            ).catch(() => null);
+            if (active && cached?.userId !== cachedUser.userId) invalidate();
+          }
         }
       } finally {
+        if (active) coldStart.current = false;
         pending = false;
         if (fullCheckQueued) {
           fullCheckQueued = false;
@@ -81,6 +110,23 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
         }
       }
     };
+    if (coldStart.current && window.desktop) {
+      void authRequest<SessionUser | null>("session-cache")
+        .then((session) => {
+          if (
+            !active ||
+            !coldStart.current ||
+            !session?.userId ||
+            !session.sessionId
+          )
+            return;
+          cachedUser = session;
+          setUser(session);
+          setCalibrating(true);
+          setChecking(false);
+        })
+        .catch(() => {});
+    }
     void check();
     const timer = setInterval(() => {
       void check(true);
@@ -113,7 +159,7 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
       window.removeEventListener("keagent:unauthorized", invalidate);
       window.removeEventListener("keagent:check-session", resume);
     };
-  }, [monitorSession, lock]);
+  }, [monitorSession, lock, client]);
   if (checking)
     return (
       <main className="login-page login-gate">
@@ -128,9 +174,9 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
   if (user)
     return (
       <OwnerContext.Provider key={user.userId} value={user.userId}>
-        {retrying && (
+        {(retrying || calibrating) && (
           <div className="session-network-banner" role="status">
-            网络连接中断，正在重连…
+            {retrying ? "网络连接中断，正在重连…" : "正在验证登录状态…"}
           </div>
         )}
         {children ?? (

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -6,8 +6,27 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+const sessionSummary = {
+  userId: "user",
+  sessionId: "sid",
+  name: "owner",
+  email: "",
+  role: "user",
+};
+
 function desktopIdentity(beikeRoot?: string, withStores = false) {
   const require = createRequire(import.meta.url);
+  const userData = mkdtempSync(path.join(tmpdir(), "desktop-auth-"));
+  onTestFinished(() => rmSync(userData, { recursive: true, force: true }));
+  const cacheFile = path.join(userData, "startup-cache.enc");
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (value: string) => Buffer.from(value),
+    decryptString: (value: string | Buffer) =>
+      value === "encrypted-test-identity"
+        ? JSON.stringify({ token: "session-token", deviceId: "test-device" })
+        : value.toString(),
+  };
   const handle = vi.fn();
   const fetch = vi.fn();
   const unlinkSync = vi.fn();
@@ -36,16 +55,8 @@ function desktopIdentity(beikeRoot?: string, withStores = false) {
         if (name === "electron")
           return {
             ipcMain: { handle },
-            app: { getPath: () => "/test", isPackaged: false, on: vi.fn() },
-            safeStorage: {
-              isEncryptionAvailable: () => true,
-              encryptString: (val: string) => val,
-              decryptString: () =>
-                JSON.stringify({
-                  token: "session-token",
-                  deviceId: "test-device",
-                }),
-            },
+            app: { getPath: () => userData, isPackaged: false, on: vi.fn() },
+            safeStorage,
             BrowserWindow: {
               getAllWindows: () =>
                 withStores
@@ -132,6 +143,12 @@ function desktopIdentity(beikeRoot?: string, withStores = false) {
   const frame = { url: "http://127.0.0.1:5173" };
   const event = { senderFrame: frame, sender: { mainFrame: frame } };
   return {
+    cacheFile,
+    seedCache: () =>
+      new (require("./startup-cache.cjs").StartupCache)(
+        userData,
+        safeStorage,
+      ).write("test-device", sessionSummary),
     handler,
     event,
     fetch,
@@ -145,6 +162,88 @@ function desktopIdentity(beikeRoot?: string, withStores = false) {
     clearMediaCache,
   };
 }
+
+it("shows a cached summary offline and holds cloud writes until the server verifies this session", async () => {
+  const { seedCache, handler, event, fetch } = desktopIdentity();
+  seedCache();
+  expect(await handler(event, "session-cache")).toEqual(sessionSummary);
+  expect(
+    await handler(event, "panorama.factory-catalog", [{ cachedOnly: true }]),
+  ).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+  let finish!: (response: Response) => void;
+  fetch
+    .mockResolvedValueOnce(Response.json({ token: "access" }))
+    .mockResolvedValueOnce(Response.json({}))
+    .mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(Response.json({ redeemed: true }));
+  const check = handler(event, "session");
+  const redeem = handler(event, "credits.redeem", [{}]);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+    "/api/auth/token",
+    "/v1/devices/register",
+    "/v1/session",
+  ]);
+  finish(Response.json({ ...sessionSummary, name: "updated" }));
+  await check;
+  expect(await redeem).toEqual({ ok: true, data: { redeemed: true } });
+  expect(await handler(event, "session-cache")).toEqual({
+    ...sessionSummary,
+    name: "updated",
+  });
+});
+
+it.each([401, 403])(
+  "discards the provisional cache on HTTP %i and never sends the queued write",
+  async (status) => {
+    const { seedCache, cacheFile, handler, event, fetch } = desktopIdentity();
+    seedCache();
+    expect(await handler(event, "session-cache")).toEqual(sessionSummary);
+    fetch.mockImplementation(async (url: string) => {
+      switch (new URL(url).pathname) {
+        case "/api/auth/token":
+          return Response.json({ token: "access" });
+        case "/v1/devices/register":
+          return Response.json({});
+        case "/v1/session":
+          return Response.json({}, { status });
+        default:
+          throw new Error("unexpected route");
+      }
+    });
+    const [check, redeem, bindPhone] = await Promise.all([
+      handler(event, "session"),
+      handler(event, "credits.redeem", [{}]),
+      handler(event, "phone.verify", [{ purpose: "bind" }]),
+    ]);
+    expect(check.error.status).toBe(status);
+    expect(redeem).toMatchObject({ ok: false, error: { status } });
+    expect(bindPhone).toMatchObject({ error: { status } });
+    const routes = fetch.mock.calls.map(([url]) => new URL(url).pathname);
+    expect(routes).not.toContain("/v1/credits/redeem");
+    expect(routes).not.toContain("/api/auth/phone/verify");
+    expect(existsSync(cacheFile)).toBe(false);
+    expect(await handler(event, "session-cache")).toBeNull();
+  },
+);
+
+it("clears the startup cache before logout waits for the device release", async () => {
+  const { seedCache, cacheFile, handler, event, fetch } = desktopIdentity();
+  seedCache();
+  fetch.mockImplementation(async () => Response.json({ token: "access" }));
+  const logout = handler(event, "logout");
+  expect(existsSync(cacheFile)).toBe(false);
+  expect(await handler(event, "session-cache")).toBeNull();
+  await logout;
+  seedCache();
+  expect(await handler(event, "session-cache")).toBeNull();
+});
 
 it("rotates only an explicitly revoked device during a fresh password login", async () => {
   const { handler, event, fetch } = desktopIdentity();
@@ -295,6 +394,7 @@ it("forwards authenticated credit usage and property deletion through Electron",
   const usage = { items: [{ op: "script", spent: 5 }], total: 5 };
   fetch
     .mockResolvedValueOnce(Response.json({ token: "access-token" }))
+    .mockResolvedValueOnce(Response.json(sessionSummary))
     .mockResolvedValueOnce(Response.json(usage))
     .mockResolvedValueOnce(
       Response.json({ error: { message: "日期无效" } }, { status: 422 }),
@@ -304,7 +404,7 @@ it("forwards authenticated credit usage and property deletion through Electron",
     ok: true,
     data: usage,
   });
-  expect(fetch.mock.calls[1]).toEqual([
+  expect(fetch.mock.calls[2]).toEqual([
     "http://127.0.0.1:18081/v1/credits/usage?from=2026-11-01&to=2026-11-13",
     expect.objectContaining({
       method: "GET",
@@ -322,7 +422,7 @@ it("forwards authenticated credit usage and property deletion through Electron",
   await expect(
     handler(event, "deleteProperty", ["property-1"]),
   ).resolves.toEqual({ id: "property-1" });
-  expect(fetch.mock.calls[3]).toEqual([
+  expect(fetch.mock.calls[4]).toEqual([
     "http://127.0.0.1:18081/v1/commands/deleteProperty",
     expect.objectContaining({
       method: "POST",
@@ -336,7 +436,7 @@ it("forwards authenticated credit usage and property deletion through Electron",
     ok: true,
     data: { items: [] },
   });
-  expect(fetch.mock.calls[4]).toEqual([
+  expect(fetch.mock.calls[5]).toEqual([
     "http://127.0.0.1:18081/v1/collection/runs/list",
     expect.objectContaining({
       headers: expect.objectContaining({ "X-Keagent-Device": "test-device" }),
@@ -354,7 +454,7 @@ it("forwards authenticated credit usage and property deletion through Electron",
     await expect(
       handler(event, "collection.cloud", [operation]),
     ).rejects.toThrow("接口未开放");
-  expect(fetch).toHaveBeenCalledTimes(5);
+  expect(fetch).toHaveBeenCalledTimes(6);
   fetch.mockResolvedValueOnce(
     Response.json({ criteria: "默认", defaultCriteria: "默认" }),
   );
@@ -364,7 +464,7 @@ it("forwards authenticated credit usage and property deletion through Electron",
     ok: true,
     data: { criteria: "默认", defaultCriteria: "默认" },
   });
-  expect(fetch.mock.calls[5]).toEqual([
+  expect(fetch.mock.calls[6]).toEqual([
     "http://127.0.0.1:18081/v1/collection/lead/settings/get",
     expect.objectContaining({
       method: "POST",
@@ -387,7 +487,7 @@ it("forwards authenticated credit usage and property deletion through Electron",
       analysisInput,
     ]),
   ).resolves.toEqual({ ok: true, data: { id: "analysis-job" } });
-  expect(fetch.mock.calls[6]).toEqual([
+  expect(fetch.mock.calls[7]).toEqual([
     "http://127.0.0.1:18081/v1/collection/comments/analyze-batch",
     expect.objectContaining({
       method: "POST",
@@ -408,7 +508,7 @@ it("forwards authenticated credit usage and property deletion through Electron",
     ok: true,
     data: { id: analysisJobInput.jobId, status: "done" },
   });
-  expect(fetch.mock.calls[7]).toEqual([
+  expect(fetch.mock.calls[8]).toEqual([
     "http://127.0.0.1:18081/v1/collection/comments/analysis/job",
     expect.objectContaining({
       method: "POST",
@@ -424,7 +524,7 @@ it("forwards authenticated credit usage and property deletion through Electron",
       analysisListInput,
     ]),
   ).resolves.toEqual({ ok: true, data: { items: [], hasMore: false } });
-  expect(fetch.mock.calls[8]).toEqual([
+  expect(fetch.mock.calls[9]).toEqual([
     "http://127.0.0.1:18081/v1/collection/comments/analysis/list",
     expect.objectContaining({
       method: "POST",
@@ -437,7 +537,7 @@ it("forwards authenticated credit usage and property deletion through Electron",
   await expect(
     handler(event, "collection.cloud", ["outreach/list", outreachListInput]),
   ).resolves.toEqual({ ok: true, data: { items: [] } });
-  expect(fetch.mock.calls[9]).toEqual([
+  expect(fetch.mock.calls[10]).toEqual([
     "http://127.0.0.1:18081/v1/collection/outreach/list",
     expect.objectContaining({
       method: "POST",
@@ -573,8 +673,7 @@ async function streamingIdentity() {
         }),
         { headers: { "Content-Type": "text/event-stream" } },
       );
-    if (route === "/v1/session")
-      return Response.json({ userId: "user", name: "owner" });
+    if (route === "/v1/session") return Response.json(sessionSummary);
     if (route === "/v1/devices/register") return Response.json({});
     throw new Error("Unexpected endpoint " + route);
   });
@@ -640,6 +739,7 @@ it("routes invalidations and synchronously clears the identity and media cache o
     unlinkSync,
     clearMediaCache,
     routes,
+    cacheFile,
   } = await streamingIdentity();
   await emit("credits.changed");
   await emit("announcements.changed");
@@ -647,12 +747,15 @@ it("routes invalidations and synchronously clears the identity and media cache o
   expect(libraryWake).toHaveBeenCalledWith("user", true);
   for (const type of ["credits.changed", "announcements.changed"])
     expect(send).toHaveBeenCalledWith("desktop:sse-event", { type });
+  expect(existsSync(cacheFile)).toBe(true);
   await emit("session.revoked", {
     code: "DEVICE_REPLACED",
     message: "已切换设备",
   });
   expect(unlinkSync).toHaveBeenCalledOnce();
   expect(clearMediaCache).toHaveBeenCalledOnce();
+  expect(existsSync(cacheFile)).toBe(false);
+  expect(await call("session-cache")).toBeNull();
   expect(send).toHaveBeenCalledWith("identity:expired", "已切换设备");
   await expect(identity.previewIdentity()).rejects.toMatchObject({
     status: 401,
@@ -666,7 +769,7 @@ it("routes invalidations and synchronously clears the identity and media cache o
 it("reuses the verified background session and reports each pendingWork transition once", async () => {
   const { call, fetch, routes, active } = await streamingIdentity();
   const heartbeat = () => call("session", { background: true });
-  expect(await heartbeat()).toEqual({ userId: "user", name: "owner" });
+  expect(await heartbeat()).toEqual(sessionSummary);
   expect(routes()).toEqual([]);
   active.set("job", {});
   await Promise.all([heartbeat(), heartbeat()]);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   keepPreviousData,
   useQuery,
@@ -13,6 +13,8 @@ import {
   Select,
   Space,
   Table,
+  type TableProps,
+  type TableColumnsType,
   Tooltip,
 } from "antd";
 import { ArrowUpRight, CheckCircle2, Play, Plus, Search } from "lucide-react";
@@ -59,6 +61,8 @@ const archiveTabs: { id: ProductionViewKey; label: string }[] = [
   { id: "canceled", label: "已取消" },
   { id: "all", label: "全部历史" },
 ];
+
+const emptyRows: FactoryRow[] = [];
 
 const validViewKeys = new Set<string>([
   ...primaryTabs.map((t) => t.id),
@@ -267,157 +271,281 @@ export function ProductionQueuePanel({
     return counts[id] || 0;
   };
 
-  const currentRows = list.data?.rows || [];
-  const rowMap = new Map(currentRows.map((item) => [item.id, item]));
+  const currentRows = list.data?.rows || emptyRows;
+  const rowMap = useMemo(
+    () => new Map(currentRows.map((item) => [item.id, item])),
+    [currentRows],
+  );
   const selectedRows = selection.map((item) => rowMap.get(item.id) || item);
 
-  const refresh = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: ["factory-list"] }),
-      client.invalidateQueries({ queryKey: ["factory-detail"] }),
-      client.invalidateQueries({ queryKey: ["douyin", "workbench"] }),
-    ]);
+  const refresh = useCallback(
+    () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ["factory-list"] }),
+        client.invalidateQueries({ queryKey: ["factory-detail"] }),
+        client.invalidateQueries({ queryKey: ["douyin", "workbench"] }),
+      ]),
+    [client],
+  );
 
-  async function run(action: () => Promise<void>) {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    try {
-      await action();
-    } catch (error) {
-      void message.error(
-        error instanceof Error ? error.message : "操作失败，请重试",
-      );
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
-  }
+  const run = useCallback(
+    async (action: () => Promise<void>) => {
+      if (inFlight.current) return;
+      inFlight.current = true;
+      setBusy(true);
+      try {
+        await action();
+      } catch (error) {
+        void message.error(
+          error instanceof Error ? error.message : "操作失败，请重试",
+        );
+      } finally {
+        inFlight.current = false;
+        setBusy(false);
+      }
+    },
+    [message],
+  );
 
-  async function executeAct(
-    action: FactoryAction,
-    rows: { id: string; revision?: number }[],
-    billingEstimate?: FactoryRow["billingEstimate"],
-  ) {
-    const results = await factoryRequest<FactoryActionResult[]>("act", {
-      action,
-      rows,
-      billingEstimate,
-    });
-    const copied = results.find((result) => result.createdId);
-    const failed = results.filter((result) => !result.ok);
-    setSelection((selected) =>
-      selected.filter(
-        (item) => !results.some((result) => result.id === item.id && result.ok),
-      ),
-    );
-    void client.invalidateQueries({ queryKey: creditSummaryQuery.queryKey });
-    await refresh();
-    if (failed.length) {
-      void message.warning(
-        `${results.length - failed.length} 条成功，${failed.length} 条失败：${failed[0].error}`,
-      );
-    } else {
-      void message.success("已更新 " + results.length + " 条任务");
-    }
-    if (copied?.createdId) {
-      navigate(
-        `/studio?taskId=${encodeURIComponent(copied.createdId)}&from=publish`,
-      );
-    }
-  }
-
-  function triggerBulk(
-    action: FactoryAction,
-    rows: FactoryRow[],
-    label: string,
-  ) {
-    if (!rows.length) return;
-    const refs = rows.map((item) => ({ id: item.id, revision: item.revision }));
-    if (action === "confirm") {
-      void run(async () => {
-        const paid = rows.filter((item) => !item.sample).length;
-        const pricing = paid
-          ? await client.fetchQuery({ ...creditPricingQuery, staleTime: 0 })
-          : undefined;
-        const amount = estimateBatchCost(pricing, 1)?.perTask;
-        if (paid && amount === undefined)
-          throw new Error("暂时无法获取视频制作价格，请重试");
-        const confirmed = await modal.confirm({
-          title: `确认制作 ${rows.length} 条视频？`,
-          content: (
-            <span className="review-credit-total">
-              {paid} 条 × {amount ?? 0} 积分，预计共{" "}
-              <strong>{paid * (amount ?? 0)}</strong> 积分
-            </span>
-          ),
-          okText: "确认并开始渲染",
-          cancelText: "返回",
-        });
-        if (confirmed)
-          await executeAct(
-            action,
-            refs,
-            pricing && amount !== undefined
-              ? { estimatedCredits: amount, estimateVersion: pricing.version }
-              : undefined,
-          );
+  const executeAct = useCallback(
+    async (
+      action: FactoryAction,
+      rows: { id: string; revision?: number }[],
+      billingEstimate?: FactoryRow["billingEstimate"],
+    ) => {
+      const results = await factoryRequest<FactoryActionResult[]>("act", {
+        action,
+        rows,
+        billingEstimate,
       });
-      return;
-    }
-    if (action === "cancel") {
-      const allFailed = rows.every((item) => isFailedPhase(item.phase));
-      const hasArchiveFailed = rows.some(
-        (item) => item.phase === "archiveFailed",
+      const copied = results.find((result) => result.createdId);
+      const failed = results.filter((result) => !result.ok);
+      setSelection((selected) =>
+        selected.filter(
+          (item) =>
+            !results.some((result) => result.id === item.id && result.ok),
+        ),
       );
-      if (allFailed) {
+      void client.invalidateQueries({ queryKey: creditSummaryQuery.queryKey });
+      await refresh();
+      if (failed.length) {
+        void message.warning(
+          `${results.length - failed.length} 条成功，${failed.length} 条失败：${failed[0].error}`,
+        );
+      } else {
+        void message.success("已更新 " + results.length + " 条任务");
+      }
+      if (copied?.createdId) {
+        navigate(
+          `/studio?taskId=${encodeURIComponent(copied.createdId)}&from=publish`,
+        );
+      }
+    },
+    [client, message, navigate, refresh],
+  );
+
+  const triggerBulk = useCallback(
+    (action: FactoryAction, rows: FactoryRow[], label: string) => {
+      if (!rows.length) return;
+      const refs = rows.map((item) => ({
+        id: item.id,
+        revision: item.revision,
+      }));
+      if (action === "confirm") {
+        void run(async () => {
+          const paid = rows.filter((item) => !item.sample).length;
+          const pricing = paid
+            ? await client.fetchQuery({ ...creditPricingQuery, staleTime: 0 })
+            : undefined;
+          const amount = estimateBatchCost(pricing, 1)?.perTask;
+          if (paid && amount === undefined)
+            throw new Error("暂时无法获取视频制作价格，请重试");
+          const confirmed = await modal.confirm({
+            title: `确认制作 ${rows.length} 条视频？`,
+            content: (
+              <span className="review-credit-total">
+                {paid} 条 × {amount ?? 0} 积分，预计共{" "}
+                <strong>{paid * (amount ?? 0)}</strong> 积分
+              </span>
+            ),
+            okText: "确认并开始渲染",
+            cancelText: "返回",
+          });
+          if (confirmed)
+            await executeAct(
+              action,
+              refs,
+              pricing && amount !== undefined
+                ? { estimatedCredits: amount, estimateVersion: pricing.version }
+                : undefined,
+            );
+        });
+        return;
+      }
+      if (action === "cancel") {
+        const allFailed = rows.every((item) => isFailedPhase(item.phase));
+        const hasArchiveFailed = rows.some(
+          (item) => item.phase === "archiveFailed",
+        );
+        if (allFailed) {
+          modal.confirm({
+            title:
+              rows.length === 1
+                ? "放弃这条失败任务？"
+                : `放弃这 ${rows.length} 条失败任务？`,
+            content: hasArchiveFailed
+              ? "其中包含本地已出片但归档失败的任务。放弃后将移入「已取消」历史并清除失败提醒，原报错记录会保留，后续仍可在历史中重试。"
+              : "放弃后将移入「已取消」历史并清除失败提醒，原报错记录会保留，后续仍可在历史中重试。",
+            okText: "确认放弃",
+            cancelText: "返回",
+            okButtonProps: { danger: true },
+            onOk: () => run(() => executeAct(action, refs)),
+          });
+          return;
+        }
         modal.confirm({
-          title:
-            rows.length === 1
-              ? "放弃这条失败任务？"
-              : `放弃这 ${rows.length} 条失败任务？`,
-          content: hasArchiveFailed
-            ? "其中包含本地已出片但归档失败的任务。放弃后将移入「已取消」历史并清除失败提醒，原报错记录会保留，后续仍可在历史中重试。"
-            : "放弃后将移入「已取消」历史并清除失败提醒，原报错记录会保留，后续仍可在历史中重试。",
-          okText: "确认放弃",
+          title: `取消这 ${rows.length} 条视频任务？`,
+          content: "取消后可稍后复制重试，已完成的结果会保留。",
+          okText: "确认取消",
           cancelText: "返回",
-          okButtonProps: { danger: true },
           onOk: () => run(() => executeAct(action, refs)),
         });
         return;
       }
-      modal.confirm({
-        title: `取消这 ${rows.length} 条视频任务？`,
-        content: "取消后可稍后复制重试，已完成的结果会保留。",
-        okText: "确认取消",
-        cancelText: "返回",
-        onOk: () => run(() => executeAct(action, refs)),
-      });
-      return;
-    }
-    if (rows.length > 1) {
-      modal.confirm({
-        title: `${label}（${rows.length} 条）`,
-        okText: "确认",
-        cancelText: "取消",
-        onOk: () => run(() => executeAct(action, refs)),
-      });
-      return;
-    }
-    void run(() => executeAct(action, refs));
-  }
+      if (rows.length > 1) {
+        modal.confirm({
+          title: `${label}（${rows.length} 条）`,
+          okText: "确认",
+          cancelText: "取消",
+          onOk: () => run(() => executeAct(action, refs)),
+        });
+        return;
+      }
+      void run(() => executeAct(action, refs));
+    },
+    [client, modal, run, executeAct],
+  );
 
-  function openRow(row: FactoryRow) {
-    if (row.artifactId && row.phase === "archived" && onOpenArtifact) {
-      onOpenArtifact(row.artifactId);
-      return;
-    }
-    navigate(
-      `/studio?taskId=${encodeURIComponent(row.id)}&from=publish${
-        row.phase === "review" ? "&review=1" : ""
-      }`,
-    );
-  }
+  const openRow = useCallback(
+    (row: FactoryRow) => {
+      if (row.artifactId && row.phase === "archived" && onOpenArtifact) {
+        onOpenArtifact(row.artifactId);
+        return;
+      }
+      navigate(
+        `/studio?taskId=${encodeURIComponent(row.id)}&from=publish${
+          row.phase === "review" ? "&review=1" : ""
+        }`,
+      );
+    },
+    [navigate, onOpenArtifact],
+  );
+
+  const rowSelection = useMemo<TableProps<FactoryRow>["rowSelection"]>(
+    () => ({
+      preserveSelectedRowKeys: true,
+      selectedRowKeys: selection.map((item) => item.id),
+      onChange: (_, selected) => setSelection(selected),
+      getCheckboxProps: (value) => ({
+        "aria-label": "选择 " + value.propertyTitle,
+      }),
+    }),
+    [selection],
+  );
+  const columns = useMemo<TableColumnsType<FactoryRow>>(
+    () => [
+      {
+        title: "房源与任务",
+        ellipsis: true,
+        render: (_, value) => (
+          <div className="publish-title-cell">
+            <button
+              type="button"
+              className="publish-row-title"
+              onClick={() => openRow(value)}
+            >
+              {value.propertyTitle}
+            </button>
+            <small>
+              {value.propertyNumber ? `房源号 ${value.propertyNumber} · ` : ""}
+              {formatDate(value.createdAt)}
+            </small>
+          </div>
+        ),
+      },
+      {
+        title: "视频搭配",
+        ellipsis: true,
+        width: 128,
+        dataIndex: "templateName",
+        shouldCellUpdate: (a, b) => a.templateName !== b.templateName,
+      },
+      {
+        title: "状态",
+        width: 108,
+        shouldCellUpdate: (a, b) => a.phase !== b.phase,
+        render: (_, value) => <FactoryPhaseTag phase={value.phase} />,
+      },
+      {
+        title: "当前进度 / 说明",
+        width: 164,
+        ellipsis: true,
+        shouldCellUpdate: (a, b) => a !== b,
+        render: (_, value) => <TaskStep row={value} />,
+      },
+      {
+        title: "操作",
+        width: 156,
+        fixed: "right",
+        render: (_, value) => {
+          const goArtifact =
+            !!value.artifactId &&
+            value.phase === "archived" &&
+            !!onOpenArtifact;
+          if (isFailedPhase(value.phase)) {
+            return (
+              <Space size={2} wrap className="publish-queue-actions">
+                <Button type="link" size="small" onClick={() => openRow(value)}>
+                  查看/重试
+                  <ArrowUpRight size={13} aria-hidden="true" />
+                </Button>
+                <Button
+                  type="link"
+                  danger
+                  size="small"
+                  disabled={busy}
+                  onClick={() => triggerBulk("cancel", [value], "放弃任务")}
+                >
+                  放弃
+                </Button>
+              </Space>
+            );
+          }
+          return (
+            <Button
+              type={value.phase === "review" || goArtifact ? "link" : "text"}
+              size="small"
+              onClick={() => openRow(value)}
+            >
+              {value.phase === "review"
+                ? "去核对并渲染"
+                : goArtifact
+                  ? "去发布成片"
+                  : value.phase === "running" ||
+                      value.phase === "preparing" ||
+                      value.phase === "queued"
+                    ? "查看渲染剧场"
+                    : value.phase === "done" || value.phase === "archiving"
+                      ? "成片放映"
+                      : "查看详情"}
+              <ArrowUpRight size={13} aria-hidden="true" />
+            </Button>
+          );
+        },
+      },
+    ],
+    [openRow, onOpenArtifact, busy, triggerBulk],
+  );
 
   function applyFilter(fn: () => void) {
     fn();
@@ -624,14 +752,7 @@ export function ProductionQueuePanel({
         dataSource={currentRows}
         loading={list.isPending}
         scroll={{ x: 720 }}
-        rowSelection={{
-          preserveSelectedRowKeys: true,
-          selectedRowKeys: selection.map((item) => item.id),
-          onChange: (_, selected) => setSelection(selected),
-          getCheckboxProps: (value) => ({
-            "aria-label": "选择 " + value.propertyTitle,
-          }),
-        }}
+        rowSelection={rowSelection}
         pagination={{
           size: "small",
           pageSize: 50,
@@ -680,102 +801,7 @@ export function ProductionQueuePanel({
               </Empty>
             ),
         }}
-        columns={[
-          {
-            title: "房源与任务",
-            ellipsis: true,
-            render: (_, value) => (
-              <div className="publish-title-cell">
-                <button
-                  type="button"
-                  className="publish-row-title"
-                  onClick={() => openRow(value)}
-                >
-                  {value.propertyTitle}
-                </button>
-                <small>
-                  {value.propertyNumber
-                    ? `房源号 ${value.propertyNumber} · `
-                    : ""}
-                  {formatDate(value.createdAt)}
-                </small>
-              </div>
-            ),
-          },
-          {
-            title: "视频搭配",
-            ellipsis: true,
-            width: 128,
-            render: (_, value) => value.templateName,
-          },
-          {
-            title: "状态",
-            width: 108,
-            render: (_, value) => <FactoryPhaseTag phase={value.phase} />,
-          },
-          {
-            title: "当前进度 / 说明",
-            width: 164,
-            ellipsis: true,
-            render: (_, value) => <TaskStep row={value} />,
-          },
-          {
-            title: "操作",
-            width: 156,
-            fixed: "right",
-            render: (_, value) => {
-              const goArtifact =
-                !!value.artifactId &&
-                value.phase === "archived" &&
-                !!onOpenArtifact;
-              if (isFailedPhase(value.phase)) {
-                return (
-                  <Space size={2} wrap className="publish-queue-actions">
-                    <Button
-                      type="link"
-                      size="small"
-                      onClick={() => openRow(value)}
-                    >
-                      查看/重试
-                      <ArrowUpRight size={13} aria-hidden="true" />
-                    </Button>
-                    <Button
-                      type="link"
-                      danger
-                      size="small"
-                      disabled={busy}
-                      onClick={() => triggerBulk("cancel", [value], "放弃任务")}
-                    >
-                      放弃
-                    </Button>
-                  </Space>
-                );
-              }
-              return (
-                <Button
-                  type={
-                    value.phase === "review" || goArtifact ? "link" : "text"
-                  }
-                  size="small"
-                  onClick={() => openRow(value)}
-                >
-                  {value.phase === "review"
-                    ? "去核对并渲染"
-                    : goArtifact
-                      ? "去发布成片"
-                      : value.phase === "running" ||
-                          value.phase === "preparing" ||
-                          value.phase === "queued"
-                        ? "查看渲染剧场"
-                        : value.phase === "done" || value.phase === "archiving"
-                          ? "成片放映"
-                          : "查看详情"}
-                  <ArrowUpRight size={13} aria-hidden="true" />
-                </Button>
-              );
-            },
-          },
-        ]}
+        columns={columns}
       />
     </div>
   );

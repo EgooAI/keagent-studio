@@ -45,16 +45,44 @@ import AnnouncementInbox from "./components/AnnouncementInbox";
 import "./announcement.css";
 import { useDesktopUpdateState } from "./components/DesktopUpdates";
 import { useProductionSummary } from "./components/ProductionQueuePanel";
-const DashboardPage = lazy(() => import("./pages/DashboardPage"));
-const PropertiesPage = lazy(() => import("./pages/PropertiesPage"));
+function routeLoader<T>(load: () => Promise<T>) {
+  let pending: Promise<T> | undefined;
+  return () =>
+    (pending ??= load().catch((error) => {
+      pending = undefined;
+      throw error;
+    }));
+}
+
+function prefetch(load: () => Promise<unknown>) {
+  return () => {
+    void load().catch(() => {});
+  };
+}
+
+const loadDashboard = routeLoader(() => import("./pages/DashboardPage"));
+const loadProperties = routeLoader(() => import("./pages/PropertiesPage"));
+const loadStudio = routeLoader(() =>
+  import("./pages/StudioPage").then((m) => ({ default: m.StudioPage })),
+);
+const loadPublish = routeLoader(() => import("./pages/PublishPage"));
+const loadLeads = routeLoader(() => import("./pages/LeadsPage"));
+const loadLeadWorkspace = routeLoader(
+  () => import("./pages/leads/LeadWorkspace"),
+);
+const loadSettings = routeLoader(() => import("./pages/SettingsPage"));
+const prefetchDashboard = prefetch(loadDashboard);
+const prefetchLeads = prefetch(isLive ? loadLeadWorkspace : loadLeads);
+const prefetchSettings = prefetch(loadSettings);
+
+const DashboardPage = lazy(loadDashboard);
+const PropertiesPage = lazy(loadProperties);
 const PropertyDetailPage = lazy(() =>
-  import("./pages/PropertiesPage").then((m) => ({
+  loadProperties().then((m) => ({
     default: m.PropertyDetailPage,
   })),
 );
-const StudioPage = lazy(() =>
-  import("./pages/StudioPage").then((m) => ({ default: m.StudioPage })),
-);
+const StudioPage = lazy(loadStudio);
 const BatchDetailPage = lazy(() =>
   import("./pages/ProductionPages").then((m) => ({
     default: m.BatchDetailPage,
@@ -71,26 +99,51 @@ const DemoPublishDetailPage = lazy(() =>
     default: m.PublishDetailPage,
   })),
 );
-const PublishPage = lazy(() => import("./pages/PublishPage"));
+const PublishPage = lazy(loadPublish);
 const PublishDetailPage = lazy(() =>
-  import("./pages/PublishPage").then((m) => ({ default: m.PublishDetailPage })),
+  loadPublish().then((m) => ({ default: m.PublishDetailPage })),
 );
 const CommentObservationPage = lazy(
   () => import("./pages/CommentObservationPage"),
 );
-const LeadsPage = lazy(() => import("./pages/LeadsPage"));
+const LeadsPage = lazy(loadLeads);
 const CollectionPage = lazy(() => import("./pages/CollectionPage"));
 const CommentLeadPage = lazy(() => import("./pages/CommentLeadPage"));
-const LeadWorkspace = lazy(() => import("./pages/leads/LeadWorkspace"));
-const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const LeadWorkspace = lazy(loadLeadWorkspace);
+const SettingsPage = lazy(loadSettings);
 const creditsPath = "/settings/credits";
 
 const navigation = [
-  { path: "/dashboard", label: "工作台", icon: House },
-  { path: "/properties", label: "房源中心", icon: Building2 },
-  { path: "/studio", label: "AI 视频工厂", icon: SquarePlay },
-  { path: "/publish", label: "作品与发布", icon: Send },
-  { path: "/leads", label: "AI 获客", icon: UsersRound },
+  {
+    path: "/dashboard",
+    label: "工作台",
+    icon: House,
+    preload: prefetchDashboard,
+  },
+  {
+    path: "/properties",
+    label: "房源中心",
+    icon: Building2,
+    preload: prefetch(loadProperties),
+  },
+  {
+    path: "/studio",
+    label: "AI 视频工厂",
+    icon: SquarePlay,
+    preload: prefetch(loadStudio),
+  },
+  {
+    path: "/publish",
+    label: "作品与发布",
+    icon: Send,
+    preload: prefetch(loadPublish),
+  },
+  {
+    path: "/leads",
+    label: "AI 获客",
+    icon: UsersRound,
+    preload: prefetchLeads,
+  },
 ];
 
 import { DiagnosticUpload } from "./components/DiagnosticUpload";
@@ -112,6 +165,8 @@ const SidebarSettingsLink = memo(function SidebarSettingsLink() {
   return (
     <NavLink
       to={updateBadge ? "/settings/about" : "/settings"}
+      onMouseEnter={prefetchSettings}
+      onFocus={prefetchSettings}
       aria-label={updateBadge ? `设置，${updateBadge}` : "设置"}
       title={updateBadge ? "查看版本更新" : "设置"}
       className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
@@ -212,6 +267,8 @@ const SidebarCreditsRow = memo(function SidebarCreditsRow() {
     <>
       <NavLink
         to={creditsPath}
+        onMouseEnter={prefetchSettings}
+        onFocus={prefetchSettings}
         end
         aria-label={
           balance ? `可用积分 ${formattedCredits}，积分兑换` : "积分兑换"
@@ -329,7 +386,13 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
       <DesktopEventBridge />
       <PublishingQueueWatcher />
       <aside className="sidebar">
-        <Link to="/dashboard" className="brand" aria-label="温度家 工作台">
+        <Link
+          to="/dashboard"
+          className="brand"
+          aria-label="温度家 工作台"
+          onMouseEnter={prefetchDashboard}
+          onFocus={prefetchDashboard}
+        >
           <span className="brand-logo-wrap">
             <img src="./keagent-icon.png" width="40" height="40" alt="" />
           </span>
@@ -372,10 +435,12 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
           </button>
         </div>
         <nav aria-label="主要导航">
-          {navigation.map(({ path, label, icon: Icon }) => (
+          {navigation.map(({ path, label, icon: Icon, preload }) => (
             <NavLink
               to={path}
               key={path}
+              onMouseEnter={preload}
+              onFocus={preload}
               aria-label={label}
               title={label}
               className={({ isActive }) =>
@@ -405,6 +470,8 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
                   <NavLink
                     key={path}
                     end
+                    onMouseEnter={prefetchLeads}
+                    onFocus={prefetchLeads}
                     to={{ pathname: path, search: search.toString() }}
                     title={label}
                   >
@@ -423,6 +490,8 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
               {isLive && <SidebarCreditsRow />}
               <button
                 className="sidebar-profile"
+                onMouseEnter={prefetchSettings}
+                onFocus={prefetchSettings}
                 type="button"
                 aria-label="个人面板"
                 onClick={() => navigate("/settings/account")}

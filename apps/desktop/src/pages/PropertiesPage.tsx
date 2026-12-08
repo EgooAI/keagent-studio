@@ -8,7 +8,14 @@ import {
   type VrImportStatus,
 } from "../lib/propertyVr";
 import { formatClientError } from "../lib/userError";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Link,
@@ -31,6 +38,7 @@ import {
   Select,
   Skeleton,
   Table,
+  type TableColumnsType,
   Tabs,
   Tag,
   Tooltip,
@@ -93,6 +101,13 @@ import "./property-library.css";
 import "./property-cards.css";
 import "./property-detail.css";
 
+const statusLabels = {
+  published: "已发布过",
+  unpublished: "未发布过",
+  scheduled: "已排期",
+};
+const emptyInventory: Property[] = [];
+
 function uniqueFacetOptions(values: string[]) {
   return [...new Set(values.filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }))
@@ -116,8 +131,10 @@ export default function PropertiesPage() {
   const { message } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
-  const hasImportingVr = Boolean(
-    data?.properties.some((p) => p.importStatus === "importing"),
+  const inventory = data?.properties ?? emptyInventory;
+  const hasImportingVr = useMemo(
+    () => inventory.some((p) => p.importStatus === "importing"),
+    [inventory],
   );
   useEffect(() => {
     if (!hasImportingVr) return;
@@ -165,7 +182,6 @@ export default function PropertiesPage() {
       replace: true,
     });
   };
-  const inventory = data?.properties ?? [];
   const districtOptions = useMemo(
     () => uniqueFacetOptions(inventory.map((p) => p.district)),
     [inventory],
@@ -174,66 +190,190 @@ export default function PropertiesPage() {
     () => uniqueFacetOptions(inventory.map((p) => roomType(p.layout))),
     [inventory],
   );
-  if (!data) return null;
-  const stats = isLive ? activity.data : demoPropertyActivity(data);
-  const pendingLabel = activity.isError ? "统计暂时无法获取" : "统计加载中";
-  const statusLabels = {
-    published: "已发布过",
-    unpublished: "未发布过",
-    scheduled: "已排期",
-  };
-  const statFor = (id: string) => stats?.get(id) ?? emptyActivity;
-  const statusLabel = (id: string) =>
-    stats ? statusLabels[statFor(id).status] : pendingLabel;
-  const videoLabel = (id: string) =>
-    stats ? `已生成 ${statFor(id).videos} 条视频` : pendingLabel;
-  const criteria = {
-    mode: "conditions" as const,
-    search: query.search || undefined,
-    material: query.material,
-    district: query.district,
-    rooms: query.rooms.length ? query.rooms : undefined,
-    minPrice: query.minPrice,
-    maxPrice: query.maxPrice,
-    minArea: query.minArea,
-    maxArea: query.maxArea,
-  };
-  const rangeError = invalidPropertyRange(criteria);
-  const conditionMatched = rangeError
-    ? []
-    : data.properties.filter((p) => matchesProperty(p, criteria));
-  const counts = {
-    all: conditionMatched.length,
-    published: 0,
-    unpublished: 0,
-    scheduled: 0,
-  };
-  if (stats) for (const p of conditionMatched) counts[statFor(p.id).status]++;
-  const filtered =
-    query.status === "all"
-      ? conditionMatched
-      : conditionMatched.filter(
-          (p) => stats && statFor(p.id).status === query.status,
-        );
-  const sorted = sortProperties(filtered, query.sort, (p) =>
-    stats ? statFor(p.id).videos : p.videoCount,
+  const stats = useMemo(
+    () => (isLive ? activity.data : data && demoPropertyActivity(data)),
+    [activity.data, data],
   );
+  const pendingLabel = activity.isError ? "统计暂时无法获取" : "统计加载中";
+  const statFor = useCallback(
+    (id: string) => stats?.get(id) ?? emptyActivity,
+    [stats],
+  );
+  const statusLabel = useCallback(
+    (id: string) => (stats ? statusLabels[statFor(id).status] : pendingLabel),
+    [stats, statFor, pendingLabel],
+  );
+  const videoLabel = useCallback(
+    (id: string) =>
+      stats ? `已生成 ${statFor(id).videos} 条视频` : pendingLabel,
+    [stats, statFor, pendingLabel],
+  );
+  const { sorted, counts, rangeError } = useMemo(() => {
+    const criteria = {
+      mode: "conditions" as const,
+      search: query.search || undefined,
+      material: query.material,
+      district: query.district,
+      rooms: query.rooms.length ? query.rooms : undefined,
+      minPrice: query.minPrice,
+      maxPrice: query.maxPrice,
+      minArea: query.minArea,
+      maxArea: query.maxArea,
+    };
+    const rangeError = invalidPropertyRange(criteria);
+    const conditionMatched = rangeError
+      ? []
+      : inventory.filter((p) => matchesProperty(p, criteria));
+    const counts = {
+      all: conditionMatched.length,
+      published: 0,
+      unpublished: 0,
+      scheduled: 0,
+    };
+    if (stats) for (const p of conditionMatched) counts[statFor(p.id).status]++;
+    const filtered =
+      query.status === "all"
+        ? conditionMatched
+        : conditionMatched.filter(
+            (p) => stats && statFor(p.id).status === query.status,
+          );
+    const sorted = sortProperties(filtered, query.sort, (p) =>
+      stats ? statFor(p.id).videos : p.videoCount,
+    );
+    return { sorted, counts, rangeError };
+  }, [query, inventory, stats, statFor]);
   const waitingForFilter = !stats && query.status !== "all";
   const pageSize = 8;
   const currentPage = Math.min(
     query.page,
     Math.max(1, Math.ceil(sorted.length / pageSize)),
   );
-  const pageRows = sorted.slice(
-    (currentPage - 1) * pageSize,
-    currentPage * pageSize,
+  const pageRows = useMemo(
+    () => sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [sorted, currentPage],
   );
   const activeConditionCount = countActiveConditionFilters(query);
   const hasAnyFilter =
     Boolean(query.search.trim()) ||
     activeConditionCount > 0 ||
     query.status !== "all";
-  const detailLinkState = { returnSearch: location.search };
+  const detailLinkState = useMemo(
+    () => ({ returnSearch: location.search }),
+    [location.search],
+  );
+  const columns = useMemo<TableColumnsType<Property>>(
+    () => [
+      {
+        title: "房源",
+        ellipsis: true,
+        render: (_, p: Property) => (
+          <Link
+            to={`/properties/${p.id}`}
+            state={detailLinkState}
+            className="table-property"
+            title={p.community}
+          >
+            <PropertyPhoto property={p} />
+            <span>
+              {p.community}
+              <small>{p.propertyNumber}</small>
+              {p.details?.browserVr && (
+                <small>
+                  <BrowserVrStatus property={p} />
+                </small>
+              )}
+            </span>
+          </Link>
+        ),
+      },
+      {
+        title: "户型",
+        dataIndex: "layout",
+        shouldCellUpdate: (a, b) => a.layout !== b.layout,
+        width: 92,
+        ellipsis: true,
+      },
+      {
+        key: "area",
+        title: "面积",
+        width: 84,
+        sorter: true,
+        sortDirections: ["descend", "ascend"],
+        sortOrder:
+          query.sort === "area_asc"
+            ? "ascend"
+            : query.sort === "area_desc"
+              ? "descend"
+              : null,
+        render: (_, p: Property) => (p.sample ? "未提供" : `${p.areaSqm} m²`),
+      },
+      {
+        key: "price",
+        title: "总价",
+        width: 94,
+        sorter: true,
+        sortDirections: ["ascend", "descend"],
+        sortOrder:
+          query.sort === "price_asc"
+            ? "ascend"
+            : query.sort === "price_desc"
+              ? "descend"
+              : null,
+        className: "library-table-price",
+        render: (_, p: Property) =>
+          p.sample ? "测试样例" : formatPrice(p.priceCents),
+      },
+      {
+        key: "videos",
+        title: "成片",
+        width: 78,
+        sorter: true,
+        sortDirections: ["descend", "ascend"],
+        sortOrder:
+          query.sort === "videos_asc"
+            ? "ascend"
+            : query.sort === "videos_desc"
+              ? "descend"
+              : null,
+        render: (_, p: Property) => videoLabel(p.id),
+      },
+      {
+        title: "发布",
+        width: 88,
+        render: (_, p: Property) => <Tag>{statusLabel(p.id)}</Tag>,
+      },
+      {
+        title: "操作",
+        shouldCellUpdate: (a, b) => a !== b,
+        width: 124,
+        fixed: "right",
+        align: "right",
+        render: (_, p: Property) => (
+          <div className="library-table-actions">
+            <DeletePropertyButton property={p} compact iconOnly />
+            {p.importStatus === "importing" ? (
+              <Tooltip title="这套房源的 VR 全景图正在后台下载，完成后会自动可制作">
+                <Button
+                  size="small"
+                  type="link"
+                  disabled
+                  style={{ paddingInline: 0 }}
+                >
+                  {vrProgressText(p.vrImport)}
+                </Button>
+              </Tooltip>
+            ) : (
+              <Link to={`/studio/create?propertyId=${p.id}`}>
+                创建视频 <ArrowUpRight size={14} aria-hidden="true" />
+              </Link>
+            )}
+          </div>
+        ),
+      },
+    ],
+    [detailLinkState, query.sort, videoLabel, statusLabel],
+  );
+  if (!data) return null;
   const resetConditions = () =>
     updateQuery(
       {
@@ -784,7 +924,7 @@ export default function PropertiesPage() {
           <Table
             rowKey="id"
             tableLayout="fixed"
-            dataSource={sorted}
+            dataSource={pageRows}
             scroll={{ x: 740 }}
             pagination={pagination}
             onChange={(_pagination, _filters, sorter) => {
@@ -817,114 +957,7 @@ export default function PropertiesPage() {
               if (nextSort !== query.sort)
                 updateQuery({ sort: nextSort }, { resetPage: true });
             }}
-            columns={[
-              {
-                title: "房源",
-                ellipsis: true,
-                render: (_, p: Property) => (
-                  <Link
-                    to={`/properties/${p.id}`}
-                    state={detailLinkState}
-                    className="table-property"
-                    title={p.community}
-                  >
-                    <PropertyPhoto property={p} />
-                    <span>
-                      {p.community}
-                      <small>{p.propertyNumber}</small>
-                      {p.details?.browserVr && (
-                        <small>
-                          <BrowserVrStatus property={p} />
-                        </small>
-                      )}
-                    </span>
-                  </Link>
-                ),
-              },
-              {
-                title: "户型",
-                dataIndex: "layout",
-                width: 92,
-                ellipsis: true,
-              },
-              {
-                key: "area",
-                title: "面积",
-                width: 84,
-                sorter: true,
-                sortDirections: ["descend", "ascend"],
-                sortOrder:
-                  query.sort === "area_asc"
-                    ? "ascend"
-                    : query.sort === "area_desc"
-                      ? "descend"
-                      : null,
-                render: (_, p: Property) =>
-                  p.sample ? "未提供" : `${p.areaSqm} m²`,
-              },
-              {
-                key: "price",
-                title: "总价",
-                width: 94,
-                sorter: true,
-                sortDirections: ["ascend", "descend"],
-                sortOrder:
-                  query.sort === "price_asc"
-                    ? "ascend"
-                    : query.sort === "price_desc"
-                      ? "descend"
-                      : null,
-                className: "library-table-price",
-                render: (_, p: Property) =>
-                  p.sample ? "测试样例" : formatPrice(p.priceCents),
-              },
-              {
-                key: "videos",
-                title: "成片",
-                width: 78,
-                sorter: true,
-                sortDirections: ["descend", "ascend"],
-                sortOrder:
-                  query.sort === "videos_asc"
-                    ? "ascend"
-                    : query.sort === "videos_desc"
-                      ? "descend"
-                      : null,
-                render: (_, p: Property) => videoLabel(p.id),
-              },
-              {
-                title: "发布",
-                width: 88,
-                render: (_, p: Property) => <Tag>{statusLabel(p.id)}</Tag>,
-              },
-              {
-                title: "操作",
-                width: 124,
-                fixed: "right",
-                align: "right",
-                render: (_, p: Property) => (
-                  <div className="library-table-actions">
-                    <DeletePropertyButton property={p} compact iconOnly />
-                    {p.importStatus === "importing" ? (
-                      <Tooltip title="这套房源的 VR 全景图正在后台下载，完成后会自动可制作">
-                        <Button
-                          size="small"
-                          type="link"
-                          disabled
-                          style={{ paddingInline: 0 }}
-                        >
-                          {vrProgressText(p.vrImport)}
-                        </Button>
-                      </Tooltip>
-                    ) : (
-                      <Link to={`/studio/create?propertyId=${p.id}`}>
-                        创建视频 <ArrowUpRight size={14} aria-hidden="true" />
-                      </Link>
-                    )}
-                  </div>
-                ),
-              },
-            ]}
+            columns={columns}
           />
         </div>
       )}

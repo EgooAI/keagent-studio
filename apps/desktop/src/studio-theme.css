@@ -516,12 +516,10 @@
 .factory-mix-composer .factory-compose-submit,
 .factory-mix-composer .factory-compose-note,
 .factory-mix-composer .factory-compose-expanded {
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 60%, var(--surface-elevated));
   border: 1px solid var(--line);
   border-radius: 16px;
   box-shadow: var(--shadow-card), var(--specular);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
 }
 
 .ant-btn-primary:not(:disabled) {

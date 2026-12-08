@@ -5,6 +5,9 @@
 }
 
 .property-library .property-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+  contain: layout style paint;
   display: flex;
   min-width: 0;
   flex-direction: column;

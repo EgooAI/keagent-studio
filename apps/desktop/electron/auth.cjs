@@ -4,6 +4,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { DesktopEventStream } = require("./sse-client.cjs");
 const { DesktopEventBus } = require("./event-bus.cjs");
+const { StartupCache } = require("./startup-cache.cjs");
 
 const {
   DesktopObservability,
@@ -158,12 +159,14 @@ function registerAuth(
       throw new Error("服务地址必须使用 HTTPS 或本机回环 HTTP");
   }
   const file = path.join(app.getPath("userData"), "identity.enc");
+  const startupCache = new StartupCache(app.getPath("userData"), safeStorage);
   let token = "";
   let deviceId = "";
   let accessToken = "";
   let accessExpires = 0;
   let tokenRequest;
   let identityGeneration = 0;
+  let logoutGeneration;
   const startup = [];
   function lifecycle(action, code = "observed", detail) {
     if (!Object.hasOwn(catalog.actions, action)) return;
@@ -265,10 +268,15 @@ function registerAuth(
       broadcast("desktop:sse-state", { healthy, state });
     },
   });
+  async function onlineSession() {
+    // Cold-start consumers share the renderer's pending device and session check.
+    if (!verifiedUserId && sessionFlight) return sessionFlight;
+    return (await request("/v1/session")).data;
+  }
   async function verifiedSessionIdentity() {
     if (eventStream.isHealthy() && token && verifiedUserId)
       return { userId: verifiedUserId };
-    return (await request("/v1/session")).data;
+    return onlineSession();
   }
   const { PublicMusic } = require("./panorama/public-music.cjs");
   workflow.publicMusic = new PublicMusic(
@@ -302,10 +310,10 @@ function registerAuth(
     const generation = identityGeneration;
     const expired = () =>
       Object.assign(new Error("登录状态已变更，请重新登录"), { status: 401 });
-    if (!token) throw expired();
+    if (!token || logoutGeneration === generation) throw expired();
     if (!verifiedUserId) {
       if (previewSession?.generation !== generation) {
-        const pending = request("/v1/session").finally(() => {
+        const pending = onlineSession().finally(() => {
           if (previewSession?.generation === generation)
             previewSession = undefined;
         });
@@ -350,6 +358,7 @@ function registerAuth(
   if (!fs.existsSync(installationFile))
     fs.writeFileSync(installationFile, installation, { mode: 0o600 });
   function clearAccess() {
+    startupCache.clear();
     eventStream.stop();
     etagCache.clear();
     lastSessionData = undefined;
@@ -418,6 +427,20 @@ function registerAuth(
   async function request(route, body, retry = true, signal, binary = false) {
     const business = route.startsWith("/v1/");
     const generation = identityGeneration;
+    const needsIdentity = business
+      ? ![
+          "/v1/session",
+          "/v1/devices/register",
+          "/v1/devices/release",
+        ].includes(route)
+      : route.startsWith("/api/auth/phone/") && body?.purpose !== "login";
+    if (!verifiedUserId && needsIdentity) await previewIdentity();
+    if (
+      logoutGeneration === generation &&
+      business &&
+      route !== "/v1/devices/release"
+    )
+      throw Object.assign(new Error("请重新登录"), { status: 401 });
     const credential = business ? await getAccessToken() : token;
     if (generation !== identityGeneration) throw new Error("请重新登录");
     const trace = business ? crypto.randomUUID() : undefined;
@@ -574,9 +597,11 @@ function registerAuth(
       else etagCache.delete(route);
     }
     if (route === "/v1/session") {
+      if (!data?.userId) throw new Error("服务返回无效会话");
       if (verifiedUserId && verifiedUserId !== data.userId) startup.length = 0;
       verifiedUserId = data.userId;
       lastSessionData = data;
+      startupCache.write(deviceId, data);
       offlineSince = undefined;
       if (workflow.stores) {
         if (!shuttingDown && verifiedUserId && token)
@@ -654,6 +679,10 @@ function registerAuth(
         (method === "voice.create" ? 14 * 1024 * 1024 : 1048576)
     )
       throw new Error("非法桌面请求");
+    if (method === "session-cache")
+      return token && deviceId && logoutGeneration !== identityGeneration
+        ? startupCache.read(deviceId)
+        : null;
     if (method === "events.state") {
       const { healthy, state } = eventStream.status();
       event.sender.send("desktop:sse-state", { healthy, state });
@@ -956,7 +985,7 @@ function registerAuth(
       ].includes(method)
     ) {
       const end = Date.now();
-      const user = verifiedUserId || (await request("/v1/session")).data.userId;
+      const user = verifiedUserId || (await onlineSession()).userId;
       const owner = workflow.owner(user);
       if (method === "diagnostics.login-available") return startup.length > 0;
       const loginSteps =
@@ -1507,14 +1536,17 @@ function registerAuth(
     }
     if (method === "logout") {
       clearAccess();
+      const generation = identityGeneration;
+      logoutGeneration = generation;
       try {
         try {
           await request("/v1/devices/release", {});
         } finally {
-          await request("/api/auth/sign-out", {});
+          if (generation === identityGeneration)
+            await request("/api/auth/sign-out", {});
         }
       } finally {
-        clear();
+        if (generation === identityGeneration) clear();
       }
       return null;
     }
@@ -1768,7 +1800,7 @@ function registerAuth(
     previewIdentity,
     async publishingIdentity() {
       const generation = identityGeneration;
-      const session = (await request("/v1/session")).data;
+      const session = await onlineSession();
       if (generation !== identityGeneration || !deviceId)
         throw new Error("请重新登录");
       return { userId: session.userId, deviceId, generation };
