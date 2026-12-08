@@ -1550,7 +1550,7 @@ function registerAuth(
       library.stop();
       workflow.publicMusic.stop();
       pending.push(require("./panorama/media-command.cjs").stopMediaChildren());
-      return Promise.allSettled(pending);
+      return Promise.allSettled(pending).finally(() => diagnostics.shutdown());
     },
     get renderBusy() {
       return Boolean(workflow.active.size || workflow.queue.rendering);

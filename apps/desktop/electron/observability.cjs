@@ -359,12 +359,233 @@ function projectTasks(state, emit, timestamp = Date.now()) {
     record(job.id, { ...job, phase }, job);
   }
 }
-function replaceFile(file, text) {
-  fs.writeFileSync(file + ".tmp", text, { mode: 0o600 });
-  fs.renameSync(file + ".tmp", file);
+function recentEntries(text, start, end, memory = []) {
+  const entries = [];
+  const seen = new Set();
+  function add(row) {
+    const time = Date.parse(row.at);
+    if (
+      !(time >= start && time <= end) ||
+      (row.eventId && seen.has(row.eventId))
+    )
+      return;
+    if (row.eventId) seen.add(row.eventId);
+    entries.push(row);
+  }
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    try {
+      add(JSON.parse(line));
+    } catch {}
+  }
+  for (const { entry } of memory) add(entry);
+  return entries.slice(-1500);
+}
+
+const historyLimit = 512 * 1024;
+const recentLimit = 1024 * 1024;
+const privateFile = { mode: 0o600 };
+const historyNames = (names) =>
+  names.filter((n) => /^\d{13}\.jsonl$/.test(n)).sort();
+const recordBytes = (rows) => rows.reduce((sum, row) => sum + row.bytes, 0);
+function diskRecord(entry) {
+  const line = JSON.stringify(entry) + "\n";
+  return { entry, line, bytes: Buffer.byteLength(line), time: Date.now() };
+}
+function hasPending(buffer) {
+  return buffer.pendingRecent.length || buffer.pendingHistory.length;
+}
+function takePending(buffer) {
+  buffer.inflightRecent = buffer.pendingRecent;
+  buffer.inflightHistory = buffer.pendingHistory;
+  buffer.pendingRecent = [];
+  buffer.pendingHistory = [];
+  buffer.bytes = 0;
+}
+function requeue(buffer) {
+  buffer.pendingRecent = buffer.inflightRecent.concat(buffer.pendingRecent);
+  buffer.pendingHistory = buffer.inflightHistory.concat(buffer.pendingHistory);
+  buffer.bytes += recordBytes(buffer.inflightRecent);
+  buffer.inflightRecent = [];
+  buffer.inflightHistory = [];
+}
+
+// Share the commit boundaries and rotation rules between the two writers.
+// Each yielded fs result is available immediately or after its promise settles.
+function* ensureDiskDir(io, dir, dirs) {
+  if (!dirs.has(dir)) {
+    yield io.mkdir(dir, { recursive: true });
+    dirs.add(dir);
+  }
+}
+function* rotateHistory(io, dir, now, day) {
+  const names = historyNames(yield io.readdir(dir));
+  let total = 0;
+  for (const name of names.reverse()) {
+    const file = path.join(dir, name);
+    const { size } = yield io.stat(file);
+    if (
+      now - Number(name.slice(0, 13)) >= 7 * 86400000 ||
+      total + size > 32 * 1024 * 1024 - historyLimit
+    )
+      yield io.unlink(file);
+    else total += size;
+  }
+  let timestamp = now;
+  while (names.includes(timestamp + ".jsonl")) timestamp++;
+  return { file: path.join(dir, timestamp + ".jsonl"), size: 0, day };
+}
+function* appendChunk(io, state, file, size, text) {
+  // Also bounds what stats() can count while the append promise is pending.
+  state.appendBoundary = { file, size };
+  yield io.appendFile(file, text, privateFile);
+  state.appendBoundary = null;
+}
+function* writeRecent(io, dir, state) {
+  const records = state.inflightRecent;
+  if (!records.length) return;
+  const file = path.join(dir, "recent.jsonl");
+  if (state.recentSize === undefined) {
+    try {
+      state.recentSize = (yield io.stat(file)).size;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      state.recentSize = 0;
+    }
+  }
+  const bytes = recordBytes(records);
+  const text = records.map((row) => row.line).join("");
+  if (state.recentSize + bytes <= recentLimit) {
+    yield* appendChunk(io, state, file, state.recentSize, text);
+    state.recentSize += bytes;
+  } else {
+    const prior = state.recentSize ? yield io.readFile(file, "utf8") : "";
+    const now = records[0].time;
+    const retained = recentEntries(prior, now - windowMs, now);
+    let compacted =
+      retained.map((row) => JSON.stringify(row) + "\n").join("") + text;
+    if (Buffer.byteLength(compacted) > recentLimit) {
+      // A large batch may itself span more than the retained window. Keep the
+      // newest arrival even when it reports a fault with an older timestamp.
+      const last = records.at(-1);
+      const earlier = recentEntries(
+        compacted.slice(0, -last.line.length),
+        last.time - windowMs,
+        last.time,
+      );
+      compacted =
+        earlier
+          .slice(-1499)
+          .map((row) => JSON.stringify(row) + "\n")
+          .join("") + last.line;
+    }
+    yield io.writeFile(file + ".tmp", compacted, privateFile);
+    yield io.rename(file + ".tmp", file);
+    state.recentSize = Buffer.byteLength(compacted);
+  }
+  records.length = 0;
+}
+function* writeHistory(io, dir, state, dirs) {
+  const records = state.inflightHistory;
+  while (records.length) {
+    const first = records[0];
+    const day = Math.floor(first.time / 86400000);
+    if (
+      state.historyWriter?.day !== day ||
+      state.historyWriter.size + first.bytes > historyLimit
+    ) {
+      yield* ensureDiskDir(io, dir, dirs);
+      state.historyWriter = yield* rotateHistory(io, dir, first.time, day);
+    }
+    const writer = state.historyWriter;
+    let count = 0,
+      bytes = 0;
+    do {
+      bytes += records[count++].bytes;
+    } while (
+      count < records.length &&
+      Math.floor(records[count].time / 86400000) === day &&
+      writer.size + bytes + records[count].bytes <= historyLimit
+    );
+    const text = records
+      .slice(0, count)
+      .map((row) => row.line)
+      .join("");
+    yield* appendChunk(io, state, writer.file, writer.size, text);
+    writer.size += bytes;
+    records.splice(0, count);
+  }
+}
+function* writeBatch(io, dir, state, dirs) {
+  const operations = path.join(dir, "operations");
+  for (let attempt = 0; ; attempt++) {
+    try {
+      // A failed append can leave a prefix on disk. Roll it back before retry,
+      // even if the next flush uses the other writer.
+      if (state.appendBoundary) {
+        const { file, size } = state.appendBoundary;
+        try {
+          yield io.truncate(file, size);
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+        state.appendBoundary = null;
+      }
+      yield* ensureDiskDir(io, dir, dirs);
+      yield* writeRecent(io, dir, state);
+      yield* writeHistory(io, operations, state, dirs);
+      return;
+    } catch (error) {
+      if (error.code !== "ENOENT" || attempt) throw error;
+      dirs.delete(dir);
+      dirs.delete(operations);
+      state.recentSize = undefined;
+      state.historyWriter = null;
+    }
+  }
+}
+async function writeBatchAsync(dir, buffer, dirs) {
+  const batch = writeBatch(fs.promises, dir, buffer, dirs);
+  let step = batch.next();
+  while (!step.done) {
+    let result;
+    try {
+      result = await step.value;
+    } catch (error) {
+      step = batch.throw(error);
+      continue;
+    }
+    step = batch.next(result);
+  }
+}
+function writeBatchSync(dir, buffer, dirs) {
+  const batch = writeBatch(
+    {
+      mkdir: fs.mkdirSync,
+      readdir: fs.readdirSync,
+      stat: fs.statSync,
+      unlink: fs.unlinkSync,
+      readFile: fs.readFileSync,
+      writeFile: fs.writeFileSync,
+      rename: fs.renameSync,
+      appendFile: fs.appendFileSync,
+      truncate: fs.truncateSync,
+    },
+    dir,
+    buffer,
+    dirs,
+  );
+  let step = batch.next();
+  while (!step.done) step = batch.next(step.value);
 }
 class DesktopObservability {
-  constructor(workflow, currentUser, send, version) {
+  constructor(
+    workflow,
+    currentUser,
+    send,
+    version,
+    { flushDelayMs = 500 } = {},
+  ) {
     this.workflow = workflow;
     this.currentUser = currentUser;
     this.send = send;
@@ -373,13 +594,42 @@ class DesktopObservability {
     this.syncing = new Set();
     this.uploads = new Map();
     this.incidentIndex = new Map();
-    this.historyWriters = new Map();
+    this.flushDelayMs = flushDelayMs;
+    this.ensuredDirs = new Set();
+    this.buffers = new Map();
+    this.diskFlushChain = Promise.resolve();
+    this.diskTimer = null;
     this.polls = new Map();
   }
+  directoryPath(owner) {
+    return path.join(this.workflow.directory(owner), "diagnostics");
+  }
   directory(owner) {
-    const dir = path.join(this.workflow.directory(owner), "diagnostics");
-    fs.mkdirSync(dir, { recursive: true });
+    return this.ensureDir(this.directoryPath(owner));
+  }
+  ensureDir(dir) {
+    if (!this.ensuredDirs.has(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+      this.ensuredDirs.add(dir);
+    }
     return dir;
+  }
+  withDirectory(dir, operation) {
+    this.ensureDir(dir);
+    try {
+      return operation();
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      this.ensuredDirs.delete(dir);
+      this.ensureDir(dir);
+      return operation();
+    }
+  }
+  replaceFile(file, text) {
+    this.withDirectory(path.dirname(file), () => {
+      fs.writeFileSync(file + ".tmp", text, privateFile);
+      fs.renameSync(file + ".tmp", file);
+    });
   }
   flushPolls(owner) {
     const bucket = this.polls.get(owner);
@@ -390,16 +640,29 @@ class DesktopObservability {
   }
   historyFiles(owner) {
     const dir = path.join(this.directory(owner), "operations");
-    fs.mkdirSync(dir, { recursive: true });
     return {
       dir,
-      files: fs
-        .readdirSync(dir)
-        .filter((n) => /^\d{13}\.jsonl$/.test(n))
-        .sort(),
+      files: historyNames(this.withDirectory(dir, () => fs.readdirSync(dir))),
     };
   }
-  appendHistory(owner, entry) {
+  buffer(owner) {
+    let buffer = this.buffers.get(owner);
+    if (!buffer) {
+      buffer = {
+        pendingRecent: [],
+        pendingHistory: [],
+        inflightRecent: [],
+        inflightHistory: [],
+        bytes: 0,
+        flushing: null,
+        recentSize: undefined,
+        historyWriter: null,
+      };
+      this.buffers.set(owner, buffer);
+    }
+    return buffer;
+  }
+  appendHistory(owner, entry, record) {
     if (
       entry.kind === "request" &&
       entry.code === "ok" &&
@@ -425,32 +688,96 @@ class DesktopObservability {
       });
       return;
     }
-    const now = Date.now(),
-      day = new Date(now).toISOString().slice(0, 10);
-    const line = JSON.stringify(entry) + "\n";
-    const bytes = Buffer.byteLength(line);
-    let writer = this.historyWriters.get(owner);
-    if (!writer || writer.day !== day || writer.size + bytes > 512 * 1024) {
-      const { dir, files } = this.historyFiles(owner);
-      let total = 0;
-      for (const name of files.reverse()) {
-        const file = path.join(dir, name),
-          size = fs.statSync(file).size;
-        if (
-          now - Number(name.slice(0, 13)) >= 7 * 86400000 ||
-          total + size > 32 * 1024 * 1024 - 512 * 1024
-        )
-          fs.unlinkSync(file);
-        else total += size;
+    this.buffer(owner).pendingHistory.push(record ?? diskRecord(entry));
+  }
+  flushDiskAsync(owner) {
+    const flushes = [];
+    for (const key of owner === undefined ? this.buffers.keys() : [owner]) {
+      const buffer = this.buffers.get(key);
+      if (!buffer) continue;
+      if (!buffer.flushing && hasPending(buffer)) {
+        takePending(buffer);
+        buffer.flushing = this.diskFlushChain.then(async () => {
+          try {
+            for (;;) {
+              await writeBatchAsync(
+                this.directoryPath(key),
+                buffer,
+                this.ensuredDirs,
+              );
+              if (!hasPending(buffer)) break;
+              takePending(buffer);
+            }
+          } catch (error) {
+            requeue(buffer);
+            this.scheduleDiskFlush();
+            throw error;
+          } finally {
+            buffer.flushing = null;
+          }
+        });
+        this.diskFlushChain = buffer.flushing.catch(() => {});
       }
-      writer = { day, file: path.join(dir, now + ".jsonl"), size: 0 };
-      this.historyWriters.set(owner, writer);
+      if (buffer.flushing) flushes.push(buffer.flushing);
     }
-    fs.appendFileSync(writer.file, line, { mode: 0o600 });
-    writer.size += bytes;
+    if (flushes.length <= 1) return flushes[0] ?? Promise.resolve();
+    return Promise.allSettled(flushes).then((results) => {
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed) throw failed.reason;
+    });
+  }
+  flushDiskSync(owner) {
+    let firstError;
+    for (const key of owner === undefined ? this.buffers.keys() : [owner]) {
+      const buffer = this.buffers.get(key);
+      if (!buffer || buffer.flushing || !hasPending(buffer)) continue;
+      takePending(buffer);
+      try {
+        writeBatchSync(this.directoryPath(key), buffer, this.ensuredDirs);
+      } catch (error) {
+        requeue(buffer);
+        this.scheduleDiskFlush();
+        firstError ??= error;
+      }
+    }
+    if (firstError) throw firstError;
+  }
+  scheduleDiskFlush(immediate = false) {
+    if (this.closing) return;
+    if (immediate) {
+      clearTimeout(this.diskTimer);
+      this.diskTimer = null;
+      void this.flushDiskAsync().catch(() => {});
+    } else if (!this.diskTimer) {
+      this.diskTimer = setTimeout(() => {
+        this.diskTimer = null;
+        void this.flushDiskAsync().catch(() => {});
+      }, this.flushDelayMs);
+      this.diskTimer.unref();
+    }
+  }
+  async shutdown() {
+    this.closing = true;
+    clearTimeout(this.diskTimer);
+    this.diskTimer = null;
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    await this.diskFlushChain;
+    let retrying = false;
+    do {
+      for (const owner of this.polls.keys()) this.flushPolls(owner);
+      try {
+        await this.flushDiskAsync();
+        retrying = false;
+      } catch (error) {
+        if (retrying) throw error;
+        retrying = true;
+      }
+    } while (this.polls.size || [...this.buffers.values()].some(hasPending));
   }
   async history(owner, start, end, operationId) {
     this.flushPolls(owner);
+    await this.flushDiskAsync(owner);
     const out = [];
     const { dir, files } = this.historyFiles(owner);
     const cutoff = Date.now() - 7 * 86400000;
@@ -483,42 +810,43 @@ class DesktopObservability {
     return out;
   }
   recent(owner, end) {
-    const file = path.join(this.directory(owner), "recent.jsonl");
-    if (!fs.existsSync(file)) return [];
-    const entries = [];
-    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-      if (!line) continue;
-      try {
-        const row = JSON.parse(line),
-          time = Date.parse(row.at);
-        if (time >= end - windowMs && time <= end) entries.push(row);
-      } catch {}
+    try {
+      this.flushDiskSync(owner);
+    } catch {
+      // The uncommitted suffix is back in memory. An independent incident
+      // file can still be saved if a recent or history append failed.
     }
-    return entries.slice(-1500);
+    const file = path.join(this.directory(owner), "recent.jsonl");
+    const buffer = this.buffers.get(owner);
+    const memory = buffer
+      ? buffer.inflightRecent.concat(buffer.pendingRecent)
+      : [];
+    const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    return recentEntries(text, end - windowMs, end, memory);
   }
   log(owner, entry) {
     if (!owner) return;
     entry = { ...entry, eventId: randomUUID() };
     // Only internal callers construct entries; raw messages, headers, routes and paths never enter the log.
     try {
-      const file = path.join(this.directory(owner), "recent.jsonl");
-      if (fs.existsSync(file) && fs.statSync(file).size > 1024 * 1024)
-        replaceFile(
-          file,
-          this.recent(owner, Date.now())
-            .map((row) => JSON.stringify(row) + "\n")
-            .join(""),
-        );
-      fs.appendFileSync(file, JSON.stringify(entry) + "\n", { mode: 0o600 });
-      this.appendHistory(owner, entry);
+      const buffer = this.buffer(owner);
+      const record = diskRecord(entry);
+      buffer.pendingRecent.push(record);
+      buffer.bytes += record.bytes;
+      this.appendHistory(owner, entry, record);
       if (catalog.failures.includes(entry.code))
         return this.capture(owner, entry);
-    } catch {}
+      if (!buffer.flushing)
+        this.scheduleDiskFlush(
+          buffer.bytes >= 256 * 1024 || buffer.pendingRecent.length >= 500,
+        );
+    } catch {
+      this.scheduleDiskFlush();
+    }
   }
   incidentDirectory(owner) {
     const dir = path.join(this.directory(owner), "incidents");
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
+    return this.ensureDir(dir);
   }
   incidentSummary(snapshot) {
     const trigger = snapshot.entries.at(-1);
@@ -608,14 +936,14 @@ class DesktopObservability {
         record,
         ...this.uploadHistory(owner).filter((row) => row.id !== record.id),
       ].slice(0, maxUploadHistory);
-      replaceFile(this.uploadsFile(owner), JSON.stringify(next));
+      this.replaceFile(this.uploadsFile(owner), JSON.stringify(next));
     } catch {}
   }
   incidents(owner) {
     const dir = this.incidentDirectory(owner);
     if (!this.incidentIndex.has(owner)) {
       const rows = [];
-      for (const file of fs.readdirSync(dir)) {
+      for (const file of this.withDirectory(dir, () => fs.readdirSync(dir))) {
         if (!file.endsWith(".json") || !safeID(file.slice(0, -5))) continue;
         try {
           const snapshot = JSON.parse(
@@ -655,6 +983,7 @@ class DesktopObservability {
   }
   capture(owner, event) {
     const end = Date.parse(event.at);
+    const entries = this.recent(owner, end);
     const rows = this.incidents(owner);
     const prior = rows.find((row) => {
       if (event.operationId) return row.operationId === event.operationId;
@@ -677,9 +1006,9 @@ class DesktopObservability {
       windowEnd: event.at,
       incident: true,
       triggerEventId: event.eventId,
-      entries: this.recent(owner, end),
+      entries,
     };
-    replaceFile(
+    this.replaceFile(
       path.join(this.incidentDirectory(owner), snapshot.id + ".json"),
       JSON.stringify(snapshot),
     );
@@ -689,6 +1018,7 @@ class DesktopObservability {
   }
   wake(owner, delay = 250) {
     if (
+      this.closing ||
       !this.currentUser() ||
       owner !== this.workflow.owner(this.currentUser()) ||
       this.timers.has(owner) ||
@@ -770,18 +1100,29 @@ class DesktopObservability {
   }
   stats(owner) {
     this.flushPolls(owner);
+    this.flushDiskSync(owner);
     const { dir, files } = this.historyFiles(owner);
-    let usedBytes = 0;
+    const buffer = this.buffers.get(owner);
+    const memoryBytes = buffer
+      ? recordBytes(buffer.inflightHistory) + recordBytes(buffer.pendingHistory)
+      : 0;
+    let usedBytes = memoryBytes;
     for (const name of files) {
       try {
-        usedBytes += fs.statSync(path.join(dir, name)).size;
+        const file = path.join(dir, name);
+        const size = fs.statSync(file).size;
+        // The OS may expose appended bytes before the promise settles.
+        usedBytes +=
+          buffer?.appendBoundary?.file === file
+            ? Math.min(size, buffer.appendBoundary.size)
+            : size;
       } catch {}
     }
     return {
       usedBytes,
       limitBytes: 32 * 1024 * 1024,
       retentionDays: 7,
-      fileCount: files.length,
+      fileCount: files.length || (memoryBytes ? 1 : 0),
       incidentCount: this.incidents(owner).length,
       maxIncidents,
       uploadCount: this.uploadHistory(owner).length,
@@ -1166,6 +1507,7 @@ class DesktopObservability {
     return pending;
   }
   async sendSnapshot(owner, end, incidentId, choice, startup) {
+    await this.flushDiskAsync(owner);
     if (
       incidentId &&
       (!safeID(incidentId) ||
@@ -1234,10 +1576,10 @@ class DesktopObservability {
             triggerEventId: trigger.eventId,
           };
         }
-        replaceFile(frozen, JSON.stringify(snapshot));
+        this.replaceFile(frozen, JSON.stringify(snapshot));
       }
     }
-    if (!incidentId) replaceFile(file, JSON.stringify(snapshot));
+    if (!incidentId) this.replaceFile(file, JSON.stringify(snapshot));
     return Promise.resolve()
       .then(async () => {
         if (

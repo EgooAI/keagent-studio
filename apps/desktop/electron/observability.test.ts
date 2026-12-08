@@ -1,12 +1,473 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { createRequire } from "node:module";
-import { mkdtempSync, rmSync } from "node:fs";
+import fs, { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 const { DesktopObservability, projectTasks, failureKind } = createRequire(
   import.meta.url,
 )("./observability.cjs");
+
+function bufferedDiagnostics(flushDelayMs = 60_000) {
+  const root = mkdtempSync(path.join(tmpdir(), "keagent-buffer-"));
+  const dir = path.join(root, "alice", "diagnostics");
+  const recentFile = path.join(dir, "recent.jsonl");
+  const operations = path.join(dir, "operations");
+  const send = vi.fn(
+    async (
+      _route: string,
+      snapshot: { id: string; entries: { action: string }[] },
+    ) => ({
+      id: snapshot.id,
+    }),
+  );
+  const clients: InstanceType<typeof DesktopObservability>[] = [];
+  const create = () => {
+    const client = new DesktopObservability(
+      { directory: (s: string) => path.join(root, s), owner: (s: string) => s },
+      () => "alice",
+      send,
+      () => "test",
+      { flushDelayMs },
+    );
+    clients.push(client);
+    return client;
+  };
+  onTestFinished(async () => {
+    try {
+      for (const client of clients) await client.shutdown();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  const client = create();
+  const now = Date.now();
+  const log = (action: string, code = "ok", kind = "desktop") =>
+    client.log("alice", {
+      at: new Date(now).toISOString(),
+      kind,
+      stage: "session",
+      code,
+      action,
+    });
+  const rows = (file: string) =>
+    fs
+      .readFileSync(file, "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  const historyRows = () =>
+    fs
+      .readdirSync(operations)
+      .sort()
+      .flatMap((name) => rows(path.join(operations, name)));
+  return {
+    client,
+    create,
+    log,
+    now,
+    send,
+    rows,
+    historyRows,
+    recentFile,
+    operations,
+  };
+}
+
+function expectNoSyncFs(action: () => void) {
+  const names = Object.keys(fs).filter(
+    (name): name is Extract<keyof typeof fs, `${string}Sync`> =>
+      name.endsWith("Sync") &&
+      typeof fs[name as keyof typeof fs] === "function",
+  );
+  const spies = names.map((name) => vi.spyOn(fs, name));
+  try {
+    action();
+    expect(names.filter((_, i) => spies[i].mock.calls.length)).toEqual([]);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+}
+
+it.each(["recent", "history", "stats", "upload"])(
+  "keeps log() in memory and exposes the pending batch to %s",
+  async (reader) => {
+    const { client, log, now, send, rows, recentFile, historyRows } =
+      bufferedDiagnostics();
+    expectNoSyncFs(() => {
+      log("first");
+      log("second");
+    });
+    expect(fs.existsSync(recentFile)).toBe(false);
+    let entries;
+    if (reader === "stats") {
+      expect(client.stats("alice").usedBytes).toBe(
+        fs.statSync(recentFile).size,
+      );
+      entries = historyRows();
+    } else if (reader === "upload") {
+      await client.upload("alice", now);
+      entries = send.mock.calls[0][1].entries;
+    } else if (reader === "history") {
+      entries = await client.history("alice", now - 1000, now);
+    } else {
+      entries = client.recent("alice", now);
+    }
+    expect(entries.map((r: { action: string }) => r.action)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(rows(recentFile)).toEqual(historyRows());
+  },
+);
+
+it.each([
+  { count: 3, delay: 15, width: 1 },
+  { count: 500, delay: 60_000, width: 1 },
+  { count: 1, delay: 60_000, width: 256 * 1024 },
+])(
+  "automatically persists logs across restart (count $count, width $width)",
+  async ({ count, delay, width }) => {
+    const { create, log, now, recentFile, historyRows } =
+      bufferedDiagnostics(delay);
+    const actions = Array.from({ length: count }, (_, i) =>
+      String(i).padEnd(width),
+    );
+    expectNoSyncFs(() => actions.forEach((action) => log(action)));
+    // Observe the files directly so no read barrier can cause the flush.
+    await vi.waitFor(() => expect(historyRows()).toHaveLength(count));
+    const restarted = create();
+    const recent = restarted.recent("alice", now);
+    expect(recent.map((r: { action: string }) => r.action)).toEqual(actions);
+    expect(fs.statSync(recentFile).size).toBeGreaterThan(0);
+    expect(await restarted.history("alice", now - 1000, now)).toEqual(recent);
+  },
+);
+
+// Hold delivery of the append completion after the actual bytes are visible.
+function pauseAppend(match: (file: string) => boolean) {
+  let entered!: () => void;
+  let resume!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const append = fs.promises.appendFile.bind(fs.promises);
+  const spy = vi
+    .spyOn(fs.promises, "appendFile")
+    .mockImplementation(async (...args) => {
+      await append(...args);
+      if (match(String(args[0]))) {
+        entered();
+        await gate;
+      }
+    });
+  return {
+    started,
+    release() {
+      spy.mockRestore();
+      resume();
+    },
+  };
+}
+
+it("includes in-flight bytes before the first history file exists", async () => {
+  const { client, log, now, operations } = bufferedDiagnostics();
+  log("claimed");
+  const writing = client.flushDiskAsync("alice");
+  log("pending");
+  const entries = client.recent("alice", now);
+  const usedBytes = Buffer.byteLength(
+    entries.map((entry: unknown) => JSON.stringify(entry) + "\n").join(""),
+  );
+  expect(client.stats("alice")).toMatchObject({ usedBytes, fileCount: 1 });
+  expect(fs.readdirSync(operations)).toEqual([]);
+  await writing;
+  expect(client.stats("alice")).toMatchObject({ usedBytes, fileCount: 1 });
+});
+
+it("persists a complete incident synchronously while the recent append is in flight", async () => {
+  const { create, client, log, now, historyRows, rows, recentFile } =
+    bufferedDiagnostics();
+  log("on disk");
+  client.flushDiskSync("alice");
+  const gate = pauseAppend((file) => file === recentFile);
+  log("in flight");
+  const writing = client.flushDiskAsync("alice");
+  expect(client.buffer("alice").inflightRecent).toHaveLength(1);
+  expect(client.buffer("alice").pendingRecent).toHaveLength(0);
+  let incident;
+  try {
+    await gate.started;
+    log("pending");
+    const id = log("trigger", "failed");
+    incident = create().incidentDetail("alice", id);
+    expect(incident.entries.map((r: { action: string }) => r.action)).toEqual([
+      "on disk",
+      "in flight",
+      "pending",
+      "trigger",
+    ]);
+    expect(incident.triggerEventId).toBe(incident.entries.at(-1).eventId);
+    expect(client.recent("alice", now)).toEqual(incident.entries);
+    expect(rows(recentFile)).toEqual(incident.entries.slice(0, 2));
+    expect(historyRows()).toEqual(incident.entries.slice(0, 1));
+  } finally {
+    gate.release();
+  }
+  await writing;
+  expect(rows(recentFile)).toEqual(incident.entries);
+  expect(historyRows()).toEqual(incident.entries);
+  expect(create().recent("alice", now)).toEqual(incident.entries);
+});
+
+it("counts a visible but unacknowledged history append once and waits for pending rows before history and upload", async () => {
+  const { client, log, now, send, operations, recentFile, historyRows, rows } =
+    bufferedDiagnostics();
+  const gate = pauseAppend((file) => path.dirname(file) === operations);
+  log("first");
+  const writing = client.flushDiskAsync("alice");
+  let reading, uploading, recent;
+  try {
+    await gate.started;
+    log("second");
+    reading = client.history("alice", now - 1000, now);
+    uploading = client.upload("alice", now);
+    recent = client.recent("alice", now);
+    const bytes = Buffer.byteLength(
+      recent.map((row: unknown) => JSON.stringify(row) + "\n").join(""),
+    );
+    expect(recent.map((row: { action: string }) => row.action)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(historyRows()).toEqual(recent.slice(0, 1));
+    expect(client.stats("alice")).toMatchObject({
+      usedBytes: bytes,
+      fileCount: 1,
+    });
+    client.log("bob", { ...recent[0], action: "other owner" });
+    expect(client.stats("bob").fileCount).toBe(1);
+    await Promise.resolve();
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    gate.release();
+  }
+  await writing;
+  expect(await reading).toEqual(recent);
+  await uploading;
+  expect(send.mock.calls[0][1].entries).toEqual(recent);
+  expect(rows(recentFile)).toEqual(recent);
+  expect(historyRows()).toEqual(recent);
+  expect(client.stats("alice").usedBytes).toBe(fs.statSync(recentFile).size);
+});
+
+it("drains multiple owners and one poll summary on shutdown during an asynchronous flush", async () => {
+  const { client, create, log, now, historyRows, rows, recentFile } =
+    bufferedDiagnostics();
+  log("before");
+  log("session", "ok", "request");
+  const writing = client.flushDiskAsync();
+  await Promise.resolve();
+  log("session", "ok", "request");
+  log("after");
+  client.log("bob", {
+    kind: "desktop",
+    at: new Date(now).toISOString(),
+    code: "ok",
+  });
+  client.wake("alice", 60_000);
+  await client.shutdown();
+  await writing;
+  expect(client.timers.size).toBe(0);
+  expect(client.diskTimer).toBeNull();
+  expect(client.polls.size).toBe(0);
+  for (const buffer of client.buffers.values()) {
+    expect(buffer).toMatchObject({
+      pendingRecent: [],
+      pendingHistory: [],
+      inflightRecent: [],
+      inflightHistory: [],
+      flushing: null,
+    });
+  }
+  const restarted = create();
+  expect(restarted.recent("bob", now)).toHaveLength(1);
+  const recent = rows(recentFile);
+  expect(recent.map((r) => r.action)).toEqual([
+    "before",
+    "session",
+    "session",
+    "after",
+  ]);
+  expect(historyRows()).toEqual([
+    recent[0],
+    recent[3],
+    expect.objectContaining({ action: "poll_summary", count: 2 }),
+  ]);
+  expect(await restarted.history("alice", now - 1000, now)).toEqual(
+    historyRows(),
+  );
+});
+
+it("retries a transient write failure while draining the last poll on shutdown", async () => {
+  const { client, log, rows, recentFile, historyRows } = bufferedDiagnostics();
+  log("session", "ok", "request");
+  const spy = vi
+    .spyOn(fs.promises, "appendFile")
+    .mockRejectedValueOnce(new Error("temporary I/O failure"));
+  try {
+    await client.shutdown();
+  } finally {
+    spy.mockRestore();
+  }
+  expect(rows(recentFile)).toHaveLength(1);
+  expect(historyRows()).toEqual([
+    expect.objectContaining({ action: "poll_summary", count: 1 }),
+  ]);
+  expect(client.diskTimer).toBeNull();
+});
+it("retries only uncommitted history after a partial batch failure", async () => {
+  const { client, log, historyRows, rows, recentFile, operations } =
+    bufferedDiagnostics();
+  fs.mkdirSync(path.dirname(operations), { recursive: true });
+  fs.writeFileSync(operations, "blocked");
+  log("first");
+  await expect(client.flushDiskAsync()).rejects.toThrow();
+  expect(rows(recentFile)).toHaveLength(1);
+  fs.unlinkSync(operations);
+  log("second");
+  client.flushDiskSync();
+  expect(historyRows()).toEqual(rows(recentFile));
+  expect(historyRows().map((row) => row.action)).toEqual(["first", "second"]);
+});
+
+it.each(["sync", "async"])(
+  "recovers cached directories removed before a %s flush",
+  async (mode) => {
+    const { client, log, historyRows, recentFile, rows } =
+      bufferedDiagnostics();
+    log("old");
+    await client.flushDiskAsync();
+    rmSync(path.dirname(recentFile), { recursive: true });
+    log("new");
+    if (mode === "sync") client.flushDiskSync();
+    else await client.flushDiskAsync();
+    expect(rows(recentFile).map((entry) => entry.action)).toEqual(["new"]);
+    expect(historyRows()).toEqual(rows(recentFile));
+  },
+);
+
+it.each(["sync", "async"])(
+  "rolls back a short history append before a %s retry",
+  async (mode) => {
+    const { client, log, historyRows, operations, recentFile, rows } =
+      bufferedDiagnostics();
+    log("committed");
+    client.flushDiskSync();
+    const append = fs.promises.appendFile.bind(fs.promises);
+    const spy = vi
+      .spyOn(fs.promises, "appendFile")
+      .mockImplementation(async (...args) => {
+        if (path.dirname(String(args[0])) === operations) {
+          await append(
+            args[0],
+            String(args[1]).split("\n")[0] + "\n{",
+            args[2],
+          );
+          throw new Error("short write");
+        }
+        await append(...args);
+      });
+    try {
+      log("retry first");
+      log("retry second");
+      await expect(client.flushDiskAsync()).rejects.toThrow("short write");
+    } finally {
+      spy.mockRestore();
+    }
+    log("after");
+    if (mode === "sync") client.flushDiskSync();
+    else await client.flushDiskAsync();
+    expect(historyRows().map((entry) => entry.action)).toEqual([
+      "committed",
+      "retry first",
+      "retry second",
+      "after",
+    ]);
+    expect(historyRows()).toEqual(rows(recentFile));
+  },
+);
+
+it.each(["sync", "async"])(
+  "compacts recent logs and enforces history retention, quota, day and size boundaries on %s flush",
+  async (mode) => {
+    const { client, log, now, operations, recentFile, rows } =
+      bufferedDiagnostics();
+    fs.mkdirSync(operations, { recursive: true });
+    const day = 86400000;
+    const midnight = Math.floor(now / day) * day;
+    const legacy = {
+      at: new Date(midnight - 2).toISOString(),
+      code: "ok",
+      action: "legacy",
+    };
+    const expired = {
+      ...legacy,
+      at: new Date(midnight - 300_002).toISOString(),
+    };
+    fs.writeFileSync(
+      recentFile,
+      (
+        JSON.stringify(expired) +
+        "\n" +
+        (JSON.stringify(legacy) + "\n").repeat(1600)
+      ).padEnd(1024 * 1024 + (mode === "sync" ? -2 : 1)) + "\n",
+    );
+    const seed = (timestamp: number, bytes: number) => {
+      const file = path.join(operations, timestamp + ".jsonl");
+      fs.writeFileSync(file, "");
+      fs.truncateSync(file, bytes);
+      return file;
+    };
+    const old = seed(midnight - 8 * day, 1);
+    const overQuota = seed(midnight - 3 * day, 512 * 1024);
+    const kept = seed(midnight - 2 * day, 31.5 * 1024 * 1024);
+    const clock = vi.spyOn(Date, "now");
+    try {
+      clock.mockReturnValue(midnight - 1);
+      log("previous day");
+      clock.mockReturnValue(midnight);
+      log("new day");
+      for (const char of ["a", "b", "c"]) {
+        log(char.repeat(180 * 1024));
+        if (mode === "sync") client.flushDiskSync();
+      }
+    } finally {
+      clock.mockRestore();
+    }
+    await client.flushDiskAsync();
+    const recent = rows(recentFile);
+    expect(recent.slice(0, 1500)).toEqual(Array(1500).fill(legacy));
+    expect(recent).toHaveLength(1505);
+    expect(fs.statSync(recentFile).size).toBeLessThan(1024 * 1024);
+    expect(fs.existsSync(old)).toBe(false);
+    expect(fs.existsSync(overQuota)).toBe(false);
+    expect(fs.existsSync(kept)).toBe(false); // A later rotation needs space for the new day.
+    const chunks = fs
+      .readdirSync(operations)
+      .sort()
+      .map((name) => {
+        const file = path.join(operations, name);
+        expect(fs.statSync(file).size).toBeLessThanOrEqual(512 * 1024);
+        return rows(file);
+      });
+    expect(chunks.map((chunk) => chunk.length)).toEqual([1, 3, 1]);
+    expect(chunks.flat()).toEqual(recent.slice(1500));
+  },
+);
 it("pins the five-minute snapshot to the click, isolates accounts and retries identical bytes after restart", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "keagent-diagnostics-"));
   const end = Date.now();
@@ -49,6 +510,7 @@ it("pins the five-minute snapshot to the click, isolates accounts and retries id
     expect(
       snapshot.entries.map((r: { at: string }) => Date.parse(r.at) - end),
     ).toEqual([-300000, 0]);
+    await client.shutdown();
     const restarted = create();
     current = "bob";
     expect(restarted.pending("bob")).toBeNull();
