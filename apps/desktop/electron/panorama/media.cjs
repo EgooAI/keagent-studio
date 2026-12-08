@@ -12,7 +12,9 @@ const {
   copyOpening,
 } = require("./opening-source.cjs");
 const fs = require("node:fs/promises");
+const { createReadStream } = require("node:fs");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 const { ensure, hash, sentences, motion, audioKey } = require("./domain.cjs");
 const presentation = require("../production/presentation.cjs");
 const {
@@ -90,7 +92,95 @@ async function probe(file, cwd, signal, format) {
     mediaEvidence,
   );
 }
+const maxPcmBytes = 0xffffffff - 36;
+function pcmWavHeader(size) {
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + size, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(24000, 24);
+  header.writeUInt32LE(48000, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(size, 40);
+  return header;
+}
+async function writePcmWav(file, pcm, signal) {
+  ensure(
+    Buffer.isBuffer(pcm) &&
+      pcm.length >= 2 &&
+      pcm.length % 2 === 0 &&
+      pcm.length <= maxPcmBytes,
+    "云端返回无效音频",
+  );
+  await fs.writeFile(file, [pcmWavHeader(pcm.length), pcm], { signal });
+}
+async function parseWavInfo(filePath) {
+  let file;
+  try {
+    file = await fs.open(filePath, "r");
+    const header = Buffer.alloc(16);
+    const read = async (length, offset) =>
+      (await file.read(header, 0, length, offset)).bytesRead === length;
+    const id = (offset) => header.toString("latin1", offset, offset + 4);
+    if (!(await read(12, 0)) || id(0) !== "RIFF" || id(8) !== "WAVE")
+      return null;
+    const end = 8 + header.readUInt32LE(4);
+    if (end > (await file.stat()).size) return null;
+    let format, data;
+    for (let offset = 12; offset < end;) {
+      if (offset + 8 > end || !(await read(8, offset))) return null;
+      const chunk = id(0);
+      const size = header.readUInt32LE(4);
+      const payload = offset + 8;
+      offset = payload + size + (size % 2);
+      if (offset > end) return null;
+      if (chunk === "fmt ") {
+        if (format || size < 16 || !(await read(16, payload))) return null;
+        const channels = header.readUInt16LE(2);
+        const sampleRate = header.readUInt32LE(4);
+        const byteRate = header.readUInt32LE(8);
+        const blockAlign = header.readUInt16LE(12);
+        const bitsPerSample = header.readUInt16LE(14);
+        if (
+          header.readUInt16LE(0) !== 1 ||
+          channels < 1 ||
+          channels > 8 ||
+          sampleRate < 8000 ||
+          sampleRate > 192000 ||
+          ![8, 16, 24, 32].includes(bitsPerSample) ||
+          blockAlign !== channels * (bitsPerSample / 8) ||
+          byteRate !== sampleRate * blockAlign
+        )
+          return null;
+        format = { sampleRate, channels, bitsPerSample, blockAlign, byteRate };
+      } else if (chunk === "data") {
+        if (data) return null;
+        data = { dataOffset: payload, dataSize: size };
+      }
+    }
+    if (!format || !data || data.dataSize % format.blockAlign) return null;
+    return { ...format, ...data, duration: data.dataSize / format.byteRate };
+  } catch {
+    return null;
+  } finally {
+    await file?.close();
+  }
+}
 async function duration(file, cwd, signal) {
+  signal?.throwIfAborted();
+  const wav = await parseWavInfo(
+    path.isAbsolute(file) ? file : path.join(cwd, file),
+  );
+  signal?.throwIfAborted();
+  if (wav) {
+    ensure(wav.duration > 0 && wav.duration <= 600, "配音为空或超过10分钟");
+    return wav.duration;
+  }
   const info = await probe(file, cwd, signal);
   const value = Number(info.format.duration);
   ensure(
@@ -193,12 +283,58 @@ async function exists(file) {
     .then((s) => s.size > 44)
     .catch(() => false);
 }
+async function writeAudioAtomically(file, signal, write) {
+  const temp = `${file}.${randomUUID()}.part.wav`;
+  try {
+    signal?.throwIfAborted();
+    const result = await write(temp);
+    signal?.throwIfAborted();
+    await fs.rename(temp, file);
+    return result;
+  } finally {
+    await fs.rm(temp, { force: true });
+  }
+}
 async function concatAudio(files, output, cwd, signal) {
-  const list = `${path.basename(output)}.ffconcat`;
   ensure(
     files.every((f) => /^[a-z0-9-]+\.wav$/.test(f)),
     "音频缓存文件名无效",
   );
+  const inputs = [];
+  let total = 0;
+  for (const name of files) {
+    signal?.throwIfAborted();
+    const file = path.join(cwd, name);
+    const info = await parseWavInfo(file);
+    if (
+      info?.sampleRate !== 24000 ||
+      info.bitsPerSample !== 16 ||
+      info.channels !== 1
+    )
+      break;
+    inputs.push({ file, ...info });
+    total += info.dataSize;
+  }
+  signal?.throwIfAborted();
+  if (inputs.length === files.length && total > 0 && total <= maxPcmBytes) {
+    async function* chunks() {
+      yield pcmWavHeader(total);
+      for (const { file, dataOffset, dataSize } of inputs) {
+        if (!dataSize) continue;
+        const stream = createReadStream(file, {
+          start: dataOffset,
+          end: dataOffset + dataSize - 1,
+          signal,
+        });
+        yield* stream;
+        ensure(stream.bytesRead === dataSize, "音频缓存文件不完整");
+      }
+    }
+    return writeAudioAtomically(path.resolve(cwd, output), signal, (temp) =>
+      fs.writeFile(temp, chunks(), { signal }),
+    );
+  }
+  const list = `${path.basename(output)}.ffconcat`;
   await fs.writeFile(
     path.join(cwd, list),
     files.map((f) => `file '${f}'`).join("\n"),
@@ -691,8 +827,10 @@ async function speechTiming(file, cwd, signal, threshold = -30, gap = 0.25) {
 
 async function trimBreaths(input, output, cwd, signal) {
   // Only cut the quiet core. A low-energy consonant below -32 dB must survive.
-  const timing = await speechTiming(input, cwd, signal, -32, 0.24);
-  const quiet = await speechTiming(input, cwd, signal, -46, 0.05);
+  const [timing, quiet] = await Promise.all([
+    speechTiming(input, cwd, signal, -32, 0.24),
+    speechTiming(input, cwd, signal, -46, 0.05),
+  ]);
   const pieces = [];
   let from = 0;
   for (const g of quiet.silences) {
@@ -747,6 +885,30 @@ async function trimBreaths(input, output, cwd, signal) {
     signal,
   );
   return duration(output, cwd, signal);
+}
+// Drain all writers before the caller removes its staging directory.
+async function mapAudio(items, signal, task, limit = 4) {
+  const controller = new AbortController();
+  const batch = signal
+    ? AbortSignal.any([signal, controller.signal])
+    : controller.signal;
+  const results = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    try {
+      while (!batch.aborted && next < items.length) {
+        const i = next++;
+        results[i] = await task(items[i], i, batch);
+      }
+    } catch (error) {
+      controller.abort(error);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(items.length, limit) }, worker),
+  );
+  batch.throwIfAborted();
+  return results;
 }
 const paceFlights = new Map();
 async function synthesize(segment, c, cwd, signal, remote, billingContext) {
@@ -821,9 +983,10 @@ async function synthesizePaced(
     const native = await nativeFlight;
     for (const name of new Set(native.captions.map((cue) => cue.file)))
       await fs.copyFile(path.join(rawDir, name), path.join(stage, name));
-    let trimmed = 0;
-    for (const [i, cue] of native.captions.entries())
-      trimmed += await trimBreaths(cue.file, `breath-${i}.wav`, stage, signal);
+    const lengths = await mapAudio(native.captions, signal, (cue, i, batch) =>
+      trimBreaths(cue.file, `breath-${i}.wav`, stage, batch),
+    );
+    const trimmed = lengths.reduce((sum, length) => sum + length, 0);
     const {
       residualTempo,
       speechCharacters,
@@ -835,21 +998,26 @@ async function synthesizePaced(
     let seconds = 0;
     const files = [],
       captions = [];
-    for (const [i, cue] of native.captions.entries()) {
-      let name = `breath-${i}.wav`;
-      if (tempo !== 1) {
-        const adjusted = `adjusted-${i}.wav`;
+    const adjusted = await mapAudio(
+      lengths,
+      signal,
+      async (length, i, batch) => {
+        const input = `breath-${i}.wav`;
+        if (tempo === 1) return { name: input, length };
+        const name = `adjusted-${i}.wav`;
         await run(
           ffmpeg(),
-          ["-v", "error", "-y", "-i", name, "-af", `atempo=${tempo}`, adjusted],
+          ["-v", "error", "-y", "-i", input, "-af", `atempo=${tempo}`, name],
           stage,
-          signal,
+          batch,
         );
-        name = adjusted;
-      }
+        return { name, length: await duration(name, stage, batch) };
+      },
+    );
+    for (const [i, { name, length }] of adjusted.entries()) {
       const start = seconds;
-      seconds += await duration(name, stage, signal);
-      captions.push({ text: cue.text, start, end: seconds });
+      seconds += length;
+      captions.push({ text: native.captions[i].text, start, end: seconds });
       files.push(name);
     }
     await concatAudio(files, "paced.wav", stage, signal);
@@ -879,13 +1047,10 @@ async function synthesizeRaw(segment, c, cwd, signal, remote, billingContext) {
   const key = audioKey(segment, c);
   const parts = sentences(segment.text, segment.kind === "narration");
   ensure(parts.length, "文案没有可朗读的内容");
-  const captions = [];
-  let seconds = 0;
-  for (const part of parts) {
-    const name = `audio-${audioKey({ text: part }, c)}.wav`;
-    const file = path.join(cwd, name);
-    if (!(await exists(file))) {
-      const temp = file + ".part.wav";
+  async function sentenceLength(part, name, batch) {
+    const file = path.resolve(cwd, name);
+    if (await exists(file)) return duration(file, cwd, batch);
+    return writeAudioAtomically(file, batch, async (temp) => {
       if (c.ttsProvider === "system") {
         ensure(
           process.platform === "win32",
@@ -899,10 +1064,9 @@ async function synthesizeRaw(segment, c, cwd, signal, remote, billingContext) {
             output: temp,
           },
           cwd,
-          signal,
+          batch,
         );
       } else {
-        const pcm = file + ".pcm";
         ensure(remote, "未连接云端配音服务");
         const response = await remote(
           "tts",
@@ -914,49 +1078,39 @@ async function synthesizeRaw(segment, c, cwd, signal, remote, billingContext) {
             language: c.language,
             kind: c.ttsProvider === "personal" ? "personal" : "builtin",
           },
-          signal,
+          batch,
         );
         ensure(
-          typeof response.pcm === "string" &&
+          typeof response?.pcm === "string" &&
             response.pcm.length > 0 &&
             response.pcm.length < 16000000,
           "云端返回无效音频",
         );
-        await fs.writeFile(pcm, Buffer.from(response.pcm, "base64"));
-        await run(
-          ffmpeg(),
-          [
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "s16le",
-            "-ar",
-            "24000",
-            "-ac",
-            "1",
-            "-i",
-            pcm,
-            temp,
-          ],
-          cwd,
-          signal,
-        );
-        await fs.unlink(pcm);
+        await writePcmWav(temp, Buffer.from(response.pcm, "base64"), batch);
       }
-      await duration(temp, cwd, signal);
-      signal.throwIfAborted();
-      await fs.rename(temp, file);
-    }
-    const length = await duration(file, cwd, signal);
-    captions.push({
-      text: part,
-      start: seconds,
-      end: seconds + length,
-      file: name,
+      return duration(temp, cwd, batch);
     });
-    seconds += length;
   }
+  const names = parts.map((text) => `audio-${audioKey({ text }, c)}.wav`);
+  // Schedule each cache file once so repeated cues never occupy extra workers.
+  const sentencesByFile = new Map(names.map((name, i) => [name, parts[i]]));
+  const lengths = new Map(
+    await mapAudio(
+      [...sentencesByFile],
+      signal,
+      async ([file, part], _, batch) => [
+        file,
+        await sentenceLength(part, file, batch),
+      ],
+      c.ttsProvider === "system" ? 1 : 4,
+    ),
+  );
+  let seconds = 0;
+  const captions = names.map((file, i) => {
+    const start = seconds;
+    seconds += lengths.get(file);
+    return { text: parts[i], start, end: seconds, file };
+  });
   const audio = `segment-${key}.wav`;
   if (!(await exists(path.join(cwd, audio))))
     await concatAudio(
@@ -965,6 +1119,7 @@ async function synthesizeRaw(segment, c, cwd, signal, remote, billingContext) {
       cwd,
       signal,
     );
+  signal?.throwIfAborted();
   return { ...segment, audio, audioKey: key, duration: seconds, captions };
 }
 
@@ -1829,6 +1984,9 @@ module.exports = {
   run,
   scriptImage,
   probe,
+  writePcmWav,
+  parseWavInfo,
+  concatAudio,
   duration,
   capabilities,
   synthesize,

@@ -1,9 +1,281 @@
 import { createRequire } from "node:module";
-import { describe, expect, it } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
 const { panoramaShots, cameraCommands, spatialRuns } = require("./media.cjs");
 const { parseOutTimeUs } = require("./media-command.cjs");
+const {
+  writePcmWav,
+  parseWavInfo,
+  duration,
+  concatAudio,
+  synthesize,
+} = require("./media.cjs");
+
+describe("PCM narration", () => {
+  let dir: string;
+  const local = (name: string) => path.join(dir, name);
+  const config = {
+    ttsProvider: "personal",
+    voice: "v",
+    rate: 1,
+    language: "zh-CN",
+  };
+  const parts = ["甲。", "乙。", "甲。", "丙。", "丁。", "戊。"];
+  const segment = { kind: "narration", text: parts.join("") };
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "panorama-pcm-"));
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  function disableMediaTools() {
+    vi.stubEnv("FFMPEG_PATH", local("missing-ffmpeg"));
+    vi.stubEnv("FFPROBE_PATH", local("missing-ffprobe"));
+  }
+  async function withMetadata(name: string, pcm: Buffer) {
+    const file = local(name);
+    await writePcmWav(file, pcm);
+    const wave = await fs.readFile(file);
+    const metadata = Buffer.alloc(22);
+    metadata.write("LIST");
+    metadata.writeUInt32LE(4, 4);
+    metadata.write("INFO", 8);
+    metadata.write("JUNK", 12);
+    metadata.writeUInt32LE(1, 16); // One payload byte plus one pad byte.
+    wave.writeUInt32LE(wave.length - 8 + metadata.length, 4);
+    await fs.writeFile(
+      file,
+      Buffer.concat([wave.subarray(0, 36), metadata, wave.subarray(36)]),
+    );
+  }
+  it("reads PCM chunks with metadata and concatenates just their samples without media tools", async () => {
+    disableMediaTools();
+    const first = Buffer.from([0, 128, 255, 127]);
+    const second = Buffer.from([1, 0, 255, 255, 42, 0]);
+    await withMetadata("first.wav", first);
+    await writePcmWav(local("second.wav"), second);
+    expect(await parseWavInfo(local("first.wav"))).toEqual({
+      sampleRate: 24000,
+      channels: 1,
+      bitsPerSample: 16,
+      blockAlign: 2,
+      byteRate: 48000,
+      dataOffset: 66,
+      dataSize: 4,
+      duration: 4 / 48000,
+    });
+    expect(await duration("first.wav", dir)).toBe(4 / 48000);
+    for (const output of ["relative.wav", local("absolute.wav")]) {
+      await concatAudio(["first.wav", "second.wav", "first.wav"], output, dir);
+      const file = path.resolve(dir, output);
+      const pcm = Buffer.concat([first, second, first]);
+      expect(await duration(file, dir)).toBe(pcm.length / 48000);
+      expect((await fs.readFile(file)).subarray(44)).toEqual(pcm);
+    }
+    await expect(concatAudio(["../first.wav"], "bad.wav", dir)).rejects.toThrow(
+      "音频缓存文件名无效",
+    );
+  });
+  it("preserves the previous output if a concat input is truncated during copying", async () => {
+    disableMediaTools();
+    const input = local("source.wav");
+    const output = local("segment.wav");
+    await writePcmWav(input, Buffer.alloc(8));
+    await writePcmWav(output, Buffer.from([42, 0]));
+    const previous = await fs.readFile(output);
+    const write = fs.writeFile.bind(fs);
+    vi.spyOn(fs, "writeFile").mockImplementationOnce(
+      async (file, data, options) => {
+        await fs.truncate(input, 46);
+        await write(file, data, options);
+      },
+    );
+    await expect(concatAudio(["source.wav"], output, dir)).rejects.toThrow(
+      "音频缓存文件不完整",
+    );
+    expect(await fs.readFile(output)).toEqual(previous);
+    expect((await fs.readdir(dir)).sort()).toEqual([
+      "segment.wav",
+      "source.wav",
+    ]);
+  });
+  it("rejects invalid cloud samples and empty or overlong PCM durations without probing", async () => {
+    disableMediaTools();
+    const file = local("boundary.wav");
+    for (const length of [0, 1, 3])
+      await expect(writePcmWav(file, Buffer.alloc(length))).rejects.toThrow(
+        "云端返回无效音频",
+      );
+    await writePcmWav(file, Buffer.alloc(2));
+    const header = (await fs.readFile(file)).subarray(0, 44);
+    for (const size of [0, 48000 * 600, 48000 * 600 + 2]) {
+      header.writeUInt32LE(36 + size, 4);
+      header.writeUInt32LE(size, 40);
+      await fs.writeFile(file, header);
+      await fs.truncate(file, 44 + size);
+      if (size === 48000 * 600) expect(await duration(file, dir)).toBe(600);
+      else
+        await expect(duration(file, dir)).rejects.toThrow(
+          "配音为空或超过10分钟",
+        );
+    }
+  });
+  it("declines malformed PCM format fields, partial sample frames and out-of-bounds chunks", async () => {
+    const file = local("invalid.wav");
+    await writePcmWav(file, Buffer.alloc(4));
+    const original = await fs.readFile(file);
+    for (const [offset, value, width] of [
+      [0, 0, 4],
+      [8, 0, 4],
+      [16, 12, 4],
+      [20, 3, 2],
+      [22, 0, 2],
+      [22, 9, 2],
+      [24, 7999, 4],
+      [24, 192001, 4],
+      [34, 12, 2],
+      [32, 1, 2],
+      [28, 24000, 4],
+      [40, 3, 4],
+      [40, 8, 4],
+    ]) {
+      const wave = Buffer.from(original);
+      wave.writeUIntLE(value, offset, width);
+      await fs.writeFile(file, wave);
+      expect(await parseWavInfo(file)).toBeNull();
+    }
+  });
+  it.skipIf(!process.env.FFPROBE_PATH)(
+    "uses FFprobe to recover the playable duration of a truncated WAV",
+    async () => {
+      const file = local("truncated.wav");
+      await writePcmWav(file, Buffer.alloc(48000));
+      await fs.truncate(file, 44 + 24000);
+      expect(await parseWavInfo(file)).toBeNull();
+      expect(await duration("truncated.wav", dir)).toBe(0.5);
+    },
+  );
+  it.skipIf(!process.env.FFMPEG_PATH)(
+    "resamples 16 kHz input through FFmpeg concat",
+    async () => {
+      const file = local("system.wav");
+      await writePcmWav(file, Buffer.alloc(3200));
+      const wave = await fs.readFile(file);
+      wave.writeUInt32LE(16000, 24);
+      wave.writeUInt32LE(32000, 28);
+      await fs.writeFile(file, wave);
+      await concatAudio(["system.wav", "system.wav"], "resampled.wav", dir);
+      expect(await parseWavInfo(local("resampled.wav"))).toMatchObject({
+        sampleRate: 24000,
+        channels: 1,
+        bitsPerSample: 16,
+        duration: 0.2,
+      });
+    },
+  );
+  it("bounds six sentence requests, shares a pending sentence and assembles samples and captions in text order", async () => {
+    disableMediaTools();
+    const pending = new Map<string, () => void>();
+    let peak = 0;
+    const samples = (text: string) =>
+      Buffer.alloc((parts.indexOf(text) + 1) * 2, text.charCodeAt(0) % 256);
+    const remote = vi.fn(
+      async (_method: string, { text }: { text: string }) => {
+        await new Promise<void>((resolve) => {
+          pending.set(text, resolve);
+          peak = Math.max(peak, pending.size);
+        });
+        pending.delete(text);
+        return { pcm: samples(text).toString("base64") };
+      },
+    );
+    const result = synthesize(
+      segment,
+      config,
+      dir,
+      new AbortController().signal,
+      remote,
+    );
+    await vi.waitFor(() => expect(pending.size).toBe(4));
+    pending.get("丁。")!();
+    pending.get("丙。")!();
+    await vi.waitFor(() => expect(pending.has("戊。")).toBe(true));
+    for (const resolve of pending.values()) resolve();
+    const { audio, captions, duration: seconds } = await result;
+    expect(peak).toBe(4);
+    expect(remote).toHaveBeenCalledTimes(5);
+    let elapsed = 0;
+    expect(captions).toEqual(
+      parts.map((text) => {
+        const start = elapsed;
+        elapsed += samples(text).length / 48000;
+        return { text, start, end: elapsed, file: expect.any(String) };
+      }),
+    );
+    expect(captions[0].file).toBe(captions[2].file);
+    expect(seconds).toBe(elapsed);
+    expect((await fs.readFile(local(audio))).subarray(44)).toEqual(
+      Buffer.concat(parts.map(samples)),
+    );
+  });
+  it.each(["invalid PCM", "external abort", "write failure"])(
+    "cancels siblings and drains temporary writes on %s",
+    async (failure) => {
+      const controller = new AbortController();
+      const waiting = new Map<string, (value: { pcm: string }) => void>();
+      let cancelled = 0;
+      const remote = vi.fn(
+        (_method: string, { text }: { text: string }, signal: AbortSignal) =>
+          new Promise<{ pcm: string }>((resolve, reject) => {
+            waiting.set(text, (value) => {
+              signal.removeEventListener("abort", abort);
+              resolve(value);
+            });
+            function abort() {
+              cancelled++;
+              reject(signal.reason);
+            }
+            signal.addEventListener("abort", abort, { once: true });
+          }),
+      );
+      const result = synthesize(
+        segment,
+        config,
+        dir,
+        controller.signal,
+        remote,
+      );
+      await vi.waitFor(() => expect(waiting.size).toBe(4));
+      const error = failure === "invalid PCM" ? "云端返回无效音频" : failure;
+      const rejected = expect(result).rejects.toThrow(error);
+      if (failure === "external abort") controller.abort(Error(error));
+      else {
+        if (failure === "write failure") {
+          const write = fs.writeFile.bind(fs);
+          vi.spyOn(fs, "writeFile").mockImplementationOnce(async (file) => {
+            await write(file, "partial");
+            throw Error(error);
+          });
+        }
+        waiting.get("甲。")!({
+          pcm: Buffer.alloc(failure === "invalid PCM" ? 3 : 4).toString(
+            "base64",
+          ),
+        });
+      }
+      await rejected;
+      expect(remote).toHaveBeenCalledTimes(4);
+      expect(cancelled).toBe(failure === "external abort" ? 4 : 3);
+      expect(await fs.readdir(dir)).toEqual([]);
+    },
+  );
+});
 
 it("ignores N/A and negative ffmpeg progress timestamps while parsing valid microseconds", () => {
   expect(parseOutTimeUs("out_time_us=N/A")).toBeUndefined();
