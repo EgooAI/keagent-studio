@@ -154,8 +154,12 @@ it.each([
   controller.abort();
   await expect(canceled).rejects.toMatchObject({ name: "AbortError" });
   expect(destroy).not.toHaveBeenCalled();
-  if (event === "timeout") await vi.advanceTimersByTimeAsync(15000);
-  else if (event === "child-process-gone") app.emit(event, {}, { type: "GPU" });
+  if (event === "timeout") {
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(destroy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+  } else if (event === "child-process-gone")
+    app.emit(event, {}, { type: "GPU" });
   else if (event === "unresponsive") win!.emit(event);
   else contents.emit(event);
   await pending;

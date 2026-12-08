@@ -270,7 +270,7 @@ function createGpuRenderer(runtime = electronRuntime) {
   }
 
   function probe(signal) {
-    return execute(signal, 15000, async () => capabilities(windowState()));
+    return execute(signal, 30000, async () => capabilities(windowState()));
   }
 
   function renderFrame({

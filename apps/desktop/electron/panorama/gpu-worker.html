@@ -393,8 +393,7 @@
         });
         try {
           encoder.configure(config);
-          const start = performance.now();
-          for (let i = 0; i < 10; i++) {
+          const encodeFrame = (i) => {
             ctx.fillStyle = `rgb(${i * 20}, 64, 96)`;
             ctx.fillRect(0, 0, config.width, config.height);
             const frame = new VideoFrame(frameCanvas, {
@@ -405,9 +404,13 @@
             } finally {
               frame.close();
             }
-          }
+          };
+          for (let i = 0; i < 2; i++) encodeFrame(i);
           await encoder.flush();
-          return count === 10 ? 10000 / (performance.now() - start) : 0;
+          const start = performance.now();
+          for (let i = 2; i < 12; i++) encodeFrame(i);
+          await encoder.flush();
+          return count === 12 ? 10000 / (performance.now() - start) : 0;
         } catch {
           return 0;
         } finally {
