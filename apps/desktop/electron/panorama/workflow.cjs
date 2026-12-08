@@ -2930,14 +2930,10 @@ class PanoramaWorkflow {
       );
     }
     if (!thumb) return file;
-    return previewImages.cachedImage(
+    return previewImages.thumbnailImage(
+      file,
       path.join(this.directory(owner), "cache", "thumb-" + path.basename(file)),
-      [
-        "-i",
-        file,
-        "-vf",
-        "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease",
-      ],
+      640,
     );
   }
   mediaFile(userId, url) {

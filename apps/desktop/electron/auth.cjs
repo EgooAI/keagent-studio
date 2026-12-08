@@ -279,6 +279,7 @@ function registerAuth(
   if (!fs.existsSync(installationFile))
     fs.writeFileSync(installationFile, installation, { mode: 0o600 });
   function clearAccess() {
+    require("./media-protocol.cjs").clearMediaCache();
     offlineSince = undefined;
     workflow.stop();
     for (const listener of identityListeners) listener();

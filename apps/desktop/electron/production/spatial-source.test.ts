@@ -23,6 +23,91 @@ afterEach(() => {
 });
 const pageURL = "https://open.realsee.com/ke/example/";
 const baseURL = "https://vr-public.realsee-cdn.cn/example/";
+
+// Complete 16 × 12 frames encoded by FFmpeg (lossy, lossless, alpha and AV1).
+const encodedFrames = {
+  VP8: "UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoQAAwAAgA0JaACdLoB+AADsAD+8Oj3/yC5YXXI1/8gP+QH/ID/+PIAAAA=",
+  VP8L: "UklGRhwAAABXRUJQVlA4TA8AAAAvD8ACAAcQ9Y/+ByKi/wEA",
+  VP8X: "UklGRmAAAABXRUJQVlA4WAoAAAAQAAAADwAACwAAQUxQSAoAAAABB9C/iAhERP8DVlA4IDAAAADQAQCdASoQAAwAAgA0JaACdLoB+AADsAD+8MQL/yC5YXXI1/8gP+QH/ID/+PIAAAA=",
+  AVIF: "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAAiAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAAQAAAADAAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EADAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAAqbWRhdAoKAAAAAZ/ZtfIAgDIUEADAAAACgAAAAKmObLaqsca2hUA=",
+};
+
+describe("in-memory image dimensions", () => {
+  it.each(Object.entries(encodedFrames))(
+    "reads %s and rejects a truncated container",
+    (_, encoded) => {
+      const bytes = Buffer.from(encoded, "base64");
+      expect(spatial.probeImageDimensions(bytes)).toEqual({
+        width: 16,
+        height: 12,
+      });
+      expect(spatial.probeImageDimensions(bytes.subarray(0, -1))).toBeNull();
+    },
+  );
+
+  it("reads JPEG and PNG headers and rejects incomplete marker segments", () => {
+    const jpeg = fs.readFileSync("apps/desktop/public/media/interior-1.jpg");
+    const png = fs.readFileSync("apps/desktop/public/keagent-icon.png");
+    expect(spatial.probeImageDimensions(jpeg)).toEqual({
+      width: 1200,
+      height: 900,
+    });
+    expect(spatial.probeImageDimensions(png)).toEqual({
+      width: 128,
+      height: 128,
+    });
+    for (const invalid of [
+      Buffer.alloc(80),
+      png.subarray(0, 20),
+      jpeg.subarray(0, 16),
+      Buffer.from("ffd8ffe10001", "hex"),
+      Buffer.from("ffd8ffda0008", "hex"),
+    ])
+      expect(spatial.probeImageDimensions(invalid)).toBeNull();
+  });
+
+  it("defers rotated or ambiguous AVIF dimensions to the media probe", () => {
+    function box(type: string, ...parts: Buffer[]) {
+      const data = Buffer.concat([Buffer.alloc(8), ...parts]);
+      data.writeUInt32BE(data.length);
+      data.write(type, 4);
+      return data;
+    }
+    const ispe = box("ispe", Buffer.from("000000000000000a0000000c", "hex"));
+    const container = (...props: Buffer[]) =>
+      Buffer.concat([
+        box("ftyp", Buffer.from("mif1\0\0\0\0")),
+        box("meta", Buffer.alloc(4), box("iprp", box("ipco", ispe, ...props))),
+      ]);
+    expect(spatial.probeImageDimensions(container())).toEqual({
+      width: 10,
+      height: 12,
+    });
+    for (const extra of [
+      box("irot", Buffer.from([1])),
+      box("irot", Buffer.from([3])),
+      ispe,
+    ])
+      expect(spatial.probeImageDimensions(container(extra))).toBeNull();
+    const primary = box("ispe", Buffer.from("000000000000001000000014", "hex"));
+    const properties = box(
+      "iprp",
+      box("ipco", ispe, primary),
+      box("ipma", Buffer.from("00000000000000020001010100020102", "hex")),
+    );
+    const meta = box(
+      "meta",
+      Buffer.alloc(4),
+      box("pitm", Buffer.from("000000000002", "hex")),
+      properties,
+    );
+    expect(
+      spatial.probeImageDimensions(
+        Buffer.concat([box("ftyp", Buffer.from("heic\0\0\0\0msf1")), meta]),
+      ),
+    ).toEqual({ width: 16, height: 20 });
+  });
+});
 function rawWork(count = 2) {
   const indices = Array.from({ length: count }, (_, index) => index);
   return {
@@ -113,6 +198,28 @@ function fixture(work = rawWork()) {
 }
 
 describe("Realsee spatial import", () => {
+  it("imports real square images without spawning the dimension probe and falls back for oversized headers", async () => {
+    const { workflow, owner, property } = fixture();
+    const png = fs.readFileSync("build/icon.png");
+    const download = vi.mocked(spatial.download);
+    const original = download.getMockImplementation()!;
+    download.mockImplementation(async (...args: unknown[]) =>
+      args[0] === pageURL ? original(...args) : png,
+    );
+    const run = () =>
+      spatial.importProperty(
+        workflow,
+        owner,
+        property,
+        { propertyId: "p" },
+        () => {},
+      );
+    expect((await run()).workId).toBeTruthy();
+    expect(media.probe).not.toHaveBeenCalled();
+    png.writeUInt32BE(8193, 16);
+    expect((await run()).workId).toBeTruthy();
+    expect(media.probe).toHaveBeenCalledTimes(13);
+  });
   it("parses only JSON and normalizes all network references into safe local assets", () => {
     expect(spatial.sourceURL(pageURL + "#lianjia").href).toBe(pageURL);
     const html = `<script>throw new Error('must not execute')</script><script type="application/json"><!--${JSON.stringify({ firstscreen: { defaultWork: rawWork() } })}--></script>`;

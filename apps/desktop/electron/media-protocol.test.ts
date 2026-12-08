@@ -1,13 +1,18 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron } from "@playwright/test";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
-const { previewMediaResponse } = require("./media-protocol.cjs");
+const {
+  previewMediaResponse,
+  clearMediaCache,
+} = require("./media-protocol.cjs");
+const disk: typeof import("node:fs/promises") = require("node:fs/promises");
+const localFS: typeof import("node:fs") = require("node:fs");
 const videoFile = fileURLToPath(
   new URL("../public/media/demo-property.mp4", import.meta.url),
 );
@@ -167,6 +172,146 @@ it.each([
     expect(result.body).toBeNull();
   },
 );
+
+const hash = "a".repeat(64);
+const assetURL = "keagent://media/owner/assets/" + hash + ".jpg";
+it.each([
+  "assets/" + hash + ".jpg",
+  "thumbnail/" + hash + ".png",
+  "cache/frame-" + hash + ".jpg",
+])(
+  "serves authenticated full, range and metadata requests for %s from memory",
+  async (relative) => {
+    const root = await mkdtemp(path.join(tmpdir(), "keagent-image-cache-"));
+    onTestFinished(async () => {
+      vi.restoreAllMocks();
+      clearMediaCache();
+      await rm(root, { recursive: true, force: true });
+    });
+    const file = path.join(root, path.basename(relative));
+    const href = "keagent://media/owner/" + relative;
+    await writeFile(file, "12345");
+    const lookup = vi.fn(async () => file);
+    const read = vi.spyOn(disk, "readFile");
+    const blob = vi.spyOn(localFS, "openAsBlob");
+    const get = (init?: RequestInit) => serve(href, init, lookup);
+    expect(await (await get()).text()).toBe("12345");
+    expect(await (await get()).text()).toBe("12345");
+    const range = await get({ headers: { Range: "bytes=1-3" } });
+    expect(range.status).toBe(206);
+    expect(range.headers.get("Content-Range")).toBe("bytes 1-3/5");
+    expect(range.headers.get("Cache-Control")).toBe("no-store");
+    expect(await range.text()).toBe("234");
+    expect((await get({ method: "HEAD" })).body).toBeNull();
+    expect((await get({ headers: { Range: "bytes=5-" } })).status).toBe(416);
+    expect(lookup).toHaveBeenCalledTimes(5);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(blob).not.toHaveBeenCalled();
+    const denied = await serve(href, undefined, async () => {
+      throw Object.assign(Error(), { status: 401 });
+    });
+    expect(denied.status).toBe(401);
+    expect(denied.body).toBeNull();
+
+    await writeFile(file, "67890");
+    await utimes(file, 1000, 1000);
+    expect(await (await get()).text()).toBe("67890");
+    await writeFile(file, "new size");
+    await utimes(file, 1000, 1000);
+    expect(await (await get()).text()).toBe("new size");
+    clearMediaCache();
+    expect(await (await get()).text()).toBe("new size");
+    expect(read).toHaveBeenCalledTimes(4);
+  },
+);
+
+it("does not retain mutable previews, published files or images above the per-file limit", async ({
+  onTestFinished,
+}) => {
+  const root = await mkdtemp(path.join(tmpdir(), "keagent-cache-limits-"));
+  onTestFinished(async () => {
+    vi.restoreAllMocks();
+    clearMediaCache();
+    await rm(root, { recursive: true, force: true });
+  });
+  const file = path.join(root, "cover.jpg");
+  const blob = vi.spyOn(localFS, "openAsBlob");
+  await writeFile(file, "cover");
+  for (const href of [
+    workspace.replace("final.mp4", "cover.jpg"),
+    assetURL.replace("//media", "//douyin"),
+    assetURL,
+  ]) {
+    if (href === assetURL)
+      await writeFile(file, Buffer.alloc(4 * 1024 * 1024 + 1));
+    for (let i = 0; i < 2; i++) {
+      const r = await serve(
+        href,
+        { headers: { Range: "bytes=0-0" } },
+        async () => file,
+      );
+      expect(r.status).toBe(206);
+      await r.arrayBuffer();
+    }
+  }
+  expect(blob).toHaveBeenCalledTimes(6);
+});
+
+it("evicts the least recently used file when cached bytes exceed 32 MiB", async ({
+  onTestFinished,
+}) => {
+  const root = await mkdtemp(path.join(tmpdir(), "keagent-cache-lru-"));
+  const bytes = Buffer.alloc(4 * 1024 * 1024);
+  onTestFinished(async () => {
+    clearMediaCache();
+    vi.restoreAllMocks();
+    await rm(root, { recursive: true, force: true });
+  });
+  const read = vi.spyOn(disk, "readFile");
+  async function get(index: number) {
+    const id = String(index).padStart(64, "0") + ".jpg";
+    const r = await serve(
+      "keagent://media/owner/assets/" + id,
+      { headers: { Range: "bytes=0-0" } },
+      async () => path.join(root, id),
+    );
+    expect(r.status).toBe(206);
+    await r.arrayBuffer();
+  }
+  for (let i = 0; i < 9; i++) {
+    await writeFile(
+      path.join(root, String(i).padStart(64, "0") + ".jpg"),
+      bytes,
+    );
+    if (i === 8) await get(0);
+    await get(i);
+  }
+  await get(0);
+  expect(read).toHaveBeenCalledTimes(9);
+  await get(1);
+  expect(read).toHaveBeenCalledTimes(10);
+});
+
+it("discards a previous session's disk read that finishes after clearMediaCache", async ({
+  onTestFinished,
+}) => {
+  const root = await mkdtemp(path.join(tmpdir(), "keagent-cache-session-"));
+  onTestFinished(async () => {
+    clearMediaCache();
+    vi.restoreAllMocks();
+    await rm(root, { recursive: true, force: true });
+  });
+  const file = path.join(root, "session.jpg");
+  await writeFile(file, "session");
+  const read = vi.spyOn(disk, "readFile").mockImplementationOnce(async () => {
+    clearMediaCache();
+    return Buffer.from("session");
+  });
+  const get = () => serve(assetURL, undefined, async () => file);
+  expect((await get()).status).toBe(403);
+  expect(await (await get()).text()).toBe("session");
+  expect(read).toHaveBeenCalledTimes(2);
+});
 
 // The four sources play sequentially, with a separate deadline for each seek and end check.
 it("seeks forward, backward and plays through the end of workspace and published videos, local WAV and MP3 in Electron", async ({

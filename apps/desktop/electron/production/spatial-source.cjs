@@ -14,6 +14,213 @@ const {
 } = require("./spatial-download.cjs");
 const galleryViewer = require("./spatial-gallery-viewer.cjs");
 const stationViews = require("./station-views.cjs");
+const { jpegDimensions } = require("../panorama/preview-images.cjs");
+const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
+
+function dimensions(width, height) {
+  return width && height ? { width, height } : null;
+}
+
+function webpDimensions(bytes) {
+  const limit = 8 + bytes.readUInt32LE(4);
+  if (limit > bytes.length) return null;
+  for (let pos = 12; pos + 8 <= limit;) {
+    const type = bytes.toString("latin1", pos, pos + 4);
+    const length = bytes.readUInt32LE(pos + 4);
+    pos += 8;
+    if (pos + length + (length % 2) > limit) return null;
+    if (type === "VP8X" && length === 10)
+      return dimensions(
+        1 + bytes.readUIntLE(pos + 4, 3),
+        1 + bytes.readUIntLE(pos + 7, 3),
+      );
+    if (type === "VP8L" && length >= 5 && bytes[pos] === 0x2f) {
+      const bits = bytes.readUInt32LE(pos + 1);
+      if (bits >>> 29) return null;
+      return dimensions(1 + (bits & 0x3fff), 1 + ((bits >>> 14) & 0x3fff));
+    }
+    if (
+      type === "VP8 " &&
+      length >= 10 &&
+      !(bytes[pos] & 1) &&
+      bytes.readUIntBE(pos + 3, 3) === 0x9d012a
+    )
+      return dimensions(
+        bytes.readUInt16LE(pos + 6) & 0x3fff,
+        bytes.readUInt16LE(pos + 8) & 0x3fff,
+      );
+    pos += length + (length % 2);
+  }
+  return null;
+}
+
+function boxAt(bytes, pos, end) {
+  if (pos + 8 > end) return null;
+  let size = bytes.readUInt32BE(pos);
+  const header = size === 1 ? 16 : 8;
+  if (pos + header > end) return null;
+  if (size === 1) size = Number(bytes.readBigUInt64BE(pos + 8));
+  else if (!size) size = end - pos;
+  if (size < header || size > end - pos) return null;
+  return {
+    type: bytes.toString("latin1", pos + 4, pos + 8),
+    start: pos + header,
+    end: pos + size,
+  };
+}
+
+function* boxes(bytes, start, end) {
+  for (let pos = start; pos < end;) {
+    const box = boxAt(bytes, pos, end);
+    if (!box) throw new RangeError();
+    yield box;
+    pos = box.end;
+  }
+}
+
+function hasAvifBrand(bytes) {
+  const ftyp = boxAt(bytes, 0, bytes.length);
+  if (ftyp?.type !== "ftyp") return false;
+  const { start, end } = ftyp;
+  if (end - start < 8 || (end - start) % 4) return false;
+  for (let pos = start; pos < end; pos += 4)
+    if (
+      pos !== start + 4 &&
+      ["avif", "avis", "mif1", "msf1"].includes(
+        bytes.toString("latin1", pos, pos + 4),
+      )
+    )
+      return true;
+  return false;
+}
+
+// A container may include thumbnails, alpha planes, or grid tiles. In that
+// case only an ispe associated with the primary item describes its canvas.
+function primaryProperties(bytes, box, primary) {
+  if (box.end - box.start < 8) return null;
+  const version = bytes[box.start];
+  const flags = bytes.readUIntBE(box.start + 1, 3);
+  if (version > 1 || flags > 1) return null;
+  const idBytes = version ? 4 : 2;
+  const indexBytes = flags ? 2 : 1;
+  const items = bytes.readUInt32BE(box.start + 4);
+  let indices;
+  let pos = box.start + 8;
+  for (let i = 0; i < items; i++) {
+    if (pos + idBytes + 1 > box.end) return null;
+    const id = bytes.readUIntBE(pos, idBytes);
+    pos += idBytes;
+    const count = bytes[pos++];
+    if (pos + count * indexBytes > box.end) return null;
+    if (id === primary) {
+      if (indices) return null;
+      indices = new Set();
+      for (let j = 0; j < count; j++)
+        indices.add(
+          bytes.readUIntBE(pos + j * indexBytes, indexBytes) &
+            (flags ? 0x7fff : 0x7f),
+        );
+    }
+    pos += count * indexBytes;
+  }
+  return pos === box.end ? indices : null;
+}
+
+function avifDimensions(bytes) {
+  try {
+    let meta, primary, properties, associations;
+    for (const box of boxes(bytes, 0, bytes.length)) {
+      if (box.type === "meta") {
+        if (meta) return null;
+        meta = box;
+      }
+    }
+    if (!meta || meta.end - meta.start < 4 || bytes.readUInt32BE(meta.start))
+      return null;
+    for (const box of boxes(bytes, meta.start + 4, meta.end)) {
+      if (box.type === "pitm") {
+        const version = bytes[box.start];
+        const length = version ? 4 : 2;
+        if (
+          primary !== undefined ||
+          version > 1 ||
+          box.end - box.start !== 4 + length
+        )
+          return null;
+        primary = bytes.readUIntBE(box.start + 4, length);
+      }
+      if (box.type !== "iprp") continue;
+      for (const child of boxes(bytes, box.start, box.end)) {
+        if (child.type === "ipco") {
+          if (properties) return null;
+          properties = child;
+        }
+        if (child.type === "ipma") {
+          if (associations) return null;
+          associations = child;
+        }
+      }
+    }
+    if (!properties) return null;
+    const indices = associations
+      ? primaryProperties(bytes, associations, primary)
+      : undefined;
+    if (associations && !indices?.size) return null;
+    let index = 0,
+      result = null;
+    for (const box of boxes(bytes, properties.start, properties.end)) {
+      index++;
+      if (
+        box.type === "irot" &&
+        (box.end - box.start !== 1 || bytes[box.start] & 1)
+      )
+        return null;
+      if (indices && !indices.has(index)) continue;
+      if (box.type === "clap") return null;
+      if (box.type !== "ispe") continue;
+      if (result || box.end - box.start !== 12 || bytes.readUInt32BE(box.start))
+        return null;
+      result = dimensions(
+        bytes.readUInt32BE(box.start + 4),
+        bytes.readUInt32BE(box.start + 8),
+      );
+      if (!result) return null;
+    }
+    return indices && Math.max(...indices) > index ? null : result;
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
+}
+
+function probeImageDimensions(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 4) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return jpegDimensions(bytes);
+  if (
+    bytes.length >= 33 &&
+    bytes.subarray(0, 8).equals(pngSignature) &&
+    bytes.readUInt32BE(8) === 13 &&
+    bytes.toString("latin1", 12, 16) === "IHDR"
+  )
+    return dimensions(bytes.readUInt32BE(16), bytes.readUInt32BE(20));
+  if (
+    bytes.toString("latin1", 0, 4) === "RIFF" &&
+    bytes.toString("latin1", 8, 12) === "WEBP"
+  )
+    return webpDimensions(bytes);
+  if (hasAvifBrand(bytes)) return avifDimensions(bytes);
+  return null;
+}
+
+function usableDimensions(size) {
+  return (
+    size &&
+    size.width > 0 &&
+    size.height > 0 &&
+    size.width <= 8192 &&
+    size.height <= 8192
+  );
+}
 function parseWork(html) {
   let found, gallery;
   function visit(value, depth = 0) {
@@ -533,7 +740,7 @@ async function importProperty(
     let next = 0;
     let downloaded = 0;
     progress("downloading", 0, assets.length);
-    const downloads = Array.from({ length: 4 }, async () => {
+    const downloads = Array.from({ length: 8 }, async () => {
       for (;;) {
         const index = next++;
         if (index >= assets.length) return;
@@ -562,12 +769,9 @@ async function importProperty(
             const type = bytes.toString("ascii", 0, 12);
             domain.ensure(
               bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255])) ||
-                bytes
-                  .subarray(0, 8)
-                  .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+                bytes.subarray(0, 8).equals(pngSignature) ||
                 (type.startsWith("RIFF") && type.endsWith("WEBP")) ||
-                (type.slice(4, 8) === "ftyp" &&
-                  ["avif", "avis"].includes(type.slice(8))),
+                hasAvifBrand(bytes),
               "素材未返回可识别的图片",
             );
           }
@@ -577,15 +781,13 @@ async function importProperty(
             bytes: bytes.length,
           });
           if (!asset.model) {
-            const info = await media.probe(asset.file, temp, signal);
-            const stream = info.streams.find((s) => s.codec_type === "video");
-
+            let stream = probeImageDimensions(bytes);
+            if (!usableDimensions(stream)) {
+              const info = await media.probe(asset.file, temp, signal);
+              stream = info.streams.find((s) => s.codec_type === "video");
+            }
             domain.ensure(
-              stream &&
-                stream.width > 0 &&
-                stream.height > 0 &&
-                stream.width <= 8192 &&
-                stream.height <= 8192,
+              usableDimensions(stream),
               "部分 VR 画面图片异常，无法识别尺寸",
             );
             asset.width = stream.width;
@@ -805,6 +1007,7 @@ async function importProperty(
 }
 
 module.exports = {
+  probeImageDimensions,
   maxSpatialAssetBytes,
   maxSpatialAssets,
   maxSpatialBytes,
