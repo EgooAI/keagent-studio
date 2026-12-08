@@ -2858,6 +2858,7 @@ class PanoramaWorkflow {
     const gpuRenderer = require("./gpu-renderer.cjs");
     gpuRenderer.clearCache();
     gpuRenderer.dispose();
+    spatialRender.disposeSpatialPool();
     this.localStore?.closeAllSync();
   }
   completedArtifactOutput(userId, jobId) {

@@ -148,7 +148,178 @@ function captureFrame(index) {
     skipPanorama: true,
   });
   state.lastFrame = index;
-  return { pixels: pixels.buffer, position: five.camera.position.toArray() };
+  const buffer =
+    pixels.byteOffset === 0 && pixels.byteLength === pixels.buffer.byteLength
+      ? pixels.buffer
+      : pixels.buffer.slice(
+          pixels.byteOffset,
+          pixels.byteOffset + pixels.byteLength,
+        );
+  return { pixels: buffer, position: five.camera.position.toArray() };
 }
 
-module.exports = { prepareViewer, captureFrame };
+function assertFrameVisible(pixels) {
+  const stride = Math.max(1, Math.floor(pixels.length / 4 / 4096)) * 4;
+  let samples = 0;
+  let visible = 0;
+  for (let offset = 0; offset < pixels.length; offset += stride) {
+    samples++;
+    if (Math.max(pixels[offset], pixels[offset + 1], pixels[offset + 2]) > 8)
+      visible++;
+  }
+  if (!samples || visible / samples < 0.01)
+    throw new Error("空间模型输出了空白画面，请检查模型加载后重试");
+}
+
+async function startWebCodecsCapture(
+  options = {},
+  step = captureFrame,
+  assertVisible = assertFrameVisible,
+) {
+  if (typeof VideoEncoder !== "function") return { supported: false };
+  const state = window.__keagentSpatial;
+  const { width, height, fps } = state.shot;
+  for (const hardwareAcceleration of options.encoderModes || [
+    "prefer-hardware",
+    "prefer-software",
+  ]) {
+    for (const latencyMode of ["quality", "realtime"]) {
+      const config = {
+        codec: "avc1.640028",
+        avc: { format: "annexb" },
+        width,
+        height,
+        framerate: fps,
+        bitrate: Math.min(width, height) >= 1080 ? 3500000 : 2000000,
+        bitrateMode: "variable",
+        hardwareAcceleration,
+        latencyMode,
+      };
+      const support = await VideoEncoder.isConfigSupported(config).catch(
+        () => null,
+      );
+      if (!support?.supported) continue;
+      const capture = {
+        step,
+        assertVisible,
+        chunks: [],
+        chunkCount: 0,
+        doneFrames: 0,
+        positions: [],
+        error: null,
+        drain() {
+          const bytes = new Uint8Array(
+            this.chunks.reduce((sum, chunk) => sum + chunk.length, 0),
+          );
+          let offset = 0;
+          for (const chunk of this.chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.length;
+          }
+          this.chunks.length = 0;
+          return {
+            bytes,
+            doneFrames: this.doneFrames,
+            positions: this.positions,
+          };
+        },
+      };
+      const encoder = new VideoEncoder({
+        output(chunk) {
+          const bytes = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(bytes);
+          capture.chunks.push(bytes);
+          capture.chunkCount++;
+        },
+        error(error) {
+          capture.error = error;
+        },
+      });
+      try {
+        encoder.configure(config);
+      } catch {
+        if (encoder.state !== "closed") encoder.close();
+        continue;
+      }
+      state.capture = Object.assign(capture, { encoder });
+      return { supported: true, hardwareAcceleration, latencyMode };
+    }
+  }
+  return { supported: false };
+}
+
+// Both paths use the same serialized frame step and visibility check.
+async function encodeWebCodecsBatch(count) {
+  const { shot, capture } = window.__keagentSpatial;
+  const { encoder } = capture;
+  const end = Math.min(capture.doneFrames + count, shot.frames);
+  while (capture.doneFrames < end) {
+    while (encoder.encodeQueueSize > 8 && !capture.error)
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    if (capture.error) throw capture.error;
+    if (encoder.state !== "configured") throw new Error("空间视频编码器已关闭");
+    const index = capture.doneFrames;
+    const frameData = capture.step(index);
+    const pixels = new Uint8Array(frameData.pixels);
+    if (pixels.byteLength !== shot.width * shot.height * 4)
+      throw new Error("空间视频帧无效");
+    if (
+      index === 0 ||
+      index === Math.floor(shot.frames / 2) ||
+      index === shot.frames - 1
+    ) {
+      capture.assertVisible(pixels);
+      capture.positions.push(frameData.position);
+    }
+    const timestamp = Math.round((index * 1000000) / shot.fps);
+    const frame = new VideoFrame(pixels, {
+      format: "RGBA",
+      codedWidth: shot.width,
+      codedHeight: shot.height,
+      timestamp,
+      duration: Math.round(((index + 1) * 1000000) / shot.fps) - timestamp,
+    });
+    try {
+      encoder.encode(frame, { keyFrame: index % (shot.fps * 2) === 0 });
+    } finally {
+      frame.close();
+    }
+    capture.doneFrames++;
+  }
+  if (capture.error) throw capture.error;
+  return capture.drain();
+}
+
+async function finishWebCodecsCapture() {
+  const state = window.__keagentSpatial;
+  const { capture, shot } = state;
+  try {
+    await capture.encoder.flush();
+    if (capture.error) throw capture.error;
+    if (capture.chunkCount !== shot.frames)
+      throw new Error("空间视频编码帧数不匹配");
+    return capture.drain();
+  } finally {
+    if (capture.encoder.state !== "closed") capture.encoder.close();
+    delete state.capture;
+  }
+}
+
+function cleanupWebCodecsCapture() {
+  const state = window.__keagentSpatial;
+  if (!state?.capture) return;
+  const { encoder } = state.capture;
+  if (encoder.state !== "closed") encoder.close();
+  state.capture.chunks.length = 0;
+  delete state.capture;
+}
+
+module.exports = {
+  prepareViewer,
+  captureFrame,
+  assertFrameVisible,
+  startWebCodecsCapture,
+  encodeWebCodecsBatch,
+  finishWebCodecsCapture,
+  cleanupWebCodecsCapture,
+};
