@@ -1,0 +1,62 @@
+import { createRequire } from "node:module";
+import { setImmediate } from "node:timers/promises";
+import { afterEach, expect, it, vi } from "vitest";
+
+const { CloudLibrary } = createRequire(import.meta.url)("./cloud-library.cjs");
+const user = "local-user";
+const start = Date.UTC(2026, 0, 1);
+
+function setup(options?: { wakeCooldownMs: number }) {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  const state = { imports: {}, jobs: [] };
+  const workflow = {
+    owner: () => user,
+    store: () => state,
+    directory: () => ".",
+    queue: { rendering: true }, // Keep the unrelated cache trim out of this test.
+  };
+  const api = vi.fn().mockResolvedValue({ configured: true, items: [] });
+  const library = new CloudLibrary(workflow, api, () => user, options);
+  async function wakeAt(elapsed: number) {
+    clock.mockReturnValue(start + elapsed);
+    library.wake(user);
+    await setImmediate();
+  }
+  return { api, library, wakeAt };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+it("syncs on the first wake and then once per two minutes of session heartbeats", async () => {
+  const { api, wakeAt } = setup();
+  await wakeAt(0);
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(api).toHaveBeenCalledWith(
+    "/v1/library/list",
+    {},
+    expect.any(AbortSignal),
+  );
+  for (let elapsed = 15_000; elapsed < 120_000; elapsed += 15_000) {
+    await wakeAt(elapsed);
+    expect(api).toHaveBeenCalledTimes(1);
+  }
+  await wakeAt(120_000);
+  expect(api).toHaveBeenCalledTimes(2);
+  await wakeAt(135_000);
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it("honors a custom wake cooldown and lets manual sync reset it immediately", async () => {
+  const { api, library, wakeAt } = setup({ wakeCooldownMs: 5000 });
+  await wakeAt(0);
+  await wakeAt(4999);
+  expect(api).toHaveBeenCalledTimes(1);
+  await wakeAt(5001);
+  expect(api).toHaveBeenCalledTimes(2);
+  await library.action(user, "sync");
+  expect(api).toHaveBeenCalledTimes(3);
+  await wakeAt(5001);
+  expect(api).toHaveBeenCalledTimes(4);
+});

@@ -43,7 +43,16 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
       try {
         const session = await authRequest<SessionUser>("session");
         if (!active) return;
-        setUser(session);
+        setUser((prev) =>
+          prev &&
+          prev.userId === session.userId &&
+          prev.sessionId === session.sessionId &&
+          prev.name === session.name &&
+          prev.email === session.email &&
+          prev.role === session.role
+            ? prev
+            : session,
+        );
         setChecking(false);
         setRetrying(false);
       } catch (e) {

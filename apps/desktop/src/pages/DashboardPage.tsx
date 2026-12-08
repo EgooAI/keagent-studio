@@ -72,7 +72,14 @@ export default function DashboardPage() {
     queryKey: ["dashboard-factory-summary"],
     queryFn: () => factoryRequest<FactoryList>("list", { page: 1 }),
     enabled: isDesktop,
-    refetchInterval: 4000,
+    refetchInterval: (query) => {
+      const counts = query.state.data?.counts;
+      const active =
+        (counts?.preparing || 0) +
+        (counts?.queued || 0) +
+        (counts?.running || 0);
+      return active > 0 ? 2500 : 15_000;
+    },
     retry: false,
   });
   if (!data) return null;

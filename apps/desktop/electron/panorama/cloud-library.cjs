@@ -239,10 +239,11 @@ function detach(state, item) {
 }
 const { cacheBusy, renderCache } = require("./render-cache.cjs");
 class CloudLibrary {
-  constructor(workflow, call, current) {
+  constructor(workflow, call, current, { wakeCooldownMs = 120_000 } = {}) {
     this.workflow = workflow;
     this.call = call;
     this.current = current;
+    this.wakeCooldownMs = wakeCooldownMs;
     this.tail = Promise.resolve();
     this.last = 0;
     this.lastCacheTrim = 0;
@@ -303,7 +304,8 @@ class CloudLibrary {
     return work;
   }
   wake(user) {
-    if (!user || this.queued || Date.now() - this.last < 10000) return;
+    if (!user || this.queued || Date.now() - this.last < this.wakeCooldownMs)
+      return;
     this.last = Date.now();
     this.queued = true;
     this.serial(user, async (c) => {

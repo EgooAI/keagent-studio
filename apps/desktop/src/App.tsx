@@ -1,6 +1,6 @@
 import { OwnerContext } from "./lib/owner";
 import { useDouyinDesktop } from "./lib/douyin";
-import { lazy, Suspense, useEffect, useContext, useRef } from "react";
+import { lazy, memo, Suspense, useEffect, useContext, useRef } from "react";
 import {
   Link,
   NavLink,
@@ -95,45 +95,12 @@ const navigation = [
 import { DiagnosticUpload } from "./components/DiagnosticUpload";
 import diagnosticCatalog from "../../../services/cloud/diagnostic_catalog.json";
 
-export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
-  const { data, error, isPending } = useWorkspace();
-  const queryClient = useQueryClient();
-  const creditSummary = useQuery({
-    ...creditSummaryQuery,
-    enabled: isLive,
-    refetchInterval: 30_000,
-  });
-  const location = useLocation();
-  useEffect(() => {
-    const [section, id] = location.pathname.split("/").filter(Boolean);
-    const page =
-      section === "settings"
-        ? id || "account"
-        : section === "properties" && id
-          ? "property"
-          : section === "publish" && id
-            ? "film"
-            : section === "studio" && id
-              ? (
-                  {
-                    tasks: "task",
-                    batches: "batch",
-                    create: "create",
-                  } as Record<string, string>
-                )[id] || "studio"
-              : section === "leads"
-                ? id || "todo"
-                : section;
-    const action = "page_" + page;
-    if (Object.hasOwn(diagnosticCatalog.ui, action))
-      void window.desktop
-        ?.request("diagnostics.ui", [{ action }])
-        .catch(() => {});
-  }, [location.pathname]);
-  const socialScope = new URLSearchParams(location.search);
-  const navigate = useNavigate();
-  const { message } = AntApp.useApp();
-  const { mode: themeMode, toggleMode } = useThemeMode();
+const DesktopUpdateBanner = memo(function DesktopUpdateBanner() {
+  const { data: update } = useDesktopUpdateState(true);
+  return <DesktopUpdateNotice state={update} />;
+});
+
+const SidebarSettingsLink = memo(function SidebarSettingsLink() {
   const { data: update } = useDesktopUpdateState(true);
   const updateBadge =
     update?.phase === "ready"
@@ -141,51 +108,49 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
       : update?.phase === "downloading"
         ? "下载中"
         : undefined;
-  useEffect(
-    () =>
-      demoApi.subscribe(() => {
-        void queryClient.invalidateQueries({ queryKey: ["workspace"] });
-      }),
-    [queryClient],
+  return (
+    <NavLink
+      to={updateBadge ? "/settings/about" : "/settings"}
+      aria-label={updateBadge ? `设置，${updateBadge}` : "设置"}
+      title={updateBadge ? "查看版本更新" : "设置"}
+      className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
+    >
+      <Settings size={21} strokeWidth={1.9} aria-hidden="true" />
+      <span>设置</span>
+      {updateBadge && <span className="nav-count">{updateBadge}</span>}
+    </NavLink>
   );
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      void Promise.resolve(demoApi.tick()).catch(() => {});
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, []);
-  useEffect(() => {
-    document.querySelector(".app-main")?.scrollTo(0, 0);
-  }, [location.pathname]);
-  useEffect(() => {
-    const onInsufficient = () => {
-      void queryClient.invalidateQueries({
-        queryKey: creditSummaryQuery.queryKey,
-      });
-      message.warning({
-        key: "insufficient-credits",
-        content: "积分不足，请联系管理员充值或前往积分兑换。",
-        onClick: () => navigate(creditsPath),
-      });
-    };
-    window.addEventListener(insufficientCreditsEvent, onInsufficient);
-    const expired = () =>
-      message.warning({
-        key: "account-expired",
-        content: "账号服务已到期，请联系管理员续费",
-      });
-    window.addEventListener("keagent:account-expired", expired);
-    return () => {
-      window.removeEventListener("keagent:account-expired", expired);
-      window.removeEventListener(insufficientCreditsEvent, onInsufficient);
-    };
-  }, [message, navigate, queryClient]);
+});
+
+const SidebarWorksBadge = memo(function SidebarWorksBadge({
+  demoActiveTasks,
+}: {
+  demoActiveTasks: number;
+}) {
   const production = useProductionSummary(true);
-  const demoActiveTasks =
-    data?.tasks.filter((t) =>
-      ["queued", "running", "awaiting_review"].includes(t.status),
+  const publication = useDouyinDesktop(false);
+  const attention =
+    publication.data?.queue?.rows.filter(
+      (row) =>
+        !row.reviewDeferred &&
+        (row.state === "unknown" ||
+          row.state === "interrupted" ||
+          (row.state === "queued" &&
+            ["LOGIN_REQUIRED", "VERIFICATION_REQUIRED"].includes(
+              row.errorCode ?? "",
+            ))),
     ).length ?? 0;
-  const publication = useDouyinDesktop();
+  const worksBadgeCount = production.desktop
+    ? production.activeCount + attention
+    : demoActiveTasks;
+  return worksBadgeCount > 0 ? (
+    <span className="nav-count">{worksBadgeCount}</span>
+  ) : null;
+});
+
+const PublishingQueueWatcher = memo(function PublishingQueueWatcher() {
+  const { message } = AntApp.useApp();
+  const publication = useDouyinDesktop(true);
   const owner = useContext(OwnerContext);
   const previousQueue = useRef<
     { owner: string; states: Map<string, string>; since: number } | undefined
@@ -218,22 +183,15 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
       since: Date.now(),
     };
   }, [publication.data, owner, message]);
-  const attention =
-    publication.data?.queue?.rows.filter(
-      (row) =>
-        !row.reviewDeferred &&
-        (row.state === "unknown" ||
-          row.state === "interrupted" ||
-          (row.state === "queued" &&
-            ["LOGIN_REQUIRED", "VERIFICATION_REQUIRED"].includes(
-              row.errorCode ?? "",
-            ))),
-    ).length ?? 0;
-  const worksBadgeCount = production.desktop
-    ? production.activeCount + attention
-    : demoActiveTasks;
-  const profileName =
-    data?.profile.name.trim() || (isLive ? "用户" : "演示经纪人");
+  return null;
+});
+
+const SidebarCreditsRow = memo(function SidebarCreditsRow() {
+  const creditSummary = useQuery({
+    ...creditSummaryQuery,
+    enabled: isLive,
+    refetchInterval: 30_000,
+  });
   const balance = creditSummary.data;
   const availableCredits =
     (balance?.purchased?.available ?? 0) + (balance?.granted?.available ?? 0);
@@ -244,11 +202,124 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
       : "—";
   const lowCredits = balance !== undefined && availableCredits < 200;
   return (
+    <>
+      <NavLink
+        to={creditsPath}
+        end
+        aria-label={
+          balance ? `可用积分 ${formattedCredits}，积分兑换` : "积分兑换"
+        }
+        title={
+          balance
+            ? `可用积分 ${formattedCredits}，点击前往积分与兑换`
+            : "查看积分与兑换"
+        }
+        className={({ isActive }) =>
+          `sidebar-credit-row${isActive ? " active" : ""}${lowCredits ? " is-low" : ""}`
+        }
+      >
+        <span id="sidebar-credit-balance" className="sidebar-credit-amount">
+          <Coins size={14} strokeWidth={2} aria-hidden="true" />
+          <strong>{formattedCredits}</strong>
+          {balance && <span className="sidebar-credit-unit">积分</span>}
+        </span>
+        <span className="sidebar-credit-action">
+          兑换
+          <ChevronRight size={13} strokeWidth={2.1} aria-hidden="true" />
+        </span>
+      </NavLink>
+      <div className="sidebar-credit-divider" aria-hidden="true" />
+    </>
+  );
+});
+
+export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
+  const { data, error, isPending } = useWorkspace();
+  const queryClient = useQueryClient();
+  const location = useLocation();
+  useEffect(() => {
+    const [section, id] = location.pathname.split("/").filter(Boolean);
+    const page =
+      section === "settings"
+        ? id || "account"
+        : section === "properties" && id
+          ? "property"
+          : section === "publish" && id
+            ? "film"
+            : section === "studio" && id
+              ? (
+                  {
+                    tasks: "task",
+                    batches: "batch",
+                    create: "create",
+                  } as Record<string, string>
+                )[id] || "studio"
+              : section === "leads"
+                ? id || "todo"
+                : section;
+    const action = "page_" + page;
+    if (Object.hasOwn(diagnosticCatalog.ui, action))
+      void window.desktop
+        ?.request("diagnostics.ui", [{ action }])
+        .catch(() => {});
+  }, [location.pathname]);
+  const socialScope = new URLSearchParams(location.search);
+  const navigate = useNavigate();
+  const { message } = AntApp.useApp();
+  const { mode: themeMode, toggleMode } = useThemeMode();
+  useEffect(
+    () =>
+      demoApi.subscribe(() => {
+        void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+      }),
+    [queryClient],
+  );
+  useEffect(() => {
+    if (isLive) return;
+    const timer = window.setInterval(() => {
+      void Promise.resolve(demoApi.tick()).catch(() => {});
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    document.querySelector(".app-main")?.scrollTo(0, 0);
+  }, [location.pathname]);
+  useEffect(() => {
+    const onInsufficient = () => {
+      void queryClient.invalidateQueries({
+        queryKey: creditSummaryQuery.queryKey,
+      });
+      message.warning({
+        key: "insufficient-credits",
+        content: "积分不足，请联系管理员充值或前往积分兑换。",
+        onClick: () => navigate(creditsPath),
+      });
+    };
+    window.addEventListener(insufficientCreditsEvent, onInsufficient);
+    const expired = () =>
+      message.warning({
+        key: "account-expired",
+        content: "账号服务已到期，请联系管理员续费",
+      });
+    window.addEventListener("keagent:account-expired", expired);
+    return () => {
+      window.removeEventListener("keagent:account-expired", expired);
+      window.removeEventListener(insufficientCreditsEvent, onInsufficient);
+    };
+  }, [message, navigate, queryClient]);
+  const demoActiveTasks =
+    data?.tasks.filter((t) =>
+      ["queued", "running", "awaiting_review"].includes(t.status),
+    ).length ?? 0;
+  const profileName =
+    data?.profile.name.trim() || (isLive ? "用户" : "演示经纪人");
+  return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
         跳至主要内容
       </a>
-      <DesktopUpdateNotice state={update} />
+      <DesktopUpdateBanner />
+      <PublishingQueueWatcher />
       <aside className="sidebar">
         <Link to="/dashboard" className="brand" aria-label="温度家 工作台">
           <span className="brand-logo-wrap">
@@ -305,8 +376,8 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
             >
               <Icon size={23} strokeWidth={1.9} aria-hidden="true" />
               <span>{label}</span>
-              {path === "/publish" && worksBadgeCount > 0 && (
-                <span className="nav-count">{worksBadgeCount}</span>
+              {path === "/publish" && (
+                <SidebarWorksBadge demoActiveTasks={demoActiveTasks} />
               )}
             </NavLink>
           ))}
@@ -339,60 +410,9 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
         <div className="sidebar-bottom">
           <div className="sidebar-account-group">
             {isLive && <AnnouncementInbox />}
-            <NavLink
-              to={updateBadge ? "/settings/about" : "/settings"}
-              aria-label={updateBadge ? `设置，${updateBadge}` : "设置"}
-              title={updateBadge ? "查看版本更新" : "设置"}
-              className={({ isActive }) =>
-                `nav-item${isActive ? " active" : ""}`
-              }
-            >
-              <Settings size={21} strokeWidth={1.9} aria-hidden="true" />
-              <span>设置</span>
-              {updateBadge && <span className="nav-count">{updateBadge}</span>}
-            </NavLink>
+            <SidebarSettingsLink />
             <div className="sidebar-credit-card personal-summary">
-              {isLive && (
-                <>
-                  <NavLink
-                    to={creditsPath}
-                    end
-                    aria-label={
-                      balance
-                        ? `可用积分 ${formattedCredits}，积分兑换`
-                        : "积分兑换"
-                    }
-                    title={
-                      balance
-                        ? `可用积分 ${formattedCredits}，点击前往积分与兑换`
-                        : "查看积分与兑换"
-                    }
-                    className={({ isActive }) =>
-                      `sidebar-credit-row${isActive ? " active" : ""}${lowCredits ? " is-low" : ""}`
-                    }
-                  >
-                    <span
-                      id="sidebar-credit-balance"
-                      className="sidebar-credit-amount"
-                    >
-                      <Coins size={14} strokeWidth={2} aria-hidden="true" />
-                      <strong>{formattedCredits}</strong>
-                      {balance && (
-                        <span className="sidebar-credit-unit">积分</span>
-                      )}
-                    </span>
-                    <span className="sidebar-credit-action">
-                      兑换
-                      <ChevronRight
-                        size={13}
-                        strokeWidth={2.1}
-                        aria-hidden="true"
-                      />
-                    </span>
-                  </NavLink>
-                  <div className="sidebar-credit-divider" aria-hidden="true" />
-                </>
-              )}
+              {isLive && <SidebarCreditsRow />}
               <button
                 className="sidebar-profile"
                 type="button"
