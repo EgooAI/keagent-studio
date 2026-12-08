@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 const require = createRequire(import.meta.url);
@@ -11,6 +12,7 @@ const roots: string[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   await require("./local-store.cjs").closeAllSync();
   for (const root of roots.splice(0)) {
     expect(
@@ -2597,7 +2599,509 @@ describe("production queue", () => {
     }
   });
 
+  it.each([undefined, "3"])(
+    "limits preparation per machine (%s) and per property",
+    async (setting) => {
+      vi.stubEnv("KEAGENT_PREPARE_CONCURRENCY", setting);
+      const { workflow, owner, pairs, call, scriptCalls, releaseScripts } =
+        batchFixture();
+      const createDraft = workflow.createDraft.bind(workflow);
+      const active = new Set<string>();
+      const overlaps: string[] = [];
+      let peak = 0;
+      vi.spyOn(workflow, "createDraft").mockImplementation(
+        async (...args: any[]) => {
+          const id = args[1].propertyId;
+          if (active.has(id)) overlaps.push(id);
+          active.add(id);
+          peak = Math.max(peak, active.size);
+          try {
+            return await createDraft(...args);
+          } finally {
+            active.delete(id);
+          }
+        },
+      );
+      try {
+        const distinct = pairs.filter((_, i) => i % 3 === 0).slice(0, 8);
+        const result = await call("create", {
+          requestId: "prepare-limit",
+          pairs: [distinct[0], pairs[1], pairs[2], ...distinct.slice(1)],
+        });
+        expect(result.issues).toEqual([]);
+        const limit = Number(setting ?? 6);
+        await vi.waitFor(() => expect(scriptCalls()).toBe(limit));
+        expect(active.size).toBe(limit);
+        releaseScripts();
+        await vi.waitFor(() =>
+          expect(
+            workflow
+              .store(owner)
+              .production.items.filter((i: any) => i.phase === "review"),
+          ).toHaveLength(10),
+        );
+        expect(peak).toBe(limit);
+        expect(overlaps).toEqual([]);
+        expect(scriptCalls()).toBe(10);
+      } finally {
+        releaseScripts();
+        workflow.stop();
+        await Promise.allSettled(workflow.queue.steps);
+      }
+    },
+  );
+
+  // Submit in the opposite order to storage. Hold the media boundary so the
+  // tests can release a particular slot without relying on filesystem timing.
+  async function renderBatch(providers: string[]) {
+    const { workflow, owner, scenes, config } = fixture();
+    const data = workflow.queue.data(owner);
+    const items = providers.map((ttsProvider, i) => {
+      const draft = {
+        id: "draft-" + i,
+        revision: 1,
+        scenes,
+        property,
+        createdAt: new Date().toISOString(),
+        config: { ...config, ttsProvider },
+        segments: [
+          {
+            id: "opening",
+            kind: "opening",
+            sceneId: scenes[0].id,
+            text: "房源介绍" + i + "。",
+          },
+        ],
+      };
+      workflow.store(owner).drafts.push(draft);
+      const item = {
+        id: "task-" + i,
+        draftId: draft.id,
+        phase: "review",
+        config: draft.config,
+        property,
+        batchId: "batch",
+        createdAt: draft.createdAt,
+      };
+      data.items.unshift(item);
+      return item;
+    });
+    const pcm = Buffer.alloc(24000).toString("base64");
+    const tts = vi.fn(async (_input: any, _signal: AbortSignal) => ({ pcm }));
+    const remote = vi.fn(
+      async (method: string, input: any, signal: AbortSignal) => {
+        if (method === "tts") return tts(input, signal);
+        if (method === "voice-list")
+          return {
+            publicVoices: [{ id: "test", language: "zh-CN" }],
+            cloneEnabled: true,
+            voices: [{ id: "test", language: "zh-CN", status: "ready" }],
+          };
+        if (method === "reserve-video-hold" || method === "release-video-hold")
+          return {};
+        throw Error(method);
+      },
+    );
+    workflow.remote = remote;
+    workflow.capabilities.mockResolvedValue({
+      ffmpeg: true,
+      ffprobe: true,
+      bailianTts: true,
+      voices: [{ name: "test", language: "zh-CN" }],
+    });
+    const renders = new Map<string, { finish: () => void; mode: string }>();
+    vi.spyOn(media, "render").mockImplementation((...args: any[]) => {
+      const [job, , , , signal, , , , options] = args;
+      return new Promise<void>((resolve, reject) => {
+        signal.throwIfAborted();
+        const abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
+        renders.set(job.draftId, {
+          mode: options.encoderMode,
+          finish() {
+            signal.removeEventListener("abort", abort);
+            resolve();
+          },
+        });
+      });
+    });
+    const call = (method: string, input?: any) =>
+      workflow.handle("user-a", "factory-" + method, input);
+    const act = (action: string, ...rows: typeof items) =>
+      call("act", {
+        action,
+        rows: rows.map(({ id }) => ({ id, revision: 1 })),
+      });
+    await call("pause");
+    expect(await act("confirm", ...items)).toEqual(
+      items.map(({ id }) => ({ id, ok: true })),
+    );
+    const stop = async () => {
+      workflow.stop();
+      await Promise.allSettled(workflow.queue.steps);
+    };
+    return {
+      workflow,
+      owner,
+      items,
+      renders,
+      call,
+      act,
+      stop,
+      remote,
+      tts,
+      pcm,
+    };
+  }
+
+  it.each(["prefer-software", "prefer-hardware"])(
+    "assigns HW and %s per video in FIFO order and gives spatial the whole machine",
+    async (secondMode) => {
+      let finishProbe!: (plan: string[]) => void;
+      const batchPlan = vi
+        .spyOn(require("./gpu-renderer.cjs"), "batchPlan")
+        .mockImplementation(
+          () =>
+            new Promise<string[]>((resolve) => {
+              finishProbe = resolve;
+            }),
+        );
+      const { workflow, items, renders, call, stop } = await renderBatch(
+        Array(5).fill("system"),
+      );
+      vi.spyOn(media, "synthesize").mockImplementation(
+        async (segment) => segment,
+      );
+      // Spatial media and its viewer have separate integration tests.
+      items[3].config.cameraMode = "spatial";
+      const preflight = workflow.preflight.bind(workflow);
+      vi.spyOn(workflow, "preflight").mockImplementation(
+        (target: any, ...args) =>
+          target.config.cameraMode === "spatial"
+            ? Promise.resolve()
+            : preflight(target, ...args),
+      );
+      vi.spyOn(media, "spatialRuns").mockReturnValue([]);
+      vi.spyOn(
+        require("../production/spatial-render.cjs"),
+        "renderRuns",
+      ).mockResolvedValue([]);
+      try {
+        await call("resume");
+        workflow.queue.pump();
+        expect(batchPlan).toHaveBeenCalledTimes(1);
+        expect(items.every((item) => item.phase === "queued")).toBe(true);
+        finishProbe(["prefer-hardware", secondMode]);
+        await vi.waitFor(() => expect(renders.size).toBe(2));
+        expect(renders.get("draft-0")?.mode).toBe("prefer-hardware");
+        expect(renders.get("draft-1")?.mode).toBe(secondMode);
+        expect(workflow.active.size).toBe(2);
+        renders.get("draft-1")!.finish();
+        await vi.waitFor(() =>
+          expect(renders.get("draft-2")?.mode).toBe(secondMode),
+        );
+        renders.get("draft-0")!.finish();
+        await vi.waitFor(() =>
+          expect(workflow.queue.renderingJobs.size).toBe(1),
+        );
+        expect(items.map((i) => i.phase)).toEqual([
+          "archiving",
+          "archiving",
+          "running",
+          "queued",
+          "queued",
+        ]);
+        renders.get("draft-2")!.finish();
+        await vi.waitFor(() =>
+          expect(renders.get("draft-3")?.mode).toBe("prefer-hardware"),
+        );
+        expect([...workflow.queue.renderingJobs.values()]).toEqual([
+          { slot: 0, encoderMode: "prefer-hardware", spatial: true },
+        ]);
+        expect(items[4].phase).toBe("queued");
+        renders.get("draft-3")!.finish();
+        await vi.waitFor(() => expect(renders.has("draft-4")).toBe(true));
+        renders.get("draft-4")!.finish();
+        await vi.waitFor(() => expect(workflow.queue.rendering).toBe(false));
+        expect(batchPlan).toHaveBeenCalledTimes(1);
+      } finally {
+        await stop();
+      }
+    },
+  );
+
+  it("drains both occupied slots after GPU process loss and continues in one FFmpeg slot", async () => {
+    const { workflow, items, renders, call, stop } = await renderBatch(
+      Array(3).fill("system"),
+    );
+    workflow.renderSlots = ["prefer-hardware", "prefer-hardware"];
+    vi.spyOn(media, "synthesize").mockImplementation(async (s) => s);
+    const app = new EventEmitter();
+    try {
+      await call("resume");
+      await vi.waitFor(() => expect(renders.size).toBe(2));
+      workflow.queue.watchGpu(app);
+      app.emit("child-process-gone", {}, { type: "GPU" });
+      renders.get("draft-0")!.finish();
+      await vi.waitFor(() => expect(workflow.queue.renderingJobs.size).toBe(1));
+      expect(items[2].phase).toBe("queued");
+      renders.get("draft-1")!.finish();
+      await vi.waitFor(() =>
+        expect(renders.get("draft-2")?.mode).toBe("ffmpeg"),
+      );
+      renders.get("draft-2")!.finish();
+      await vi.waitFor(() => expect(workflow.queue.rendering).toBe(false));
+    } finally {
+      await stop();
+    }
+    expect(app.listenerCount("child-process-gone")).toBe(0);
+  });
+
+  it("recovers both render slots after stop, preserves pause and cancels one job without reserving again", async () => {
+    vi.stubEnv("KEAGENT_RENDER_CONCURRENCY", "2");
+    const { workflow, owner, items, renders, call, act, stop, remote } =
+      await renderBatch(Array(3).fill("system"));
+    workflow.renderSlots = ["ffmpeg"];
+    vi.spyOn(media, "synthesize").mockImplementation(async (s) => s);
+    try {
+      await call("resume");
+      await vi.waitFor(() => expect(renders.size).toBe(2));
+      await call("pause");
+      await stop();
+      const jobIds = workflow.store(owner).jobs.map((j: any) => j.id);
+      expect(jobIds).toHaveLength(2);
+      expect(items.map((i) => i.phase)).toEqual(["queued", "queued", "queued"]);
+      expect(workflow.queue.data(owner).paused).toBe(true);
+      renders.clear();
+      await call("resume");
+      await vi.waitFor(() => expect(renders.size).toBe(2));
+      expect(workflow.store(owner).jobs.map((j: any) => j.id)).toEqual(jobIds);
+      await act("cancel", items[0]);
+      await vi.waitFor(() => expect(renders.has("draft-2")).toBe(true));
+      renders.get("draft-1")!.finish();
+      renders.get("draft-2")!.finish();
+      await vi.waitFor(() => expect(workflow.queue.rendering).toBe(false));
+      expect(items.map((i) => i.phase)).toEqual([
+        "canceled",
+        "archiving",
+        "archiving",
+      ]);
+      expect(
+        remote.mock.calls
+          .filter(([method]) => method === "reserve-video-hold")
+          .map(([, bill]) => bill.taskId),
+      ).toEqual(items.map((i) => i.id));
+    } finally {
+      await stop();
+    }
+  });
+
+  it("leaves a system-voice successor queued without prefetching the cloud task behind it", async () => {
+    const { workflow, items, renders, call, stop } = await renderBatch([
+      "system",
+      "system",
+      "bailian",
+    ]);
+    workflow.renderSlots = ["ffmpeg"];
+    const synth = vi
+      .spyOn(media, "synthesize")
+      .mockImplementation(async (s) => s);
+    try {
+      await call("resume");
+      await vi.waitFor(() => expect(renders.has("draft-0")).toBe(true));
+      workflow.queue.pump();
+      expect(synth).toHaveBeenCalledTimes(1);
+      expect(items.map((item) => item.phase)).toEqual([
+        "running",
+        "queued",
+        "queued",
+      ]);
+      expect(workflow.queue.prefetching.size).toBe(0);
+      renders.get("draft-0")!.finish();
+      await vi.waitFor(() =>
+        expect(workflow.queue.prefetched.has(items[2].id)).toBe(true),
+      );
+    } finally {
+      await stop();
+    }
+  });
+
+  it("prefetches only the FIFO successor and shares its in-flight and completed audio with execution", async () => {
+    const { workflow, owner, items, renders, call, stop, tts, pcm } =
+      await renderBatch(["bailian", "personal", "bailian"]);
+    workflow.renderSlots = ["ffmpeg"];
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    tts.mockImplementation(async ({ billingContext }) => {
+      if (billingContext.taskId === items[1].id) await blocked;
+      return { pcm };
+    });
+    try {
+      await call("resume");
+      await vi.waitFor(() => {
+        expect(renders.has("draft-0")).toBe(true);
+        expect(
+          tts.mock.calls.some(
+            ([input]) => input.billingContext.taskId === "task-1",
+          ),
+        ).toBe(true);
+      });
+      expect(items[1].phase).toBe("queued");
+      expect(tts).toHaveBeenCalledTimes(2);
+      const flight = workflow.queue.prefetching.get(items[1].id);
+      renders.get("draft-0")!.finish();
+      await vi.waitFor(() =>
+        expect(workflow.store(owner).jobs[0]).toMatchObject({
+          draftId: "draft-1",
+          status: "running",
+        }),
+      );
+      expect(tts).toHaveBeenCalledTimes(2);
+      expect(flight.controller.signal.aborted).toBe(false);
+      release();
+      await vi.waitFor(() => expect(renders.has("draft-1")).toBe(true));
+      await vi.waitFor(() =>
+        expect(workflow.queue.prefetched.has(items[2].id)).toBe(true),
+      );
+      workflow.queue.pump();
+      renders.get("draft-1")!.finish();
+      await vi.waitFor(() => expect(renders.has("draft-2")).toBe(true));
+      renders.get("draft-2")!.finish();
+      await vi.waitFor(() => expect(workflow.queue.rendering).toBe(false));
+      expect(
+        tts.mock.calls
+          .map(([input]) => [
+            input.billingContext.taskId,
+            input.billingContext.batchId,
+            input.kind,
+          ])
+          .sort(),
+      ).toEqual([
+        ["task-0", "batch", "builtin"],
+        ["task-1", "batch", "personal"],
+        ["task-2", "batch", "builtin"],
+      ]);
+    } finally {
+      release();
+      await stop();
+    }
+  });
+
+  it.each([
+    "withdraw",
+    "cancel",
+    "pause",
+    "stop",
+    "switch account",
+    "cancel after promotion",
+  ])("aborts the successor's cloud TTS request on %s", async (action) => {
+    const { workflow, owner, items, call, act, stop, renders, tts, pcm } =
+      await renderBatch(["bailian", "bailian"]);
+    workflow.renderSlots = ["ffmpeg"];
+    let signal: AbortSignal | undefined;
+    let finishRequest: (() => void) | undefined;
+    tts.mockImplementation(async (input, active) => {
+      if (input.billingContext.taskId === items[1].id) {
+        signal = active;
+        if (action === "cancel after promotion")
+          await new Promise<void>((resolve) => {
+            finishRequest = resolve;
+          });
+        else
+          await new Promise((_, reject) =>
+            active.addEventListener("abort", () => reject(active.reason), {
+              once: true,
+            }),
+          );
+      }
+      return { pcm };
+    });
+    try {
+      await call("resume");
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      if (action === "cancel after promotion") {
+        await vi.waitFor(() => expect(renders.has("draft-0")).toBe(true));
+        renders.get("draft-0")!.finish();
+        await vi.waitFor(() =>
+          expect(workflow.store(owner).jobs[0].draftId).toBe("draft-1"),
+        );
+        await act("cancel", items[1]);
+        await vi.waitFor(() => expect(workflow.queue.rendering).toBe(false));
+        expect(items[1].phase).toBe("canceled");
+      } else if (action === "stop") workflow.stop();
+      else if (action === "switch account")
+        workflow.queue.kick({
+          owner: workflow.owner("user-b"),
+          userId: "user-b",
+          assertCurrent() {},
+        });
+      else if (action === "pause") await call("pause");
+      else expect(await act(action, items[1])).toMatchObject([{ ok: true }]);
+      expect(signal!.aborted).toBe(true);
+      expect(items[1].phase).toBe(
+        action === "withdraw"
+          ? "review"
+          : action.startsWith("cancel")
+            ? "canceled"
+            : "queued",
+      );
+    } finally {
+      finishRequest?.();
+      await stop();
+    }
+  });
+
+  it("falls back to one slot on probe failure and retries missing audio only on promotion", async () => {
+    const batchPlan = vi
+      .spyOn(require("./gpu-renderer.cjs"), "batchPlan")
+      .mockRejectedValue(Error("GPU reset"));
+    const { workflow, items, renders, call, stop, tts, pcm } =
+      await renderBatch(["bailian", "bailian"]);
+    let attempts = 0;
+    tts.mockImplementation(async ({ billingContext }) => {
+      if (billingContext.taskId === items[1].id && ++attempts === 1)
+        throw Error("temporary network error");
+      return { pcm };
+    });
+    try {
+      await call("resume");
+      await vi.waitFor(() =>
+        expect(
+          renders.has("draft-0") &&
+            !workflow.queue.prefetching.size &&
+            attempts === 1,
+        ).toBe(true),
+      );
+      workflow.queue.pump();
+      expect(items[1].phase).toBe("queued");
+      expect(workflow.queue.prefetched.has(items[1].id)).toBe(false);
+      renders.get("draft-0")!.finish();
+      await vi.waitFor(() =>
+        expect(renders.get("draft-1")?.mode).toBe("ffmpeg"),
+      );
+      renders.get("draft-1")!.finish();
+      await vi.waitFor(() => expect(items[1].phase).toBe("archiving"));
+      expect(attempts).toBe(2);
+      expect(batchPlan).toHaveBeenCalledTimes(1);
+    } finally {
+      await stop();
+    }
+  });
+
+  it("keeps the render cache busy until speculative audio has settled", () => {
+    const { workflow } = fixture();
+    const { cacheBusy } = require("./render-cache.cjs");
+    expect(cacheBusy(workflow)).toBe(false);
+    workflow.queue.prefetching.set("next", {});
+    expect(cacheBusy(workflow)).toBe(true);
+    workflow.queue.prefetching.clear();
+    expect(cacheBusy(workflow)).toBe(false);
+  });
+
   it("gates execution on approval, preserves FIFO, resumes after stop and retries only the failed archive", async () => {
+    vi.stubEnv("KEAGENT_PREPARE_CONCURRENCY", "2");
     const { workflow, owner, call, act, pairs, releaseScripts, scriptCalls } =
       batchFixture();
     const active: { job: any; finish: () => void }[] = [];

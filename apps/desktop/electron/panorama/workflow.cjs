@@ -99,6 +99,7 @@ class PanoramaWorkflow {
     this.transitionFlights = new Map();
     this.calibrationFlights = new Map();
     this.vrImports = new Map();
+    this.renderSlots = options.renderSlots;
     this.queue = new ProductionQueue(this);
   }
   owner(userId) {
@@ -1234,6 +1235,7 @@ class PanoramaWorkflow {
     assertCurrent = () => {},
     productionItem,
     selectedFiles,
+    renderOptions,
   ) {
     assertCurrent();
     domain.ensure(!this.cloudCleanup, "正在释放本机空间，请稍后重试");
@@ -1991,6 +1993,7 @@ class PanoramaWorkflow {
       }
       return this.draftView(owner, draft);
     }
+    const maxConcurrent = (productionItem && renderOptions?.maxConcurrent) || 1;
     if (method === "start") {
       const draft = this.draft(owner, input.id, input.revision);
       this.queue.assertExecution(owner, draft.id, productionItem);
@@ -2011,11 +2014,15 @@ class PanoramaWorkflow {
         draft.segments,
         draft.config.language,
       );
-      await this.preflight(draft, owner);
+      await this.preflight(draft, owner, false, undefined, maxConcurrent);
       this.draft(owner, input.id, input.revision);
       assertCurrent();
       this.queue.assertExecution(owner, draft.id, productionItem);
-      domain.ensure(!this.active.size, "本机正在生成视频，请稍后再试");
+      domain.ensure(
+        this.active.size < maxConcurrent &&
+          (productionItem || !this.queue.rendering),
+        "本机正在生成视频，请稍后再试",
+      );
       const job = {
         id: crypto.randomUUID(),
         draftId: draft.id,
@@ -2049,7 +2056,7 @@ class PanoramaWorkflow {
         state.jobs.shift();
         throw error;
       }
-      this.execute(owner, job, productionItem);
+      this.execute(owner, job, productionItem, renderOptions);
       return job;
     }
     const job = state.jobs.find((j) => j.id === input.id);
@@ -2079,10 +2086,15 @@ class PanoramaWorkflow {
         "只有失败或已取消任务可以重试",
       );
       domain.ensure(!this.active.has(job.id), "正在停止上一次执行，请稍后重试");
-      await this.preflight(job, owner);
+      await this.preflight(job, owner, false, undefined, maxConcurrent);
       assertCurrent();
       this.queue.assertExecution(owner, job.draftId, productionItem);
-      domain.ensure(!this.active.size, "本机正在生成视频，请稍后再试");
+      domain.ensure(
+        this.active.size < maxConcurrent &&
+          !this.active.has(job.id) &&
+          (productionItem || !this.queue.rendering),
+        "本机正在生成视频，请稍后再试",
+      );
       const previous = { status: job.status, error: job.error };
       job.status = "running";
       job.error = undefined;
@@ -2092,7 +2104,7 @@ class PanoramaWorkflow {
         Object.assign(job, previous);
         throw error;
       }
-      this.execute(owner, job, productionItem);
+      this.execute(owner, job, productionItem, renderOptions);
       return job;
     }
     if (method === "export") {
@@ -2441,7 +2453,13 @@ class PanoramaWorkflow {
       this.previews.delete(controller);
     }
   }
-  async preflight(draft, owner, reviewOnly = false, checks = {}) {
+  async preflight(
+    draft,
+    owner,
+    reviewOnly = false,
+    checks = {},
+    maxConcurrent = 1,
+  ) {
     if (draft.templateSnapshot?.cover?.imageSource === "listing-frame")
       domain.text(draft.coverReason, "封面第二行短句", 24);
     domain.ensure(
@@ -2468,12 +2486,12 @@ class PanoramaWorkflow {
         );
     }
     domain.ensure(
-      reviewOnly || this.active.size === 0,
+      reviewOnly || this.active.size < maxConcurrent,
       "本机正在生成视频，请等待完成后再提交",
     );
     const caps = await (checks.capabilities ??= this.capabilities("runtime"));
     domain.ensure(
-      reviewOnly || this.active.size === 0,
+      reviewOnly || this.active.size < maxConcurrent,
       "本机正在生成视频，请等待完成后再提交",
     );
     domain.ensure(
@@ -2596,9 +2614,9 @@ class PanoramaWorkflow {
       ...productionItem?.billingEstimate,
     };
   }
-  execute(owner, job, productionItem) {
+  execute(owner, job, productionItem, renderOptions) {
     return taskContext.run(productionItem?.id || job.id, () =>
-      this.executeJob(owner, job, productionItem),
+      this.executeJob(owner, job, productionItem, renderOptions),
     );
   }
   updateJobProgress(owner, job, stage, progress) {
@@ -2614,7 +2632,7 @@ class PanoramaWorkflow {
     else if (previousProgress !== job.progress)
       this.notifyEvent?.("production");
   }
-  executeJob(owner, job, productionItem) {
+  executeJob(owner, job, productionItem, renderOptions) {
     const billingContext = this.billingContext(job.draftId, productionItem);
     const controller = new AbortController();
     const signal = controller.signal;
@@ -2627,6 +2645,24 @@ class PanoramaWorkflow {
       this.updateJobProgress(owner, job, stage, progress);
     };
     const promise = (async () => {
+      const flight = this.queue.prefetching.get(productionItem?.id);
+      if (
+        flight &&
+        flight.draftId === job.draftId &&
+        flight.revision === job.draftRevision
+      ) {
+        await new Promise((resolve, reject) => {
+          const abort = () => {
+            flight.controller.abort();
+            reject(signal.reason);
+          };
+          signal.addEventListener("abort", abort, { once: true });
+          flight.promise
+            .then(resolve, reject)
+            .finally(() => signal.removeEventListener("abort", abort));
+        });
+        signal.throwIfAborted();
+      }
       await fsp.mkdir(cache, { recursive: true });
       await fsp.mkdir(jobDir, { recursive: true });
       this.scenes(owner, job.scenes);
@@ -2706,6 +2742,7 @@ class PanoramaWorkflow {
         },
         spatialClips,
         musicFile,
+        { encoderMode: renderOptions?.encoderMode },
       );
       signal.throwIfAborted();
       Object.assign(job, result, {

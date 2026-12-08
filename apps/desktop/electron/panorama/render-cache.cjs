@@ -51,6 +51,7 @@ function cacheBusy(w) {
     w.transitionFlights?.size ||
     w.calibrationFlights?.size ||
     w.queue.rendering ||
+    w.queue.prefetching?.size ||
     w.queue.archiving ||
     w.queue.preparing.size,
   );

@@ -12,6 +12,7 @@ const factory = require("./factory.cjs");
 const { coverHooks } = require("./cover-hooks.mjs");
 const { listingCoverError } = require("./presentation.cjs");
 const media = require("../panorama/media.cjs");
+const gpuRenderer = require("../panorama/gpu-renderer.cjs");
 const {
   ensure,
   hash,
@@ -26,6 +27,13 @@ const {
 } = require("../panorama/domain.cjs");
 
 const MAX_BATCH = 200;
+function concurrency(value, max) {
+  const limit = Number(value);
+  if (/^\d+$/.test(value?.trim()) && limit >= 1 && limit <= max) return limit;
+}
+function prepareConcurrency() {
+  return concurrency(process.env.KEAGENT_PREPARE_CONCURRENCY, 8) ?? 6;
+}
 const unfinished = new Set([
   "pending",
   "preparing",
@@ -108,9 +116,54 @@ class ProductionQueue {
     this.actions = new Map();
     this.catalogRequests = new WeakMap();
     this.steps = new Set();
-    this.rendering = false;
+    this.renderingJobs = new Map();
+    this.prefetching = new Map();
+    this.prefetched = new Map();
     this.archiving = false;
     this.generation = 0;
+  }
+
+  get rendering() {
+    return this.renderingJobs.size > 0;
+  }
+
+  renderSlots() {
+    if (!this.slotPlan && !this.slotProbe) {
+      this.slotProbe = new AbortController();
+      const { signal } = this.slotProbe;
+      Promise.resolve()
+        .then(() => {
+          signal.throwIfAborted();
+          return this.workflow.renderSlots ?? gpuRenderer.batchPlan(signal);
+        })
+        .catch(() => ["ffmpeg"])
+        .then((plan) => {
+          if (signal.aborted) return;
+          this.slotProbe = undefined;
+          const limit = concurrency(process.env.KEAGENT_RENDER_CONCURRENCY, 4);
+          this.slotPlan = Array.from(
+            { length: limit ?? plan.length },
+            (_, slot) => plan[slot % plan.length],
+          );
+          if (
+            process.versions.electron &&
+            this.slotPlan.some((mode) => mode !== "ffmpeg")
+          )
+            this.watchGpu(require("electron").app);
+          this.pump();
+        });
+    }
+    return this.slotPlan;
+  }
+
+  watchGpu(app) {
+    const onExit = (_, { type }) => {
+      if (type !== "GPU") return;
+      this.slotPlan = ["ffmpeg"];
+      this.pump();
+    };
+    app.on("child-process-gone", onExit);
+    this.unwatchGpu = () => app.off("child-process-gone", onExit);
   }
 
   data(owner) {
@@ -769,6 +822,9 @@ class ProductionQueue {
           : {}),
       });
       if (method === "resume") this.kick(scope);
+      else
+        for (const flight of this.prefetching.values())
+          flight.controller.abort();
       return null;
     }
     if (method === "create") {
@@ -1544,6 +1600,8 @@ class ProductionQueue {
         draft.revision--;
         throw error;
       }
+      this.prefetching.get(item.id)?.controller.abort();
+      this.prefetched.delete(item.id);
       await this.workflow.releaseVideoHold(owner, item.id);
     } else if (action === "cancel") {
       ensure(
@@ -1559,6 +1617,8 @@ class ProductionQueue {
         "当前任务不可取消",
       );
       const job = state.jobs.find((value) => value.id === item.jobId);
+      this.prefetching.get(item.id)?.controller.abort();
+      this.prefetched.delete(item.id);
       if (job?.status === "running")
         await this.workflow.handle(
           userId,
@@ -1750,6 +1810,7 @@ class ProductionQueue {
   }
 
   kick(scope) {
+    if (this.scope && this.scope.owner !== scope.owner) this.stop();
     this.scope = scope;
     this.pump();
   }
@@ -1780,7 +1841,7 @@ class ProductionQueue {
       this.retryTimer.unref?.();
     }
     if (!data.paused) {
-      while (this.preparing.size < 2 && !data.storageError) {
+      while (this.preparing.size < prepareConcurrency() && !data.storageError) {
         const activeProperties = new Set(
           [...this.preparing.values()].map((value) => value.propertyId),
         );
@@ -1798,16 +1859,7 @@ class ProductionQueue {
         if (!next) break;
         this.run(scope, next, "prepare");
       }
-      if (!this.rendering && !this.workflow.active.size) {
-        const next = data.items.reduce(
-          (first, item) =>
-            item.phase === "queued" && (!first || item.order < first.order)
-              ? item
-              : first,
-          undefined,
-        );
-        if (next) this.run(scope, next, "render");
-      }
+      if (!data.storageError) this.scheduleRenders(scope, data);
     }
     if (
       !data.interrupted &&
@@ -1822,20 +1874,112 @@ class ProductionQueue {
     }
   }
 
-  run(scope, item, step) {
+  scheduleRenders(scope, data) {
+    const queued = data.items
+      .filter((item) => item.phase === "queued")
+      .sort((a, b) => a.order - b.order);
+    if (!queued.length || (!this.rendering && this.workflow.active.size))
+      return;
+    const slots = this.renderSlots();
+    if (!slots) return;
+    const occupied = [...this.renderingJobs.values()];
+    if (!occupied.some((job) => job.spatial)) {
+      for (const [slot, encoderMode] of slots.entries()) {
+        if (this.renderingJobs.size >= slots.length) break;
+        if (occupied.some((job) => job.slot === slot)) continue;
+        const item = queued[0];
+        if (!item || this.renderingJobs.has(item.id)) break;
+        const spatial = item.config?.cameraMode === "spatial";
+        if (spatial && this.rendering) break;
+        queued.shift();
+        this.renderingJobs.set(item.id, { slot, encoderMode, spatial });
+        this.run(scope, item, "render", {
+          encoderMode,
+          maxConcurrent: slots.length,
+        });
+        if (spatial) break;
+      }
+    }
+    const next = queued[0];
+    if (
+      next &&
+      this.rendering &&
+      !this.renderingJobs.has(next.id) &&
+      !this.prefetching.size
+    )
+      this.prefetch(scope, next);
+  }
+
+  prefetch(scope, item) {
+    const { owner } = scope;
+    const { draftId, approvedRevision: revision } = item;
+    const version = `${draftId}:${revision}`;
+    if (
+      !draftId ||
+      !revision ||
+      !this.workflow.remote ||
+      this.prefetched.get(item.id) === version ||
+      (this.failedPrefetch?.item === item &&
+        this.failedPrefetch.version === version)
+    )
+      return;
+    const draft = this.workflow
+      .store(owner)
+      .drafts.find((d) => d.id === draftId && d.revision === revision);
+    if (!["bailian", "personal"].includes(draft?.config.ttsProvider)) return;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    const cache = path.join(this.workflow.directory(owner), "cache");
+    const promise = taskContext.run(item.id, async () => {
+      try {
+        await fs.mkdir(cache, { recursive: true });
+        const billing = this.workflow.billingContext(draftId, item);
+        for (const segment of draft.segments) {
+          signal.throwIfAborted();
+          scope.assertCurrent();
+          await media.synthesize(
+            segment,
+            draft.config,
+            cache,
+            signal,
+            this.workflow.remote,
+            billing,
+          );
+          // Once promoted, hand off the remaining segments to the render job.
+          if (item.phase !== "queued") break;
+        }
+        if (!signal.aborted && item.phase === "queued")
+          this.prefetched.set(item.id, version);
+      } catch {
+        // Leave missing audio for the render rather than retrying on every pump.
+        if (!signal.aborted && item.phase === "queued")
+          this.failedPrefetch = { item, version };
+      } finally {
+        if (this.prefetching.get(item.id)?.controller === controller) {
+          this.prefetching.delete(item.id);
+          this.pump();
+        }
+      }
+    });
+    this.prefetching.set(item.id, { draftId, revision, controller, promise });
+    this.steps.add(promise);
+    promise.finally(() => this.steps.delete(promise)).catch(() => {});
+  }
+
+  run(scope, item, step, renderOptions) {
     const pending = taskContext.run(item.id, () =>
-      this.runStep(scope, item, step),
+      this.runStep(scope, item, step, renderOptions),
     );
     this.steps.add(pending);
     pending.finally(() => this.steps.delete(pending)).catch(() => {});
     return pending;
   }
-  runStep(scope, item, step) {
+  runStep(scope, item, step, renderOptions) {
     const controller = step === "prepare" ? new AbortController() : undefined;
     if (controller)
       this.preparing.set(item.id, { propertyId: item.property.id, controller });
-    else if (step === "render") this.rendering = true;
-    else this.archiving = true;
+    else if (step === "archive") this.archiving = true;
     const { owner, userId } = scope;
     const generation = this.generation;
     const state = this.workflow.store(owner);
@@ -1876,6 +2020,8 @@ class ProductionQueue {
       } else if (step === "render") {
         patch({ phase: "running" });
         claimedPhase = "running";
+        this.prefetched.delete(item.id);
+        if (this.failedPrefetch?.item === item) this.failedPrefetch = undefined;
         const job = item.jobId
           ? await this.workflow.handle(
               userId,
@@ -1884,6 +2030,8 @@ class ProductionQueue {
               undefined,
               assertCurrent,
               item,
+              undefined,
+              renderOptions,
             )
           : await this.workflow.handle(
               userId,
@@ -1896,6 +2044,8 @@ class ProductionQueue {
               undefined,
               assertCurrent,
               item,
+              undefined,
+              renderOptions,
             );
         await this.workflow.active.get(job.id)?.promise;
         assertCurrent();
@@ -2016,7 +2166,7 @@ class ProductionQueue {
       })
       .finally(() => {
         if (step === "prepare") this.preparing.delete(item.id);
-        else if (step === "render") this.rendering = false;
+        else if (step === "render") this.renderingJobs.delete(item.id);
         else this.archiving = false;
         this.pump();
       });
@@ -2024,6 +2174,15 @@ class ProductionQueue {
 
   stop() {
     clearTimeout(this.retryTimer);
+    for (const flight of this.prefetching.values()) flight.controller.abort();
+    this.prefetching.clear();
+    this.prefetched.clear();
+    this.failedPrefetch = undefined;
+    this.slotPlan = undefined;
+    this.unwatchGpu?.();
+    this.unwatchGpu = undefined;
+    this.slotProbe?.abort();
+    this.slotProbe = undefined;
     if (!this.scope) return;
     this.generation++;
     const { owner } = this.scope;
