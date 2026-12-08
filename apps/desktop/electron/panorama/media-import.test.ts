@@ -35,6 +35,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   vi.unstubAllEnvs();
+  await require("./local-store.cjs").closeAllSync();
   if (root) await rm(root, { recursive: true, force: true });
 });
 it("repairs a corrupt cube strip and frame for the first of six selected shots on local preview", async () => {

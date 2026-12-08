@@ -5,6 +5,7 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const domain = require("./domain.cjs");
+const { createLocalStore } = require("./local-store.cjs");
 const {
   resolveTargetCps,
   nativeRate,
@@ -76,8 +77,10 @@ function removeOpeningScratch(scratch) {
 }
 
 class PanoramaWorkflow {
-  constructor(root, sampleRoot, dialogs, remote, onEvent) {
-    this.notifyEvent = onEvent;
+  constructor(root, sampleRoot, dialogs, remote, options = {}) {
+    this.notifyEvent =
+      typeof options === "function" ? options : options.onEvent;
+    this.localStore = createLocalStore(options);
     this.root = root;
     this.sampleRoot = sampleRoot;
     this.dialogs = dialogs;
@@ -111,24 +114,7 @@ class PanoramaWorkflow {
   store(owner) {
     if (this.stores.has(owner)) return this.stores.get(owner);
     const dir = this.directory(owner);
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, "workspace.json");
-    // shortcut: device-local checkpoints; move to cloud leases when adding cross-device execution.
-    const state = fs.existsSync(file)
-      ? JSON.parse(fs.readFileSync(file, "utf8"))
-      : { schemaVersion: 1, drafts: [], jobs: [] };
-    domain.ensure(
-      state.schemaVersion === 1 &&
-        Array.isArray(state.drafts) &&
-        Array.isArray(state.jobs),
-      "本机工作流记录损坏；原文件已保留",
-    );
-    if (
-      fs.existsSync(file) &&
-      !state.production &&
-      !fs.existsSync(file + ".pre-batch")
-    )
-      fs.copyFileSync(file, file + ".pre-batch", fs.constants.COPYFILE_EXCL);
+    const state = this.localStore.load(dir);
     for (const clip of Object.values(state.openingAssets ?? {})) {
       if (clip.captionLayout === 3) continue;
       for (const key of ["captions", "restoreCaptions"]) {
@@ -169,39 +155,27 @@ class PanoramaWorkflow {
     state.assetMetadata ??= {};
     state.imports ??= {};
     state.templates ??= [];
-    this.persist(owner);
+    try {
+      this.persist(owner);
+    } catch (error) {
+      this.stores.delete(owner);
+      throw error;
+    }
     return state;
   }
   persist(owner) {
     const changes = [];
     if (this.observability)
       projectTasks(this.stores.get(owner), (entry) => changes.push(entry));
-    const file = path.join(this.directory(owner), "workspace.json");
-    fs.writeFileSync(file + ".tmp", JSON.stringify(this.stores.get(owner)), {
-      mode: 0o600,
-    });
-    // Windows indexers can briefly hold the destination without delete sharing.
-    // Keep atomic replacement and surface persistent failures; never delete the old checkpoint.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        fs.renameSync(file + ".tmp", file);
-        break;
-      } catch (error) {
-        if (attempt >= 6 || !["EPERM", "EACCES", "EBUSY"].includes(error.code))
-          throw error;
-        Atomics.wait(
-          new Int32Array(new SharedArrayBuffer(4)),
-          0,
-          0,
-          10 * (attempt + 1),
-        );
-      }
-    }
+    this.localStore.save(this.directory(owner), this.stores.get(owner));
     if (changes.length) {
       for (const entry of changes) this.observability.log(owner, entry);
       this.observability.wake(owner);
     }
     this.notifyEvent?.("production");
+  }
+  async close() {
+    await this.localStore.close();
   }
   pinCache(file, now = Date.now()) {
     this.pruneCachePins(now);
@@ -2881,6 +2855,7 @@ class PanoramaWorkflow {
     this.cachePinTimes.clear();
     for (const { controller } of this.active.values()) controller.abort();
     for (const controller of this.previews) controller.abort();
+    this.localStore?.closeAllSync();
   }
   completedArtifactOutput(userId, jobId) {
     const owner = this.owner(userId);

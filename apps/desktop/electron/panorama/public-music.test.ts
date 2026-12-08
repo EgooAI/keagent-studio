@@ -81,6 +81,7 @@ it("lists platform tracks separately, verifies lazy downloads, coalesces preview
     damaged = false;
     expect(await readFile(await w.resolveMusic(owner, id))).toEqual(data);
   } finally {
+    await require("./local-store.cjs").closeAllSync();
     await rm(root, { recursive: true, force: true });
   }
 });

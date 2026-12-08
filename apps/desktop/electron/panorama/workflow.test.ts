@@ -8,9 +8,10 @@ const providers = require("./providers.cjs");
 const media = require("./media.cjs");
 const { PanoramaWorkflow } = require("./workflow.cjs");
 const roots: string[] = [];
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  await require("./local-store.cjs").closeAllSync();
   for (const root of roots.splice(0)) {
     expect(
       root.startsWith(path.resolve("output/workflow-unit-tests") + path.sep),
@@ -49,15 +50,21 @@ function sixViews(scenes: { id: string }[]) {
     )
     .slice(0, 6);
 }
-function fixture() {
+function fixture(options = {}) {
   const testRoot = path.resolve("output/workflow-unit-tests");
   fs.mkdirSync(testRoot, { recursive: true });
   const root = fs.mkdtempSync(path.join(testRoot, "case-"));
   roots.push(root);
-  const workflow = new PanoramaWorkflow(root, "", {
-    open: async () => [],
-    save: async () => null,
-  });
+  const workflow = new PanoramaWorkflow(
+    root,
+    "",
+    {
+      open: async () => [],
+      save: async () => null,
+    },
+    undefined,
+    options,
+  );
   const owner = workflow.owner("user-a");
   workflow.store(owner);
   fs.mkdirSync(path.join(root, owner, "assets"));
@@ -86,6 +93,44 @@ function fixture() {
   });
   return { workflow, owner, scenes, config };
 }
+it("releases SQLite on stop and drains snapshots from before and after stop on shutdown", async () => {
+  const { workflow, owner } = fixture();
+  const dir = workflow.directory(owner);
+  const file = path.join(dir, "workspace.json");
+  const state = workflow.store(owner);
+  state.revision = 1;
+  workflow.persist(owner);
+  // Hold the first export open while a settling job checkpoints another revision.
+  let resume!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const rename = fs.promises.rename.bind(fs.promises);
+  const write = vi
+    .spyOn(fs.promises, "rename")
+    .mockImplementationOnce(async (from, to) => {
+      await blocked;
+      return rename(from, to);
+    });
+  const db = workflow.localStore.directories.get(dir).db;
+  workflow.stop();
+  let shutdown: Promise<void> | undefined;
+  try {
+    expect(() => db.prepare("SELECT 1")).toThrow();
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    state.revision = 2;
+    workflow.persist(owner);
+    const reopened = workflow.localStore.directories.get(dir).db;
+    shutdown = workflow.close();
+    expect(() => reopened.prepare("SELECT 1")).toThrow();
+  } finally {
+    resume();
+    await shutdown;
+  }
+  expect(JSON.parse(fs.readFileSync(file, "utf8"))).toStrictEqual(state);
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(workflow.localStore.directories.size).toBe(0);
+});
 it("cleans only unused render cache, skips active previews and preserves originals", async () => {
   const { workflow, owner } = fixture();
   const dir = workflow.directory(owner);
@@ -528,7 +573,7 @@ describe("panorama domain", () => {
     expect(workflow.previews.size).toBe(0);
   });
   it("retries a temporary checkpoint sharing violation without removing the previous file", () => {
-    const { workflow, owner } = fixture();
+    const { workflow, owner } = fixture({ storageEngine: "json" });
     const original = fs.renameSync;
     const rename = vi
       .spyOn(fs, "renameSync")
@@ -819,13 +864,12 @@ describe("persistent local workflow", () => {
       direction: -1,
     });
     expect(job.scenes[0].yaw).toBe(-30);
-    const saved = JSON.parse(
-      fs.readFileSync(
-        path.join(workflow.directory(owner), "workspace.json"),
-        "utf8",
-      ),
-    );
-    expect(saved.drafts[0].scenes[0].yaw).toBe(150);
+    const reopened = new PanoramaWorkflow(workflow.root, "", {});
+    try {
+      expect(reopened.store(owner).drafts[0].scenes[0].yaw).toBe(150);
+    } finally {
+      await reopened.close();
+    }
     const textOnly = await workflow.handle("user-a", "save", {
       id: draft.id,
       revision: updated.revision,
@@ -833,6 +877,7 @@ describe("persistent local workflow", () => {
       segments: updated.segments,
     });
     expect(textOnly.scenes).toEqual(updated.scenes);
+    await workflow.close();
   });
   it("rejects replacing, reordering or corrupting reviewed camera media", async () => {
     const { workflow, scenes, config } = fixture();
@@ -2449,7 +2494,9 @@ describe("production queue", () => {
   });
 
   it("backs up legacy history and restores a persisted queue without claiming work", async () => {
-    const { workflow, owner, scenes, config } = fixture();
+    const { workflow, owner, scenes, config } = fixture({
+      storageEngine: "json",
+    });
     const state = workflow.store(owner);
     const legacyVoice = {
       ...config,
@@ -2489,6 +2536,9 @@ describe("production queue", () => {
     const list = await migrated.handle("user-a", "factory-list");
     expect(list.counts).toEqual({ all: 3, done: 1, review: 2 });
     expect(fs.readFileSync(file + ".pre-batch", "utf8")).toBe(before);
+    expect(
+      fs.existsSync(path.join(workflow.directory(owner), "workspace.sqlite")),
+    ).toBe(true);
     const migratedState = migrated.store(owner);
     const production = migratedState.production;
     for (const migratedDraft of migratedState.drafts)
@@ -2505,6 +2555,7 @@ describe("production queue", () => {
       approvedRevision: 1,
     });
     migrated.persist(owner);
+    await migrated.close();
     const reopened = new PanoramaWorkflow(workflow.root, "", {});
     expect(await reopened.handle("user-a", "factory-list")).toMatchObject({
       paused: false,
@@ -2512,6 +2563,7 @@ describe("production queue", () => {
       counts: { all: 4, queued: 1, review: 2, done: 1 },
     });
     expect(reopened.active.size).toBe(0);
+    await reopened.close();
   });
 
   it("retries a disconnected preparation after backoff without requiring resume", async () => {

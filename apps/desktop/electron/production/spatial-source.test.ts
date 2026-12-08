@@ -11,8 +11,9 @@ const { PanoramaWorkflow } = require("../panorama/workflow.cjs");
 const domain = require("../panorama/domain.cjs");
 const media = require("../panorama/media.cjs");
 const roots: string[] = [];
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
+  await require("../panorama/local-store.cjs").closeAllSync();
   for (const root of roots.splice(0)) {
     if (
       !root.startsWith(path.resolve("output/spatial-source-tests") + path.sep)

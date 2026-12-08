@@ -9,8 +9,9 @@ const media = require("../panorama/media.cjs");
 const providers = require("../panorama/providers.cjs");
 const catalog = require("../../../../services/cloud/video_templates_legacy.json");
 const roots: string[] = [];
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
+  await require("../panorama/local-store.cjs").closeAllSync();
   for (const root of roots.splice(0)) {
     if (!root.startsWith(path.resolve("output/factory-tests") + path.sep))
       throw new Error("Unsafe cleanup path");
@@ -47,13 +48,21 @@ async function fixture() {
     sellingPoints: [],
     images: [],
   };
+  const panorama = fs.readFileSync(
+    new URL("../../public/media/panoramas/lebombo.jpg", import.meta.url),
+  );
+  // A one-byte JPEG comment gives each imported asset a distinct content hash.
   const bytes = (value: number) =>
-    Buffer.concat([Buffer.from([255, 216, 255]), Buffer.alloc(100, value)]);
+    Buffer.concat([
+      panorama.subarray(0, 2),
+      Buffer.from([0xff, 0xfe, 0, 3, value]),
+      panorama.subarray(2),
+    ]);
   vi.spyOn(media, "run").mockImplementation(async (_bin: unknown, args: any) =>
     fs.readFileSync(args[args.indexOf("-i") + 1]),
   );
   vi.spyOn(media, "probe").mockResolvedValue({
-    streams: [{ codec_name: "mjpeg", width: 2048, height: 1024 }],
+    streams: [{ codec_name: "mjpeg", width: 8192, height: 4096 }],
   });
   const scenes = [];
   for (const [index, room] of ["卧室", "客厅"].entries())

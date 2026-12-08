@@ -49,6 +49,7 @@ it("persists voice calibration per resource, shares concurrent measurements and 
     );
   } finally {
     timing.mockRestore();
+    await require("./local-store.cjs").closeAllSync();
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
@@ -123,6 +124,7 @@ it.skipIf(!process.env.FFMPEG_PATH || !process.env.FFPROBE_PATH)(
       await media.synthesize(seg, config, dir, sig, remote);
       expect(remote).toHaveBeenCalledTimes(2);
     } finally {
+      await require("./local-store.cjs").closeAllSync();
       await fs.rm(dir, { recursive: true, force: true });
     }
   },

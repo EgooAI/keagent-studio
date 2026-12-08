@@ -7,8 +7,9 @@ const { PanoramaWorkflow } = require("../panorama/workflow.cjs");
 const media = require("../panorama/media.cjs");
 const providers = require("../panorama/providers.cjs");
 const roots: string[] = [];
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
+  await require("../panorama/local-store.cjs").closeAllSync();
   for (const root of roots.splice(0)) {
     if (
       !root.startsWith(
@@ -25,12 +26,11 @@ function fixture() {
   const root = fs.mkdtempSync(path.join(parent, "case-"));
   roots.push(root);
   const workflow = new PanoramaWorkflow(root, "", {});
-  const bytes = Buffer.concat([
-    Buffer.from([0xff, 0xd8, 0xff]),
-    Buffer.alloc(90, 10),
-  ]);
+  const bytes = fs.readFileSync(
+    new URL("../../public/media/panoramas/lebombo.jpg", import.meta.url),
+  );
   vi.spyOn(media, "probe").mockResolvedValue({
-    streams: [{ codec_name: "mjpeg", width: 2048, height: 1024 }],
+    streams: [{ codec_name: "mjpeg", width: 8192, height: 4096 }],
   });
   vi.spyOn(media, "run").mockResolvedValue("");
   vi.spyOn(providers, "downloadImage").mockResolvedValue(bytes);
