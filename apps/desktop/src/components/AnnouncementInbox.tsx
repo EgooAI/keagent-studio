@@ -36,6 +36,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authRequest } from "@keagent/api-client";
 import { OwnerContext } from "../lib/owner";
+import { useSseHealthy } from "../lib/desktopEvents";
 import {
   announcementsQueryKey,
   fetchNotices,
@@ -305,6 +306,7 @@ function NoticeArticle({
 }
 
 export default function AnnouncementInbox() {
+  const healthy = useSseHealthy();
   const owner = useContext(OwnerContext);
   const client = useQueryClient();
   const { message } = App.useApp();
@@ -338,7 +340,7 @@ export default function AnnouncementInbox() {
     queryKey,
     queryFn: fetchNotices,
     staleTime: 30_000,
-    refetchInterval: 120_000,
+    refetchInterval: healthy ? false : 120_000,
     refetchIntervalInBackground: false,
     retry: false,
   });
@@ -373,7 +375,7 @@ export default function AnnouncementInbox() {
     localStorage.getItem("keagent.announcement-dot." + owner) === "off";
   const unread = unreadCount > 0 && !dotSuppressed;
 
-  // Pop up centered modal on startup OR whenever live polling receives a new unread active notice.
+  // Pop up on startup or when a refresh receives a new unread active notice.
   useEffect(() => {
     if (!items.length || view !== null || popupInFlightRef.current) return;
     const candidate = nextPopupCandidate(items, poppedIdsRef.current);

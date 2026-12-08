@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { hasDesktopPush } from "../lib/desktopEvents";
 import {
   Alert,
   App,
@@ -45,7 +46,7 @@ export function CloudLibrary() {
   const list = useQuery({
     queryKey: ["personal-cloud-library"],
     queryFn: () => call<Library>("list"),
-    refetchInterval: 15000,
+    refetchInterval: hasDesktopPush() ? false : 15000,
   });
   const cache = useQuery({
     queryKey: ["local-render-cache"],

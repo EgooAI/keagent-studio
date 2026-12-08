@@ -30,6 +30,7 @@ import {
   type FactoryRow,
 } from "./factoryClient";
 import { creditPricingQuery, creditSummaryQuery } from "../lib/creditSummary";
+import { hasDesktopPush } from "../lib/desktopEvents";
 import { estimateBatchCost } from "../lib/creditEstimate";
 import { stageNames } from "./panoramaClient";
 
@@ -155,6 +156,7 @@ export function useProductionSummary(enabled = true) {
     enabled: desktop && enabled,
     retry: false,
     refetchInterval: (q) => {
+      if (hasDesktopPush()) return false;
       const counts = q.state.data?.counts;
       const busy =
         (counts?.preparing || 0) +
@@ -243,6 +245,7 @@ export function ProductionQueuePanel({
     retry: false,
     placeholderData: keepPreviousData,
     refetchInterval: (q) => {
+      if (hasDesktopPush()) return false;
       const counts = q.state.data?.counts;
       const active =
         (counts?.preparing || 0) +

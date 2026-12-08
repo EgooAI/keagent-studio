@@ -36,6 +36,11 @@ export interface DesktopUpdateState {
 declare global {
   interface Window {
     desktop?: {
+      readonly events?: {
+        readonly subscribe: (
+          listener: (payload: { topics: string[] }) => void,
+        ) => () => void;
+      };
       setTheme?(mode: "light" | "dark"): Promise<void>;
       openExternal?(url: string): Promise<void>;
       importMedia?: (

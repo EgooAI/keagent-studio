@@ -279,6 +279,9 @@ class CloudLibrary {
         dir: this.workflow.directory(owner),
         assert,
         signal: this.abort.signal,
+        notify: () => {
+          if (epoch === this.epoch) this.workflow.notifyEvent?.("library");
+        },
         api: async (op, input) => {
           assert();
           const result = await this.call(
@@ -312,6 +315,8 @@ class CloudLibrary {
       return;
     this.last = Date.now();
     this.queued = true;
+    const epoch = this.epoch;
+    this.workflow.notifyEvent?.("library");
     this.serial(user, async (c) => {
       if (
         !cacheBusy(this.workflow) &&
@@ -330,9 +335,11 @@ class CloudLibrary {
       )
       .finally(() => {
         this.queued = false;
+        if (epoch === this.epoch) this.workflow.notifyEvent?.("library");
       });
   }
   async sync(c) {
+    c.notify();
     const remote = await c.api("list");
     if (!remote.configured) return remote;
     if (Array.isArray(remote.musicCategories)) {
@@ -471,6 +478,7 @@ class CloudLibrary {
           continue;
         }
         this.uploading = key;
+        c.notify();
         // Cloud-only music has immutable audio. Reuse its verified manifest for metadata edits.
         const metadataOnly =
           known?.evicted &&
@@ -536,6 +544,7 @@ class CloudLibrary {
         );
       } finally {
         this.uploading = false;
+        c.notify();
       }
     }
     return remote;
@@ -665,6 +674,7 @@ class CloudLibrary {
     };
     this.errors.delete(key);
     c.save();
+    c.notify();
     return item.kind === "film"
       ? this.workflow.url(c.owner, "jobs/" + item.id + "/final.mp4")
       : true;
@@ -830,6 +840,7 @@ class CloudLibrary {
   }
   async action(user, op, input = {}) {
     if (op === "list") return this.list(user);
+    const epoch = this.epoch;
     return this.serial(user, async (c) => {
       if (op === "sync") {
         this.last = 0;
@@ -936,6 +947,9 @@ class CloudLibrary {
         c.save();
       } else await this.download(c, item);
       return true;
+    }).finally(() => {
+      if (op !== "estimate" && op !== "cache-estimate" && epoch === this.epoch)
+        this.workflow.notifyEvent?.("library");
     });
   }
 }

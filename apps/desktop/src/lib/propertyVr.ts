@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import { hasDesktopPush } from "./desktopEvents";
 import { request } from "../components/panoramaClient";
 
 // Shared cards can contain a title or repeat the same link as Markdown.
@@ -76,7 +77,8 @@ export function vrStatusQuery(propertyId: string, includeExisting: boolean) {
           ? { propertyId, includeExisting: true }
           : { propertyId },
       ),
-    refetchInterval: (query) => (isVrImporting(query.state.data) ? 700 : false),
+    refetchInterval: (query) =>
+      !hasDesktopPush() && isVrImporting(query.state.data) ? 700 : false,
     refetchOnMount: "always",
     retry: false,
   });

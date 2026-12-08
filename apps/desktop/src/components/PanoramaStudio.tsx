@@ -41,6 +41,7 @@ import type {
 import { isLive } from "@keagent/api-client";
 import { estimateBatchCost } from "../lib/creditEstimate";
 import { creditPricingQuery, creditSummaryQuery } from "../lib/creditSummary";
+import { hasDesktopPush } from "../lib/desktopEvents";
 import { useVoiceLibrary } from "../lib/voiceLibrary";
 import { useWorkspace } from "../lib/workspace";
 import { PageHeader } from "./common";
@@ -876,6 +877,7 @@ function StudioWizard({ owner }: { owner: string }) {
     enabled: desktop,
     retry: false,
     refetchInterval: (query) => {
+      if (hasDesktopPush()) return false;
       const counts = query.state.data?.counts;
       return counts &&
         (counts.preparing || counts.queued || counts.running || detailId)
@@ -891,6 +893,7 @@ function StudioWizard({ owner }: { owner: string }) {
     enabled: desktop && !!detailId,
     retry: false,
     refetchInterval: (query) =>
+      !hasDesktopPush() &&
       ["pending", "preparing", "queued", "running", "archiving"].includes(
         query.state.data?.phase || "",
       )

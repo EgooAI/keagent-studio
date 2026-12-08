@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { DesktopEventStream } = require("./sse-client.cjs");
+const { DesktopEventBus } = require("./event-bus.cjs");
 
 const {
   DesktopObservability,
@@ -209,6 +210,12 @@ function registerAuth(
     for (const win of require("electron").BrowserWindow.getAllWindows())
       if (!win.isDestroyed()) win.webContents.send(channel, payload);
   }
+  const eventBus = new DesktopEventBus({
+    send: (payload) => broadcast("desktop:events", payload),
+  });
+  workflow.notifyEvent = (topic) => {
+    if (verifiedUserId && !shuttingDown) eventBus.emit(topic);
+  };
   const eventStream = new DesktopEventStream({
     fetchFn: fetch,
     apiBase,
@@ -245,8 +252,14 @@ function registerAuth(
     },
     onEvent(type, _payload, generation) {
       if (generation !== identityGeneration || !verifiedUserId) return;
-      if (type === "library.changed") library.wake(verifiedUserId, true);
-      else broadcast("desktop:sse-event", { type });
+      if (type === "library.changed") {
+        eventBus.emit("library");
+        library.wake(verifiedUserId, true);
+      } else {
+        if (type === "credits.changed") eventBus.emit("credits");
+        if (type === "announcements.changed") eventBus.emit("announcements");
+        broadcast("desktop:sse-event", { type });
+      }
     },
     onStateChange({ healthy, state }) {
       broadcast("desktop:sse-state", { healthy, state });
@@ -349,6 +362,7 @@ function registerAuth(
     identityGeneration++;
     if (verifiedUserId) startup.length = 0;
     verifiedUserId = undefined;
+    eventBus.stop();
     accessToken = "";
     accessExpires = 0;
     tokenRequest = undefined;
@@ -640,6 +654,11 @@ function registerAuth(
         (method === "voice.create" ? 14 * 1024 * 1024 : 1048576)
     )
       throw new Error("非法桌面请求");
+    if (method === "events.state") {
+      const { healthy, state } = eventStream.status();
+      event.sender.send("desktop:sse-state", { healthy, state });
+      return;
+    }
     const key =
       (method === "collection.cloud" || method === "douyin.cloud") &&
       typeof args[0] === "string"
@@ -1651,6 +1670,7 @@ function registerAuth(
   return {
     shutdown() {
       shuttingDown = true;
+      eventBus.stop();
       eventStream.stop();
       const pending = [...workflow.active.values()].map((job) => job.promise);
       for (const job of workflow.vrImports.values())

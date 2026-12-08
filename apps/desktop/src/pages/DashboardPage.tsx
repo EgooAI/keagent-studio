@@ -33,6 +33,7 @@ import {
   openAnnouncementsCenter,
 } from "../lib/announcements";
 import { OwnerContext } from "../lib/owner";
+import { hasDesktopPush } from "../lib/desktopEvents";
 import { theaterProgress } from "../lib/productionResults";
 import { useWorkspace } from "../lib/workspace";
 import "./DashboardPage.css";
@@ -73,6 +74,7 @@ export default function DashboardPage() {
     queryFn: () => factoryRequest<FactoryList>("list", { page: 1 }),
     enabled: isDesktop,
     refetchInterval: (query) => {
+      if (hasDesktopPush()) return false;
       const counts = query.state.data?.counts;
       const active =
         (counts?.preparing || 0) +

@@ -76,7 +76,8 @@ function removeOpeningScratch(scratch) {
 }
 
 class PanoramaWorkflow {
-  constructor(root, sampleRoot, dialogs, remote) {
+  constructor(root, sampleRoot, dialogs, remote, onEvent) {
+    this.notifyEvent = onEvent;
     this.root = root;
     this.sampleRoot = sampleRoot;
     this.dialogs = dialogs;
@@ -200,6 +201,7 @@ class PanoramaWorkflow {
       for (const entry of changes) this.observability.log(owner, entry);
       this.observability.wake(owner);
     }
+    this.notifyEvent?.("production");
   }
   pinCache(file, now = Date.now()) {
     this.pruneCachePins(now);
@@ -2627,6 +2629,7 @@ class PanoramaWorkflow {
   }
   updateJobProgress(owner, job, stage, progress) {
     const changed = job.stage !== stage;
+    const previousProgress = job.progress;
     job.stage = stage;
     if (Number.isFinite(progress)) {
       const clamped = Math.max(0, Math.min(100, Math.round(progress)));
@@ -2634,6 +2637,8 @@ class PanoramaWorkflow {
       job.progress = Math.max(current, clamped);
     }
     if (changed) this.persist(owner);
+    else if (previousProgress !== job.progress)
+      this.notifyEvent?.("production");
   }
   executeJob(owner, job, productionItem) {
     const billingContext = this.billingContext(job.draftId, productionItem);
@@ -2776,6 +2781,7 @@ class PanoramaWorkflow {
           ...(saved?.vrGallery ? { notice: saved.vrGallery.notice } : {}),
         };
         this.vrImports.set(key, { status });
+        this.notifyEvent?.("vr");
         return status;
       }
     }
@@ -2797,6 +2803,7 @@ class PanoramaWorkflow {
       const count = imported.length;
       const status = { phase: "succeeded", completed: count, total: count };
       this.vrImports.set(key, { source, status });
+      this.notifyEvent?.("vr");
       return input.background
         ? status
         : { count, scenes: imported, workId: saved.spatial.workId };
@@ -2807,6 +2814,7 @@ class PanoramaWorkflow {
       status: { phase: "downloading", completed: 0, total: 0 },
     };
     this.vrImports.set(key, job);
+    this.notifyEvent?.("vr");
     const record = operationContext.getStore()?.record;
     job.pending = spatialSource
       .importProperty(
@@ -2853,6 +2861,7 @@ class PanoramaWorkflow {
       })
       .finally(() => {
         delete job.pending;
+        if (this.vrImports.get(key) === job) this.notifyEvent?.("vr");
       });
     if (!input.background) return job.pending;
     // The initiating window can close before a background import settles.
@@ -2864,7 +2873,10 @@ class PanoramaWorkflow {
     for (const token of this.openingReviews.keys())
       void this.discardOpeningReview(token);
     for (const job of this.vrImports.values()) job.controller?.abort();
-    this.vrImports.clear();
+    if (this.vrImports.size) {
+      this.vrImports.clear();
+      this.notifyEvent?.("vr");
+    }
     this.cachePins.clear();
     this.cachePinTimes.clear();
     for (const { controller } of this.active.values()) controller.abort();

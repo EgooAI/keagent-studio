@@ -669,9 +669,13 @@ async function importProperty(
   property,
   input,
   assertCurrent,
-  progress = () => {},
+  onProgress = () => {},
   controller = new AbortController(),
 ) {
+  function progress(phase, completed, total) {
+    onProgress(phase, completed, total);
+    workflow.notifyEvent?.("vr");
+  }
   domain.ensure(
     property && property.id === input.propertyId && !property.sample,
     "房源不存在或不支持导入空间，请重新选择",

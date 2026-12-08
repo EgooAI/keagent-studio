@@ -83,6 +83,15 @@ function invoke(channel, ...args) {
 contextBridge.exposeInMainWorld(
   "desktop",
   Object.freeze({
+    events: Object.freeze({
+      subscribe: (listener) => {
+        const handler = (_, payload) => listener(payload);
+        ipcRenderer.on("desktop:events", handler);
+        // Replay current health after mounting or reloading an already connected window.
+        void invoke("identity:request", "events.state", []).catch(() => {});
+        return () => ipcRenderer.removeListener("desktop:events", handler);
+      },
+    }),
     artifactMedia: Object.freeze({
       request: (method, input = {}) =>
         invoke("artifact-media:request", method, input),

@@ -35,6 +35,7 @@ import {
 import { demoApi, insufficientCreditsEvent, isLive } from "@keagent/api-client";
 import { useThemeMode } from "@keagent/theme";
 import { creditSummaryQuery } from "./lib/creditSummary";
+import { useDesktopEventBridge, useSseHealthy } from "./lib/desktopEvents";
 import { useWorkspace } from "./lib/workspace";
 import DouyinBrowserWorkspace from "./components/DouyinBrowserWorkspace";
 import ChannelsVerification from "./components/ChannelsVerification";
@@ -186,11 +187,17 @@ const PublishingQueueWatcher = memo(function PublishingQueueWatcher() {
   return null;
 });
 
+const DesktopEventBridge = memo(function DesktopEventBridge() {
+  useDesktopEventBridge();
+  return null;
+});
+
 const SidebarCreditsRow = memo(function SidebarCreditsRow() {
+  const healthy = useSseHealthy();
   const creditSummary = useQuery({
     ...creditSummaryQuery,
     enabled: isLive,
-    refetchInterval: 30_000,
+    refetchInterval: healthy ? false : 30_000,
   });
   const balance = creditSummary.data;
   const availableCredits =
@@ -319,6 +326,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
         跳至主要内容
       </a>
       <DesktopUpdateBanner />
+      <DesktopEventBridge />
       <PublishingQueueWatcher />
       <aside className="sidebar">
         <Link to="/dashboard" className="brand" aria-label="温度家 工作台">
