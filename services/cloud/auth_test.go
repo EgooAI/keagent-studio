@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -233,4 +234,80 @@ func TestIdentityDatabaseFailureIsClosed(t *testing.T) {
 	if w.Code != 503 {
 		t.Fatalf("database failure must fail closed: %d", w.Code)
 	}
+}
+
+func TestAuthSessionAndDesktopChecks(t *testing.T) {
+	s, trace := tracedTestServer(t)
+	s.secret = "test-gateway"
+	exec := func(query string) {
+		t.Helper()
+		if _, err := s.db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TABLE "user"(id text PRIMARY KEY, name text, email text, role text, banned bool, "banExpires" timestamptz, keagent_archived_at timestamptz);
+		CREATE TABLE "session"(id text PRIMARY KEY, "userId" text, "expiresAt" timestamptz);
+		INSERT INTO "user"(id,name,email) VALUES('user-a','Alice','alice@example.invalid');
+		INSERT INTO "session" VALUES('session-a','user-a',now()+interval '1 day');
+		INSERT INTO keagent_device(id,owner_id,session_id,name,platform) VALUES('device','user-a','session-a','local','test')`)
+	public, private, _ := ed25519.GenerateKey(rand.Reader)
+	s.jwt = &jwtVerifier{issuer: "test-auth", audience: "keagent-api", keys: map[string]ed25519.PublicKey{"key": public}, expires: time.Now().Add(time.Minute)}
+	token := signAccess(t, private, testClaims(), "key")
+	const replaced = "账号已切换到其他电脑，请重新登录"
+	const unbound = "设备已解绑，请重新登录或联系管理员"
+	check := func(path, device string, legacy bool, status int, code, message string, monitored bool, queries int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", path, nil)
+		if legacy {
+			r = signedGatewayRequest(s, "GET", path, actor{UserID: "user-a", SessionID: "session-a", DeviceID: device})
+		} else {
+			r.Header.Set("Authorization", "Bearer "+token)
+			r.Header.Set("X-Keagent-Device", device)
+		}
+		w := httptest.NewRecorder()
+		*trace = nil
+		s.ServeHTTP(w, r)
+		var reply struct {
+			Name, Email, Role string
+			Error             struct{ Code, Message string }
+		}
+		if json.Unmarshal(w.Body.Bytes(), &reply) != nil || w.Code != status || reply.Error.Code != code || reply.Error.Message != message ||
+			(w.Header().Get("X-Request-Id") != "") != monitored || len(*trace) != queries {
+			t.Fatalf("%s %s legacy=%t: %d %s headers=%v queries=%v", path, device, legacy, w.Code, w.Body.String(), w.Header(), *trace)
+		}
+		if !legacy && status == 200 && (reply.Name != "Alice" || reply.Email != "alice@example.invalid" || reply.Role != "user") {
+			t.Fatalf("identity fields: %s", w.Body.String())
+		}
+	}
+	const session = "/v1/session"
+	check(session, "device", false, 200, "", "", true, 1)
+	check(session, "missing", false, 403, "", unbound, true, 1)
+	// GET register reaches route dispatch (404) even with an unknown device.
+	check("/v1/devices/register", "missing", false, 404, "", "接口不存在", true, 1)
+	exec(`INSERT INTO keagent_active_desktop(owner_id,device_id,session_id) VALUES('user-a','other','session-b')`)
+	check(session, "device", false, 403, "", unbound, true, 1)
+	check(session, "", false, 200, "", "", true, 1)
+	exec(`DELETE FROM keagent_active_desktop; UPDATE keagent_device SET revoked=true`)
+	check(session, "device", false, 403, "", unbound, true, 1)
+	check(session, "device", true, 403, "", unbound, true, 2)
+	exec(`INSERT INTO keagent_retired_desktop_session VALUES('user-a','session-a')`)
+	check(session, "device", false, 403, "DEVICE_REPLACED", replaced, true, 1)
+	check("/v1/devices/register", "", false, 403, "DEVICE_REPLACED", replaced, true, 1)
+	check(session, "device", true, 403, "DEVICE_REPLACED", replaced, true, 1)
+
+	// A desktop-store error must retain the original device error ordering and trace.
+	exec(`ALTER TABLE keagent_device RENAME TO offline_device`)
+	check(session, "device", false, 403, "DEVICE_REPLACED", replaced, true, 3)
+	exec(`DELETE FROM keagent_retired_desktop_session`)
+	check(session, "device", false, 500, "", "服务暂时繁忙，请稍后重试", true, 4)
+	exec(`ALTER TABLE offline_device RENAME TO keagent_device; INSERT INTO keagent_retired_desktop_session VALUES('user-a','session-a')`)
+
+	exec(`UPDATE "session" SET "expiresAt"=now()-interval '1 hour'`)
+	check(session, "device", false, 401, "", "会话已失效，请重新登录", false, 2)
+	exec(`DELETE FROM "session"; INSERT INTO keagent_session_end VALUES('session-a','user-a','PASSWORD_CHANGED',now()+interval '1 hour')`)
+	check(session, "device", false, 403, "PASSWORD_CHANGED", "密码已修改，请重新登录", false, 2)
+	exec(`UPDATE "user" SET banned=true; INSERT INTO "session" VALUES('session-a','user-a',now()+interval '1 hour')`)
+	check(session, "device", false, 403, "ACCOUNT_DISABLED", "账号已停用，请联系管理员", false, 2)
+	exec(`UPDATE "user" SET keagent_archived_at=now()`)
+	check(session, "device", false, 403, "ACCOUNT_ARCHIVED", "账号已归档，请联系管理员", false, 2)
 }

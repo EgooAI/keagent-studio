@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5"
 	"encoding/base64"
 	"encoding/json"
@@ -15,7 +16,75 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
+
+func TestLibraryTotalBytes(t *testing.T) {
+	s := &server{db: productionTestDB(t), mediaStore: &ossLibrary{}}
+	ctx := t.Context()
+	a := actor{UserID: "owner", SessionID: "session", DeviceID: "device"}
+	if _, err := s.registerDesktop(ctx, a, mustJSON(object{"id": a.DeviceID})); err != nil {
+		t.Fatal(err)
+	}
+	first := libraryFile{Hash: strings.Repeat("a", 64), Bytes: 3 << 30, MD5: "dGVzdA=="}
+	second := libraryFile{Hash: strings.Repeat("b", 64), Bytes: 42, MD5: first.MD5}
+	for _, f := range []libraryFile{first, second} {
+		if _, err := s.db.Exec(`INSERT INTO keagent_library_blob(owner_id,hash,bytes,md5,verified) VALUES($1,$2,$3,$4,true)`, a.UserID, f.Hash, f.Bytes, f.MD5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`INSERT INTO keagent_library_item(owner_id,kind,item_id,revision,manifest) VALUES
+		('owner','music','legacy',1,'{"files":[{"bytes":20},{"bytes":3}]}'),('owner','music','empty',1,'{}')`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int64) {
+		t.Helper()
+		var stored int64
+		if err := s.db.QueryRow(`SELECT total_bytes FROM keagent_library_item WHERE owner_id='owner' AND item_id='track'`).Scan(&stored); err != nil || stored != want {
+			t.Fatalf("stored bytes=%d want=%d err=%v", stored, want, err)
+		}
+		list, err := s.library(ctx, a, "list", []byte("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := list.(object)["items"].([]object)
+		if len(items) != 3 || items[0]["bytes"] != int64(0) || items[1]["bytes"] != int64(23) || items[2]["bytes"] != want {
+			t.Fatalf("listed sizes: %v", items)
+		}
+	}
+	commit := func(revision int64, files ...libraryFile) {
+		t.Helper()
+		in := libraryInput{Kind: "music", ID: "track", Revision: revision, Manifest: libraryManifest{Data: json.RawMessage("{}"), Files: files}}
+		if _, err := s.library(ctx, a, "commit", mustJSON(in)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit(0, first, second)
+	check(first.Bytes + second.Bytes)
+	commit(1, second)
+	check(second.Bytes)
+	if _, err := s.db.Exec(`UPDATE keagent_library_item SET deleted_at=now()-interval '8 days' WHERE item_id='track'`); err != nil {
+		t.Fatal(err)
+	}
+	janitorCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); s.libraryJanitor(janitorCtx) }()
+	defer func() { cancel(); <-done }()
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		var cleared bool
+		if err := s.db.QueryRow(`SELECT manifest='{}' FROM keagent_library_item WHERE item_id='track'`).Scan(&cleared); err != nil {
+			t.Fatal(err)
+		}
+		if cleared {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("janitor did not expire item")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	check(0)
+}
 
 func TestRevokedDeviceRequiresFreshDesktopSession(t *testing.T) {
 	s := exchangeTestServer(t)

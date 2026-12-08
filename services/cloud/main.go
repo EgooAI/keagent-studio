@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -19,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -151,11 +153,70 @@ func (a accepted) MarshalJSON() ([]byte, error) {
 	return json.Marshal(a.value)
 }
 
+var jsonGzipPool = sync.Pool{New: func() any {
+	w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+	return w
+}}
+
+func acceptsGzip(headers []string) bool {
+	for _, header := range headers {
+		for encoding := range strings.SplitSeq(header, ",") {
+			name, params, hasParams := strings.Cut(encoding, ";")
+			if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+				continue
+			}
+			if !hasParams {
+				return true
+			}
+			key, weight, _ := strings.Cut(params, "=")
+			q, err := strconv.ParseFloat(strings.TrimSpace(weight), 64)
+			if strings.EqualFold(strings.TrimSpace(key), "q") && err == nil && q > 0 && q <= 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	jsonStatus int
+}
+
+func (w *gzipResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// Encoder.Encode writes one complete JSON value including its trailing newline.
+func (w *gzipResponseWriter) Write(p []byte) (int, error) {
+	status := w.jsonStatus
+	if status == 0 {
+		return w.ResponseWriter.Write(p)
+	}
+	w.jsonStatus = 0
+	if len(p) < 1024 || w.Header().Get("Content-Encoding") != "" {
+		w.WriteHeader(status)
+		return w.ResponseWriter.Write(p)
+	}
+	w.Header().Set("Content-Encoding", "gzip")
+	w.Header().Del("Content-Length")
+	w.WriteHeader(status)
+	gz := jsonGzipPool.Get().(*gzip.Writer)
+	gz.Reset(w.ResponseWriter)
+	n, err := gz.Write(p)
+	closeErr := gz.Close()
+	gz.Reset(io.Discard)
+	jsonGzipPool.Put(gz)
+	if err != nil {
+		return n, err
+	}
+	return n, closeErr
+}
+
 func respond(w http.ResponseWriter, value any, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	status := http.StatusOK
 	if err != nil {
-		status := 500
+		status = 500
 		message := "服务暂时繁忙，请稍后重试"
 		var f fault
 		if errors.As(err, &f) {
@@ -164,18 +225,25 @@ func respond(w http.ResponseWriter, value any, err error) {
 		} else {
 			log.Printf("request failed: %T", err)
 		}
-		w.WriteHeader(status)
 		details := object{"message": message}
 		var coded interface{ ErrorCode() string }
 		if errors.As(err, &coded) {
 			details["code"] = coded.ErrorCode()
 		}
-		_ = json.NewEncoder(w).Encode(object{"error": details})
+		value = object{"error": details}
+	} else if async, ok := value.(accepted); ok {
+		status = http.StatusAccepted
+		value = async.value
+	}
+	if gz, ok := w.(*gzipResponseWriter); ok {
+		gz.jsonStatus = status
+		if err := json.NewEncoder(w).Encode(value); err != nil && gz.jsonStatus != 0 {
+			w.WriteHeader(status)
+		}
 		return
 	}
-	if async, ok := value.(accepted); ok {
-		w.WriteHeader(http.StatusAccepted)
-		value = async.value
+	if status != http.StatusOK {
+		w.WriteHeader(status)
 	}
 	_ = json.NewEncoder(w).Encode(value)
 }
@@ -194,8 +262,15 @@ func requestBodyError(err error) error {
 	}
 }
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	bodyLimitWriter := w // MaxBytesReader uses the original net/http writer on overflow.
 	if !s.cors(w, r) {
 		return
+	}
+	if !strings.HasPrefix(r.URL.Path, "/v1/music/file/") {
+		w.Header().Add("Vary", "Accept-Encoding")
+		if acceptsGzip(r.Header.Values("Accept-Encoding")) {
+			w = &gzipResponseWriter{ResponseWriter: w}
+		}
 	}
 	if r.URL.Path == "/health" {
 		respond(w, object{"status": "ok"}, nil)
@@ -234,43 +309,23 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(w, nil, fail(401, "请使用管理员账号登录"))
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, publicMusicLimit+(256<<10))
+		r.Body = http.MaxBytesReader(bodyLimitWriter, r.Body, publicMusicLimit+(256<<10))
 	} else {
-		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+		body, err = io.ReadAll(http.MaxBytesReader(bodyLimitWriter, r.Body, limit))
 		if err != nil {
 			respond(w, nil, requestBodyError(err))
 			return
 		}
 	}
-	a, err := s.authenticate(r, body)
+	a, access, err := s.authenticate(r, body)
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
 	r = monitoredRequest(s, r, a, w)
-	var displaced bool
-	if s.db != nil {
-		err = s.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM keagent_retired_desktop_session WHERE owner_id=$1 AND session_id=$2)", a.UserID, a.SessionID).Scan(&displaced)
-	}
-	if err != nil {
+	if err := s.checkDesktop(r, a, access); err != nil {
 		respond(w, nil, err)
 		return
-	}
-	if displaced {
-		respond(w, nil, exchangeFail(403, "DEVICE_REPLACED", "账号已切换到其他电脑，请重新登录"))
-		return
-	}
-	if a.DeviceID != "" && r.URL.Path != "/v1/devices/register" {
-		var valid bool
-		err = s.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM keagent_device WHERE id=$1 AND owner_id=$2 AND session_id=$3 AND NOT revoked AND NOT EXISTS(SELECT 1 FROM keagent_active_desktop WHERE owner_id=$2 AND (device_id<>$1 OR session_id<>$3)))`, a.DeviceID, a.UserID, a.SessionID).Scan(&valid)
-		if err != nil {
-			respond(w, nil, err)
-			return
-		}
-		if !valid {
-			respond(w, nil, fail(403, "设备已解绑，请重新登录或联系管理员"))
-			return
-		}
 	}
 	if r.URL.Path == "/v1/announcements" || strings.HasPrefix(r.URL.Path, "/v1/announcements/") {
 		v, e := s.userAnnouncements(r, a, body)
@@ -482,7 +537,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, nil, fail(404, "接口不存在"))
 }
-func (s *server) workspacePayload(ctx context.Context, a actor) (object, error) {
+
+const selectWorkspace = `SELECT payload FROM keagent_workspace WHERE owner_id=$1`
+
+func (s *server) seedWorkspace(ctx context.Context, a actor) ([]byte, error) {
 	seed, _ := json.Marshal(initial(a.Name))
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -492,8 +550,8 @@ func (s *server) workspacePayload(ctx context.Context, a actor) (object, error) 
 	var b []byte
 	err = tx.QueryRowContext(ctx, `INSERT INTO keagent_workspace(owner_id,payload) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING payload`, a.UserID, seed).Scan(&b)
 	if errors.Is(err, sql.ErrNoRows) {
-		// 已有工作区：正常读取。
-		if err = tx.QueryRowContext(ctx, `SELECT payload FROM keagent_workspace WHERE owner_id=$1`, a.UserID).Scan(&b); err != nil {
+		// A concurrent first request committed the workspace and its welcome grant.
+		if err = tx.QueryRowContext(ctx, selectWorkspace, a.UserID).Scan(&b); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
@@ -503,6 +561,18 @@ func (s *server) workspacePayload(ctx context.Context, a actor) (object, error) 
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func (s *server) workspacePayload(ctx context.Context, a actor) (object, error) {
+	var b []byte
+	err := s.db.QueryRowContext(ctx, selectWorkspace, a.UserID).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		b, err = s.seedWorkspace(ctx, a)
+	}
+	if err != nil {
 		return nil, err
 	}
 	var w object
@@ -547,19 +617,32 @@ func (s *server) workspace(ctx context.Context, a actor) (object, error) {
 	}
 	return w, rr.Err()
 }
-func (s *server) command(ctx context.Context, a actor, cmd string, args []any) (any, error) {
-	if _, err := s.workspace(ctx, a); err != nil {
-		return nil, err
-	}
+func (s *server) lockWorkspace(ctx context.Context, ownerID string) (*sql.Tx, []byte, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	var b []byte
+	if err = tx.QueryRowContext(ctx, selectWorkspace+" FOR UPDATE", ownerID).Scan(&b); err != nil {
+		tx.Rollback()
+		return nil, nil, err
+	}
+	return tx, b, nil
+}
+
+func (s *server) command(ctx context.Context, a actor, cmd string, args []any) (any, error) {
+	tx, b, err := s.lockWorkspace(ctx, a.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Initialization must survive even a no-op or a rejected first command.
+		if _, err = s.seedWorkspace(ctx, a); err != nil {
+			return nil, err
+		}
+		tx, b, err = s.lockWorkspace(ctx, a.UserID)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	var b []byte
-	if err = tx.QueryRowContext(ctx, `SELECT payload FROM keagent_workspace WHERE owner_id=$1 FOR UPDATE`, a.UserID).Scan(&b); err != nil {
-		return nil, err
-	}
 	var w object
 	if err = json.Unmarshal(b, &w); err != nil {
 		return nil, err

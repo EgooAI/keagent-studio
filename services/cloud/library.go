@@ -19,6 +19,7 @@ const librarySchema = `
 CREATE TABLE IF NOT EXISTS keagent_music_category(owner_id text NOT NULL,name text NOT NULL,PRIMARY KEY(owner_id,name));
 CREATE TABLE IF NOT EXISTS keagent_library_item(owner_id text NOT NULL,kind text NOT NULL,item_id text NOT NULL,revision bigint NOT NULL,title text NOT NULL DEFAULT '',manifest jsonb NOT NULL DEFAULT '{}',deleted_at timestamptz,PRIMARY KEY(owner_id,kind,item_id));
 ALTER TABLE keagent_library_item ADD COLUMN IF NOT EXISTS removed_property jsonb;
+ALTER TABLE keagent_library_item ADD COLUMN IF NOT EXISTS total_bytes bigint;
 CREATE TABLE IF NOT EXISTS keagent_library_blob(owner_id text NOT NULL,hash text NOT NULL,bytes bigint NOT NULL,md5 text NOT NULL,verified boolean NOT NULL DEFAULT false,touched_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(owner_id,hash));
 ALTER TABLE keagent_library_blob ADD COLUMN IF NOT EXISTS delete_after timestamptz;
 CREATE INDEX IF NOT EXISTS keagent_library_blob_age ON keagent_library_blob(touched_at);
@@ -90,7 +91,9 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 	}
 	store := s.mediaStore
 	if op == "list" {
-		rs, e := s.db.QueryContext(ctx, `SELECT kind,item_id,title,revision,deleted_at IS NOT NULL,COALESCE(deleted_at>now()-interval '7 days',false) AND manifest ? 'files',COALESCE((SELECT sum((f->>'bytes')::bigint) FROM jsonb_array_elements(manifest->'files') f),0),COALESCE(CASE WHEN kind='music' THEN manifest#>'{data}' WHEN kind='opening' THEN manifest#>'{data,clip}' ELSE NULL END,'null'::jsonb) FROM keagent_library_item WHERE owner_id=$1 ORDER BY kind,item_id`, a.UserID)
+		rs, e := s.db.QueryContext(ctx, `SELECT kind,item_id,title,revision,deleted_at IS NOT NULL,COALESCE(deleted_at>now()-interval '7 days',false) AND manifest ? 'files',
+			COALESCE(total_bytes,(SELECT sum((f->>'bytes')::bigint) FROM jsonb_array_elements(manifest->'files') f),0),
+			COALESCE(CASE WHEN kind='music' THEN manifest#>'{data}' WHEN kind='opening' THEN manifest#>'{data,clip}' ELSE NULL END,'null'::jsonb) FROM keagent_library_item WHERE owner_id=$1 ORDER BY kind,item_id`, a.UserID)
 		if e != nil {
 			return nil, e
 		}
@@ -307,7 +310,12 @@ func (s *server) library(ctx context.Context, a actor, op string, body []byte) (
 		if !valid {
 			return nil, fail(409, "素材文件尚未全部上传")
 		}
-		_, e = tx.ExecContext(ctx, `INSERT INTO keagent_library_item(owner_id,kind,item_id,title,revision,manifest) VALUES($1,$2,$3,$4,1,$5) ON CONFLICT(owner_id,kind,item_id) DO UPDATE SET title=excluded.title,revision=keagent_library_item.revision+1,manifest=excluded.manifest`, a.UserID, in.Kind, in.ID, in.Title, raw)
+		var totalBytes int64
+		for _, file := range in.Manifest.Files {
+			totalBytes += file.Bytes
+		}
+		_, e = tx.ExecContext(ctx, `INSERT INTO keagent_library_item(owner_id,kind,item_id,title,revision,manifest,total_bytes) VALUES($1,$2,$3,$4,1,$5,$6)
+			ON CONFLICT(owner_id,kind,item_id) DO UPDATE SET title=excluded.title,revision=keagent_library_item.revision+1,manifest=excluded.manifest,total_bytes=excluded.total_bytes`, a.UserID, in.Kind, in.ID, in.Title, raw, totalBytes)
 	case "delete", "restore":
 		if rev != in.Revision || rev == 0 {
 			return nil, fail(409, "云端版本已变化")
@@ -348,7 +356,7 @@ func (s *server) libraryJanitor(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if store := s.mediaStore; store != nil {
-			_, _ = s.db.ExecContext(ctx, `UPDATE keagent_library_item SET manifest='{}',removed_property=NULL WHERE deleted_at<now()-interval '7 days' AND (manifest<>'{}' OR removed_property IS NOT NULL)`)
+			_, _ = s.db.ExecContext(ctx, `UPDATE keagent_library_item SET manifest='{}',removed_property=NULL,total_bytes=0 WHERE deleted_at<now()-interval '7 days' AND (manifest<>'{}' OR removed_property IS NOT NULL)`)
 			for i := 0; i < 500; i++ {
 				if !s.removeUnusedLibraryBlob(ctx, store) {
 					break

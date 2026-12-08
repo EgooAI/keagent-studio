@@ -139,43 +139,103 @@ func (v *jwtVerifier) verify(ctx context.Context, raw string) (accessClaims, err
 	return claims, nil
 }
 
-func (s *server) authenticate(r *http.Request, body []byte) (actor, error) {
+type desktopAccess struct {
+	displaced, deviceValid bool
+}
+
+const displacedSQL = `EXISTS(SELECT 1 FROM keagent_retired_desktop_session WHERE owner_id=$1 AND session_id=$2)`
+const validDeviceSQL = `EXISTS(SELECT 1 FROM keagent_device
+	WHERE owner_id=$1 AND session_id=$2 AND id=$3 AND NOT revoked
+	AND NOT EXISTS(SELECT 1 FROM keagent_active_desktop WHERE owner_id=$1 AND (device_id<>$3 OR session_id<>$2)))`
+const sessionFields = `SELECT u.name, u.email, COALESCE(u.role,'user')`
+const sessionFrom = ` FROM "session" s JOIN "user" u ON u.id=s."userId"
+	WHERE s."userId"=$1 AND s.id=$2 AND s."expiresAt">now() AND (NOT COALESCE(u.banned,false) OR u."banExpires"<=now())`
+const sessionDesktopSQL = sessionFields + ", " + displacedSQL + " AS displaced, ($3='' OR " + validDeviceSQL + ") AS device_valid" + sessionFrom
+
+func (s *server) authenticate(r *http.Request, body []byte) (actor, *desktopAccess, error) {
 	if _, present := r.Header["Authorization"]; !present {
-		return s.verify(r, body)
+		a, err := s.verify(r, body)
+		return a, nil, err
 	}
 	var a actor
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || s.jwt == nil {
-		return a, fail(401, "登录状态已失效，请重新登录")
+		return a, nil, fail(401, "登录状态已失效，请重新登录")
 	}
 	claims, err := s.jwt.verify(r.Context(), parts[1])
 	if err != nil {
-		return a, err
+		return a, nil, err
 	}
 	a.UserID, a.SessionID, a.DeviceID = claims.Subject, claims.SessionID, r.Header.Get("X-Keagent-Device")
 	// Signature checks are stateless; revocation and current permissions deliberately are not.
-	err = s.db.QueryRowContext(r.Context(), `SELECT u.name, u.email, COALESCE(u.role,'user') FROM "session" s JOIN "user" u ON u.id=s."userId" WHERE s.id=$1 AND s."userId"=$2 AND s."expiresAt">now() AND (NOT COALESCE(u.banned,false) OR u."banExpires"<=now())`, a.SessionID, a.UserID).Scan(&a.Name, &a.Email, &a.Role)
+	if s.db == nil {
+		return actor{}, nil, fail(503, "身份状态暂不可用")
+	}
+	device := a.DeviceID
+	if r.URL.Path == "/v1/devices/register" {
+		device = ""
+	}
+	var access desktopAccess
+	err = s.db.QueryRowContext(r.Context(), sessionDesktopSQL,
+		a.UserID, a.SessionID, device).Scan(&a.Name, &a.Email, &a.Role, &access.displaced, &access.deviceValid)
+	if err == nil {
+		return a, &access, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		// Distinguish an identity-store failure from a desktop-store failure.
+		// The latter must still go through the monitored device checks.
+		err = s.db.QueryRowContext(r.Context(), sessionFields+sessionFrom, a.UserID, a.SessionID).Scan(&a.Name, &a.Email, &a.Role)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		var banned, archived, changed bool
 		reasonErr := s.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM "user" WHERE id=$1 AND banned AND ("banExpires" IS NULL OR "banExpires">now())), EXISTS(SELECT 1 FROM "user" u WHERE id=$1 AND to_jsonb(u)->>'keagent_archived_at' IS NOT NULL), EXISTS(SELECT 1 FROM keagent_session_end WHERE owner_id=$1 AND session_id=$2 AND reason='PASSWORD_CHANGED' AND expires_at>now())`, a.UserID, a.SessionID).Scan(&banned, &archived, &changed)
 		if reasonErr != nil {
-			return actor{}, fail(503, "身份状态暂不可用")
+			return actor{}, nil, fail(503, "身份状态暂不可用")
 		}
 		if archived {
-			return actor{}, exchangeFail(403, "ACCOUNT_ARCHIVED", "账号已归档，请联系管理员")
+			return actor{}, nil, exchangeFail(403, "ACCOUNT_ARCHIVED", "账号已归档，请联系管理员")
 		}
 		if banned {
-			return actor{}, exchangeFail(403, "ACCOUNT_DISABLED", "账号已停用，请联系管理员")
+			return actor{}, nil, exchangeFail(403, "ACCOUNT_DISABLED", "账号已停用，请联系管理员")
 		}
 		if changed {
-			return actor{}, exchangeFail(403, "PASSWORD_CHANGED", "密码已修改，请重新登录")
+			return actor{}, nil, exchangeFail(403, "PASSWORD_CHANGED", "密码已修改，请重新登录")
 		}
-		return actor{}, fail(401, "会话已失效，请重新登录")
+		return actor{}, nil, fail(401, "会话已失效，请重新登录")
 	}
 	if err != nil {
-		return actor{}, fail(503, "身份状态暂不可用")
+		return actor{}, nil, fail(503, "身份状态暂不可用")
 	}
-	return a, nil
+	return a, nil, nil
+}
+
+func (s *server) checkDesktop(r *http.Request, a actor, access *desktopAccess) error {
+	if access == nil {
+		checkDevice := a.DeviceID != "" && r.URL.Path != "/v1/devices/register"
+		if s.db == nil {
+			if checkDevice {
+				return fail(503, "身份状态暂不可用")
+			}
+			return nil
+		}
+		// Legacy gateway identities have no session lookup to carry the device checks.
+		access = &desktopAccess{deviceValid: true}
+		if err := s.db.QueryRowContext(r.Context(), "SELECT "+displacedSQL, a.UserID, a.SessionID).Scan(&access.displaced); err != nil {
+			return err
+		}
+		if !access.displaced && checkDevice {
+			if err := s.db.QueryRowContext(r.Context(), "SELECT "+validDeviceSQL, a.UserID, a.SessionID, a.DeviceID).Scan(&access.deviceValid); err != nil {
+				return err
+			}
+		}
+	}
+	if access.displaced {
+		return exchangeFail(403, "DEVICE_REPLACED", "账号已切换到其他电脑，请重新登录")
+	}
+	if !access.deviceValid {
+		return fail(403, "设备已解绑，请重新登录或联系管理员")
+	}
+	return nil
 }
 
 func (s *server) cors(w http.ResponseWriter, r *http.Request) bool {
