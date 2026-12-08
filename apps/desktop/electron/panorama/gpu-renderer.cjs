@@ -1,3 +1,4 @@
+const { spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
@@ -78,7 +79,10 @@ function createGpuRenderer(runtime = electronRuntime) {
     if (!state) return;
     state.electron.app.off("child-process-gone", state.childGone);
     state.electron.app.off("before-quit", dispose);
-    state.owner?.off("closed", dispose);
+    if (state.watchWindow)
+      state.electron.app.off("browser-window-created", state.watchWindow);
+    for (const [win, closed] of state.watched) win.off("closed", closed);
+    state.watched.clear();
     state.pending.clear();
     state.loadedTextures.clear();
     state.port?.close();
@@ -95,7 +99,12 @@ function createGpuRenderer(runtime = electronRuntime) {
     if (current) return current;
     const electron = runtime();
     if (!electron?.BrowserWindow) throw new GpuFallbackError("no-electron");
-    const state = { electron, pending: new Map(), loadedTextures: new Set() };
+    const state = {
+      electron,
+      watched: new Map(),
+      pending: new Map(),
+      loadedTextures: new Set(),
+    };
     current = state;
     const crashed = () => {
       if (current === state) reset("crashed", true);
@@ -111,11 +120,8 @@ function createGpuRenderer(runtime = electronRuntime) {
       session.setPermissionRequestHandler((_, __, callback) => callback(false));
       session.setPermissionCheckHandler(() => false);
       session.webRequest.onBeforeRequest(({ url }, callback) =>
-        callback({ cancel: !/^(file|data):/.test(url) }),
+        callback({ cancel: !/^(file|data|blob):/.test(url) }),
       );
-      state.owner =
-        electron.BrowserWindow.getFocusedWindow() ||
-        electron.BrowserWindow.getAllWindows()[0];
       const win = (state.window = new electron.BrowserWindow({
         show: false,
         skipTaskbar: true,
@@ -128,7 +134,27 @@ function createGpuRenderer(runtime = electronRuntime) {
           backgroundThrottling: false,
         },
       }));
-      state.owner?.once("closed", dispose);
+      state.watchWindow = (_, other) => {
+        if (other === win || other.isDestroyed() || state.watched.has(other))
+          return;
+        const closed = () => {
+          state.watched.delete(other);
+          setImmediate(() => {
+            if (
+              current === state &&
+              electron.BrowserWindow.getAllWindows().every(
+                (w) => w === state.window || w.isDestroyed(),
+              )
+            )
+              dispose();
+          });
+        };
+        state.watched.set(other, closed);
+        other.once("closed", closed);
+      };
+      electron.app.on("browser-window-created", state.watchWindow);
+      for (const other of electron.BrowserWindow.getAllWindows())
+        state.watchWindow(null, other);
       electron.app.on("before-quit", dispose);
       electron.app.on("child-process-gone", state.childGone);
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -152,6 +178,14 @@ function createGpuRenderer(runtime = electronRuntime) {
             if (!data) return crashed();
             const request = state.pending.get(data.id);
             if (!request) return;
+            if (data.bytes || data.frameIndex !== undefined) {
+              try {
+                request.stream(data);
+              } catch (error) {
+                request.reject(error);
+              }
+              return;
+            }
             if (data.error)
               request.reject(
                 new GpuFallbackError("unsupported", Error(data.error)),
@@ -172,15 +206,19 @@ function createGpuRenderer(runtime = electronRuntime) {
     }
   }
 
-  async function request(state, message, signal) {
+  async function request(state, message, signal, stream) {
     await untilAborted(state.ready, signal);
     signal.throwIfAborted();
     const id = randomUUID();
     const result = Promise.withResolvers();
-    state.pending.set(id, result);
+    state.pending.set(id, { ...result, stream });
     try {
       state.port.postMessage({ ...message, id });
       return await untilAborted(result.promise, signal);
+    } catch (error) {
+      if (stream && current === state)
+        state.port.postMessage({ type: "cancelClip", id });
+      throw error;
     } finally {
       state.pending.delete(id);
     }
@@ -197,13 +235,15 @@ function createGpuRenderer(runtime = electronRuntime) {
     })));
   }
 
-  async function execute(signal, timeoutMs, action) {
+  async function execute(signal, timeoutMs, action, waitForCleanup = false) {
     signal?.throwIfAborted();
     const generation = lifetime;
     const deadline = new AbortController();
     const timer = setTimeout(() => {
       deadline.abort(new GpuFallbackError("timeout"));
-      if (lifetime === generation && current) reset("timeout", true);
+      // A clip owns a cancellable worker. Its deadline must not evict previews or other encoders.
+      if (!waitForCleanup && lifetime === generation && current)
+        reset("timeout", true);
     }, timeoutMs);
     const combined = AbortSignal.any([
       generation.signal,
@@ -211,7 +251,9 @@ function createGpuRenderer(runtime = electronRuntime) {
       ...(signal ? [signal] : []),
     ]);
     try {
-      return await untilAborted(action(combined), combined);
+      return await (waitForCleanup
+        ? action(combined)
+        : untilAborted(action(combined), combined));
     } catch (error) {
       signal?.throwIfAborted();
       combined.throwIfAborted();
@@ -241,6 +283,7 @@ function createGpuRenderer(runtime = electronRuntime) {
     vFov,
     yaw = 0,
     pitch = 0,
+    overlayPlan,
     quality = 0.99,
     format = "jpeg",
   }) {
@@ -277,6 +320,7 @@ function createGpuRenderer(runtime = electronRuntime) {
         yaw,
         pitch,
         quality,
+        overlayPlan,
         format,
         source: { kind: source.kind, cacheKey },
       };
@@ -303,6 +347,128 @@ function createGpuRenderer(runtime = electronRuntime) {
     });
   }
 
+  async function batchPlan(signal) {
+    try {
+      const { tier, swSupported } = await probe(signal);
+      if (tier === "discrete") return ["prefer-hardware", "prefer-hardware"];
+      if (tier === "integrated")
+        return swSupported
+          ? ["prefer-hardware", "prefer-software"]
+          : ["prefer-hardware"];
+    } catch (error) {
+      if (!(error instanceof GpuFallbackError)) throw error;
+    }
+    return ["ffmpeg"];
+  }
+
+  function renderClip({
+    source,
+    output,
+    signal,
+    onProgress,
+    timeoutMs,
+    ...options
+  }) {
+    const { frames, fps } = options;
+    return execute(
+      signal,
+      timeoutMs ?? Math.max(60000, frames * 500),
+      async (active) => {
+        const state = windowState();
+        const info = await untilAborted(capabilities(state), active);
+        if (!info.webgl2 || info.isSoftwareRenderer)
+          throw new GpuFallbackError("unsupported");
+        const buffers = await Promise.all(
+          source.files.map(async (file) => {
+            await previewImages.verifyImage(file, active);
+            return fs.readFile(file, { signal: active });
+          }),
+        );
+        active.throwIfAborted();
+        const temp = output + "." + randomUUID() + ".part.mp4";
+        const child = spawn(
+          process.env.FFMPEG_PATH || "ffmpeg",
+          [
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "h264",
+            "-r",
+            String(fps),
+            "-i",
+            "pipe:0",
+            "-an",
+            "-c:v",
+            "copy",
+            "-frames:v",
+            String(frames),
+            "-video_track_timescale",
+            String(fps * 512),
+            "-movflags",
+            "+faststart",
+            temp,
+          ],
+          { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] },
+        );
+        const pipe = new AbortController();
+        const writing = AbortSignal.any([active, pipe.signal]);
+        let diagnostics = "";
+        child.stderr.on("data", (data) => {
+          diagnostics = (diagnostics + data).slice(-4096);
+        });
+        const failed = (error) =>
+          pipe.abort(new GpuFallbackError("remux", error));
+        child.stdin.on("error", failed);
+        child.on("error", failed);
+        const closed = new Promise((resolve) =>
+          child.once("close", (code) => {
+            if (code !== 0 || !child.stdin.writableEnded)
+              failed(Error(diagnostics || "FFmpeg exited early"));
+            resolve();
+          }),
+        );
+        try {
+          await request(
+            state,
+            {
+              ...options,
+              type: "renderClip",
+              source: { kind: source.kind, buffers },
+            },
+            writing,
+            (data) => {
+              if (data.bytes)
+                child.stdin.write(data.bytes, (error) => {
+                  if (error || current !== state || !state.pending.has(data.id))
+                    return;
+                  try {
+                    state.port.postMessage({
+                      type: "clipDrained",
+                      id: data.id,
+                    });
+                  } catch (error) {
+                    failed(error);
+                  }
+                });
+              else onProgress?.(data.frameIndex);
+            },
+          );
+          child.stdin.end();
+          await untilAborted(closed, writing);
+          writing.throwIfAborted();
+          await fs.rename(temp, output);
+        } finally {
+          child.stdin.destroy();
+          if (child.exitCode === null) child.kill();
+          await closed;
+          await fs.rm(temp, { force: true });
+        }
+      },
+      true,
+    );
+  }
+
   function clearCache() {
     // Cancel old reads before they can post textures behind the clear message.
     cacheLifetime.abort();
@@ -315,7 +481,7 @@ function createGpuRenderer(runtime = electronRuntime) {
       reset("crashed", true);
     }
   }
-  return { probe, renderFrame, clearCache, dispose };
+  return { probe, batchPlan, renderClip, renderFrame, clearCache, dispose };
 }
 
 module.exports = {

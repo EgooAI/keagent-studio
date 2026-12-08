@@ -4,43 +4,49 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; base-uri 'none'; form-action 'none'"
     />
     <title>Panorama renderer</title>
   </head>
   <body>
     <script>
       "use strict";
-      const canvas = new OffscreenCanvas(1, 1);
-      const gl = canvas.getContext("webgl2", {
-        alpha: false,
-        antialias: false,
-        depth: false,
-      });
-      const textures = new Map();
-      let uniforms;
+      function createProjection() {
+        const canvas = new OffscreenCanvas(1, 1);
+        const gl = canvas.getContext("webgl2", {
+          alpha: false,
+          antialias: false,
+          depth: false,
+        });
+        const textures = new Map();
+        if (!gl) throw Error("WebGL2 unavailable");
+        let uniforms, program, overlayTexture, overlayCanvas, signature;
+        let overlayItems = [];
 
-      // Same screen triangle and camera basis as stationProjection.ts. Bitmap
-      // row zero maps to t=0. Canvas export already puts +NDC Y at the top.
-      function projectionProgram() {
-        const program = gl.createProgram();
-        for (const [type, source] of [
-          [
-            gl.VERTEX_SHADER,
-            `#version 300 es
+        // Same screen triangle and camera basis as stationProjection.ts. Bitmap
+        // row zero maps to t=0. Canvas export already puts +NDC Y at the top.
+        function projectionProgram() {
+          program = gl.createProgram();
+          for (const [type, source] of [
+            [
+              gl.VERTEX_SHADER,
+              `#version 300 es
             out vec2 screen;
             void main() {
               screen = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0;
               gl_Position = vec4(screen, 0, 1);
             }`,
-          ],
-          [
-            gl.FRAGMENT_SHADER,
-            `#version 300 es
+            ],
+            [
+              gl.FRAGMENT_SHADER,
+              `#version 300 es
             precision highp float;
             uniform highp samplerCube cube;
             uniform highp sampler2D panorama;
             uniform bool isCube;
+            uniform highp sampler2D overlay;
+            uniform bool hasOverlay;
+            uniform bool planar;
             uniform vec2 lens;
             uniform vec2 angles;
             in vec2 screen;
@@ -58,136 +64,325 @@
                 vec2 uv = vec2(atan(v.x,v.z)/6.28318530718, -atan(v.y,length(v.xz))/3.14159265359);
                 color = texture(panorama, 0.5 + uv * (1.0 - 1.0 / size));
               }
-            }`,
-          ],
-        ]) {
-          const shader = gl.createShader(type);
-          gl.shaderSource(shader, source);
-          gl.compileShader(shader);
-          gl.attachShader(program, shader);
-          gl.deleteShader(shader);
-        }
-        gl.linkProgram(program);
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-          const message = gl.getProgramInfoLog(program);
-          gl.deleteProgram(program);
-          throw Error(message);
-        }
-        gl.useProgram(program);
-        gl.uniform1i(gl.getUniformLocation(program, "cube"), 0);
-        gl.uniform1i(gl.getUniformLocation(program, "panorama"), 1);
-        return Object.fromEntries(
-          ["isCube", "lens", "angles"].map((name) => [
-            name,
-            gl.getUniformLocation(program, name),
-          ]),
-        );
-      }
-
-      function clearCache() {
-        for (const texture of textures.values()) gl.deleteTexture(texture);
-        textures.clear();
-      }
-
-      async function bindSource({ kind, cacheKey, buffers }) {
-        const cube = kind === "cubemap";
-        const target = cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
-        gl.activeTexture(cube ? gl.TEXTURE0 : gl.TEXTURE1);
-        let texture = textures.get(cacheKey);
-        if (texture) {
-          textures.delete(cacheKey);
-          gl.bindTexture(target, texture);
-        } else {
-          if (!buffers) return false;
-          if (buffers.length !== (cube ? 6 : 1))
-            throw Error("Invalid texture count");
-          texture = gl.createTexture();
-          gl.bindTexture(target, texture);
-          try {
-            let edge;
-            for (const [i, bytes] of buffers.entries()) {
-              const bitmap = await createImageBitmap(new Blob([bytes]), {
-                imageOrientation: "from-image",
-              });
-              try {
-                if (
-                  cube &&
-                  (bitmap.width !== bitmap.height ||
-                    (i && bitmap.width !== edge))
-                )
-                  throw Error("Incompatible cube faces");
-                edge = bitmap.width;
-                gl.texImage2D(
-                  cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + i : target,
-                  0,
-                  gl.RGBA,
-                  gl.RGBA,
-                  gl.UNSIGNED_BYTE,
-                  bitmap,
-                );
-                if (gl.getError() !== gl.NO_ERROR)
-                  throw Error("Texture upload failed");
-              } finally {
-                bitmap.close();
+              if (hasOverlay) {
+                vec4 ov = texture(overlay, vec2(screen.x * 0.5 + 0.5, 0.5 - screen.y * 0.5));
+                color = vec4(ov.rgb + color.rgb * (1.0 - ov.a), 1.0);
               }
+              if (planar) {
+                vec3 rgb = color.rgb;
+                float y = dot(rgb,vec3(0.299,0.587,0.114));
+                color.rgb = (vec3(16,128,128) + vec3(219.*y,112.*(rgb.b-y)/0.886,112.*(rgb.r-y)/0.701)) / 255.;
+              }
+            }`,
+            ],
+          ]) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            gl.attachShader(program, shader);
+            gl.deleteShader(shader);
+          }
+          gl.linkProgram(program);
+          if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+            const message = gl.getProgramInfoLog(program);
+            gl.deleteProgram(program);
+            throw Error(message);
+          }
+          gl.useProgram(program);
+          gl.uniform1i(gl.getUniformLocation(program, "cube"), 0);
+          gl.uniform1i(gl.getUniformLocation(program, "panorama"), 1);
+          gl.uniform1i(gl.getUniformLocation(program, "overlay"), 2);
+          return Object.fromEntries(
+            ["isCube", "lens", "angles", "hasOverlay", "planar"].map((name) => [
+              name,
+              gl.getUniformLocation(program, name),
+            ]),
+          );
+        }
+
+        function clearCache() {
+          for (const texture of textures.values()) gl.deleteTexture(texture);
+          textures.clear();
+        }
+
+        async function bindSource({ kind, cacheKey, buffers }) {
+          const cube = kind === "cubemap";
+          const target = cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
+          gl.activeTexture(cube ? gl.TEXTURE0 : gl.TEXTURE1);
+          let texture = textures.get(cacheKey);
+          if (texture) {
+            textures.delete(cacheKey);
+            gl.bindTexture(target, texture);
+          } else {
+            if (!buffers) return false;
+            if (buffers.length !== (cube ? 6 : 1))
+              throw Error("Invalid texture count");
+            texture = gl.createTexture();
+            gl.bindTexture(target, texture);
+            try {
+              let edge;
+              for (const [i, bytes] of buffers.entries()) {
+                const bitmap = await createImageBitmap(new Blob([bytes]), {
+                  imageOrientation: "from-image",
+                });
+                try {
+                  if (
+                    cube &&
+                    (bitmap.width !== bitmap.height ||
+                      (i && bitmap.width !== edge))
+                  )
+                    throw Error("Incompatible cube faces");
+                  edge = bitmap.width;
+                  gl.texImage2D(
+                    cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + i : target,
+                    0,
+                    gl.RGBA,
+                    gl.RGBA,
+                    gl.UNSIGNED_BYTE,
+                    bitmap,
+                  );
+                  if (gl.getError() !== gl.NO_ERROR)
+                    throw Error("Texture upload failed");
+                } finally {
+                  bitmap.close();
+                }
+              }
+              gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+              gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+              gl.texParameteri(
+                target,
+                gl.TEXTURE_WRAP_S,
+                cube ? gl.CLAMP_TO_EDGE : gl.REPEAT,
+              );
+              gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            } catch (error) {
+              gl.deleteTexture(texture);
+              throw error;
             }
-            gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-            gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-            gl.texParameteri(
-              target,
-              gl.TEXTURE_WRAP_S,
-              cube ? gl.CLAMP_TO_EDGE : gl.REPEAT,
-            );
-            gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          } catch (error) {
-            gl.deleteTexture(texture);
-            throw error;
+          }
+          textures.set(cacheKey, texture);
+          if (textures.size > 16) {
+            const oldest = textures.keys().next().value;
+            gl.deleteTexture(textures.get(oldest));
+            textures.delete(oldest);
+          }
+          return true;
+        }
+
+        function paint(ctx, item) {
+          ctx.fillStyle = item.color;
+          if (item.kind === "rect") {
+            ctx.fillRect(item.x, item.y, item.width, item.height);
+            return;
+          }
+          ctx.font =
+            (item.bold ? "bold " : "") +
+            item.fontSize +
+            'px "' +
+            item.font +
+            '", sans-serif';
+          ctx.textAlign = item.align;
+          ctx.textBaseline = "top";
+          ctx.lineJoin = "round";
+          ctx.lineWidth = 2 * item.outlineWidth;
+          ctx.strokeStyle = item.outlineColor;
+          ctx.shadowColor = item.shadowColor;
+          ctx.shadowOffsetX = ctx.shadowOffsetY = item.shadow;
+          const lines = [];
+          for (const line of item.lines) {
+            let part = "";
+            for (const char of line) {
+              if (
+                item.wrap &&
+                part &&
+                ctx.measureText(part + char).width > item.maxWidth
+              ) {
+                lines.push(part);
+                part = "";
+              }
+              part += char;
+            }
+            lines.push(part);
+          }
+          let y =
+            item.y -
+            (item.baseline === "bottom" ? item.lineHeight * lines.length : 0);
+          for (const line of lines) {
+            if (item.outlineWidth)
+              ctx.strokeText(line, item.x, y, item.maxWidth);
+            ctx.fillText(line, item.x, y, item.maxWidth);
+            y += item.lineHeight;
           }
         }
-        textures.set(cacheKey, texture);
-        if (textures.size > 16) {
-          const oldest = textures.keys().next().value;
-          gl.deleteTexture(textures.get(oldest));
-          textures.delete(oldest);
+        function updateOverlay(time) {
+          const indices = [];
+          overlayItems.forEach(({ start, end }, i) => {
+            if (time >= start && time < end) indices.push(i);
+          });
+          const key = indices.join(",");
+          if (signature === key) return;
+          signature = key;
+          gl.uniform1i(uniforms.hasOverlay, indices.length > 0);
+          if (!indices.length) return;
+          overlayCanvas ??= new OffscreenCanvas(canvas.width, canvas.height);
+          if (overlayCanvas.width !== canvas.width)
+            overlayCanvas.width = canvas.width;
+          if (overlayCanvas.height !== canvas.height)
+            overlayCanvas.height = canvas.height;
+          const ctx = overlayCanvas.getContext("2d");
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          for (const i of indices) {
+            ctx.save();
+            paint(ctx, overlayItems[i]);
+            ctx.restore();
+          }
+          gl.activeTexture(gl.TEXTURE2);
+          overlayTexture ??= gl.createTexture();
+          gl.bindTexture(gl.TEXTURE_2D, overlayTexture);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+          gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            overlayCanvas,
+          );
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
         }
-        return true;
+        async function prepare({
+          source,
+          width,
+          height,
+          hFov,
+          vFov,
+          overlayPlan,
+          planar = false,
+        }) {
+          overlayItems = overlayPlan?.items ?? [];
+          signature = undefined;
+          if (!gl || gl.isContextLost()) throw Error("WebGL2 unavailable");
+          uniforms ??= projectionProgram();
+          if (!(await bindSource(source))) return false;
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
+          gl.viewport(0, 0, width, height);
+          const rad = Math.PI / 180;
+          if (planar) gl.disable(gl.DITHER);
+          gl.uniform1i(uniforms.planar, planar);
+          gl.uniform1i(uniforms.isCube, source.kind === "cubemap");
+          gl.uniform2f(
+            uniforms.lens,
+            Math.tan((hFov * rad) / 2),
+            vFov == null
+              ? (Math.tan((hFov * rad) / 2) * height) / width
+              : Math.tan((vFov * rad) / 2),
+          );
+          return true;
+        }
+        function draw(yaw, pitch, time) {
+          updateOverlay(time);
+          const rad = Math.PI / 180;
+          gl.uniform2f(uniforms.angles, yaw * rad, pitch * rad);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          if (gl.getError() !== gl.NO_ERROR || gl.isContextLost())
+            throw Error("Projection failed");
+        }
+        async function renderFrame(options) {
+          if (!(await prepare(options))) return { miss: true };
+          const { yaw, pitch, format, quality } = options;
+          draw(yaw, pitch, 0);
+          const blob = await canvas.convertToBlob({
+            type: format === "png" ? "image/png" : "image/jpeg",
+            quality,
+          });
+          return {
+            bytes: await blob.arrayBuffer(),
+            keys: [...textures.keys()],
+          };
+        }
+
+        // Feed the software encoder its native I420 input. The shader has already
+        // converted the composed RGB to limited-range BT.601 in the projection pass.
+        // Flip the GL rows and subsample each 2x2 chroma block into reusable planes.
+        function softwareFrame(width, height) {
+          const pixels = new Uint8Array(width * height * 4);
+          const planeSize = width * height;
+          const i420 = new Uint8Array(planeSize * 1.5);
+          return (timing) => {
+            gl.readPixels(
+              0,
+              0,
+              width,
+              height,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              pixels,
+            );
+            let chroma = planeSize;
+            const stride = width * 4;
+            for (let y = 0; y < height; y += 2) {
+              let p = (height - 1 - y) * stride;
+              let luma = y * width;
+              for (let x = 0; x < width; x += 2, p += 8, luma += 2, chroma++) {
+                const q = p - stride;
+                i420[luma] = pixels[p];
+                i420[luma + 1] = pixels[p + 4];
+                i420[luma + width] = pixels[q];
+                i420[luma + width + 1] = pixels[q + 4];
+                i420[chroma] =
+                  (pixels[p + 1] +
+                    pixels[p + 5] +
+                    pixels[q + 1] +
+                    pixels[q + 5] +
+                    2) >>
+                  2;
+                i420[chroma + planeSize / 4] =
+                  (pixels[p + 2] +
+                    pixels[p + 6] +
+                    pixels[q + 2] +
+                    pixels[q + 6] +
+                    2) >>
+                  2;
+              }
+            }
+            return new VideoFrame(i420, {
+              format: "I420",
+              codedWidth: width,
+              codedHeight: height,
+              ...timing,
+              colorSpace: {
+                matrix: "smpte170m",
+                primaries: "bt709",
+                transfer: "iec61966-2-1",
+                fullRange: false,
+              },
+            });
+          };
+        }
+        function release() {
+          clearCache();
+          if (overlayTexture) gl.deleteTexture(overlayTexture);
+          if (program) gl.deleteProgram(program);
+          gl.getExtension("WEBGL_lose_context")?.loseContext();
+        }
+        return {
+          gl,
+          canvas,
+          prepare,
+          draw,
+          renderFrame,
+          softwareFrame,
+          clearCache,
+          release,
+        };
       }
 
-      async function renderFrame({
-        source,
-        width,
-        height,
-        hFov,
-        vFov,
-        yaw,
-        pitch,
-        format,
-        quality,
-      }) {
-        if (!gl || gl.isContextLost()) throw Error("WebGL2 unavailable");
-        uniforms ??= projectionProgram();
-        if (!(await bindSource(source))) return { miss: true };
-        if (canvas.width !== width) canvas.width = width;
-        if (canvas.height !== height) canvas.height = height;
-        gl.viewport(0, 0, width, height);
-        const rad = Math.PI / 180;
-        gl.uniform1i(uniforms.isCube, source.kind === "cubemap");
-        gl.uniform2f(
-          uniforms.lens,
-          Math.tan((hFov * rad) / 2),
-          Math.tan((vFov * rad) / 2),
-        );
-        gl.uniform2f(uniforms.angles, yaw * rad, pitch * rad);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        if (gl.getError() !== gl.NO_ERROR || gl.isContextLost())
-          throw Error("Projection failed");
-        const blob = await canvas.convertToBlob({
-          type: format === "png" ? "image/png" : "image/jpeg",
-          quality,
-        });
-        return { bytes: await blob.arrayBuffer(), keys: [...textures.keys()] };
-      }
-
+      let preview;
       async function benchmark(config) {
         const frameCanvas = new OffscreenCanvas(config.width, config.height);
         const ctx = frameCanvas.getContext("2d");
@@ -221,6 +416,10 @@
       }
 
       async function probe() {
+        try {
+          preview ??= createProjection();
+        } catch {}
+        const gl = preview?.gl;
         const debug = gl?.getExtension("WEBGL_debug_renderer_info");
         const renderer =
           gl?.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) || "";
@@ -270,11 +469,199 @@
         };
       }
 
+      // Each clip owns a dedicated worker, including decode, text layout and encoding.
+      async function renderClip(data, signal, flow) {
+        const { width, height, frames, fps, camera, encoderMode, shortTour } =
+          data;
+        const projection = createProjection();
+        let encoder;
+        const closeEncoder = () => {
+          if (encoder && encoder.state !== "closed") encoder.close();
+        };
+        signal.addEventListener("abort", closeEncoder, { once: true });
+        try {
+          const software = encoderMode === "prefer-software";
+          // 30 fps targets calibrated against the hotel pan. At 720p two
+          // temporal layers improve OpenH264's detail retention at this rate.
+          const smallSoftware = software && Math.min(width, height) <= 720;
+          const referencePixels = smallSoftware ? 720 * 1280 : 1080 * 1920;
+          const [tourRate, standardRate] = smallSoftware
+            ? [2270000, 2050000]
+            : software
+              ? [3500000, 2300000]
+              : [3200000, 2100000];
+          const bitrate =
+            ((shortTour ? tourRate : standardRate) *
+              Math.pow((width * height) / referencePixels, 0.75) *
+              fps) /
+            30;
+          const baseConfig = {
+            codec: "avc1.640028",
+            avc: { format: "annexb" },
+            width,
+            height,
+            framerate: fps,
+            hardwareAcceleration: encoderMode,
+            bitrateMode: "variable",
+            bitrate: Math.round(bitrate),
+          };
+          async function supportedConfig() {
+            const layers = smallSoftware
+              ? [{ scalabilityMode: "L1T2" }, {}]
+              : [{}];
+            for (const latencyMode of ["quality", "realtime"]) {
+              for (const layer of layers) {
+                const candidate = { ...baseConfig, latencyMode, ...layer };
+                const support = await VideoEncoder.isConfigSupported(
+                  candidate,
+                ).catch(() => null);
+                if (support?.supported) return candidate;
+              }
+            }
+            throw Error("H.264 configuration unavailable");
+          }
+          const config = await supportedConfig();
+          let chunks = [],
+            bytes = 0,
+            count = 0,
+            failure;
+          function send() {
+            if (!bytes) return;
+            const batch = new Uint8Array(bytes);
+            let offset = 0;
+            for (const chunk of chunks) {
+              batch.set(chunk, offset);
+              offset += chunk.length;
+            }
+            flow.batches++;
+            postMessage({ bytes: batch });
+            chunks = [];
+            bytes = 0;
+          }
+          encoder = new VideoEncoder({
+            output(chunk) {
+              const copy = new Uint8Array(chunk.byteLength);
+              chunk.copyTo(copy);
+              chunks.push(copy);
+              bytes += copy.length;
+              count++;
+              if (bytes >= 256 * 1024) send();
+            },
+            error(error) {
+              failure = error;
+            },
+          });
+          signal.throwIfAborted();
+          encoder.configure(config);
+          await projection.prepare({ ...data, planar: software });
+          const capture = software
+            ? projection.softwareFrame(width, height)
+            : (timing) => new VideoFrame(projection.canvas, timing);
+          for (let i = 0; i < frames; i++) {
+            while (encoder.encodeQueueSize > 8 || flow.batches >= 2) {
+              signal.throwIfAborted();
+              if (failure) throw failure;
+              await new Promise((resolve) => setTimeout(resolve, 1));
+            }
+            signal.throwIfAborted();
+            if (failure) throw failure;
+            const time = i / fps;
+            const angle =
+              camera.start +
+              Math.min(time * camera.angularSpeed, Math.abs(camera.sweep)) *
+                Math.sign(camera.sweep);
+            projection.draw(
+              ((((angle + 180) % 360) + 360) % 360) - 180,
+              camera.pitch ?? 0,
+              time,
+            );
+            const frame = capture({
+              timestamp: Math.round(time * 1e6),
+              duration:
+                Math.round(((i + 1) / fps) * 1e6) - Math.round(time * 1e6),
+            });
+            try {
+              encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
+            } finally {
+              frame.close();
+            }
+            if (i % 12 === 0) postMessage({ frameIndex: i });
+          }
+          await encoder.flush();
+          if (failure) throw failure;
+          if (count !== frames) throw Error("Incomplete video encoder output");
+          send();
+        } finally {
+          signal.removeEventListener("abort", closeEncoder);
+          closeEncoder();
+          projection.release();
+        }
+      }
+      const workerSource = new Blob(
+        [
+          createProjection.toString(),
+          " ",
+          renderClip.toString(),
+          `
+        const lifetime = new AbortController();
+        const flow = {batches:0};
+        onmessage = async ({data}) => {
+          if (data.drained) { flow.batches--; return; }
+          if (data.cancel) return lifetime.abort();
+          try {
+            await renderClip(data,lifetime.signal,flow);
+            postMessage({value:true});
+          } catch (e) {
+            postMessage({error:e.message});
+          }
+        };`,
+        ],
+        { type: "text/javascript" },
+      );
+
       function connect(port) {
         // One canvas and one GL state machine. Finish export before the next
         // request can resize the canvas, evict a texture, or clear the cache.
         let queue = Promise.resolve();
+        const workers = new Map();
         port.onmessage = ({ data }) => {
+          if (data.type === "cancelClip" || data.type === "clipDrained") {
+            workers.get(data.id)?.(data.type);
+            return;
+          }
+          if (data.type === "renderClip") {
+            const url = URL.createObjectURL(workerSource);
+            let worker, deadline;
+            const finish = () => {
+              workers.delete(data.id);
+              clearTimeout(deadline);
+              worker?.terminate();
+              URL.revokeObjectURL(url);
+            };
+            const forward = (message) => {
+              if (message.error || message.value) finish();
+              port.postMessage({ id: data.id, ...message });
+            };
+            try {
+              worker = new Worker(url);
+              workers.set(data.id, (type) => {
+                if (type === "clipDrained")
+                  worker.postMessage({ drained: true });
+                else {
+                  worker.postMessage({ cancel: true });
+                  // Release a wedged driver/worker even if it cannot service cancellation.
+                  deadline = setTimeout(finish, 1000);
+                }
+              });
+              worker.onmessage = (event) => forward(event.data);
+              worker.onerror = (event) =>
+                forward({ error: event.message || "Clip worker failed" });
+              worker.postMessage(data);
+            } catch (error) {
+              forward({ error: error.message });
+            }
+            return;
+          }
           queue = queue.then(async () => {
             try {
               let value;
@@ -283,10 +670,10 @@
                   value = await probe();
                   break;
                 case "renderFrame":
-                  value = await renderFrame(data);
+                  value = await preview.renderFrame(data);
                   break;
                 case "clearCache":
-                  clearCache();
+                  preview?.clearCache();
                   break;
                 default:
                   throw Error("Unknown GPU request");

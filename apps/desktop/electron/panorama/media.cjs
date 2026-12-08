@@ -23,9 +23,14 @@ const { randomUUID } = require("node:crypto");
 const { ensure, hash, sentences, motion, audioKey } = require("./domain.cjs");
 const presentation = require("../production/presentation.cjs");
 const {
-  openingCaptionLines,
-} = require("../production/opening-caption-lines.mjs");
-const openingStyle = require("../production/opening-caption-style.json");
+  subtitles,
+  openingSubtitles,
+  escapeASS,
+  assTime,
+  buildClipAss,
+  buildClipOverlayPlan,
+  buildCoverOverlayPlan,
+} = require("./overlay-spec.cjs");
 const {
   inspectOpening,
   damageMessage,
@@ -1219,34 +1224,6 @@ async function shortTourCaptions(narration, cwd, signal) {
   }
 }
 
-function assTime(seconds) {
-  const n = Math.max(0, Math.round(seconds * 100));
-  return `${Math.floor(n / 360000)}:${String(Math.floor(n / 6000) % 60).padStart(2, "0")}:${String(Math.floor(n / 100) % 60).padStart(2, "0")}.${String(n % 100).padStart(2, "0")}`;
-}
-const escapeASS = (value) =>
-  value
-    .replaceAll("\\", "＼")
-    .replaceAll("{", "｛")
-    .replaceAll("}", "｝")
-    .replace(/\r?\n/g, "\\N");
-function openingSubtitles(segment, width, height, subtitleSize) {
-  const scale = Math.min(width, height) / openingStyle.reference;
-  const captions = segment.captions.map((cue) => ({
-    ...cue,
-    text: openingCaptionLines(cue.text, width / height),
-  }));
-  return subtitles({ ...segment, captions }, width, height, "", 0)
-    .replace("WrapStyle: 0", "WrapStyle: 0\nScaledBorderAndShadow: yes")
-    .replace(
-      /^Style: Caption,.*$/m,
-      `Style: Caption,${presentation.subtitleFont},${Math.round(openingStyle.fontSize * scale * (subtitleSize === "large" ? 1.12 : 1))},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,${openingStyle.outline * scale},0,2,${Math.round(width * 0.037)},${Math.round(width * 0.037)},${Math.round(height * openingStyle.bottom)},1`,
-    )
-    .replace(/^Dialogue: .*?,Label,,.*\n/m, "");
-}
-function subtitles(segment, width, height, label, offset) {
-  const size = Math.round(width / (width < height ? 22 : 38));
-  return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,${presentation.subtitleFont},${size},&H00FFFFFF,&H00FFFFFF,&H00202020,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,${Math.round(height * 0.08)},1\nStyle: Label,${presentation.subtitleFont},${Math.round(size * 0.8)},&H00FFFFFF,&H00FFFFFF,&H00202020,&H80000000,0,0,0,0,100,100,0,0,1,2,1,8,35,35,45,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,${assTime(segment.duration)},Label,,0,0,0,,${escapeASS(label)}\n${segment.captions.map((s) => `Dialogue: 0,${assTime(s.start + offset)},${assTime(s.end + offset)},Caption,,0,0,0,,${escapeASS(s.text)}`).join("\n")}\n`;
-}
 // The panorama clock advances across narration segments and restarts on each image.
 function panoramaShots(scenes, audio, config, matchScenes = false) {
   const shotDuration = panDuration(config.speed);
@@ -1449,6 +1426,7 @@ async function render(
   onProgress,
   spatialClips,
   musicFile,
+  options = {},
 ) {
   const c = job.config;
   const spatial = c.cameraMode === "spatial";
@@ -1487,290 +1465,346 @@ async function render(
     }
   }
   const shots = shotsForJob(job, segments);
-  const clips = [];
-  const timeline = [];
-  let elapsed = 0;
-  let frame = 0;
-  for (const [index, segment] of shots.entries()) {
-    const uploadedOpening = segment.kind === "opening" && c.openingVideo;
-    const scene = job.scenes.find((s) => s.id === segment.sceneId);
-    ensure(scene, "素材与文案关联丢失");
-    ensure(
-      !scene.kind || scene.kind === "panorama",
-      "视频制作仅支持原始 VR 全景图",
-    );
-    const tail = index === shots.length - 1 ? roomTail : 0;
-    const clipDuration = segment.duration + tail;
-    const cover = job.templateSnapshot?.cover;
-    const title =
-      index === 0 && (cover || uploadedOpening)
-        ? presentation.card(job, "cover")
-        : undefined;
-    const coverCard =
-      title && (title.rows || title.title)
-        ? {
-            ...title,
-            titleOnly: true,
-            end: assTime(
-              Math.min(
-                segment.duration,
-                job.templateSnapshot?.production?.config?.coverTitleSeconds ??
-                  2.5,
-              ),
-            ),
-          }
-        : null;
-    const nextFrame = Math.round((elapsed + clipDuration) * fps);
-    const frames = nextFrame - frame;
-    if (frames <= 0) {
-      elapsed += clipDuration;
-      continue;
+  const purePanorama = shots.every(
+    (segment, index) =>
+      !(segment.kind === "opening" && (c.openingVideo || c.openingClip)) &&
+      !(spatial && spatialClips?.[index]),
+  );
+  let encoderMode = "ffmpeg";
+  if (
+    purePanorama &&
+    gpuRenderer.isGpuRenderEnabled() &&
+    options.encoderMode !== "ffmpeg"
+  ) {
+    try {
+      const { tier } = await gpuRenderer.probe(signal);
+      if (tier === "discrete" || tier === "integrated")
+        encoderMode = options.encoderMode ?? "prefer-hardware";
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof gpuRenderer.GpuFallbackError)) throw error;
     }
-    const camera = segment.camera;
-    const start = wrapYaw(camera?.start ?? scene.yaw);
-    const localOpening =
-      uploadedOpening || (segment.kind === "opening" && c.openingClip);
-    const openingVideo =
-      localOpening && path.join(ownerDir, "opening", `${localOpening}.mp4`);
-    const original = openingVideo && (await storedOpening(openingVideo));
-    if (original?.issue?.kind === "damaged")
-      throw Error(damageMessage(original.issue.usable));
-    const openingFit =
-      (uploadedOpening && c.aspectRatio === "9:16" && c.openingFit) ||
-      (shortTour ? "cover" : "contain");
-    const spatialClip =
-      !openingVideo && spatial ? spatialClips?.[index] : undefined;
-    ensure(
-      !spatial || openingVideo || spatialClip,
-      "空间走动镜头未完成，无法合成",
-    );
-    const label = shortTour
-      ? job.sample
-        ? "独立测试场景，非在售房源"
-        : ""
-      : `${scene.room}${job.sample ? " · 独立测试场景，非在售房源" : ""}`;
-    const key = hash([
-      "render-v9-cover-title",
-      ...(original && hdrVideo(original.info) ? ["hdr-sdr-v1"] : []),
-      ...(listingFrame && coverCard && width < height
-        ? ["portrait-cover-safe-zone-v2"]
-        : []),
-      ...(!openingVideo && !spatialClip ? ["panorama-frame-timing-v2"] : []),
-      scene.asset,
-      scene.cubeFaces,
-      scene.pitch,
-      hFov,
-      sweep,
-      elapsed - frame / fps,
-      frames,
-      clipDuration,
-      c.subtitleSize,
-      !!cover,
-      coverCard,
-      scene.kind || "panorama",
-      scene.viewAsset || scene.asset,
-      segment,
-      start,
-      c.speed,
-      c.maxSweep,
-      width,
-      height,
-      c.subtitles,
-      label,
-      localOpening || null,
-      ...(openingVideo
-        ? ["original-opening-crf17-v1", openingFit, fps, shortTour]
-        : []),
-
-      presentation.card(job, segment.kind),
-      camera,
-      ...(spatialClip
-        ? [
-            "spatial-v1",
-            path.basename(spatialClip.file),
-            spatialClip.offsetFrames,
-            frames,
-          ]
-        : []),
-    ]);
-    const name = `clip-${key}.mp4`;
-    if (!(await exists(path.join(cache, name)))) {
-      const cmd = `camera-${key}.commands`;
-      const ass = `caption-${key}.ass`;
-      await fs.writeFile(
-        path.join(cache, cmd),
-        camera ? cameraCommands(camera, frames, fps, camera.angularSpeed) : "",
-      );
-      const overlay = uploadedOpening
-        ? openingSubtitles(
-            c.subtitles ? segment : { ...segment, captions: [] },
-            width,
-            height,
-            c.subtitleSize,
-          )
-        : presentation.decorate(
-            subtitles(
-              c.subtitles ? segment : { ...segment, captions: [] },
-              width,
-              height,
-              label,
-              elapsed - frame / fps,
-            ),
-            segment,
-            width,
-            height,
-            (cover && segment.kind === "opening") || coverCard
-              ? {
-                  ...presentation.card(job, segment.kind),
-                  title: "",
-                  hook: "",
-                  facts: "",
-                }
-              : presentation.card(job, segment.kind),
-          );
-      await fs.writeFile(
-        path.join(cache, ass),
-        coverCard
-          ? presentation.decorate(overlay, segment, width, height, coverCard)
-          : overlay,
-      );
-      const src =
-        openingVideo || spatialClip
-          ? null
-          : await source(
-              ownerDir,
-              scene,
-              c.resolution === "720p" ? 1024 : 1536,
-              signal,
-            );
-      const openingScale =
-        openingFit === "cover"
-          ? `increase:force_divisible_by=2:reset_sar=1,crop=${width}:${height}`
-          : `decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
-      const color = openingVideo
-        ? await openingColor(original.info, cache, signal)
-        : "";
-      const base = spatialClip
-        ? `trim=start_frame=${spatialClip.offsetFrames}:end_frame=${spatialClip.offsetFrames + frames},setpts=PTS-STARTPTS,scale=${width}:${height},setsar=1`
-        : openingVideo
-          ? color +
-            (original.master
-              ? `trim=duration=${original.master.videoEnd},`
-              : "") +
-            `scale=${width}:${height}:force_original_aspect_ratio=${openingScale},setsar=1,tpad=stop_mode=clone:stop=-1`
-          : `loop=loop=-1:size=1:start=0,settb=AVTB,setpts=N/(${fps}*TB),sendcmd=f=${cmd},${projection(src.input, width, height, hFov, start, scene.pitch ?? 0, "v360@camera")},setsar=1`;
-      const overlayRequired = uploadedOpening
-        ? coverCard || (c.subtitles && segment.captions.length > 0)
-        : coverCard ||
-          c.subtitles ||
-          job.sample ||
-          c.design === "standard" ||
-          shortTour;
-      const temp = `clip-${key}-${require("node:crypto").randomUUID()}.part.mp4`;
-      try {
-        const copied =
-          uploadedOpening &&
-          !color &&
-          !overlayRequired &&
-          !tail &&
-          (await copyOpening(
-            openingVideo,
-            original,
-            width,
-            height,
-            fps,
-            frames,
-            path.join(cache, temp),
-            signal,
-          ));
-        if (!copied)
-          await run(
-            ffmpeg(),
-            [
-              "-v",
-              "error",
-              "-y",
-              ...(localOpening ? ["-f", original.format] : []),
-              "-i",
-              openingVideo || spatialClip?.file || src.file,
-              ...(localOpening ? ["-map", "0:V:0"] : []),
-              "-vf",
-              base +
-                (spatialClip && tail
-                  ? ",tpad=stop_mode=clone:stop_duration=0.5"
-                  : "") +
-                (overlayRequired ? `,ass=${ass}` : ""),
-              ...(openingVideo ? ["-map_metadata", "-1"] : []),
-              ...(color
-                ? [
-                    "-color_primaries",
-                    "bt709",
-                    "-color_trc",
-                    "bt709",
-                    "-colorspace",
-                    "bt709",
-                  ]
-                : []),
-              "-an",
-              "-frames:v",
-              String(frames),
-              "-r",
-              String(fps),
-              "-c:v",
-              "libx264",
-              "-preset",
-              shortTour ? "fast" : "veryfast",
-              "-crf",
-              openingVideo ? "17" : shortTour ? "19" : "21",
-              "-pix_fmt",
-              "yuv420p",
-              "-progress",
-              "pipe:1",
-              temp,
-            ],
-            cache,
-            signal,
-            (time) => {
-              if (!Number.isFinite(time) || time < 0) return;
-              const fraction =
-                segment.duration > 0 ? Math.min(time / segment.duration, 1) : 1;
-              onProgress(index, fraction, shots.length);
-            },
-          );
-        signal.throwIfAborted();
-        await fs.rename(path.join(cache, temp), path.join(cache, name));
-      } finally {
-        await fs.rm(path.join(cache, temp), { force: true });
-      }
-    }
-    clips.push(name);
-    timeline.push({
-      id: segment.id,
-      sceneId: scene.id,
-      start: elapsed,
-      duration: clipDuration,
-      audio: segment.audio,
-      camera: openingVideo ? null : camera,
-      ...(segment.panStart !== undefined ? { panStart: segment.panStart } : {}),
-      ...(spatialClip
-        ? {
-            spatial: {
-              ...spatialClip.spatial,
-              offsetFrames: spatialClip.offsetFrames,
-              frames,
-            },
-          }
-        : {}),
-      captions: segment.captions.map(({ text, start, end }) => ({
-        text,
-        start: elapsed + start,
-        end: elapsed + end,
-      })),
-    });
-    elapsed += clipDuration;
-    frame = nextFrame;
-    onProgress(index + 1, 0, shots.length);
   }
+  async function renderShots(mode) {
+    const clips = [];
+    const timeline = [];
+    let elapsed = 0;
+    let frame = 0;
+    for (const [index, segment] of shots.entries()) {
+      const uploadedOpening = segment.kind === "opening" && c.openingVideo;
+      const scene = job.scenes.find((s) => s.id === segment.sceneId);
+      ensure(scene, "素材与文案关联丢失");
+      ensure(
+        !scene.kind || scene.kind === "panorama",
+        "视频制作仅支持原始 VR 全景图",
+      );
+      const tail = index === shots.length - 1 ? roomTail : 0;
+      const clipDuration = segment.duration + tail;
+      const cover = job.templateSnapshot?.cover;
+      const title =
+        index === 0 && (cover || uploadedOpening)
+          ? presentation.card(job, "cover")
+          : undefined;
+      const coverCard =
+        title && (title.rows || title.title)
+          ? {
+              ...title,
+              titleOnly: true,
+              end: assTime(
+                Math.min(
+                  segment.duration,
+                  job.templateSnapshot?.production?.config?.coverTitleSeconds ??
+                    2.5,
+                ),
+              ),
+            }
+          : null;
+      const nextFrame = Math.round((elapsed + clipDuration) * fps);
+      const frames = nextFrame - frame;
+      if (frames <= 0) {
+        elapsed += clipDuration;
+        continue;
+      }
+      const camera = segment.camera;
+      const start = wrapYaw(camera?.start ?? scene.yaw);
+      const localOpening =
+        uploadedOpening || (segment.kind === "opening" && c.openingClip);
+      const openingVideo =
+        localOpening && path.join(ownerDir, "opening", `${localOpening}.mp4`);
+      const original = openingVideo && (await storedOpening(openingVideo));
+      if (original?.issue?.kind === "damaged")
+        throw Error(damageMessage(original.issue.usable));
+      const openingFit =
+        (uploadedOpening && c.aspectRatio === "9:16" && c.openingFit) ||
+        (shortTour ? "cover" : "contain");
+      const spatialClip =
+        !openingVideo && spatial ? spatialClips?.[index] : undefined;
+      ensure(
+        !spatial || openingVideo || spatialClip,
+        "空间走动镜头未完成，无法合成",
+      );
+      const label = shortTour
+        ? job.sample
+          ? "独立测试场景，非在售房源"
+          : ""
+        : `${scene.room}${job.sample ? " · 独立测试场景，非在售房源" : ""}`;
+      const key = hash([
+        "render-v9-cover-title",
+        ...(mode === "ffmpeg" ? [] : ["gpu-render-v1", mode]),
+        ...(original && hdrVideo(original.info) ? ["hdr-sdr-v1"] : []),
+        ...(listingFrame && coverCard && width < height
+          ? ["portrait-cover-safe-zone-v2"]
+          : []),
+        ...(!openingVideo && !spatialClip ? ["panorama-frame-timing-v2"] : []),
+        scene.asset,
+        scene.cubeFaces,
+        scene.pitch,
+        hFov,
+        sweep,
+        elapsed - frame / fps,
+        frames,
+        clipDuration,
+        c.subtitleSize,
+        !!cover,
+        coverCard,
+        scene.kind || "panorama",
+        scene.viewAsset || scene.asset,
+        segment,
+        start,
+        c.speed,
+        c.maxSweep,
+        width,
+        height,
+        c.subtitles,
+        label,
+        localOpening || null,
+        ...(openingVideo
+          ? ["original-opening-crf17-v1", openingFit, fps, shortTour]
+          : []),
+
+        presentation.card(job, segment.kind),
+        camera,
+        ...(spatialClip
+          ? [
+              "spatial-v1",
+              path.basename(spatialClip.file),
+              spatialClip.offsetFrames,
+              frames,
+            ]
+          : []),
+      ]);
+      const name = `clip-${key}.mp4`;
+      if (!(await exists(path.join(cache, name)))) {
+        const card = presentation.card(job, segment.kind);
+        const overlayOptions = {
+          width,
+          height,
+          segment,
+          label,
+          offset: elapsed - frame / fps,
+          subtitlesEnabled: !!c.subtitles,
+          subtitleSize: c.subtitleSize,
+          card:
+            cover && segment.kind === "opening"
+              ? { ...card, title: "", hook: "", facts: "" }
+              : card,
+          coverCard,
+          uploadedOpening,
+        };
+        const overlayRequired = uploadedOpening
+          ? coverCard || (c.subtitles && segment.captions.length > 0)
+          : coverCard ||
+            c.subtitles ||
+            job.sample ||
+            c.design === "standard" ||
+            shortTour;
+        if (mode !== "ffmpeg") {
+          await gpuRenderer.renderClip({
+            source: await frameSource(ownerDir, scene, signal),
+            output: path.join(cache, name),
+            width,
+            height,
+            hFov,
+            frames,
+            fps,
+            shortTour,
+            camera: camera ?? {
+              start,
+              pitch: scene.pitch ?? 0,
+              angularSpeed: 0,
+              sweep: 0,
+            },
+            overlayPlan: overlayRequired
+              ? buildClipOverlayPlan(overlayOptions)
+              : undefined,
+            encoderMode: mode,
+            signal,
+            onProgress: (i) => onProgress(index, i / frames, shots.length),
+          });
+        } else {
+          const cmd = `camera-${key}.commands`;
+          const ass = `caption-${key}.ass`;
+          await fs.writeFile(
+            path.join(cache, cmd),
+            camera
+              ? cameraCommands(camera, frames, fps, camera.angularSpeed)
+              : "",
+          );
+          await fs.writeFile(
+            path.join(cache, ass),
+            buildClipAss(overlayOptions),
+          );
+          const src =
+            openingVideo || spatialClip
+              ? null
+              : await source(
+                  ownerDir,
+                  scene,
+                  c.resolution === "720p" ? 1024 : 1536,
+                  signal,
+                );
+          const openingScale =
+            openingFit === "cover"
+              ? `increase:force_divisible_by=2:reset_sar=1,crop=${width}:${height}`
+              : `decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
+          const color = openingVideo
+            ? await openingColor(original.info, cache, signal)
+            : "";
+          const base = spatialClip
+            ? `trim=start_frame=${spatialClip.offsetFrames}:end_frame=${spatialClip.offsetFrames + frames},setpts=PTS-STARTPTS,scale=${width}:${height},setsar=1`
+            : openingVideo
+              ? color +
+                (original.master
+                  ? `trim=duration=${original.master.videoEnd},`
+                  : "") +
+                `scale=${width}:${height}:force_original_aspect_ratio=${openingScale},setsar=1,tpad=stop_mode=clone:stop=-1`
+              : `loop=loop=-1:size=1:start=0,settb=AVTB,setpts=N/(${fps}*TB),sendcmd=f=${cmd},${projection(src.input, width, height, hFov, start, scene.pitch ?? 0, "v360@camera")},setsar=1`;
+          const temp = `clip-${key}-${require("node:crypto").randomUUID()}.part.mp4`;
+          try {
+            const copied =
+              uploadedOpening &&
+              !color &&
+              !overlayRequired &&
+              !tail &&
+              (await copyOpening(
+                openingVideo,
+                original,
+                width,
+                height,
+                fps,
+                frames,
+                path.join(cache, temp),
+                signal,
+              ));
+            if (!copied)
+              await run(
+                ffmpeg(),
+                [
+                  "-v",
+                  "error",
+                  "-y",
+                  ...(localOpening ? ["-f", original.format] : []),
+                  "-i",
+                  openingVideo || spatialClip?.file || src.file,
+                  ...(localOpening ? ["-map", "0:V:0"] : []),
+                  "-vf",
+                  base +
+                    (spatialClip && tail
+                      ? ",tpad=stop_mode=clone:stop_duration=0.5"
+                      : "") +
+                    (overlayRequired ? `,ass=${ass}` : ""),
+                  ...(openingVideo ? ["-map_metadata", "-1"] : []),
+                  ...(color
+                    ? [
+                        "-color_primaries",
+                        "bt709",
+                        "-color_trc",
+                        "bt709",
+                        "-colorspace",
+                        "bt709",
+                      ]
+                    : []),
+                  "-an",
+                  "-frames:v",
+                  String(frames),
+                  "-r",
+                  String(fps),
+                  "-c:v",
+                  "libx264",
+                  "-preset",
+                  shortTour ? "fast" : "veryfast",
+                  "-crf",
+                  openingVideo ? "17" : shortTour ? "19" : "21",
+                  "-pix_fmt",
+                  "yuv420p",
+                  "-progress",
+                  "pipe:1",
+                  temp,
+                ],
+                cache,
+                signal,
+                (time) => {
+                  if (!Number.isFinite(time) || time < 0) return;
+                  const fraction =
+                    segment.duration > 0
+                      ? Math.min(time / segment.duration, 1)
+                      : 1;
+                  onProgress(index, fraction, shots.length);
+                },
+              );
+            signal.throwIfAborted();
+            await fs.rename(path.join(cache, temp), path.join(cache, name));
+          } finally {
+            await fs.rm(path.join(cache, temp), { force: true });
+          }
+        }
+      }
+      clips.push(name);
+      timeline.push({
+        id: segment.id,
+        sceneId: scene.id,
+        start: elapsed,
+        duration: clipDuration,
+        audio: segment.audio,
+        camera: openingVideo ? null : camera,
+        ...(segment.panStart !== undefined
+          ? { panStart: segment.panStart }
+          : {}),
+        ...(spatialClip
+          ? {
+              spatial: {
+                ...spatialClip.spatial,
+                offsetFrames: spatialClip.offsetFrames,
+                frames,
+              },
+            }
+          : {}),
+        captions: segment.captions.map(({ text, start, end }) => ({
+          text,
+          start: elapsed + start,
+          end: elapsed + end,
+        })),
+      });
+      elapsed += clipDuration;
+      frame = nextFrame;
+      onProgress(index + 1, 0, shots.length);
+    }
+    return { clips, timeline, elapsed };
+  }
+  let rendered;
+  try {
+    rendered = await renderShots(encoderMode);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (
+      encoderMode === "ffmpeg" ||
+      !(error instanceof gpuRenderer.GpuFallbackError)
+    )
+      throw error;
+    encoderMode = "ffmpeg";
+    rendered = await renderShots(encoderMode);
+  }
+  const { clips, timeline, elapsed } = rendered;
   const narrationFile = path.join(jobDir, "narration.wav");
   if (shortTour) {
     const filters = audio.map(
@@ -1947,16 +1981,6 @@ async function render(
         job.scenes[0];
     const caption = "cover.ass";
     const label = job.sample ? "独立测试场景，非在售房源" : "";
-    await fs.writeFile(
-      path.join(jobDir, caption),
-      presentation.decorate(
-        subtitles({ duration: 1, captions: [] }, width, height, label, 0),
-        null,
-        width,
-        height,
-        presentation.card(job, "cover"),
-      ),
-    );
     const spatialCover =
       spatialClips?.[
         audio.findIndex(
@@ -1964,43 +1988,80 @@ async function render(
             segment.sceneId === scene.id && segment.kind !== "opening",
         )
       ];
-    const coverSource = spatialCover
-      ? null
-      : await source(
-          ownerDir,
-          scene,
-          c.resolution === "720p" ? 1024 : 1536,
-          signal,
-        );
-    const base = spatialCover
-      ? `select=eq(n\\,0),scale=${width}:${height},setsar=1`
-      : projection(
-          coverSource.input,
+    let covered = false;
+    if (encoderMode !== "ffmpeg" && !spatialCover) {
+      try {
+        const bytes = await gpuRenderer.renderFrame({
+          source: await frameSource(ownerDir, scene, signal),
           width,
           height,
           hFov,
-          scene.yaw,
-          scene.pitch ?? 0,
-        );
-    await run(
-      ffmpeg(),
-      [
-        "-v",
-        "error",
-        "-y",
-        "-i",
-        spatialCover?.file || coverSource.file,
-        "-map",
-        "0:V:0",
-        "-vf",
-        [base, `ass=${caption}`].join(","),
-        "-frames:v",
-        "1",
-        "cover.jpg",
-      ],
-      jobDir,
-      signal,
-    );
+          yaw: scene.yaw,
+          pitch: scene.pitch ?? 0,
+          overlayPlan: buildCoverOverlayPlan({
+            width,
+            height,
+            label,
+            card: presentation.card(job, "cover"),
+          }),
+          signal,
+        });
+        await fs.writeFile(path.join(jobDir, "cover.jpg"), bytes, { signal });
+        covered = true;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!(error instanceof gpuRenderer.GpuFallbackError)) throw error;
+      }
+    }
+    if (!covered) {
+      await fs.writeFile(
+        path.join(jobDir, caption),
+        presentation.decorate(
+          subtitles({ duration: 1, captions: [] }, width, height, label, 0),
+          null,
+          width,
+          height,
+          presentation.card(job, "cover"),
+        ),
+      );
+      const coverSource = spatialCover
+        ? null
+        : await source(
+            ownerDir,
+            scene,
+            c.resolution === "720p" ? 1024 : 1536,
+            signal,
+          );
+      const base = spatialCover
+        ? `select=eq(n\\,0),scale=${width}:${height},setsar=1`
+        : projection(
+            coverSource.input,
+            width,
+            height,
+            hFov,
+            scene.yaw,
+            scene.pitch ?? 0,
+          );
+      await run(
+        ffmpeg(),
+        [
+          "-v",
+          "error",
+          "-y",
+          "-i",
+          spatialCover?.file || coverSource.file,
+          "-map",
+          "0:V:0",
+          "-vf",
+          [base, `ass=${caption}`].join(","),
+          "-frames:v",
+          "1",
+          "cover.jpg",
+        ],
+        jobDir,
+        signal,
+      );
+    }
   } else if (!listingFrame)
     await run(
       ffmpeg(),
