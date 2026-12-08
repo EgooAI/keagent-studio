@@ -2,6 +2,7 @@ const { panDuration } = require("../production/shot-framing.mjs");
 const stationViews = require("../production/station-views.cjs");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
+const { linkOrCopy } = require("./cas-link.cjs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const domain = require("./domain.cjs");
@@ -618,7 +619,7 @@ class PanoramaWorkflow {
         await fsp.mkdir(cache, { recursive: true });
         const pending = path.join(cache, crypto.randomUUID() + ".part.mp4");
         try {
-          await fsp.copyFile(file, pending);
+          await linkOrCopy(file, pending);
           await fsp.rename(pending, path.join(cache, id + ".mp4"));
         } finally {
           await fsp.rm(pending, { force: true });

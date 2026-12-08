@@ -42,6 +42,7 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
     let active = true;
     let pending = false;
     let fullCheckQueued = false;
+    let sseHealthy = false;
     let cachedUser: SessionUser | null = null;
     let resumeTimer: ReturnType<typeof setTimeout>;
     const invalidate = (event?: Event) => {
@@ -129,11 +130,18 @@ export default function LoginGate({ children }: { children?: ReactNode }) {
     }
     void check();
     const timer = setInterval(() => {
+      if (
+        window.desktop &&
+        (document.visibilityState === "hidden" || sseHealthy)
+      )
+        return;
       void check(true);
     }, 15000);
     const fullCheck = () => void check();
     const sseState = (event: Event) => {
-      if ((event as CustomEvent).detail?.state === "degraded") fullCheck();
+      const detail = (event as CustomEvent).detail;
+      sseHealthy = detail?.healthy === true;
+      if (detail?.state === "degraded") fullCheck();
     };
     const visible = () => {
       if (document.visibilityState === "visible") void check();

@@ -17,6 +17,7 @@ const {
   copyOpening,
 } = require("./opening-source.cjs");
 const fs = require("node:fs/promises");
+const { linkOrCopy } = require("./cas-link.cjs");
 const { createReadStream } = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
@@ -984,7 +985,13 @@ async function ffmpegSpeechTiming(file, cwd, signal, threshold, gap) {
   return speechGaps(length, metadataSilences(data, length), gap);
 }
 
-async function trimBreaths(input, output, cwd, signal) {
+async function trimBreaths(
+  input,
+  output,
+  cwd,
+  signal,
+  { immutable = false } = {},
+) {
   // Only cut the quiet core. A low-energy consonant below -32 dB must survive.
   const wav = await readMonoPcm(input, cwd, signal);
   let timing, quiet;
@@ -1025,7 +1032,7 @@ async function trimBreaths(input, output, cwd, signal) {
   }
   if (from === 0) {
     await writeAudioAtomically(path.resolve(cwd, output), signal, (temp) =>
-      fs.copyFile(path.resolve(cwd, input), temp),
+      linkOrCopy(path.resolve(cwd, input), temp, { immutable }),
     );
     return timing.duration;
   }
@@ -1189,9 +1196,11 @@ async function synthesizePaced(
     paceFlights.set(slot, nativeFlight);
     const native = await nativeFlight;
     for (const name of new Set(native.captions.map((cue) => cue.file)))
-      await fs.copyFile(path.join(rawDir, name), path.join(stage, name));
+      await linkOrCopy(path.join(rawDir, name), path.join(stage, name));
     const lengths = await mapAudio(native.captions, signal, (cue, i, batch) =>
-      trimBreaths(cue.file, `breath-${i}.wav`, stage, batch),
+      trimBreaths(cue.file, `breath-${i}.wav`, stage, batch, {
+        immutable: true,
+      }),
     );
     const trimmed = lengths.reduce((sum, length) => sum + length, 0);
     const {

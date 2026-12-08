@@ -208,6 +208,7 @@ function registerAuth(
   let lastSessionData;
   let lastReportedPendingWork;
   let sessionFlight;
+  let sessionTimer;
   let shuttingDown = false;
   function broadcast(channel, payload) {
     for (const win of require("electron").BrowserWindow.getAllWindows())
@@ -270,7 +271,7 @@ function registerAuth(
   });
   async function onlineSession() {
     // Cold-start consumers share the renderer's pending device and session check.
-    if (!verifiedUserId && sessionFlight) return sessionFlight;
+    if (!verifiedUserId && sessionFlight) return sessionFlight.pending;
     return (await request("/v1/session")).data;
   }
   async function verifiedSessionIdentity() {
@@ -357,7 +358,12 @@ function registerAuth(
     : crypto.randomUUID();
   if (!fs.existsSync(installationFile))
     fs.writeFileSync(installationFile, installation, { mode: 0o600 });
+  function stopSessionTimer() {
+    clearInterval(sessionTimer);
+    sessionTimer = undefined;
+  }
   function clearAccess() {
+    stopSessionTimer();
     startupCache.clear();
     eventStream.stop();
     etagCache.clear();
@@ -565,26 +571,28 @@ function registerAuth(
             win.webContents.send("credits:problem", data.error.code);
         }
       }
-      const expired = [
-        "DEVICE_REPLACED",
-        "ACCOUNT_DISABLED",
-        "ACCOUNT_ARCHIVED",
-        "PASSWORD_CHANGED",
-      ].includes(data.error?.code);
-      if (expired && token) broadcast("identity:expired", data.error.message);
-      else if (
-        route === "/api/auth/token" &&
-        response.status === 401 &&
-        verifiedUserId
-      )
-        broadcast("identity:expired", data.error?.message || "请重新登录");
-      if (response.status === 401 || expired) clear();
-      else if (
-        business &&
-        response.status === 403 &&
-        (route === "/v1/session" || route === "/v1/devices/register")
+      const expired =
+        (verifiedUserId && data.error?.code === "DEVICE_REVOKED") ||
+        [
+          "DEVICE_REPLACED",
+          "ACCOUNT_DISABLED",
+          "ACCOUNT_ARCHIVED",
+          "PASSWORD_CHANGED",
+        ].includes(data.error?.code);
+      if (
+        response.status === 401 ||
+        expired ||
+        (response.status === 403 &&
+          (route === "/v1/session" ||
+            (verifiedUserId && route === "/v1/devices/register")))
       ) {
-        if (verifiedUserId || route === "/v1/session") clear();
+        const notify = verifiedUserId || (expired && token);
+        clear();
+        if (notify)
+          broadcast(
+            "identity:expired",
+            data.error?.message || data.message || "请重新登录",
+          );
       }
       throw Object.assign(
         new Error(data.error?.message || data.message || "服务请求失败"),
@@ -603,6 +611,10 @@ function registerAuth(
       lastSessionData = data;
       startupCache.write(deviceId, data);
       offlineSince = undefined;
+      if (!shuttingDown && token && !sessionTimer) {
+        sessionTimer = setInterval(backgroundSessionTick, 15000);
+        sessionTimer.unref?.();
+      }
       if (workflow.stores) {
         if (!shuttingDown && verifiedUserId && token)
           eventStream.start(generation);
@@ -637,6 +649,99 @@ function registerAuth(
       save();
     }
     return { data, next };
+  }
+  function hasPendingWork() {
+    return Boolean(
+      workflow.active?.size ||
+      workflow.queue?.preparing?.size ||
+      workflow.queue?.rendering ||
+      library.uploading,
+    );
+  }
+  function backgroundSessionTick() {
+    if (shuttingDown || !token || !verifiedUserId || sessionFlight) return;
+    void session(true);
+  }
+  async function checkSession(background) {
+    const generation = identityGeneration;
+    const pendingWork = hasPendingWork();
+    const verify =
+      !background ||
+      !eventStream.isHealthy() ||
+      !verifiedUserId ||
+      lastSessionData?.userId !== verifiedUserId;
+    if (sessionFlight) {
+      if (
+        sessionFlight.pendingWork === pendingWork &&
+        (!verify || sessionFlight.verify)
+      )
+        return sessionFlight.pending;
+      // Finish an older report before sending a new state or a stronger check.
+      await sessionFlight.pending;
+      if (shuttingDown || generation !== identityGeneration)
+        throw new Error("登录状态已变更");
+      return checkSession(background);
+    }
+    if (!verify && pendingWork === lastReportedPendingWork) {
+      offlineSince = undefined;
+      return lastSessionData;
+    }
+    const check = async () => {
+      await request("/v1/devices/register", {
+        id: deviceId,
+        name: require("node:os").hostname(),
+        platform: process.platform,
+        pendingWork,
+      });
+      if (shuttingDown || generation !== identityGeneration)
+        throw new Error("登录状态已变更");
+      lastReportedPendingWork = pendingWork;
+      if (!verify && eventStream.isHealthy()) {
+        offlineSince = undefined;
+        return lastSessionData;
+      }
+      return (await request("/v1/session")).data;
+    };
+    const flight = { pendingWork, verify, pending: check() };
+    sessionFlight = flight;
+    try {
+      return await flight.pending;
+    } finally {
+      if (sessionFlight === flight) sessionFlight = undefined;
+    }
+  }
+  async function session(background) {
+    if (!token) return { error: { status: 401, message: "请重新登录" } };
+    const generation = identityGeneration;
+    try {
+      return await checkSession(background);
+    } catch (error) {
+      if (
+        generation === identityGeneration &&
+        verifiedUserId &&
+        (!error.status || error.status >= 500 || error.status === 408)
+      ) {
+        offlineSince ??= Date.now();
+        if (Date.now() - offlineSince >= 24 * 3600_000 && !localWorkPending()) {
+          const message = "长时间未能验证身份，请联网后重新登录";
+          clear();
+          broadcast("identity:expired", message);
+          return { error: { status: 401, message } };
+        }
+      }
+      if (generation === identityGeneration && error.status === 403) {
+        const notify = verifiedUserId;
+        clear();
+        if (notify) broadcast("identity:expired", error.message);
+      }
+      // Electron discards custom fields on exceptions crossing IPC.
+      return {
+        error: {
+          status: error.status || 0,
+          message: formatUserError(error, "暂时无法验证登录状态，请稍后重试"),
+        },
+      };
+    }
   }
   const commands = new Set([
     "saveDraft",
@@ -1101,6 +1206,7 @@ function registerAuth(
           id: deviceId,
           name: require("node:os").hostname(),
           platform: process.platform,
+          pendingWork: hasPendingWork(),
         };
         const register = async (takeover = false) => {
           const send = () =>
@@ -1138,6 +1244,7 @@ function registerAuth(
           await register(true);
         }
         save();
+        lastReportedPendingWork = registration.pendingWork;
       } catch (error) {
         try {
           await request("/api/auth/sign-out", {});
@@ -1149,77 +1256,17 @@ function registerAuth(
       return (await request("/v1/session")).data;
     }
     if (method === "session") {
-      if (!token) return { error: { status: 401, message: "请重新登录" } };
-      const generation = identityGeneration;
-      // Serialize reports from multiple windows so pendingWork reaches the server in order.
-      const check = async () => {
-        if (generation !== identityGeneration)
-          throw Object.assign(new Error("登录状态已变更"), { status: 401 });
-        const pendingWork = Boolean(
-          workflow.active?.size ||
-          workflow.queue?.preparing?.size ||
-          workflow.queue?.rendering ||
-          library.uploading,
-        );
-        const reuse =
-          args[0]?.background === true &&
-          eventStream.isHealthy() &&
-          verifiedUserId &&
-          lastSessionData?.userId === verifiedUserId;
-        if (reuse && pendingWork === lastReportedPendingWork) {
-          offlineSince = undefined;
-          return lastSessionData;
-        }
-        await request("/v1/devices/register", {
-          id: deviceId,
-          name: require("node:os").hostname(),
-          platform: process.platform,
-          pendingWork,
-        });
-        if (generation !== identityGeneration)
-          throw new Error("登录状态已变更");
-        lastReportedPendingWork = pendingWork;
-        if (reuse && eventStream.isHealthy()) {
-          offlineSince = undefined;
-          return lastSessionData;
-        }
-        return (await request("/v1/session")).data;
-      };
-      const flight = sessionFlight ? sessionFlight.then(check, check) : check();
-      sessionFlight = flight;
-      try {
-        return await flight;
-      } catch (error) {
-        if (
-          generation === identityGeneration &&
-          verifiedUserId &&
-          (!error.status || error.status >= 500 || error.status === 408)
-        ) {
-          offlineSince ??= Date.now();
-          if (
-            Date.now() - offlineSince >= 24 * 3600_000 &&
-            !localWorkPending()
-          ) {
-            clear();
-            return {
-              error: {
-                status: 401,
-                message: "长时间未能验证身份，请联网后重新登录",
-              },
-            };
-          }
-        }
-        if (generation === identityGeneration && error.status === 403) clear();
-        // Electron discards custom fields on exceptions crossing IPC.
-        return {
-          error: {
-            status: error.status || 0,
-            message: formatUserError(error, "暂时无法验证登录状态，请稍后重试"),
-          },
-        };
-      } finally {
-        if (sessionFlight === flight) sessionFlight = undefined;
-      }
+      const background = args[0]?.background === true;
+      const result = await session(background);
+      // A newly opened renderer may have missed the stream's ready event.
+      if (
+        !background &&
+        result?.userId &&
+        eventStream.isHealthy() &&
+        !event.sender.isDestroyed()
+      )
+        event.sender.send("desktop:sse-state", eventStream.status());
+      return result;
     }
     if (!token) throw new Error("请重新登录");
     if (method === "voice.prepare" && selectedFiles?.length === 1) {
@@ -1702,6 +1749,7 @@ function registerAuth(
   return {
     shutdown() {
       shuttingDown = true;
+      stopSessionTimer();
       eventBus.stop();
       eventStream.stop();
       const pending = [...workflow.active.values()].map((job) => job.promise);

@@ -50,6 +50,9 @@ function desktopIdentity(beikeRoot?: string, withStores = false) {
       URL,
       URLSearchParams,
       AbortSignal,
+      setInterval,
+      clearInterval,
+      Date,
       fetch,
       require: (name: string) => {
         if (name === "electron")
@@ -141,7 +144,14 @@ function desktopIdentity(beikeRoot?: string, withStores = false) {
     ([channel]) => channel === "identity:request",
   )![1];
   const frame = { url: "http://127.0.0.1:5173" };
-  const event = { senderFrame: frame, sender: { mainFrame: frame } };
+  const event = {
+    senderFrame: frame,
+    sender: { mainFrame: frame, isDestroyed: () => false, send },
+  };
+  if (!withStores)
+    onTestFinished(async () => {
+      await identity.shutdown();
+    });
   return {
     cacheFile,
     seedCache: () =>
@@ -675,6 +685,8 @@ async function streamingIdentity() {
       );
     if (route === "/v1/session") return Response.json(sessionSummary);
     if (route === "/v1/devices/register") return Response.json({});
+    if (route === "/v1/devices/release" || route === "/api/auth/sign-out")
+      return Response.json({});
     throw new Error("Unexpected endpoint " + route);
   });
   const call = (method: string, ...args: unknown[]) =>
@@ -783,6 +795,108 @@ it("reuses the verified background session and reports each pendingWork transiti
   await call("session");
   expect(routes()).toEqual(["/v1/devices/register", "/v1/session"]);
 });
+
+it("reports pending work once from the main timer and stays idle between changes", async () => {
+  const { emit, fetch, routes, active } = await streamingIdentity();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(routes()).toEqual([]);
+  await emit("ready");
+  active.set("job", {});
+  await vi.advanceTimersByTimeAsync(14999);
+  expect(routes()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(routes()).toEqual(["/v1/devices/register"]);
+  expect(JSON.parse(fetch.mock.calls[0][1].body).pendingWork).toBe(true);
+  await vi.advanceTimersByTimeAsync(15000);
+  expect(routes()).toEqual(["/v1/devices/register"]);
+});
+
+it.each([401, 403])(
+  "expires a degraded session on HTTP %i from the main timer",
+  async (status) => {
+    const {
+      controllers,
+      call,
+      identity,
+      fetch,
+      routes,
+      send,
+      cacheFile,
+      clearMediaCache,
+      unlinkSync,
+    } = await streamingIdentity();
+    controllers[0].close();
+    fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(send).toHaveBeenCalledWith("desktop:sse-state", {
+      healthy: false,
+      state: "degraded",
+    });
+    fetch.mockClear();
+    const denied = () => Response.json({ message: "expired" }, { status });
+    fetch
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(denied());
+    // A 401 first gets the normal JWT renewal and one retry.
+    if (status === 401)
+      fetch
+        .mockResolvedValueOnce(Response.json({ token: "renewed" }))
+        .mockResolvedValueOnce(denied());
+    expect(existsSync(cacheFile)).toBe(true);
+    await vi.advanceTimersByTimeAsync(14000);
+    expect(routes()).toEqual([
+      "/v1/devices/register",
+      "/v1/session",
+      ...(status === 401 ? ["/api/auth/token", "/v1/session"] : []),
+    ]);
+    expect(existsSync(cacheFile)).toBe(false);
+    expect(clearMediaCache).toHaveBeenCalledOnce();
+    expect(unlinkSync).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith("identity:expired", expect.any(String));
+    expect(await call("session-cache")).toBeNull();
+    await expect(identity.previewIdentity()).rejects.toMatchObject({
+      status: 401,
+    });
+    fetch.mockClear();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(routes()).toEqual([]);
+  },
+);
+
+it("shares a slow main-process session check across timer ticks and renderer checks", async () => {
+  const { controllers, fetch, routes, call } = await streamingIdentity();
+  controllers[0].close();
+  fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await vi.advanceTimersByTimeAsync(1000);
+  fetch.mockClear();
+  let finish!: (response: Response) => void;
+  fetch.mockResolvedValueOnce(Response.json({})).mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await vi.advanceTimersByTimeAsync(14000);
+  const checks = [call("session", { background: true }), call("session")];
+  await vi.advanceTimersByTimeAsync(30000);
+  finish(Response.json(sessionSummary));
+  expect(await Promise.all(checks)).toEqual([sessionSummary, sessionSummary]);
+  expect(routes()).toEqual(["/v1/devices/register", "/v1/session"]);
+});
+
+it.each(["shutdown", "logout"])(
+  "removes the main heartbeat on %s",
+  async (action) => {
+    const { call, identity, fetch, routes, active } = await streamingIdentity();
+    if (action === "shutdown") await identity.shutdown();
+    else await call("logout");
+    expect(vi.getTimerCount()).toBe(0);
+    fetch.mockClear();
+    active.set("job", {});
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(routes()).toEqual([]);
+  },
+);
 
 it("refreshes the cached JWT on a server reconnect and locks all windows if renewal is rejected", async () => {
   const { emit, fetch, routes, send, identity } = await streamingIdentity();

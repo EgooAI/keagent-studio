@@ -319,7 +319,7 @@ function createWindow() {
         : process.platform === "darwin",
     backgroundColor: "#060913",
     webPreferences: {
-      backgroundThrottling: false,
+      backgroundThrottling: true,
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
