@@ -12,6 +12,12 @@ const {
   parseWavInfo,
   duration,
   concatAudio,
+  isPureJsAudioEnabled,
+  speechTiming,
+  trimBreaths,
+  joinTransition,
+  shortTourCaptions,
+  run,
   synthesize,
 } = require("./media.cjs");
 
@@ -54,6 +60,186 @@ describe("PCM narration", () => {
       Buffer.concat([wave.subarray(0, 36), metadata, wave.subarray(36)]),
     );
   }
+  it("recognizes the audio rollback flag", () => {
+    expect(isPureJsAudioEnabled({})).toBe(true);
+    for (const value of ["0", "false", "OFF", " No "])
+      expect(isPureJsAudioEnabled({ KEAGENT_PURE_JS_AUDIO: value })).toBe(
+        false,
+      );
+    expect(isPureJsAudioEnabled({ KEAGENT_PURE_JS_AUDIO: "1" })).toBe(true);
+  });
+
+  it("times, trims, splits captions, joins transitions and synthesizes paced audio with zero child processes", async () => {
+    disableMediaTools();
+    vi.stubEnv("KEAGENT_PURE_JS_AUDIO", "1");
+    const spawn = vi.spyOn(
+      require("node:child_process").ChildProcess.prototype,
+      "spawn",
+    );
+    const signal = new AbortController().signal;
+    const name = "开场 'take 1'.wav";
+    // 400 ms voiced, 300 ms quiet, 300 ms voiced.
+    const pcm = Buffer.alloc(48000);
+    pcm.fill(Buffer.from([0, 32]), 0, 19200);
+    pcm.fill(Buffer.from([0, 32]), 33600);
+    await withMetadata(name, pcm);
+    expect(await speechTiming(name, dir, signal)).toMatchObject({
+      duration: 1,
+      silences: [{ start: 0.4, end: 0.7 }],
+      voicedSeconds: expect.closeTo(0.7, 6),
+    });
+    expect(await trimBreaths(name, "cut.wav", dir, signal)).toBe(0.84);
+    const captions = [
+      { text: "卫生间也有窗，热水器和淋浴喷头都齐。", start: 0, end: 1 },
+    ];
+    const short = await shortTourCaptions(
+      { audio: name, captions },
+      dir,
+      signal,
+    );
+    expect(short).toHaveLength(2);
+    expect(short[1].start).toBeCloseTo(0.62, 6);
+    await expect(
+      joinTransition(
+        { audio: "../outside.wav" },
+        { audio: name },
+        "combined.wav",
+        dir,
+        signal,
+      ),
+    ).rejects.toThrow("音频缓存文件名无效");
+    await joinTransition(
+      { audio: name },
+      { audio: "cut.wav" },
+      local("combined.wav"),
+      dir,
+      signal,
+    );
+    expect((await fs.readFile(local("combined.wav"))).subarray(44)).toEqual(
+      Buffer.concat([pcm, (await fs.readFile(local("cut.wav"))).subarray(44)]),
+    );
+    const result = await synthesize(
+      { kind: "narration", text: "甲乙。丙丁。" },
+      { ...config, pace: { targetCps: 2 / 0.84, baseCps: 2, speaker: "v" } },
+      dir,
+      signal,
+      vi.fn().mockResolvedValue({ pcm: pcm.toString("base64") }),
+    );
+    expect(result.paceMetrics).toMatchObject({
+      trimmedSeconds: 1.68,
+      tempo: 1,
+    });
+    expect(await duration(result.audio, dir, signal)).toBe(1.68);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("writes trimmed mono PCM at its original sample rate", async () => {
+    disableMediaTools();
+    const pcm = Buffer.alloc(32000);
+    pcm.fill(Buffer.from([128, 32]), 16000);
+    await writePcmWav(local("16k.wav"), pcm);
+    const wave = await fs.readFile(local("16k.wav"));
+    wave.writeUInt32LE(16000, 24);
+    wave.writeUInt32LE(32000, 28);
+    await fs.writeFile(local("16k.wav"), wave);
+    const seconds = await trimBreaths("16k.wav", "cut.wav", dir);
+    expect(seconds).toBe(0.53);
+    expect(await parseWavInfo(local("cut.wav"))).toMatchObject({
+      sampleRate: 16000,
+      byteRate: 32000,
+      dataOffset: 44,
+      duration: seconds,
+    });
+  });
+
+  it("atomically copies uncut PCM including its metadata", async () => {
+    disableMediaTools();
+    const input = local("uncut.wav"),
+      output = local("cut.wav");
+    await withMetadata("uncut.wav", Buffer.alloc(12, 100));
+    await writePcmWav(output, Buffer.from([42, 0]));
+    const previous = await fs.readFile(output);
+    vi.spyOn(fs, "copyFile").mockImplementationOnce(async (_input, temp) => {
+      await fs.writeFile(temp, "partial");
+      throw Error("copy failed");
+    });
+    await expect(trimBreaths(input, output, dir)).rejects.toThrow(
+      "copy failed",
+    );
+    expect(await fs.readFile(output)).toEqual(previous);
+    expect((await fs.readdir(dir)).sort()).toEqual(["cut.wav", "uncut.wav"]);
+    expect(await trimBreaths(input, output, dir)).toBe(6 / 24000);
+    expect(await fs.readFile(output)).toEqual(await fs.readFile(input));
+  });
+
+  it
+    .skipIf(!process.env.FFMPEG_PATH || !process.env.FFPROBE_PATH)
+    .each(["flag off", "8-bit", "stereo", "truncated", "MP3"])(
+    "uses FFmpeg for all four operations with %s input",
+    async (format) => {
+      vi.stubEnv("KEAGENT_PURE_JS_AUDIO", format === "flag off" ? "0" : "1");
+      const name = format === "MP3" ? "source.mp3" : "source.wav";
+      await run(
+        process.env.FFMPEG_PATH,
+        [
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=420:sample_rate=24000:duration=1",
+          "-af",
+          "volume=0:enable='between(t,0.3,0.7)'",
+          "-ac",
+          format === "stereo" ? "2" : "1",
+          "-c:a",
+          format === "MP3"
+            ? "libmp3lame"
+            : format === "8-bit"
+              ? "pcm_u8"
+              : "pcm_s16le",
+          name,
+        ],
+        dir,
+      );
+      if (format === "truncated")
+        await fs.truncate(local(name), (await fs.stat(local(name))).size - 48);
+      const spawn = vi.spyOn(
+        require("node:child_process").ChildProcess.prototype,
+        "spawn",
+      );
+      const ffmpegCalls = () =>
+        spawn.mock.calls.filter(
+          ([opts]) =>
+            (opts as { file: string }).file === process.env.FFMPEG_PATH,
+        ).length;
+      const timing = await speechTiming(name, dir);
+      expect(
+        timing.silences.filter(
+          (g: { start: number; end: number }) => g.end - g.start > 0.25,
+        ),
+      ).toHaveLength(1);
+      expect(ffmpegCalls()).toBe(1);
+      spawn.mockClear();
+      expect(await trimBreaths(name, "cut.wav", dir)).toBeLessThan(
+        timing.duration,
+      );
+      expect(ffmpegCalls()).toBe(3);
+      spawn.mockClear();
+      const captions = [
+        { text: "卫生间也有窗，热水器和淋浴喷头都齐。", start: 0, end: 1 },
+      ];
+      expect(
+        await shortTourCaptions({ audio: name, captions }, dir),
+      ).toHaveLength(2);
+      expect(ffmpegCalls()).toBe(1);
+      spawn.mockClear();
+      await joinTransition({ audio: name }, { audio: name }, "joined.wav", dir);
+      expect(ffmpegCalls()).toBe(1);
+      expect(await duration("joined.wav", dir)).toBeCloseTo(2, 2);
+    },
+  );
+
   it("reads PCM chunks with metadata and concatenates just their samples without media tools", async () => {
     disableMediaTools();
     const first = Buffer.from([0, 128, 255, 127]);

@@ -123,7 +123,10 @@ async function probe(file, cwd, signal, format) {
   );
 }
 const maxPcmBytes = 0xffffffff - 36;
-function pcmWavHeader(size) {
+function isPureJsAudioEnabled(env = process.env) {
+  return !/^(0|false|off|no)$/i.test(env.KEAGENT_PURE_JS_AUDIO?.trim());
+}
+function pcmWavHeader(size, sampleRate = 24000) {
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
   header.writeUInt32LE(36 + size, 4);
@@ -131,8 +134,8 @@ function pcmWavHeader(size) {
   header.writeUInt32LE(16, 16);
   header.writeUInt16LE(1, 20);
   header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(24000, 24);
-  header.writeUInt32LE(48000, 28);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28);
   header.writeUInt16LE(2, 32);
   header.writeUInt16LE(16, 34);
   header.write("data", 36);
@@ -149,7 +152,7 @@ async function writePcmWav(file, pcm, signal) {
   );
   await fs.writeFile(file, [pcmWavHeader(pcm.length), pcm], { signal });
 }
-async function parseWavInfo(filePath) {
+async function parseWavInfo(filePath, { readMonoPcm = false, signal } = {}) {
   let file;
   try {
     file = await fs.open(filePath, "r");
@@ -194,8 +197,33 @@ async function parseWavInfo(filePath) {
       }
     }
     if (!format || !data || data.dataSize % format.blockAlign) return null;
-    return { ...format, ...data, duration: data.dataSize / format.byteRate };
+    const duration = data.dataSize / format.byteRate;
+    const info = { ...format, ...data, duration };
+    if (!readMonoPcm) return info;
+    if (
+      format.bitsPerSample !== 16 ||
+      format.channels !== 1 ||
+      duration <= 0 ||
+      duration > 600
+    )
+      return null;
+    const pcm = Buffer.allocUnsafe(data.dataSize);
+    let offset = 0;
+    while (offset < pcm.length) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await file.read(
+        pcm,
+        offset,
+        pcm.length - offset,
+        data.dataOffset + offset,
+      );
+      if (!bytesRead) return null;
+      offset += bytesRead;
+    }
+    signal?.throwIfAborted();
+    return { ...info, pcm };
   } catch {
+    signal?.throwIfAborted();
     return null;
   } finally {
     await file?.close();
@@ -330,40 +358,7 @@ async function concatAudio(files, output, cwd, signal) {
     files.every((f) => /^[a-z0-9-]+\.wav$/.test(f)),
     "音频缓存文件名无效",
   );
-  const inputs = [];
-  let total = 0;
-  for (const name of files) {
-    signal?.throwIfAborted();
-    const file = path.join(cwd, name);
-    const info = await parseWavInfo(file);
-    if (
-      info?.sampleRate !== 24000 ||
-      info.bitsPerSample !== 16 ||
-      info.channels !== 1
-    )
-      break;
-    inputs.push({ file, ...info });
-    total += info.dataSize;
-  }
-  signal?.throwIfAborted();
-  if (inputs.length === files.length && total > 0 && total <= maxPcmBytes) {
-    async function* chunks() {
-      yield pcmWavHeader(total);
-      for (const { file, dataOffset, dataSize } of inputs) {
-        if (!dataSize) continue;
-        const stream = createReadStream(file, {
-          start: dataOffset,
-          end: dataOffset + dataSize - 1,
-          signal,
-        });
-        yield* stream;
-        ensure(stream.bytesRead === dataSize, "音频缓存文件不完整");
-      }
-    }
-    return writeAudioAtomically(path.resolve(cwd, output), signal, (temp) =>
-      fs.writeFile(temp, chunks(), { signal }),
-    );
-  }
+  if (await concatPcmWavs(files, output, cwd, signal)) return;
   const list = `${path.basename(output)}.ffconcat`;
   await fs.writeFile(
     path.join(cwd, list),
@@ -392,6 +387,44 @@ async function concatAudio(files, output, cwd, signal) {
     cwd,
     signal,
   );
+}
+async function concatPcmWavs(files, output, cwd, signal) {
+  const inputs = [];
+  let total = 0;
+  for (const name of files) {
+    signal?.throwIfAborted();
+    const file = path.resolve(cwd, name);
+    const info = await parseWavInfo(file);
+    if (
+      info?.sampleRate !== 24000 ||
+      info.bitsPerSample !== 16 ||
+      info.channels !== 1
+    )
+      return false;
+    inputs.push({ file, ...info });
+    total += info.dataSize;
+  }
+  signal?.throwIfAborted();
+  if (total > 0 && total <= maxPcmBytes) {
+    async function* chunks() {
+      yield pcmWavHeader(total);
+      for (const { file, dataOffset, dataSize } of inputs) {
+        if (!dataSize) continue;
+        const stream = createReadStream(file, {
+          start: dataOffset,
+          end: dataOffset + dataSize - 1,
+          signal,
+        });
+        yield* stream;
+        ensure(stream.bytesRead === dataSize, "音频缓存文件不完整");
+      }
+    }
+    await writeAudioAtomically(path.resolve(cwd, output), signal, (temp) =>
+      fs.writeFile(temp, chunks(), { signal }),
+    );
+    return true;
+  }
+  return false;
 }
 function openingDuration(info) {
   const video = info?.streams?.find(
@@ -807,8 +840,130 @@ async function openingAudio(file, id, cwd, signal) {
   }
   return { duration, audio };
 }
-// Pad the detector input so even a silent tail produces an end marker.
+function readMonoPcm(file, cwd, signal) {
+  signal?.throwIfAborted();
+  if (!isPureJsAudioEnabled()) return null;
+  return parseWavInfo(path.resolve(cwd, file), { readMonoPcm: true, signal });
+}
+
+function detectPcmSilences(
+  pcmBytes,
+  sampleRate,
+  thresholdDb,
+  minDetectSec,
+  { padSec = 0 } = {},
+) {
+  return scanPcmSilences(
+    pcmBytes,
+    sampleRate,
+    [thresholdDb],
+    minDetectSec,
+    padSec,
+  )[0];
+}
+
+function scanPcmSilences(
+  pcmBytes,
+  sampleRate,
+  thresholds,
+  minDetectSec,
+  padSec,
+) {
+  // silencedetect quantizes its amplitude threshold to s16, then compares strictly.
+  const detectors = thresholds.map((db) => ({
+    limit: Math.trunc(32767 * 10 ** (db / 20)),
+    start: 0,
+    silences: [],
+  }));
+  const samples = pcmBytes.length / 2;
+  // FFmpeg parses duration options in whole microseconds before rescaling to frames.
+  const frames = (seconds) =>
+    Math.round((Math.trunc(seconds * 1e6) * sampleRate) / 1e6);
+  const minimum = Math.max(1, frames(minDetectSec));
+  function finish({ start, silences }, end) {
+    if (end - start >= minimum)
+      silences.push({ start: start / sampleRate, end: end / sampleRate });
+  }
+  for (let i = 0; i < samples; i++) {
+    const magnitude = Math.abs(pcmBytes.readInt16LE(i * 2));
+    for (const detector of detectors) {
+      if (magnitude < detector.limit) continue;
+      if (i > detector.start) finish(detector, i);
+      detector.start = i + 1;
+    }
+  }
+  // Account for apad's zero samples without allocating or scanning them.
+  return detectors.map((detector) => {
+    finish(detector, samples + (detector.limit > 0 ? frames(padSec) : 0));
+    return detector.silences;
+  });
+}
+
+function metadataSilences(data, eof) {
+  const silences = [];
+  let start;
+  for (const [, mark, value] of data.matchAll(
+    /lavfi\.silence_(start|end)=([\d.]+)/g,
+  )) {
+    if (mark === "start") start = Number(value);
+    else if (start !== undefined) {
+      silences.push({ start, end: Number(value) });
+      start = undefined;
+    }
+  }
+  if (start !== undefined && eof !== undefined)
+    silences.push({ start, end: eof });
+  return silences;
+}
+
+function speechGaps(length, detected, gap) {
+  const silences = [];
+  for (const { start, end: detectedEnd } of detected) {
+    const end = Math.min(length, detectedEnd);
+    if (
+      end > start &&
+      (start < 0.001 || end >= length - 0.001 || end - start >= gap)
+    )
+      silences.push({ start, end });
+  }
+  return {
+    duration: length,
+    silences,
+    voicedSeconds: Math.max(
+      0,
+      length - silences.reduce((s, g) => s + g.end - g.start, 0),
+    ),
+  };
+}
+
+function pcmSpeechTiming(wav, detected, gap) {
+  // endGap historically compares printed FFmpeg timestamps to the exact WAV
+  // duration. Its rounding matters for exact-length gaps and sub-sample EOF gaps.
+  const printed = (t) => Number(t < 1 ? t.toPrecision(6) : t.toFixed(6));
+  return speechGaps(
+    wav.duration,
+    detected.map(({ start, end }) => ({
+      start: printed(start),
+      end: printed(end),
+    })),
+    gap,
+  );
+}
 async function speechTiming(file, cwd, signal, threshold = -30, gap = 0.25) {
+  const wav = await readMonoPcm(file, cwd, signal);
+  if (wav) {
+    const detected = detectPcmSilences(
+      wav.pcm,
+      wav.sampleRate,
+      threshold,
+      0.05,
+      { padSec: 0.35 },
+    );
+    return pcmSpeechTiming(wav, detected, gap);
+  }
+  return ffmpegSpeechTiming(file, cwd, signal, threshold, gap);
+}
+async function ffmpegSpeechTiming(file, cwd, signal, threshold, gap) {
   const length = await duration(file, cwd, signal);
   const data = await run(
     ffmpeg(),
@@ -826,41 +981,29 @@ async function speechTiming(file, cwd, signal, threshold = -30, gap = 0.25) {
     cwd,
     signal,
   );
-  const silences = [];
-  let start;
-  function endGap(end) {
-    if (start === undefined) return;
-    end = Math.min(length, end);
-    if (
-      end > start &&
-      (start < 0.001 || end >= length - 0.001 || end - start >= gap)
-    )
-      silences.push({ start, end });
-    start = undefined;
-  }
-  for (const [, mark, value] of data.matchAll(
-    /lavfi\.silence_(start|end)=([\d.]+)/g,
-  )) {
-    if (mark === "start") start = Number(value);
-    else endGap(Number(value));
-  }
-  endGap(length);
-  return {
-    duration: length,
-    silences,
-    voicedSeconds: Math.max(
-      0,
-      length - silences.reduce((s, g) => s + g.end - g.start, 0),
-    ),
-  };
+  return speechGaps(length, metadataSilences(data, length), gap);
 }
 
 async function trimBreaths(input, output, cwd, signal) {
   // Only cut the quiet core. A low-energy consonant below -32 dB must survive.
-  const [timing, quiet] = await Promise.all([
-    speechTiming(input, cwd, signal, -32, 0.24),
-    speechTiming(input, cwd, signal, -46, 0.05),
-  ]);
+  const wav = await readMonoPcm(input, cwd, signal);
+  let timing, quiet;
+  if (wav) {
+    const [coarse, core] = scanPcmSilences(
+      wav.pcm,
+      wav.sampleRate,
+      [-32, -46],
+      0.05,
+      0.35,
+    );
+    timing = pcmSpeechTiming(wav, coarse, 0.24);
+    quiet = pcmSpeechTiming(wav, core, 0.05);
+  } else {
+    [timing, quiet] = await Promise.all([
+      ffmpegSpeechTiming(input, cwd, signal, -32, 0.24),
+      ffmpegSpeechTiming(input, cwd, signal, -46, 0.05),
+    ]);
+  }
   const pieces = [];
   let from = 0;
   for (const g of quiet.silences) {
@@ -881,10 +1024,44 @@ async function trimBreaths(input, output, cwd, signal) {
     from = right;
   }
   if (from === 0) {
-    await fs.copyFile(path.join(cwd, input), path.join(cwd, output));
+    await writeAudioAtomically(path.resolve(cwd, output), signal, (temp) =>
+      fs.copyFile(path.resolve(cwd, input), temp),
+    );
     return timing.duration;
   }
   if (from < timing.duration) pieces.push([from, timing.duration]);
+  if (wav) {
+    const fadeSamples = Math.round(0.003 * wav.sampleRate);
+    const slices = pieces.map(([start, end]) => {
+      const first = Math.round(start * wav.sampleRate);
+      const last = Math.round(end * wav.sampleRate);
+      const slice = wav.pcm.subarray(first * 2, last * 2);
+      const frames = last - first;
+      for (let i = 0; i < Math.min(frames, fadeSamples); i++) {
+        if (start > 0)
+          slice.writeInt16LE(
+            Math.trunc((slice.readInt16LE(2 * i) * i) / fadeSamples),
+            2 * i,
+          );
+        if (end < wav.duration) {
+          const offset = 2 * (frames - 1 - i);
+          slice.writeInt16LE(
+            Math.trunc((slice.readInt16LE(offset) * (i + 1)) / fadeSamples),
+            offset,
+          );
+        }
+      }
+      return slice;
+    });
+    const size = slices.reduce((sum, slice) => sum + slice.length, 0);
+    ensure(size > 0, "配音为空或超过10分钟");
+    await writeAudioAtomically(path.resolve(cwd, output), signal, (temp) =>
+      fs.writeFile(temp, [pcmWavHeader(size, wav.sampleRate), ...slices], {
+        signal,
+      }),
+    );
+    return size / wav.byteRate;
+  }
   const filters = pieces.map(([start, end], i) => {
     const fadeIn = start > 0 ? ",afade=t=in:d=0.003" : "";
     const fadeOut =
@@ -1162,6 +1339,21 @@ async function synthesizeRaw(segment, c, cwd, signal, remote, billingContext) {
 }
 
 async function joinTransition(opening, narration, out, cwd, signal) {
+  const inputs = [opening.audio, narration.audio].map((file) =>
+    path.resolve(cwd, file),
+  );
+  for (const file of inputs) {
+    const relative = path.relative(cwd, file);
+    ensure(
+      relative &&
+        !path.isAbsolute(relative) &&
+        relative !== ".." &&
+        !relative.startsWith(".." + path.sep),
+      "音频缓存文件名无效",
+    );
+  }
+  if (isPureJsAudioEnabled() && (await concatPcmWavs(inputs, out, cwd, signal)))
+    return;
   await run(
     ffmpeg(),
     [
@@ -1169,9 +1361,9 @@ async function joinTransition(opening, narration, out, cwd, signal) {
       "error",
       "-y",
       "-i",
-      opening.audio,
+      inputs[0],
       "-i",
-      narration.audio,
+      inputs[1],
       "-filter_complex",
       "[0:a]asetpts=N/SR/TB[a];[1:a]asetpts=N/SR/TB[b];[a][b]concat=n=2:v=0:a=1[out]",
       "-map",
@@ -1189,6 +1381,12 @@ async function shortTourCaptions(narration, cwd, signal) {
   if (captions.length === narration.captions.length) return captions;
 
   try {
+    const wav = await readMonoPcm(narration.audio, cwd, signal);
+    if (wav)
+      return presentation.shortCaptions(
+        narration.captions,
+        detectPcmSilences(wav.pcm, wav.sampleRate, -35, 0.08),
+      );
     const metadata = await run(
       ffmpeg(),
       [
@@ -1205,18 +1403,10 @@ async function shortTourCaptions(narration, cwd, signal) {
       cwd,
       signal,
     );
-    const pauses = [];
-    let start;
-    for (const [, mark, value] of metadata.matchAll(
-      /lavfi\.silence_(start|end)=([\d.]+)/g,
-    )) {
-      if (mark === "start") start = Number(value);
-      else if (start !== undefined) {
-        pauses.push({ start, end: Number(value) });
-        start = undefined;
-      }
-    }
-    return presentation.shortCaptions(narration.captions, pauses);
+    return presentation.shortCaptions(
+      narration.captions,
+      metadataSilences(metadata),
+    );
   } catch {
     signal?.throwIfAborted();
     // The existing audio timing is still usable if pause detection is unavailable.
@@ -2102,6 +2292,9 @@ module.exports = {
   duration,
   capabilities,
   synthesize,
+  isPureJsAudioEnabled,
+  detectPcmSilences,
+  shortTourCaptions,
   speechTiming,
   trimBreaths,
   joinTransition,
