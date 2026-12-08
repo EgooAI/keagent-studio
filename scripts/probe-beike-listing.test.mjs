@@ -40,8 +40,8 @@ test("查房和获取 VR 链接均显示浏览器并等待验证，按用户保�
       });
       return context;
     });
+  const initial = create();
   try {
-    const initial = create();
     assert.equal(await initial.run("record", {}, "A"), null);
     const checked = await initial.run("check", {}, "A");
     assert.equal(checked.accountName, "138****5678");
@@ -60,7 +60,7 @@ test("查房和获取 VR 链接均显示浏览器并等待验证，按用户保�
     signedIn = false;
     const input = { city: "北京", number: "123" };
     assert.equal((await initial.run("check", {}, "A")).loggedIn, false);
-    assert.deepEqual(modes, [true, true]);
+    assert.deepEqual(modes, [true]);
     const loggedOut = await initial.run("record", {}, "A");
     assert.equal(loggedOut.loggedIn, false);
     assert.equal(loggedOut.accountName, undefined);
@@ -73,10 +73,11 @@ test("查房和获取 VR 链接均显示浏览器并等待验证，按用户保�
     assert.equal(detail.houses[0].id, "123");
     assert.equal(detail.houses[0].totalPriceWan, 12000);
     assert.equal(detail.houses[0].areaSqm, 1059.5);
-    assert.deepEqual(modes, [true, true, false, false]);
+    assert.deepEqual(modes, [true, false]);
     assert.equal((await initial.run("record", {}, "A")).loggedIn, true);
     await assert.rejects(restarted.run("detail", input, "A"), /浏览器启动失败/);
   } finally {
+    await initial.stop();
     await rm(dir, { recursive: true, force: true });
   }
 });

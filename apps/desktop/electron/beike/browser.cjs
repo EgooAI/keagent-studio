@@ -233,15 +233,43 @@ async function visit(page, url, referer, record) {
   }
 }
 
-async function runPage(page, action, input = {}, record = () => {}) {
+async function pagePrompt(page, url) {
+  if (
+    url.hostname === "hip.ke.com" ||
+    (await page
+      .getByText(/^(?:人机验证|点击按钮开始验证)$/)
+      .filter({ visible: true })
+      .count()) ||
+    (await page.locator('iframe[src*="hip.ke.com/captcha"]:visible').count())
+  )
+    return "beike_challenge";
+  if (
+    url.hostname === "passport.ke.com" ||
+    (url.hostname.endsWith(".ke.com") &&
+      (/\/(?:login|passport)(?:\/|$)/i.test(url.pathname) ||
+        (await page
+          .getByPlaceholder("请输入手机号", { exact: true })
+          .isVisible())))
+  )
+    return "beike_signin";
+}
+
+async function runPage(
+  page,
+  action,
+  input = {},
+  record = () => {},
+  options = {},
+) {
   const isListing = action === "detail" || action === "vr";
   const target = isListing ? listingURL(input.city, input.number) : account;
-  await visit(page, home, undefined, record);
+  const direct = !isListing || options.direct;
+  let firstVisit = true;
+  let needsTarget = !direct;
   let waiting;
-  let reachedHome = false;
   let previous = "";
   let stableSince = Date.now();
-  let recoverHome = false;
+  let recovering = false;
   let loginClicked = false;
   const deadline = Date.now() + 30000;
   while (!page.isClosed()) {
@@ -263,50 +291,53 @@ async function runPage(page, action, input = {}, record = () => {}) {
       stableSince = Date.now();
       previous = current;
     }
-    const challenge =
-      url.hostname === "hip.ke.com" ||
-      (await page
-        .getByText(/^(?:人机验证|点击按钮开始验证)$/)
-        .filter({ visible: true })
-        .count()) ||
-      (await page.locator('iframe[src*="hip.ke.com/captcha"]:visible').count());
-    const signingIn =
-      url.hostname === "passport.ke.com" ||
-      (url.hostname.endsWith(".ke.com") &&
-        (/\/(?:login|passport)(?:\/|$)/i.test(url.pathname) ||
-          (await page
-            .getByPlaceholder("请输入手机号", { exact: true })
-            .isVisible())));
-    const nextWait = challenge
-      ? "beike_challenge"
-      : signingIn
-        ? "beike_signin"
-        : undefined;
-    if (nextWait && nextWait !== waiting) record(nextWait, "pending");
+    // A headless check always reloads the account. Inspect a reused visible
+    // page before navigating so an existing manual prompt stays on screen.
+    const nextWait =
+      firstVisit && (action === "check" || url.href === "about:blank")
+        ? undefined
+        : await pagePrompt(page, url);
+    if (nextWait && nextWait !== waiting) {
+      record(nextWait, "pending");
+      options.onPrompt?.(nextWait);
+    }
     if (waiting && !nextWait) record("beike_wait_finished", "observed");
     waiting = nextWait;
-    if (challenge || signingIn) {
-      if (signingIn) loginClicked = false;
-      if (challenge && action === "check")
-        return { loggedIn: null, verificationRequired: true };
-      if (signingIn && !challenge && action === "check")
-        return { loggedIn: false };
-      recoverHome = true;
+    if (nextWait) {
+      firstVisit = false;
+      loginClicked = false;
+      if (action === "check")
+        return nextWait === "beike_challenge"
+          ? { loggedIn: null, verificationRequired: true }
+          : { loggedIn: false };
+      recovering = true;
       stableSince = Date.now();
+    } else if (firstVisit) {
+      firstVisit = false;
+      const referer = url.origin + "/" === home ? page.url() : home;
+      await visit(
+        page,
+        direct ? target : home,
+        direct ? referer : undefined,
+        record,
+      );
+      continue;
     } else if (
-      (atHome || (isListing && recoverHome && current === account)) &&
-      (!reachedHome || recoverHome) &&
-      (current === account ||
-        (await page
-          .getByRole("link", { name: /二手房/ })
-          .first()
-          .isVisible()))
+      current !== target &&
+      !sameListing &&
+      ((recovering && url.origin + "/" === home && !atHome) ||
+        (atHome &&
+          (needsTarget || recovering) &&
+          (await page
+            .getByRole("link", { name: /二手房/ })
+            .first()
+            .isVisible())))
     ) {
-      reachedHome = true;
-      recoverHome = false;
+      needsTarget = false;
+      recovering = false;
       await visit(page, target, page.url(), record);
       stableSince = Date.now();
-    } else if (reachedHome && (current === target || sameListing)) {
+    } else if (current === target || sameListing) {
       if (isListing) {
         const listing = await page
           .evaluate(readListing, { target: current, vrOnly: action === "vr" })
@@ -399,13 +430,92 @@ async function runPage(page, action, input = {}, record = () => {}) {
   throw new DOMException("贝壳浏览器窗口已关闭", "AbortError");
 }
 
-function beikeBrowser(resources, userData, launchBrowser = launch) {
+function isBeikeHotPoolEnabled(env = process.env) {
+  return !/^(0|false|off|no)$/i.test(env.KEAGENT_BEIKE_HOT_POOL?.trim());
+}
+
+function readAccountRecord(file) {
+  try {
+    const record = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (
+      ![true, false, null].includes(record.loggedIn) ||
+      !Number.isFinite(Date.parse(record.checkedAt)) ||
+      (record.accountName != null && typeof record.accountName !== "string")
+    )
+      throw new Error("Invalid account record");
+    return record;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw new Error("无法读取贝壳账号记录，请重新检查");
+  }
+}
+
+function recentLogin(file) {
+  try {
+    const record = readAccountRecord(file);
+    if (record?.loggedIn !== true) return null;
+    const age = Date.now() - Date.parse(record.checkedAt);
+    return age >= 0 && age < 30 * 60 * 1000 ? record : null;
+  } catch {
+    // An unusable cache requires a fresh interactive account check.
+    return null;
+  }
+}
+
+function beikeBrowser(
+  resources,
+  userData,
+  launchBrowser = launch,
+  options = {},
+) {
   let active, session, visiblePage;
+  let idle, retiring;
   let epoch = 0;
-  function stop() {
+  const idleTtlMs = options.idleTtlMs ?? 5 * 60 * 1000;
+
+  function closeEntry(entry) {
+    if (entry.closing) return entry.closing;
+    if (idle === entry) idle = undefined;
+    clearTimeout(entry.timer);
+    retiring = entry;
+    // A timer, a window-close event and stop() can all observe the same close.
+    entry.closing = Promise.resolve()
+      .then(() => entry.context.close())
+      .then(
+        () => {
+          retiring = undefined;
+        },
+        (error) => {
+          entry.closing = undefined;
+          throw error;
+        },
+      );
+    return entry.closing;
+  }
+  function closeIdle() {
+    const entry = idle ?? retiring;
+    if (entry) return closeEntry(entry);
+  }
+  function releaseIfIdle(entry) {
+    if (idle === entry) void closeEntry(entry).catch(() => {});
+  }
+  function watchContext(entry) {
+    entry.context.once("close", () => {
+      entry.closed = true;
+      releaseIfIdle(entry);
+    });
+    const watchPage = (page) =>
+      page.once("close", () => {
+        if (!entry.context.pages().some((p) => !p.isClosed()))
+          releaseIfIdle(entry);
+      });
+    entry.context.on("page", watchPage);
+    entry.context.pages().forEach(watchPage);
+  }
+  async function stop() {
     epoch++;
     active?.abort();
-    return session?.done.catch(() => {});
+    await Promise.all([session?.done.catch(() => {}), closeIdle()]);
   }
   async function run(action, input, owner, record = () => {}) {
     if (action === "record") return perform(action, input, owner, record);
@@ -432,69 +542,91 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
     const key = createHash("sha256").update(owner).digest("hex");
     const profile = path.join(userData, "beike", key);
     const file = path.join(profile, "account-check.json");
-    if (action === "record") {
-      try {
-        const record = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (
-          ![true, false, null].includes(record.loggedIn) ||
-          !Number.isFinite(Date.parse(record.checkedAt)) ||
-          (record.accountName != null && typeof record.accountName !== "string")
-        )
-          throw new Error("Invalid account record");
-        return record;
-      } catch (error) {
-        if (error.code === "ENOENT") return null;
-        throw new Error("无法读取贝壳账号记录，请重新检查");
-      }
-    }
+    if (action === "record") return readAccountRecord(file);
     const listing = action === "detail" || action === "vr";
     if (listing) listingURL(input?.city, input?.number);
     const operation = new AbortController();
     active = operation;
     async function withBrowser(headless, visitPage) {
-      let context;
-      const close = () => void context?.close().catch(() => {});
+      const poolEnabled = isBeikeHotPoolEnabled();
+      let entry;
+      const close = () => void closeEntry(entry).catch(() => {});
       try {
-        try {
+        record(headless ? "beike_hidden" : "beike_visible", "running");
+        if (
+          poolEnabled &&
+          idle &&
+          !idle.closed &&
+          idle.owner === owner &&
+          idle.profile === profile &&
+          idle.headless === headless
+        ) {
+          if (idle.page.isClosed())
+            idle.page = idle.context.pages().find((p) => !p.isClosed());
+          if (idle.page) {
+            entry = idle;
+            idle = undefined;
+            clearTimeout(entry.timer);
+          }
+        }
+        if (!entry) {
+          await closeIdle();
+          operation.signal.throwIfAborted();
           let stage = "beike_launch";
           const progress = (action, code) => {
             stage = action;
             record(action, code);
           };
-          record(headless ? "beike_hidden" : "beike_visible", "running");
           try {
-            context = await launchBrowser(
+            const context = await launchBrowser(
               resources,
               profile,
               headless,
               progress,
             );
+            entry = { owner, profile, headless, context, authenticated: null };
+            watchContext(entry);
           } catch (error) {
             record(stage, "failed", launchEvidence(error));
-            throw error;
+            throw new Error(
+              "贝壳专用浏览器启动失败，请关闭正在使用该资料的窗口并检查安装包",
+            );
           }
           record("beike_launch", "ok");
-        } catch {
-          throw new Error(
-            "贝壳专用浏览器启动失败，请关闭正在使用该资料的窗口并检查安装包",
-          );
         }
         operation.signal.addEventListener("abort", close, { once: true });
         operation.signal.throwIfAborted();
-        const page = context.pages()[0] ?? (await context.newPage());
+        if (!headless && entry.page)
+          await entry.page.bringToFront().catch(() => {});
+        const page =
+          entry.page ??
+          entry.context.pages()[0] ??
+          (await entry.context.newPage());
+        entry.page = page;
         if (!headless) visiblePage = page;
         if (headless) page.setDefaultNavigationTimeout(15000);
-        const result = await visitPage(page);
+        const result = await visitPage(page, entry);
         operation.signal.throwIfAborted();
+        if (entry.closed || page.isClosed())
+          throw new DOMException("贝壳浏览器窗口已关闭", "AbortError");
+        if (poolEnabled) {
+          idle = entry;
+          entry.timer = setTimeout(() => releaseIfIdle(entry), idleTtlMs);
+          entry.timer.unref?.();
+        }
         return result;
       } catch (error) {
-        if (operation.signal.aborted || (context && !context.pages().length))
+        if (
+          operation.signal.aborted ||
+          entry?.closed ||
+          (entry && !entry.context.pages().length)
+        )
           throw new DOMException("贝壳浏览器操作已结束", "AbortError");
         throw error;
       } finally {
         operation.signal.removeEventListener("abort", close);
         visiblePage = undefined;
-        await context?.close();
+        if (entry && idle !== entry) await closeEntry(entry);
       }
     }
     function save(result) {
@@ -514,7 +646,7 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
       return saved;
     }
     let readingListing = false;
-    async function accountRecord(page, step) {
+    async function accountRecord(page, step, entry) {
       let result;
       try {
         result = await runPage(page, step, {}, record);
@@ -539,19 +671,42 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
             : "beike_unauthenticated",
         result.verificationRequired ? "pending" : "ok",
       );
-      return save(result);
+      const saved = save(result);
+      entry.authenticated = result.loggedIn ? saved : null;
+      return saved;
     }
     try {
       if (!listing) {
         // The account settings page can explicitly request a visible login.
-        return await withBrowser(action === "check", (page) =>
-          accountRecord(page, action),
+        return await withBrowser(action === "check", (page, entry) =>
+          accountRecord(page, action, entry),
         );
       }
-      return await withBrowser(false, async (page) => {
-        await accountRecord(page, "login");
+      return await withBrowser(false, async (page, entry) => {
+        const verified =
+          entry.authenticated ??
+          recentLogin(file) ??
+          (await accountRecord(page, "login", entry));
         readingListing = true;
-        return runPage(page, action, input, record);
+        let prompted = false;
+        let accountName = verified.accountName ?? null;
+        const result = await runPage(page, action, input, record, {
+          direct: true,
+          onPrompt(stage) {
+            prompted = true;
+            entry.authenticated = null;
+            if (stage === "beike_signin") accountName = null;
+            save(
+              stage === "beike_signin"
+                ? { loggedIn: false }
+                : { loggedIn: null, verificationRequired: true },
+            );
+          },
+        });
+        entry.authenticated = prompted
+          ? save({ loggedIn: true, accountName })
+          : verified;
+        return result;
       });
     } catch (error) {
       if (
@@ -575,4 +730,10 @@ function beikeBrowser(resources, userData, launchBrowser = launch) {
     },
   };
 }
-module.exports = { beikeBrowser, launch, listingURL, runPage };
+module.exports = {
+  beikeBrowser,
+  isBeikeHotPoolEnabled,
+  launch,
+  listingURL,
+  runPage,
+};
