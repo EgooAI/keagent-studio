@@ -1047,9 +1047,8 @@ async function synthesizeRaw(segment, c, cwd, signal, remote, billingContext) {
   const key = audioKey(segment, c);
   const parts = sentences(segment.text, segment.kind === "narration");
   ensure(parts.length, "文案没有可朗读的内容");
-  async function sentenceLength(part, name, batch) {
-    const file = path.resolve(cwd, name);
-    if (await exists(file)) return duration(file, cwd, batch);
+  function sentenceLength({ part, file, cached }, batch) {
+    if (cached) return duration(file, cwd, batch);
     return writeAudioAtomically(file, batch, async (temp) => {
       if (c.ttsProvider === "system") {
         ensure(
@@ -1094,13 +1093,22 @@ async function synthesizeRaw(segment, c, cwd, signal, remote, billingContext) {
   const names = parts.map((text) => `audio-${audioKey({ text }, c)}.wav`);
   // Schedule each cache file once so repeated cues never occupy extra workers.
   const sentencesByFile = new Map(names.map((name, i) => [name, parts[i]]));
+  // Finish cache checks before dispatch so stat completion cannot reorder TTS calls.
+  signal?.throwIfAborted();
+  const uniqueSentences = await Promise.all(
+    [...sentencesByFile].map(async ([name, part]) => {
+      const file = path.resolve(cwd, name);
+      return { name, part, file, cached: await exists(file) };
+    }),
+  );
+  signal?.throwIfAborted();
   const lengths = new Map(
     await mapAudio(
-      [...sentencesByFile],
+      uniqueSentences,
       signal,
-      async ([file, part], _, batch) => [
-        file,
-        await sentenceLength(part, file, batch),
+      async (sentence, _, batch) => [
+        sentence.name,
+        await sentenceLength(sentence, batch),
       ],
       c.ttsProvider === "system" ? 1 : 4,
     ),

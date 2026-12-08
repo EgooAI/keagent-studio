@@ -224,6 +224,43 @@ describe("PCM narration", () => {
       Buffer.concat(parts.map(samples)),
     );
   });
+  it("starts TTS in sentence order with four requests in flight when the second cache check finishes first", async () => {
+    disableMediaTools();
+    const stat = fs.stat.bind(fs);
+    let releaseFirst!: () => void;
+    const secondChecked = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    vi.spyOn(fs, "stat")
+      .mockImplementationOnce(async (...args) => {
+        await secondChecked;
+        return stat(...args);
+      })
+      .mockImplementationOnce((...args) => stat(...args).finally(releaseFirst));
+
+    let active = 0;
+    let peak = 0;
+    const remote = vi.fn(
+      async (_method: string, { text }: { text: string }) => {
+        active++;
+        peak = Math.max(peak, active);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        active--;
+        return { pcm: Buffer.alloc(2, text.charCodeAt(0)).toString("base64") };
+      },
+    );
+    await synthesize(
+      segment,
+      config,
+      dir,
+      new AbortController().signal,
+      remote,
+    );
+    expect(remote.mock.calls.map(([, { text }]) => text)).toEqual([
+      ...new Set(parts),
+    ]);
+    expect(peak).toBe(4);
+  });
   it.each(["invalid PCM", "external abort", "write failure"])(
     "cancels siblings and drains temporary writes on %s",
     async (failure) => {
