@@ -2855,6 +2855,9 @@ class PanoramaWorkflow {
     this.cachePinTimes.clear();
     for (const { controller } of this.active.values()) controller.abort();
     for (const controller of this.previews) controller.abort();
+    const gpuRenderer = require("./gpu-renderer.cjs");
+    gpuRenderer.clearCache();
+    gpuRenderer.dispose();
     this.localStore?.closeAllSync();
   }
   completedArtifactOutput(userId, jobId) {

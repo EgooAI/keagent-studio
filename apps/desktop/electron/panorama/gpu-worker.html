@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Panorama renderer</title>
+  </head>
+  <body>
+    <script>
+      "use strict";
+      const canvas = new OffscreenCanvas(1, 1);
+      const gl = canvas.getContext("webgl2", {
+        alpha: false,
+        antialias: false,
+        depth: false,
+      });
+      const textures = new Map();
+      let uniforms;
+
+      // Same screen triangle and camera basis as stationProjection.ts. Bitmap
+      // row zero maps to t=0. Canvas export already puts +NDC Y at the top.
+      function projectionProgram() {
+        const program = gl.createProgram();
+        for (const [type, source] of [
+          [
+            gl.VERTEX_SHADER,
+            `#version 300 es
+            out vec2 screen;
+            void main() {
+              screen = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0;
+              gl_Position = vec4(screen, 0, 1);
+            }`,
+          ],
+          [
+            gl.FRAGMENT_SHADER,
+            `#version 300 es
+            precision highp float;
+            uniform highp samplerCube cube;
+            uniform highp sampler2D panorama;
+            uniform bool isCube;
+            uniform vec2 lens;
+            uniform vec2 angles;
+            in vec2 screen;
+            out vec4 color;
+            void main() {
+              vec3 v = vec3(screen * lens, 1);
+              float y = angles.x, p = angles.y;
+              v.yz = mat2(cos(p), -sin(p), sin(p), cos(p)) * v.yz;
+              v.xz = mat2(cos(y), -sin(y), sin(y), cos(y)) * v.xz;
+              v = normalize(v);
+              if (isCube) color = texture(cube, v);
+              else {
+                // v360 maps +/- pi to the centers of the first and last texel.
+                vec2 size = vec2(textureSize(panorama, 0));
+                vec2 uv = vec2(atan(v.x,v.z)/6.28318530718, -atan(v.y,length(v.xz))/3.14159265359);
+                color = texture(panorama, 0.5 + uv * (1.0 - 1.0 / size));
+              }
+            }`,
+          ],
+        ]) {
+          const shader = gl.createShader(type);
+          gl.shaderSource(shader, source);
+          gl.compileShader(shader);
+          gl.attachShader(program, shader);
+          gl.deleteShader(shader);
+        }
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+          const message = gl.getProgramInfoLog(program);
+          gl.deleteProgram(program);
+          throw Error(message);
+        }
+        gl.useProgram(program);
+        gl.uniform1i(gl.getUniformLocation(program, "cube"), 0);
+        gl.uniform1i(gl.getUniformLocation(program, "panorama"), 1);
+        return Object.fromEntries(
+          ["isCube", "lens", "angles"].map((name) => [
+            name,
+            gl.getUniformLocation(program, name),
+          ]),
+        );
+      }
+
+      function clearCache() {
+        for (const texture of textures.values()) gl.deleteTexture(texture);
+        textures.clear();
+      }
+
+      async function bindSource({ kind, cacheKey, buffers }) {
+        const cube = kind === "cubemap";
+        const target = cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
+        gl.activeTexture(cube ? gl.TEXTURE0 : gl.TEXTURE1);
+        let texture = textures.get(cacheKey);
+        if (texture) {
+          textures.delete(cacheKey);
+          gl.bindTexture(target, texture);
+        } else {
+          if (!buffers) return false;
+          if (buffers.length !== (cube ? 6 : 1))
+            throw Error("Invalid texture count");
+          texture = gl.createTexture();
+          gl.bindTexture(target, texture);
+          try {
+            let edge;
+            for (const [i, bytes] of buffers.entries()) {
+              const bitmap = await createImageBitmap(new Blob([bytes]), {
+                imageOrientation: "from-image",
+              });
+              try {
+                if (
+                  cube &&
+                  (bitmap.width !== bitmap.height ||
+                    (i && bitmap.width !== edge))
+                )
+                  throw Error("Incompatible cube faces");
+                edge = bitmap.width;
+                gl.texImage2D(
+                  cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + i : target,
+                  0,
+                  gl.RGBA,
+                  gl.RGBA,
+                  gl.UNSIGNED_BYTE,
+                  bitmap,
+                );
+                if (gl.getError() !== gl.NO_ERROR)
+                  throw Error("Texture upload failed");
+              } finally {
+                bitmap.close();
+              }
+            }
+            gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(
+              target,
+              gl.TEXTURE_WRAP_S,
+              cube ? gl.CLAMP_TO_EDGE : gl.REPEAT,
+            );
+            gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          } catch (error) {
+            gl.deleteTexture(texture);
+            throw error;
+          }
+        }
+        textures.set(cacheKey, texture);
+        if (textures.size > 16) {
+          const oldest = textures.keys().next().value;
+          gl.deleteTexture(textures.get(oldest));
+          textures.delete(oldest);
+        }
+        return true;
+      }
+
+      async function renderFrame({
+        source,
+        width,
+        height,
+        hFov,
+        vFov,
+        yaw,
+        pitch,
+        format,
+        quality,
+      }) {
+        if (!gl || gl.isContextLost()) throw Error("WebGL2 unavailable");
+        uniforms ??= projectionProgram();
+        if (!(await bindSource(source))) return { miss: true };
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        gl.viewport(0, 0, width, height);
+        const rad = Math.PI / 180;
+        gl.uniform1i(uniforms.isCube, source.kind === "cubemap");
+        gl.uniform2f(
+          uniforms.lens,
+          Math.tan((hFov * rad) / 2),
+          Math.tan((vFov * rad) / 2),
+        );
+        gl.uniform2f(uniforms.angles, yaw * rad, pitch * rad);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (gl.getError() !== gl.NO_ERROR || gl.isContextLost())
+          throw Error("Projection failed");
+        const blob = await canvas.convertToBlob({
+          type: format === "png" ? "image/png" : "image/jpeg",
+          quality,
+        });
+        return { bytes: await blob.arrayBuffer(), keys: [...textures.keys()] };
+      }
+
+      async function benchmark(config) {
+        const frameCanvas = new OffscreenCanvas(config.width, config.height);
+        const ctx = frameCanvas.getContext("2d");
+        let count = 0;
+        const encoder = new VideoEncoder({
+          output: () => count++,
+          error: () => {},
+        });
+        try {
+          encoder.configure(config);
+          const start = performance.now();
+          for (let i = 0; i < 10; i++) {
+            ctx.fillStyle = `rgb(${i * 20}, 64, 96)`;
+            ctx.fillRect(0, 0, config.width, config.height);
+            const frame = new VideoFrame(frameCanvas, {
+              timestamp: Math.round((i * 1e6) / 30),
+            });
+            try {
+              encoder.encode(frame);
+            } finally {
+              frame.close();
+            }
+          }
+          await encoder.flush();
+          return count === 10 ? 10000 / (performance.now() - start) : 0;
+        } catch {
+          return 0;
+        } finally {
+          if (encoder.state !== "closed") encoder.close();
+        }
+      }
+
+      async function probe() {
+        const debug = gl?.getExtension("WEBGL_debug_renderer_info");
+        const renderer =
+          gl?.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) || "";
+        const vendor =
+          gl?.getParameter(debug?.UNMASKED_VENDOR_WEBGL ?? gl.VENDOR) || "";
+        const isSoftwareRenderer =
+          /swiftshader|basic render driver|llvmpipe|software adapter|softpipe|warp rasterizer/i.test(
+            renderer,
+          );
+        const videoEncoder = typeof VideoEncoder === "function";
+        const config = {
+          codec: "avc1.640028",
+          width: 1080,
+          height: 1920,
+          bitrate: 6000000,
+          framerate: 30,
+        };
+        const supported = async (hardwareAcceleration) =>
+          videoEncoder &&
+          (
+            await VideoEncoder.isConfigSupported({
+              ...config,
+              hardwareAcceleration,
+            }).catch(() => ({}))
+          ).supported === true;
+        const [hwSupported, swSupported] = await Promise.all([
+          supported("prefer-hardware"),
+          supported("prefer-software"),
+        ]);
+        const hwFps =
+          gl && !isSoftwareRenderer && hwSupported
+            ? await benchmark({
+                ...config,
+                hardwareAcceleration: "prefer-hardware",
+              })
+            : 0;
+        return {
+          webgl2: !!gl,
+          renderer,
+          vendor,
+          maxTextureSize: gl?.getParameter(gl.MAX_TEXTURE_SIZE) || 0,
+          isSoftwareRenderer,
+          videoEncoder,
+          hwSupported,
+          swSupported,
+          hwFps,
+        };
+      }
+
+      function connect(port) {
+        // One canvas and one GL state machine. Finish export before the next
+        // request can resize the canvas, evict a texture, or clear the cache.
+        let queue = Promise.resolve();
+        port.onmessage = ({ data }) => {
+          queue = queue.then(async () => {
+            try {
+              let value;
+              switch (data.type) {
+                case "probe":
+                  value = await probe();
+                  break;
+                case "renderFrame":
+                  value = await renderFrame(data);
+                  break;
+                case "clearCache":
+                  clearCache();
+                  break;
+                default:
+                  throw Error("Unknown GPU request");
+              }
+              // Electron 45's MessagePortMain deserializes DOM-transferred
+              // ArrayBuffers as a null message. Clone once across this boundary.
+              port.postMessage({ id: data.id, value });
+            } catch (error) {
+              port.postMessage({ id: data.id, error: error.message });
+            }
+          });
+        };
+      }
+
+      window.keagentGpu.onConnect(connect);
+    </script>
+  </body>
+</html>

@@ -1,4 +1,9 @@
-const { source, projection } = require("../production/station-projection.cjs");
+const {
+  source,
+  frameSource,
+  projection,
+} = require("../production/station-projection.cjs");
+const gpuRenderer = require("./gpu-renderer.cjs");
 const {
   videoLenses,
   panDuration,
@@ -30,6 +35,32 @@ const {
 const ffmpeg = () => process.env.FFMPEG_PATH || "ffmpeg";
 const ffprobe = () => process.env.FFPROBE_PATH || "ffprobe";
 async function scriptImage(file, cwd, signal, scene, config = {}) {
+  const panorama =
+    scene && !scene.viewAsset && (scene.kind || "panorama") === "panorama";
+  const yaw = config.cameraMode === "spatial" ? scene?.yaw : 0;
+  const { vFov } = fieldOfView(576, 1024, true);
+  if (panorama) {
+    const src = scene.cubeFaces
+      ? await frameSource(cwd, scene, signal)
+      : { kind: "equirect", files: [path.resolve(cwd, file)] };
+    try {
+      const bytes = await gpuRenderer.renderFrame({
+        source: src,
+        width: 576,
+        height: 1024,
+        hFov: 75,
+        vFov,
+        yaw,
+        quality: 0.82,
+        signal,
+      });
+      if (bytes.length && bytes.length <= 512 * 1024)
+        return bytes.toString("base64");
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!(error instanceof gpuRenderer.GpuFallbackError)) throw error;
+    }
+  }
   const jpeg = await run(
     ffmpeg(),
     [
@@ -40,14 +71,8 @@ async function scriptImage(file, cwd, signal, scene, config = {}) {
       "-frames:v",
       "1",
       "-vf",
-      scene && !scene.viewAsset && (scene.kind || "panorama") === "panorama"
-        ? coverProjection(
-            576,
-            1024,
-            75,
-            fieldOfView(576, 1024, true).vFov,
-            config.cameraMode === "spatial" ? scene.yaw : 0,
-          )
+      panorama
+        ? coverProjection(576, 1024, 75, vFov, yaw)
         : "scale=1280:1280:force_original_aspect_ratio=decrease",
       "-c:v",
       "mjpeg",
@@ -1372,7 +1397,25 @@ async function previewCoverImage(
     : timeout;
   const [w, h] = portrait ? [360, 640] : [640, 360];
   const { hFov } = videoLenses[portrait ? "9:16" : "16:9"];
-  const src = await source(ownerDir, scene, 1024, signal);
+  const resolved = await frameSource(ownerDir, scene, signal);
+  try {
+    const bytes = await gpuRenderer.renderFrame({
+      source: resolved,
+      width: w,
+      height: h,
+      hFov,
+      yaw: scene.yaw,
+      pitch: scene.pitch ?? 0,
+      signal,
+      // Leave part of the cover deadline for FFmpeg if the GPU hangs.
+      timeoutMs: 8000,
+    });
+    return "data:image/jpeg;base64," + bytes.toString("base64");
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!(error instanceof gpuRenderer.GpuFallbackError)) throw error;
+  }
+  const src = await source(ownerDir, scene, 1024, signal, resolved);
   const jpeg = await run(
     ffmpeg(),
     [
