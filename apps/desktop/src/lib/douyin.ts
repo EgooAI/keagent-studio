@@ -106,7 +106,8 @@ export function publishingFailureText(
     ACCOUNT_NOT_SAVED:
       "请前往「设置 → 平台账号」点击「登录（发视频用）」，确认本机发布账号。",
     ACCOUNT_UNAVAILABLE: "发布账号不可用，请检查抖音账号是否已登录并保存。",
-    ARTIFACT_ALREADY_SUBMITTED: "该成片已有发布提交或正在执行，已跳过。",
+    ARTIFACT_ALREADY_SUBMITTED:
+      "该成片已有发布提交或正在执行，请到「发布记录」核对上次提交。",
     OUTCOME_UNRESOLVED: "这份成片上次的发布结果待核对，请在详情中检查。",
   };
   const text = labels[code];
@@ -123,7 +124,10 @@ export function publishingMessage(
   platform?: SocialPlatform,
 ): string {
   if (error instanceof ServiceRequestError) {
-    if (error.code === publishVerificationCode)
+    if (
+      error.code === publishVerificationCode ||
+      error.code === "ARTIFACT_ALREADY_SUBMITTED"
+    )
       return publishingFailureText(error.code, undefined, platform);
     if (platform === "channels" && error.code === "LOGIN_REQUIRED")
       return "请前往「设置 → 平台账号」使用微信扫码登录视频号。";

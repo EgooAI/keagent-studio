@@ -164,6 +164,57 @@ func TestChannelsAndDouyinMayPublishSameArtifact(t *testing.T) {
 	}
 }
 
+func TestChannelsCorrectAcceptedAndReschedule(t *testing.T) {
+	for _, prior := range []string{"manual", "platform"} {
+		t.Run(prior, func(t *testing.T) {
+			s, a, input := douyinFixture(t)
+			input.Platform, input.AccountID = "channels", id()
+			account := object{"id": input.AccountID, "platform": "channels", "name": "视频号测试", "loginStatus": "logged_in"}
+			mustDouyin(t, s, a, "accounts/bind", account)
+			account["platformUserId"], account["savedProfile"] = "fixture-channels", true
+			mustDouyin(t, s, a, "accounts/update", account)
+			schedule := time.Now().Add(24 * time.Hour).Truncate(time.Hour).Unix()
+			if prior == "manual" {
+				input.ScheduledAt = schedule
+			}
+			record := createdDouyin(t, s, a, input)
+			record.State = "submitting"
+			mustDouyin(t, s, a, "records/report", record)
+			record.State, record.Progress, record.ResultSource = "accepted", 100, "platform"
+			mustDouyin(t, s, a, "records/report", record)
+			if prior == "manual" {
+				mustDouyin(t, s, a, "records/reconcile", object{"id": record.ID, "published": true})
+			}
+			input.RequestKey, input.ScheduledAt = id(), schedule
+			_, err := douyinCall(s, a, "records/create", input)
+			if fault, ok := err.(exchangeFault); !ok || fault.ErrorCode() != "ARTIFACT_ALREADY_SUBMITTED" {
+				t.Fatal("expected duplicate guard", err)
+			}
+			correction := object{"id": record.ID, "published": false}
+			_, err = douyinCall(s, a, "records/reconcile", correction)
+			expectExchangeStatus(t, err, 409)
+			correction["correctAccepted"] = true
+			other := a
+			other.DeviceID = "other-device"
+			_, err = douyinCall(s, other, "records/reconcile", correction)
+			expectExchangeStatus(t, err, 409)
+			for range 2 {
+				got := mustDouyin(t, s, a, "records/reconcile", correction).(douyinRecord)
+				want := "failed"
+				if record.ScheduledAt != 0 {
+					want = "canceled"
+				}
+				if got.State != want || got.ResultSource != "manual" {
+					t.Fatalf("unexpected corrected record: %+v", got)
+				}
+			}
+			if retry := createdDouyin(t, s, a, input); retry.ID == record.ID || retry.ArtifactID != record.ArtifactID || retry.State != "running" {
+				t.Fatalf("expected new attempt for the same artifact: %+v", retry)
+			}
+		})
+	}
+}
+
 func TestInterruptedReceiptInsufficientCredits(t *testing.T) {
 	s, a, input := douyinFixture(t)
 	v := createdDouyin(t, s, a, input)

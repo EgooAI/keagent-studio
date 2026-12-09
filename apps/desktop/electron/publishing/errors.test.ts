@@ -14,6 +14,8 @@ describe("desktopErrorMessage", () => {
       "COMMENT_NOT_QUALIFIED",
       "ACCOUNT_UNAVAILABLE",
       "ACCOUNT_CHANGED",
+      "ARTIFACT_ALREADY_SUBMITTED",
+      "OUTCOME_UNRESOLVED",
       "INVALID_INPUT",
       "OUTREACH_EXISTS",
       "CREATORHUB_REJECTED",

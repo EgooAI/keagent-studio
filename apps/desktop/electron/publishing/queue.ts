@@ -882,12 +882,16 @@ export class PublishQueue {
         row.recordId === record.id &&
         row.artifactId === record.artifactId,
     );
+    if (!entry) return;
+    const correctedChannelsResult =
+      entry.platform === "channels" &&
+      entry.state === "accepted" &&
+      (record.state === "failed" || record.state === "canceled");
     if (
-      !entry ||
       (record.state === "unknown" && entry.state !== "interrupted") ||
       (!uncertain(entry) &&
         (record.resultSource !== "manual" ||
-          entry.resultSource === "manual" ||
+          (entry.resultSource === "manual" && !correctedChannelsResult) ||
           live(entry)))
     )
       return;

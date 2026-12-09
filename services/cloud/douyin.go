@@ -617,9 +617,10 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 		result = v
 	case "records/reconcile":
 		var in struct {
-			ID        string `json:"id"`
-			Published *bool  `json:"published"`
-			URL       string `json:"url"`
+			ID              string `json:"id"`
+			Published       *bool  `json:"published"`
+			URL             string `json:"url"`
+			CorrectAccepted bool   `json:"correctAccepted"`
 		}
 		if err = decodeExchange(body, &in); err != nil {
 			return nil, err
@@ -641,15 +642,21 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 				return nil, exchangeFail(409, "WRONG_DEVICE", "请在原设备核对；原设备解绑或结果待核对满七天后可在本机核对")
 			}
 		}
+		correction := in.CorrectAccepted && !published && v.Platform == "channels" && v.State == "accepted" && v.DeviceID == a.DeviceID
 		if v.ResultSource == "manual" {
 			if (published && v.State == "accepted" && (in.URL == "" || in.URL == v.URL)) ||
 				(!published && (v.ErrorCode == "USER_CONFIRMED_NOT_PUBLISHED" || v.ErrorCode == "USER_CONFIRMED_SCHEDULE_CANCELED")) {
 				return v, nil
 			}
-			return nil, exchangeFail(409, "STATE_CONFLICT", "人工核对结论已保存，不能改写")
+			if !correction {
+				return nil, exchangeFail(409, "STATE_CONFLICT", "人工核对结论已保存，不能改写")
+			}
 		}
 		scheduledConfirmation := v.State == "accepted" && v.ScheduledAt != 0
-		if v.State != "unknown" && !scheduledConfirmation {
+		if in.CorrectAccepted && !correction {
+			return nil, exchangeFail(409, "STATE_CONFLICT", "请刷新发布记录，在原设备核对视频号的提交结果")
+		}
+		if v.State != "unknown" && !scheduledConfirmation && !correction {
 			return nil, exchangeFail(409, "STATE_CONFLICT", "只允许核对结果未知的发布")
 		}
 		v.ResultSource = "manual"

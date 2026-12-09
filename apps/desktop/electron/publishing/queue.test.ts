@@ -214,6 +214,42 @@ it.each(["accepted", "failed"] as const)(
   },
 );
 
+it("persists a corrected Channels result even after a previous manual confirmation", async () => {
+  const { input, ports, record } = setup();
+  const batch = {
+    ...input,
+    platform: "channels" as const,
+    entries: input.entries.slice(0, 1),
+  };
+  const accepted = {
+    ...record(batch.entries[0].artifactId, "accepted"),
+    platform: batch.platform,
+    resultSource: "manual" as const,
+  };
+  ports.execute.mockImplementation(
+    async (_entry, _identity, _check, started) => {
+      started(accepted);
+      return accepted;
+    },
+  );
+  const queue = new PublishQueue(ports);
+  queue.add(identity, batch);
+  await vi.waitFor(() =>
+    expect(queue.view(identity).rows[0].state).toBe("accepted"),
+  );
+  queue.applyVideoResult(identity, {
+    ...accepted,
+    state: "canceled",
+    errorCode: "USER_CONFIRMED_SCHEDULE_CANCELED",
+  });
+  queue.applyVideoResult(identity, accepted);
+  expect(new PublishQueue(ports).view(identity).rows[0]).toMatchObject({
+    state: "canceled",
+    resultSource: "manual",
+  });
+  expect(ports.execute).toHaveBeenCalledTimes(1);
+});
+
 it("keeps a recovered Channels submission pending manual verification", async () => {
   const { input, ports, record } = setup();
   const folder = ports.directory(identity);

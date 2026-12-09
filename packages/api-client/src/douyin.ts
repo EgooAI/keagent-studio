@@ -104,11 +104,17 @@ export const douyinApi = {
       limit,
     }),
   record: (id: string) => cloud<DouyinPublishRecord>("records/get", { id }),
-  reconcile: (id: string, published: boolean, url?: string) =>
+  reconcile: (
+    id: string,
+    published: boolean,
+    url?: string,
+    correctAccepted = false,
+  ) =>
     cloud<DouyinPublishRecord>("records/reconcile", {
       id,
       published,
       ...(url ? { url } : {}),
+      ...(correctAccepted && { correctAccepted: true }),
     }),
   state: () => douyinDesktop<DouyinDesktopState>("state"),
   start: (input: DouyinPublishInput) =>

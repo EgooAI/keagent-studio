@@ -104,6 +104,14 @@ interface EditValues {
 }
 const beijingSeconds = (value: string) => Date.parse(value + "+08:00") / 1000;
 
+function canCorrectChannelsResult(record?: DouyinPublishRecord) {
+  return (
+    record?.platform === "channels" &&
+    record.state === "accepted" &&
+    (record.resultSource === "manual" || !record.scheduledAt)
+  );
+}
+
 function ChannelsSchedule({
   id,
   value = "",
@@ -569,6 +577,7 @@ function ArtifactPublishDetail({
       action: "manage",
     });
   }
+  const correctingAccepted = canCorrectChannelsResult(reconciling);
   function saveReconciliation(published: boolean) {
     if (!reconciling) return;
     void act(async () => {
@@ -576,8 +585,11 @@ function ArtifactPublishDetail({
         reconciling.id,
         published,
         published ? reconciling.url : undefined,
+        correctingAccepted && !published,
       );
       setReconciling(undefined);
+      if (!published)
+        message.success("已保存核对结果，可返回「预览验收」重新配置发布。");
     });
   }
   if (!current) {
@@ -1038,30 +1050,23 @@ function ArtifactPublishDetail({
                   账号浏览器
                 </Button>
               )}
-            {record.platform === "channels" &&
-              record.state === "accepted" &&
-              !record.scheduledAt && (
-                <Button
-                  data-diag="ui.PublishPage.打开视频号助手作品管理"
-                  disabled={
-                    !desktopPublishingAvailable() ||
-                    record.deviceId !== deviceId
-                  }
-                  onClick={() => void act(() => openCreatorManage(record))}
-                >
-                  打开视频号助手作品管理
-                </Button>
-              )}
             {(record.state === "unknown" ||
+              canCorrectChannelsResult(record) ||
               douyinRecordLabel(record) === "已排期") && (
               <Space>
                 <Button
-                  disabled={!desktopPublishingAvailable()}
+                  disabled={
+                    !desktopPublishingAvailable() ||
+                    (record.platform === "channels" &&
+                      record.deviceId !== deviceId)
+                  }
                   onClick={() => void act(() => openCreatorManage(record))}
                 >
                   {record.state === "unknown"
                     ? "打开创作者中心核对"
-                    : `去${publishPlatformLabels[record.platform ?? "douyin"]}管理`}
+                    : record.platform === "channels"
+                      ? "打开视频号助手作品管理"
+                      : `去${publishPlatformLabels[record.platform ?? "douyin"]}管理`}
                 </Button>
                 <Button
                   data-diag="ui.PublishPage.记录核对结果"
@@ -1074,7 +1079,9 @@ function ArtifactPublishDetail({
                     setReconciling(record);
                   }}
                 >
-                  记录核对结果
+                  {canCorrectChannelsResult(record)
+                    ? "纠正发布结果"
+                    : "记录核对结果"}
                 </Button>
               </Space>
             )}
@@ -1365,7 +1372,27 @@ function ArtifactPublishDetail({
                 }
               />
             ) : (
-              <Alert type="error" showIcon title={error.message} />
+              <Alert
+                type="error"
+                showIcon
+                title={error.message}
+                action={
+                  (error.code === "ARTIFACT_ALREADY_SUBMITTED" ||
+                    error.code === "OUTCOME_UNRESOLVED") && (
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        resetConfiguration();
+                        setRecordsPlatform(platform);
+                        setRecordOffset(0);
+                        setDetailTab("records");
+                      }}
+                    >
+                      查看发布记录
+                    </Button>
+                  )
+                }
+              />
             ))}
           {configuring && !canSubmit && (
             <Alert
@@ -1383,7 +1410,7 @@ function ArtifactPublishDetail({
       <Modal
         className="publish-dialog publish-reconcile-dialog"
         centered
-        title="记录人工核对结果"
+        title={correctingAccepted ? "纠正视频号发布结果" : "记录人工核对结果"}
         open={!!reconciling && !browserOpen}
         closable={!busy}
         keyboard={!busy}
@@ -1399,14 +1426,16 @@ function ArtifactPublishDetail({
             >
               确认未发布
             </Button>
-            <Button
-              data-diag="ui.PublishPage.确认已发布"
-              type="primary"
-              disabled={busy}
-              onClick={() => saveReconciliation(true)}
-            >
-              确认已发布
-            </Button>
+            {!correctingAccepted && (
+              <Button
+                data-diag="ui.PublishPage.确认已发布"
+                type="primary"
+                disabled={busy}
+                onClick={() => saveReconciliation(true)}
+              >
+                确认已发布
+              </Button>
+            )}
           </Space>
         }
       >
@@ -1417,7 +1446,11 @@ function ArtifactPublishDetail({
             ? "视频号助手"
             : "抖音创作者中心"}
           核对作品状态。
-          {reconciling?.scheduledAt ? "预约仍有效时，请关闭此窗口。" : ""}
+          {reconciling?.platform === "channels"
+            ? "确认该账号没有这条已提交的作品，也没有有效预约后，再点「确认未发布」。"
+            : reconciling?.scheduledAt
+              ? "预约仍有效时，请关闭此窗口。"
+              : ""}
         </p>
       </Modal>
     </>
