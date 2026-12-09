@@ -153,6 +153,111 @@ function writeSilentWav(filePath: string, durationSec = 0.6) {
 }
 
 describe("FrameCraft desktop integration", () => {
+  it.each(["cover", "opening", "body", "ending", "copy"])(
+    "hides a cloud %s fragment and rejects it at factory creation",
+    async (kind) => {
+      const { call, row, input, state, workflow, api } = cloudQueueFixture();
+      Object.assign(row, { kind });
+      const owner = workflow.owner("user-queue");
+      expect(await workflow.framecraftCloud.list(owner, true)).toEqual([]);
+      expect((await call("factory-catalog")).framecraftPackages).toEqual([]);
+      expect(api.mock.calls.some(([, binary]) => binary)).toBe(false);
+      // A stale or incompatible catalog provider must also fail the queue's own check.
+      vi.spyOn(workflow.framecraftCloud, "list").mockResolvedValue([row]);
+      const message = "仅支持使用成套全流程模板制作视频，请重新选择";
+      await expect(call("factory-create", input)).rejects.toThrow(message);
+      await expect(
+        workflow.queue.latestTemplate(
+          owner,
+          { config: { templateId: row.id } },
+          () => {},
+        ),
+      ).rejects.toThrow(message);
+      expect(state.production.items).toHaveLength(0);
+    },
+  );
+
+  it("inspects and previews the Go composer's pack with built-in blank stages and fallback copy", async () => {
+    const root = makeRoot();
+    const go = path.resolve(
+      "output/tools/go/bin",
+      process.platform === "win32" ? "go.exe" : "go",
+    );
+    execFileSync(
+      fs.existsSync(go) ? go : "go",
+      [
+        "test",
+        "-count=1",
+        "-run",
+        "^TestFrameCraftComposeSidecarFixture$",
+        ".",
+      ],
+      {
+        cwd: path.resolve("services/cloud"),
+        env: { ...process.env, FRAMECRAFT_TEST_FIXTURE_DIR: root },
+      },
+    );
+    const file = path.join(root, "pack.zip");
+    const schema = await framecraft.inspectPackage(file);
+    expect(schema.kind).toBe("pack");
+    expect(schema.parts).toMatchObject({
+      cover: "test-cover@1.0.0",
+      body: "test-body@1.0.0",
+      opening: "builtin.blank-opening@1.0.0",
+      ending: "builtin.blank-ending@1.0.0",
+      copy: expect.stringMatching(/^composed-copy-[0-9a-f]{8}@1\.0\.0$/),
+    });
+    const outCover = path.join(root, "cover.jpg"),
+      outFrame = path.join(root, "frame.jpg");
+    await framecraft.previewPackage(
+      file,
+      framecraft.buildFrameCraftPayload({
+        property: {},
+        scenes: [],
+        ownerDir: root,
+      }),
+      { workDir: root, outCover, outFrame },
+    );
+    for (const file of [outCover, outFrame])
+      expect(fs.statSync(file).size).toBeGreaterThan(0);
+    const workflow = new PanoramaWorkflow(root, "", {});
+    const imported = await workflow.handle("pack-user", "framecraft-import", {
+      filePath: file,
+    });
+    const preview = await workflow.handle("pack-user", "framecraft-preview", {
+      packageId: imported.id,
+    });
+    expect(preview.coverUrl).toMatch(
+      /^keagent:\/\/media\/.+\/framecraft\/previews\/.+\/cover\.jpg$/,
+    );
+    expect(preview.frameUrl).toBeTruthy();
+  }, 90_000);
+
+  it("rejects fragment imports and hides fragments in an older local index", async () => {
+    const root = makeRoot();
+    const file = path.join(root, "fragment.zip");
+    fs.writeFileSync(file, "fixture");
+    vi.spyOn(framecraft, "inspectPackage").mockResolvedValue({
+      kind: "opening",
+    });
+    await expect(framecraftPackages.importPackage(root, file)).rejects.toThrow(
+      "仅支持导入成套全流程模板包（.zip）",
+    );
+    vi.restoreAllMocks();
+    const dir = path.join(root, "framecraft");
+    fs.mkdirSync(path.join(dir, "packages"), { recursive: true });
+    fs.copyFileSync(file, path.join(dir, "packages", "old.zip"));
+    fs.writeFileSync(
+      path.join(dir, "packages.json"),
+      JSON.stringify([{ id: "pkg:old", kind: "body", storedName: "old.zip" }]),
+    );
+    expect(
+      (await framecraftPackages.listPackages(root)).some(
+        (p: any) => p.kind !== "pack",
+      ),
+    ).toBe(false);
+  });
+
   it("refreshes a package-only catalog, retaining unlisted files until their tasks finish", async () => {
     const { state, dir, call, row, published, remote } = cloudQueueFixture();
     const removed = { ...row, id: "fc-" + "b".repeat(64) + ".zip" };
@@ -287,6 +392,9 @@ describe("FrameCraft desktop integration", () => {
     published.length = 0;
     remote.mockClear();
     await expect(
+      call("framecraft-render", { packageId: row.id }),
+    ).rejects.toThrow("模板已下架");
+    await expect(
       call("factory-regenerate-script", { id: item.id }),
     ).rejects.toThrow("模板已下架，请重新选择");
     expect(remote).not.toHaveBeenCalled();
@@ -334,6 +442,9 @@ describe("FrameCraft desktop integration", () => {
     await queue.run(queue.scope, item, "render", { encoderMode: "ffmpeg" });
     const job = state.jobs.find((j: any) => j.id === item.jobId);
     expect(job?.status, job?.error || item.error).toBe("succeeded");
+    await expect(queue.act(queue.scope, item, "copy")).rejects.toThrow(
+      "模板已下架",
+    );
     const payload = writes.mock.calls.find(
       ([file]) => path.basename(String(file)) === "payload.json",
     );
@@ -447,6 +558,25 @@ describe("FrameCraft desktop integration", () => {
     expect(coverResult.cover_path).toBeTruthy();
     expect(coverResult.video_path).toBeNull();
     expect(fs.statSync(singleCoverOut).size).toBeGreaterThan(5000);
+    const importedCover = await framecraftPackages.importCoverImage(
+      root,
+      sampleCover,
+    );
+    await expect(
+      framecraft.renderJobWithFrameCraft({
+        packagePath: pkgPath,
+        key: "wendujia-listing-cover@1.0.0",
+        jobDir: root,
+        ownerDir: root,
+        job: {
+          config: { framecraftCoverImage: importedCover.path },
+          property: {},
+          scenes: [],
+          segments: [],
+        },
+        audio: [],
+      }),
+    ).rejects.toThrow("模板未生成视频文件");
 
     // 2. Full pack render with real NDJSON progress stream
     const progressValues: number[] = [];
@@ -499,17 +629,29 @@ describe("FrameCraft desktop integration", () => {
 
     const cover = await workflow.handle("user-1", "framecraft-pick-cover", {});
     expect(cover.url).toMatch(/^keagent:\/\/media\/.+\/framecraft\/covers\//);
+    expect(
+      await workflow.handle("user-1", "framecraft-restore-cover", {
+        path: cover.path,
+      }),
+    ).toMatchObject({ path: cover.path, url: cover.url });
+    expect(
+      await workflow.handle("user-2", "framecraft-restore-cover", {
+        path: cover.path,
+      }),
+    ).toBeNull();
+    expect(
+      await workflow.handle("user-1", "framecraft-restore-cover", {
+        path: cover.path + ".missing",
+      }),
+    ).toBeNull();
 
-    const preview = await workflow.handle("user-1", "framecraft-preview", {
-      packageId: imported.id,
-      key: "wendujia-listing-cover@1.0.0",
-      coverImagePath: cover.path,
-      property: { community: "测试小区" },
-      copy: { cover_title: "南北通透", cover_subtitle: "建面89㎡ · 三室两厅" },
-    });
-    expect(preview.coverUrl).toMatch(
-      /^keagent:\/\/media\/.+\/framecraft\/previews\/.+\/cover\.jpg$/,
-    );
+    await expect(
+      workflow.handle("user-1", "framecraft-preview", {
+        packageId: imported.id,
+        key: "wendujia-listing-cover@1.0.0",
+        coverImagePath: cover.path,
+      }),
+    ).rejects.toThrow("仅支持预览或执行成套全流程模板包");
 
     const removed = await workflow.handle("user-1", "framecraft-remove", {
       id: imported.id,

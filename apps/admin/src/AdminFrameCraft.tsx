@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Alert,
   App,
@@ -8,6 +8,7 @@ import {
   Input,
   Modal,
   Popconfirm,
+  Segmented,
   Select,
   Space,
   Switch,
@@ -16,44 +17,114 @@ import {
   Upload,
 } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Layers, Plus, RefreshCw, UploadCloud } from "lucide-react";
+import {
+  ArrowRight,
+  CopyPlus,
+  Download,
+  Layers,
+  Package,
+  Plus,
+  Puzzle,
+  RefreshCw,
+  UploadCloud,
+} from "lucide-react";
 import { serviceRequest } from "@keagent/api-client";
+
+type FragmentKind = "cover" | "opening" | "body" | "ending" | "copy";
+type PackageKind = "pack" | FragmentKind;
+
+interface ComposedPartRef {
+  id: string;
+  name: string;
+  version: string;
+  templateKey?: string;
+}
+
+interface FrameCraftMetadata {
+  key?: string;
+  kind?: PackageKind;
+  name?: string;
+  version?: string;
+  source?: string;
+  canvas?: {
+    width_px?: number;
+    height_px?: number;
+    width?: number;
+    height?: number;
+  };
+  parts?: Record<string, string>;
+  composedFrom?: Partial<Record<FragmentKind, ComposedPartRef>>;
+}
 
 interface FrameCraftCloudPackage {
   id: string;
   templateKey: string;
-  kind: "pack" | "cover" | "opening" | "body" | "ending";
+  kind: PackageKind;
   name: string;
   version: string;
   description: string;
   filename: string;
   bytes: number;
   sha256: string;
+  metadata?: FrameCraftMetadata | null;
   published: boolean;
   revision: number;
+  usedByCount?: number;
 }
 
-interface FormFields {
+interface EditFormFields {
   name?: string;
   description?: string;
   published?: boolean;
 }
 
-const KIND_LABELS: Record<string, string> = {
-  pack: "组合模板",
-  cover: "封面模板",
-  opening: "开头模板",
-  body: "中段模板",
-  ending: "结尾模板",
+interface ComposeFormFields {
+  name: string;
+  version: string;
+  description?: string;
+  published: boolean;
+  cover?: string;
+  opening?: string;
+  body?: string;
+  ending?: string;
+  copy?: string;
+}
+
+const FRAGMENT_KINDS: FragmentKind[] = [
+  "cover",
+  "opening",
+  "body",
+  "ending",
+  "copy",
+];
+
+const KIND_LABELS: Record<PackageKind, string> = {
+  pack: "成套模板",
+  cover: "封面片段",
+  opening: "开头片段",
+  body: "中段片段",
+  ending: "结尾片段",
+  copy: "文案片段",
 };
 
-const KIND_COLORS: Record<string, string> = {
+const SHORT_ROLE_LABELS: Record<FragmentKind, string> = {
+  cover: "封面",
+  opening: "开头",
+  body: "中段",
+  ending: "结尾",
+  copy: "文案",
+};
+
+const KIND_COLORS: Record<PackageKind, string> = {
   pack: "green",
   cover: "blue",
   opening: "orange",
   body: "purple",
   ending: "cyan",
+  copy: "geekblue",
 };
+
+const SEMVER_PATTERN = /^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/;
 
 function formatSize(bytes: number) {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -62,52 +133,193 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function formatCanvas(meta?: FrameCraftMetadata | null): string | null {
+  const canvas = meta?.canvas;
+  const w = Number(canvas?.width_px ?? canvas?.width);
+  const h = Number(canvas?.height_px ?? canvas?.height);
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w <= 0 || h <= 0)
+    return null;
+  let a = w;
+  let b = h;
+  while (b) [a, b] = [b, a % b];
+  const orient = w === h ? "方形" : w > h ? "横屏" : "竖屏";
+  return `${orient} ${w / a}:${h / a} (${w}×${h})`;
+}
+
+function bumpPatchVersion(version?: string): string {
+  const match = /^(\d{1,5})\.(\d{1,5})\.(\d{1,5})$/.exec(
+    (version || "").trim(),
+  );
+  if (!match) return "1.0.0";
+  const nextPatch = Math.min(99999, Number(match[3]) + 1);
+  return `${match[1]}.${match[2]}.${nextPatch}`;
+}
+
+function hasRealPart(ref?: string): boolean {
+  return Boolean(ref && !ref.startsWith("builtin.blank-"));
+}
+
 export default function AdminFrameCraft() {
   const { message } = App.useApp();
-  const [form] = Form.useForm<FormFields>();
+  const [editForm] = Form.useForm<EditFormFields>();
+  const [composeForm] = Form.useForm<ComposeFormFields>();
+
   const list = useQuery({
     queryKey: ["admin", "framecraft-packages"],
     queryFn: () =>
       serviceRequest<FrameCraftCloudPackage[]>("/v1/admin/framecraft"),
   });
 
-  const [editing, setEditing] = useState<FrameCraftCloudPackage | "new" | null>(
-    null,
-  );
+  const [view, setView] = useState<"packs" | "fragments">("packs");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [kindFilter, setKindFilter] = useState<"all" | FragmentKind>("all");
+
+  // Upload / Edit modal state
+  const [editing, setEditing] = useState<
+    FrameCraftCloudPackage | "upload-pack" | "upload-fragment" | null
+  >(null);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+
+  // Compose modal state
+  const [composing, setComposing] = useState(false);
+  const [composeSourceName, setComposeSourceName] = useState<string>("");
+  const [composeError, setComposeError] = useState("");
+  const [composeBusy, setComposeBusy] = useState(false);
+
   const changing = useRef(false);
 
-  const openModal = (row: FrameCraftCloudPackage | "new") => {
-    form.resetFields();
-    if (row === "new") {
-      form.setFieldsValue({ published: true });
+  const allItems = list.data || [];
+  const packs = useMemo(
+    () => allItems.filter((item) => item.kind === "pack"),
+    [allItems],
+  );
+  const fragments = useMemo(
+    () => allItems.filter((item) => item.kind !== "pack"),
+    [allItems],
+  );
+  const enabledFragmentsByKind = useMemo(() => {
+    const map: Record<FragmentKind, FrameCraftCloudPackage[]> = {
+      cover: [],
+      opening: [],
+      body: [],
+      ending: [],
+      copy: [],
+    };
+    for (const item of fragments) {
+      if (item.published && item.kind !== "pack") {
+        map[item.kind].push(item);
+      }
+    }
+    return map;
+  }, [fragments]);
+
+  const fragmentById = useMemo(
+    () => new Map(fragments.map((item) => [item.id, item])),
+    [fragments],
+  );
+
+  // Watched selections inside Compose modal for live workflow preview
+  const watchedCoverId = Form.useWatch("cover", composeForm);
+  const watchedOpeningId = Form.useWatch("opening", composeForm);
+  const watchedBodyId = Form.useWatch("body", composeForm);
+  const watchedEndingId = Form.useWatch("ending", composeForm);
+  const watchedCopyId = Form.useWatch("copy", composeForm);
+
+  const composedPreviewCanvas = useMemo(() => {
+    for (const id of [
+      watchedBodyId,
+      watchedOpeningId,
+      watchedEndingId,
+      watchedCoverId,
+    ]) {
+      if (!id) continue;
+      const frag = fragmentById.get(id);
+      const label = formatCanvas(frag?.metadata);
+      if (label) return label;
+    }
+    return "默认竖屏 9:16 (1080×1920)";
+  }, [
+    watchedBodyId,
+    watchedOpeningId,
+    watchedEndingId,
+    watchedCoverId,
+    fragmentById,
+  ]);
+
+  const openUploadOrEdit = (
+    target: FrameCraftCloudPackage | "upload-pack" | "upload-fragment",
+  ) => {
+    editForm.resetFields();
+    if (target === "upload-pack" || target === "upload-fragment") {
+      editForm.setFieldsValue({ published: true });
     } else {
-      form.setFieldsValue({
-        name: row.name,
-        description: row.description,
-        published: row.published,
+      editForm.setFieldsValue({
+        name: target.name,
+        description: target.description,
+        published: target.published,
       });
     }
     setFile(null);
     setError("");
-    setEditing(row);
+    setEditing(target);
   };
 
-  const handleSave = async (values: FormFields) => {
+  const openComposer = (basePack?: FrameCraftCloudPackage) => {
+    composeForm.resetFields();
+    setComposeError("");
+    if (basePack?.metadata?.composedFrom) {
+      const from = basePack.metadata.composedFrom;
+      const pickIfEnabled = (role: FragmentKind) => {
+        const ref = from[role];
+        if (!ref?.id) return undefined;
+        const found = fragmentById.get(ref.id);
+        return found?.published ? found.id : undefined;
+      };
+      composeForm.setFieldsValue({
+        name: basePack.name,
+        version: bumpPatchVersion(basePack.version),
+        description: basePack.description || "",
+        published: true,
+        cover: pickIfEnabled("cover"),
+        opening: pickIfEnabled("opening"),
+        body: pickIfEnabled("body"),
+        ending: pickIfEnabled("ending"),
+        copy: pickIfEnabled("copy"),
+      });
+      setComposeSourceName(`${basePack.name} v${basePack.version}`);
+    } else {
+      composeForm.setFieldsValue({
+        name: "",
+        version: "1.0.0",
+        description: "",
+        published: true,
+        cover: enabledFragmentsByKind.cover[0]?.id,
+        body: enabledFragmentsByKind.body[0]?.id,
+      });
+      setComposeSourceName("");
+    }
+    setComposing(true);
+  };
+
+  const handleSaveUploadOrEdit = async (values: EditFormFields) => {
     if (!editing || changing.current) return;
     setError("");
-    if (editing === "new" && !file) {
-      setError("请选择从 FrameCraft 工坊导出的 .zip 或 .yaml 模板文件");
+    const isUpload = editing === "upload-pack" || editing === "upload-fragment";
+    if (isUpload && !file) {
+      setError(
+        editing === "upload-pack"
+          ? "请选择完整的 FrameCraft 成套模板 .zip 文件"
+          : "请选择要上传的片段模板（.yaml / .yml / .zip）",
+      );
       return;
     }
     changing.current = true;
     setBusy(true);
     try {
-      if (editing === "new" && file) {
+      if (isUpload && file) {
         const body = new FormData();
         body.set("package", file, file.name);
         if (values.name?.trim()) body.set("name", values.name.trim());
@@ -118,10 +330,29 @@ export default function AdminFrameCraft() {
           id: string;
           duplicate?: boolean;
         }>("/v1/admin/framecraft/upload", body, "POST");
-        message.success(
-          res.duplicate ? "云端已存在相同内容的模板包" : "模板包已上传并就绪",
-        );
-      } else if (editing !== "new") {
+        const refreshed = await list.refetch();
+        const uploaded = refreshed.data?.find((item) => item.id === res.id);
+        const uploadedIsPack = uploaded
+          ? uploaded.kind === "pack"
+          : editing === "upload-pack";
+        if (res.duplicate) {
+          message.success("云端已存在相同内容的模板文件");
+        } else if (uploadedIsPack && editing === "upload-fragment") {
+          setView("packs");
+          message.success("检测到上传的是成套模板包，已放入「成套全流程模板」");
+        } else if (!uploadedIsPack && editing === "upload-pack") {
+          setView("fragments");
+          message.success(
+            "检测到上传的是单个片段，已放入「片段模板库」供组合使用",
+          );
+        } else {
+          message.success(
+            uploadedIsPack ? "成套模板已上传" : "片段模板已上传至管理员片段库",
+          );
+        }
+        setEditing(null);
+        return;
+      } else if (!isUpload) {
         await serviceRequest("/v1/admin/framecraft/update", {
           id: editing.id,
           name: values.name?.trim() || editing.name,
@@ -129,7 +360,9 @@ export default function AdminFrameCraft() {
           published: Boolean(values.published),
           revision: editing.revision,
         });
-        message.success("模板包信息已更新");
+        message.success(
+          editing.kind === "pack" ? "成套模板信息已更新" : "片段模板信息已更新",
+        );
       }
       setEditing(null);
       await list.refetch();
@@ -138,6 +371,55 @@ export default function AdminFrameCraft() {
     } finally {
       changing.current = false;
       setBusy(false);
+    }
+  };
+
+  const handleComposeSubmit = async (values: ComposeFormFields) => {
+    if (changing.current) return;
+    setComposeError("");
+    if (!values.cover || !values.body) {
+      setComposeError("请至少选择封面片段和中段片段");
+      return;
+    }
+    const parts: Record<string, string> = {
+      cover: values.cover,
+      body: values.body,
+    };
+    if (values.opening) parts.opening = values.opening;
+    if (values.ending) parts.ending = values.ending;
+    if (values.copy) parts.copy = values.copy;
+
+    changing.current = true;
+    setComposeBusy(true);
+    try {
+      const res = await serviceRequest<{
+        id: string;
+        duplicate?: boolean;
+        published?: boolean;
+        name?: string;
+        version?: string;
+      }>("/v1/admin/framecraft/compose", {
+        name: values.name.trim(),
+        version: (values.version || "1.0.0").trim(),
+        description: (values.description || "").trim(),
+        published: Boolean(values.published),
+        parts,
+      });
+      message.success(
+        res.duplicate
+          ? "已存在完全一致的成套模板组合（已复用原模板包）"
+          : res.published
+            ? `成套模板「${res.name || values.name.trim()}」已组合并上架给用户`
+            : `成套模板「${res.name || values.name.trim()}」已组合保存为未上架草稿`,
+      );
+      setComposing(false);
+      setView("packs");
+      await list.refetch();
+    } catch (err) {
+      setComposeError(err instanceof Error ? err.message : "组合模板失败");
+    } finally {
+      changing.current = false;
+      setComposeBusy(false);
     }
   };
 
@@ -152,7 +434,17 @@ export default function AdminFrameCraft() {
         published: !row.published,
         revision: row.revision,
       });
-      message.success(!row.published ? "模板包已上架" : "模板包已下架");
+      if (row.kind === "pack") {
+        message.success(
+          !row.published
+            ? "成套模板已上架（桌面端用户立即可见）"
+            : "成套模板已下架",
+        );
+      } else {
+        message.success(
+          !row.published ? "片段已启用（可在组合模板时选用）" : "片段已停用",
+        );
+      }
       await list.refetch();
     } catch (err) {
       message.error(err instanceof Error ? err.message : "更新状态失败");
@@ -178,42 +470,216 @@ export default function AdminFrameCraft() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : "下载模板包失败");
+      message.error(err instanceof Error ? err.message : "下载模板文件失败");
     }
   };
 
-  const rows = (list.data || []).filter((item) => {
-    if (statusFilter === "published" && !item.published) return false;
-    if (statusFilter === "unpublished" && item.published) return false;
+  const visibleRows = useMemo(() => {
+    const source = view === "packs" ? packs : fragments;
     const q = search.trim().toLowerCase();
-    if (!q) return true;
+    return source.filter((item) => {
+      if (statusFilter === "published" && !item.published) return false;
+      if (statusFilter === "unpublished" && item.published) return false;
+      if (
+        view === "fragments" &&
+        kindFilter !== "all" &&
+        item.kind !== kindFilter
+      )
+        return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.templateKey.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q)
+      );
+    });
+  }, [view, packs, fragments, search, statusFilter, kindFilter]);
+
+  const publishedPackCount = useMemo(
+    () => packs.filter((p) => p.published).length,
+    [packs],
+  );
+  const canCompose =
+    enabledFragmentsByKind.cover.length > 0 &&
+    enabledFragmentsByKind.body.length > 0;
+
+  const renderPackComposition = (row: FrameCraftCloudPackage) => {
+    const from = row.metadata?.composedFrom;
+    if (from && Object.keys(from).length > 0) {
+      return (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {FRAGMENT_KINDS.map((role) => {
+            const ref = from[role];
+            if (!ref) {
+              if (role === "opening") {
+                return (
+                  <Tag key={role} style={{ margin: 0 }}>
+                    开头：无片头（纯口播）
+                  </Tag>
+                );
+              }
+              if (role === "ending") {
+                return (
+                  <Tag key={role} style={{ margin: 0 }}>
+                    结尾：无独立片尾
+                  </Tag>
+                );
+              }
+              if (role === "copy") {
+                return (
+                  <Tag key={role} style={{ margin: 0 }}>
+                    文案：沿用片段规则
+                  </Tag>
+                );
+              }
+              return null;
+            }
+            return (
+              <Tag key={role} color={KIND_COLORS[role]} style={{ margin: 0 }}>
+                {SHORT_ROLE_LABELS[role]}：{ref.name}
+                {ref.version ? ` v${ref.version}` : ""}
+              </Tag>
+            );
+          })}
+        </div>
+      );
+    }
+    const parts = row.metadata?.parts || {};
     return (
-      item.name.toLowerCase().includes(q) ||
-      item.templateKey.toLowerCase().includes(q) ||
-      item.description.toLowerCase().includes(q)
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        <Tag
+          color={hasRealPart(parts.cover) ? "blue" : "default"}
+          style={{ margin: 0 }}
+        >
+          {hasRealPart(parts.cover) ? "含封面" : "无封面"}
+        </Tag>
+        <Tag
+          color={hasRealPart(parts.opening) ? "orange" : "default"}
+          style={{ margin: 0 }}
+        >
+          {hasRealPart(parts.opening) ? "真人开场" : "无片头（纯口播）"}
+        </Tag>
+        <Tag color="purple" style={{ margin: 0 }}>
+          含中段
+        </Tag>
+        {hasRealPart(parts.ending) && (
+          <Tag color="cyan" style={{ margin: 0 }}>
+            含结尾
+          </Tag>
+        )}
+        {hasRealPart(parts.copy) && (
+          <Tag color="geekblue" style={{ margin: 0 }}>
+            含文案
+          </Tag>
+        )}
+      </div>
     );
-  });
+  };
+
+  const renderSlotSelect = (
+    role: FragmentKind,
+    label: string,
+    required: boolean,
+    placeholder: string,
+  ) => {
+    const items = enabledFragmentsByKind[role];
+    return (
+      <Form.Item
+        name={role}
+        label={
+          <Space size={6}>
+            <Tag color={KIND_COLORS[role]} style={{ margin: 0 }}>
+              {SHORT_ROLE_LABELS[role]}
+            </Tag>
+            <span>{label}</span>
+          </Space>
+        }
+        rules={required ? [{ required: true, message: `请选择${label}` }] : []}
+        extra={
+          required && items.length === 0
+            ? `暂无已启用的${label}，请先切到「片段模板库」上传并启用。`
+            : undefined
+        }
+      >
+        <Select
+          allowClear={!required}
+          showSearch
+          optionFilterProp="label"
+          placeholder={placeholder}
+          notFoundContent={
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={`暂无已启用的${label}`}
+            />
+          }
+          options={items.map((item) => {
+            const canvas = formatCanvas(item.metadata);
+            return {
+              value: item.id,
+              label: `${item.name} (v${item.version}${canvas ? ` · ${canvas}` : ""})`,
+            };
+          })}
+        />
+      </Form.Item>
+    );
+  };
+
+  const editingIsUpload =
+    editing === "upload-pack" || editing === "upload-fragment";
+  const editingIsFragment =
+    editing === "upload-fragment" ||
+    (typeof editing === "object" &&
+      editing !== null &&
+      editing.kind !== "pack");
 
   return (
     <section
       className="admin-panel admin-table-panel"
       style={{ display: "grid", gap: 16 }}
     >
-      <div className="admin-section-heading" style={{ marginBottom: 0 }}>
+      <div
+        className="admin-section-heading"
+        style={{ marginBottom: 0, alignItems: "flex-start" }}
+      >
         <div>
-          <h2 style={{ margin: 0 }}>FrameCraft 模板包</h2>
+          <h2 style={{ margin: 0 }}>
+            {view === "packs"
+              ? "成套全流程模板（用户可见）"
+              : "片段模板库（管理员内部素材）"}
+          </h2>
           <p className="admin-secondary" style={{ margin: "4px 0 0" }}>
-            上传在 FrameCraft 模板工坊导出的 .zip 组合包或 .yaml
-            单模板，上架后温度家桌面端会自动同步使用。
+            {view === "packs"
+              ? `桌面端用户只能看到此处已上架的成套模板（当前已上架 ${publishedPackCount} 套）。由管理员从片段库组合打包，或直接上传完整 .zip 整包。`
+              : "单个环节的片段模板（封面 / 开头 / 中段 / 结尾 / 文案）仅在此维护，不会直接下发给用户；启用后可在「成套全流程模板」中自由组合。"}
           </p>
         </div>
-        <Button
-          type="primary"
-          icon={<Plus size={15} />}
-          onClick={() => openModal("new")}
-        >
-          上传模板包 (.zip / .yaml)
-        </Button>
+        <Space wrap>
+          {view === "packs" ? (
+            <>
+              <Button
+                icon={<UploadCloud size={15} />}
+                onClick={() => openUploadOrEdit("upload-pack")}
+              >
+                直接上传整套 .zip
+              </Button>
+              <Button
+                type="primary"
+                icon={<Layers size={15} />}
+                onClick={() => openComposer()}
+              >
+                组合新成套模板
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="primary"
+              icon={<Plus size={15} />}
+              onClick={() => openUploadOrEdit("upload-fragment")}
+            >
+              上传片段模板 (.yaml / .zip)
+            </Button>
+          )}
+        </Space>
       </div>
 
       <div
@@ -222,142 +688,568 @@ export default function AdminFrameCraft() {
           justifyContent: "space-between",
           alignItems: "center",
           flexWrap: "wrap",
-          gap: 10,
+          gap: 12,
         }}
       >
+        <Segmented
+          value={view}
+          onChange={(val) => {
+            setView(val as "packs" | "fragments");
+            setSearch("");
+            setStatusFilter("all");
+            setKindFilter("all");
+          }}
+          options={[
+            {
+              value: "packs",
+              label: (
+                <Space size={6}>
+                  <Package size={14} />
+                  <span>成套全流程模板 ({packs.length})</span>
+                </Space>
+              ),
+            },
+            {
+              value: "fragments",
+              label: (
+                <Space size={6}>
+                  <Puzzle size={14} />
+                  <span>片段模板库 ({fragments.length})</span>
+                </Space>
+              ),
+            },
+          ]}
+        />
+
         <Space wrap>
           <Input.Search
             allowClear
-            placeholder="搜索模板名称或版本标识…"
-            style={{ width: 260 }}
+            placeholder={
+              view === "packs"
+                ? "搜索成套模板名称或标识…"
+                : "搜索片段名称或标识…"
+            }
+            style={{ width: 240 }}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          {view === "fragments" && (
+            <Select
+              style={{ width: 130 }}
+              value={kindFilter}
+              onChange={(val) => setKindFilter(val as "all" | FragmentKind)}
+              options={[
+                { value: "all", label: "全部环节" },
+                ...FRAGMENT_KINDS.map((k) => ({
+                  value: k,
+                  label: KIND_LABELS[k],
+                })),
+              ]}
+            />
+          )}
           <Select
             style={{ width: 130 }}
             value={statusFilter}
             onChange={setStatusFilter}
-            options={[
-              { value: "all", label: "全部状态" },
-              { value: "published", label: "已上架" },
-              { value: "unpublished", label: "未上架" },
-            ]}
+            options={
+              view === "packs"
+                ? [
+                    { value: "all", label: "全部状态" },
+                    { value: "published", label: "已上架" },
+                    { value: "unpublished", label: "未上架" },
+                  ]
+                : [
+                    { value: "all", label: "全部状态" },
+                    { value: "published", label: "已启用" },
+                    { value: "unpublished", label: "已停用" },
+                  ]
+            }
           />
+          <Button
+            icon={<RefreshCw size={14} />}
+            loading={list.isFetching}
+            onClick={() => void list.refetch()}
+          >
+            刷新
+          </Button>
         </Space>
-        <Button
-          icon={<RefreshCw size={14} />}
-          loading={list.isFetching}
-          onClick={() => void list.refetch()}
-        >
-          刷新
-        </Button>
       </div>
+
+      {view === "packs" && !canCompose && !list.isPending && (
+        <Alert
+          type="info"
+          showIcon
+          title="如需从零组合新模板，请先准备封面与中段片段"
+          description="目前片段库中至少需要各 1 个已启用的「封面片段」和「中段片段」，也可以直接点击右上角上传完整的 .zip 模板包。"
+          action={
+            <Button size="small" onClick={() => setView("fragments")}>
+              前往片段模板库
+            </Button>
+          }
+        />
+      )}
 
       {list.error && (
         <Alert
           type="error"
           showIcon
-          title="读取云端模板包失败"
+          title="读取云端模板数据失败"
           description={list.error.message}
         />
       )}
 
-      <Table
-        rowKey="id"
-        loading={list.isPending}
-        dataSource={rows}
-        locale={{
-          emptyText: (
-            <Empty description="暂无已上传的 FrameCraft 模板包，点击右上角上传" />
-          ),
-        }}
-        columns={[
-          {
-            title: "模板名称",
-            dataIndex: "name",
-            render: (name: string, row: FrameCraftCloudPackage) => (
-              <div style={{ display: "grid", gap: 2 }}>
-                <Space size={6}>
-                  <Layers size={14} />
-                  <strong>{name}</strong>
-                  <Tag color={KIND_COLORS[row.kind] || "default"}>
-                    {KIND_LABELS[row.kind] || row.kind}
-                  </Tag>
-                </Space>
-                <span style={{ fontSize: 12, color: "#64748b" }}>
-                  {row.templateKey}
-                </span>
-                {row.description && (
-                  <span style={{ fontSize: 12, color: "#475569" }}>
-                    {row.description}
-                  </span>
-                )}
-              </div>
+      {view === "packs" ? (
+        <Table<FrameCraftCloudPackage>
+          rowKey="id"
+          loading={list.isPending}
+          dataSource={visibleRows}
+          locale={{
+            emptyText: (
+              <Empty description="暂无成套全流程模板，可点击右上角「组合新成套模板」或直接上传 .zip 整包" />
             ),
-          },
-          {
-            title: "文件与大小",
-            width: 180,
-            render: (_: unknown, row: FrameCraftCloudPackage) => (
-              <div style={{ fontSize: 12 }}>
-                <div>{row.filename}</div>
-                <div style={{ color: "#64748b" }}>
-                  {formatSize(row.bytes)} · v{row.version}
+          }}
+          columns={[
+            {
+              title: "成套模板",
+              dataIndex: "name",
+              width: 280,
+              render: (name: string, row) => {
+                const canvas = formatCanvas(row.metadata);
+                const composed = row.metadata?.source === "composed";
+                return (
+                  <div style={{ display: "grid", gap: 4 }}>
+                    <Space size={6} wrap>
+                      <Package size={14} />
+                      <strong>{name}</strong>
+                      <Tag color={composed ? "green" : "default"}>
+                        {composed ? "后台组合" : "整包上传"}
+                      </Tag>
+                    </Space>
+                    <span style={{ fontSize: 12, color: "#64748b" }}>
+                      {row.templateKey}
+                      {canvas ? ` · ${canvas}` : ""}
+                    </span>
+                    {row.description && (
+                      <span style={{ fontSize: 12, color: "#475569" }}>
+                        {row.description}
+                      </span>
+                    )}
+                  </div>
+                );
+              },
+            },
+            {
+              title: "全流程组成",
+              key: "composition",
+              render: (_: unknown, row) => renderPackComposition(row),
+            },
+            {
+              title: "文件与大小",
+              width: 170,
+              render: (_: unknown, row) => (
+                <div style={{ fontSize: 12 }}>
+                  <div>{row.filename}</div>
+                  <div style={{ color: "#64748b" }}>
+                    {formatSize(row.bytes)} · v{row.version}
+                  </div>
                 </div>
-              </div>
-            ),
-          },
-          {
-            title: "状态",
-            dataIndex: "published",
-            width: 100,
-            render: (pub: boolean) => (
-              <Tag color={pub ? "success" : "default"}>
-                {pub ? "已上架" : "已下架"}
-              </Tag>
-            ),
-          },
-          {
-            title: "操作",
-            width: 220,
-            render: (_: unknown, row: FrameCraftCloudPackage) => (
-              <Space size={4}>
-                <Button type="link" size="small" onClick={() => openModal(row)}>
-                  编辑
-                </Button>
-                <Popconfirm
-                  title={
-                    row.published
-                      ? "下架后新任务不可选择，已使用该包的桌面端仍可复做。确认下架？"
-                      : "确认上架给桌面端使用？"
-                  }
-                  onConfirm={() => void togglePublish(row)}
-                >
-                  <Button type="link" size="small">
-                    {row.published ? "下架" : "上架"}
+              ),
+            },
+            {
+              title: "用户端状态",
+              dataIndex: "published",
+              width: 110,
+              render: (pub: boolean) => (
+                <Tag color={pub ? "success" : "default"}>
+                  {pub ? "已上架" : "已下架"}
+                </Tag>
+              ),
+            },
+            {
+              title: "操作",
+              width: 250,
+              render: (_: unknown, row) => (
+                <Space size={4} wrap>
+                  {row.metadata?.composedFrom && (
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<CopyPlus size={13} />}
+                      onClick={() => openComposer(row)}
+                    >
+                      重新组合
+                    </Button>
+                  )}
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() => openUploadOrEdit(row)}
+                  >
+                    编辑
                   </Button>
-                </Popconfirm>
-                <Button
-                  type="link"
-                  size="small"
-                  icon={<Download size={13} />}
-                  onClick={() => void handleDownload(row)}
-                >
-                  下载
-                </Button>
-              </Space>
+                  <Popconfirm
+                    title={
+                      row.published
+                        ? "下架后，桌面端新任务无法选择此成套模板，历史任务也无法使用此模板重做。确认下架？"
+                        : "确认上架给温度家桌面端用户使用？"
+                    }
+                    onConfirm={() => void togglePublish(row)}
+                  >
+                    <Button type="link" size="small">
+                      {row.published ? "下架" : "上架"}
+                    </Button>
+                  </Popconfirm>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<Download size={13} />}
+                    onClick={() => void handleDownload(row)}
+                  >
+                    下载
+                  </Button>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      ) : (
+        <Table<FrameCraftCloudPackage>
+          rowKey="id"
+          loading={list.isPending}
+          dataSource={visibleRows}
+          locale={{
+            emptyText: (
+              <Empty description="暂无片段模板，点击右上角上传封面、开头、中段、结尾或文案片段" />
             ),
-          },
-        ]}
-      />
+          }}
+          columns={[
+            {
+              title: "片段名称",
+              dataIndex: "name",
+              render: (name: string, row) => {
+                const canvas = formatCanvas(row.metadata);
+                return (
+                  <div style={{ display: "grid", gap: 4 }}>
+                    <Space size={6} wrap>
+                      <Puzzle size={14} />
+                      <strong>{name}</strong>
+                      <Tag color={KIND_COLORS[row.kind] || "default"}>
+                        {KIND_LABELS[row.kind] || row.kind}
+                      </Tag>
+                    </Space>
+                    <span style={{ fontSize: 12, color: "#64748b" }}>
+                      {row.templateKey}
+                      {canvas ? ` · ${canvas}` : ""}
+                    </span>
+                    {row.description && (
+                      <span style={{ fontSize: 12, color: "#475569" }}>
+                        {row.description}
+                      </span>
+                    )}
+                  </div>
+                );
+              },
+            },
+            {
+              title: "文件与大小",
+              width: 180,
+              render: (_: unknown, row) => (
+                <div style={{ fontSize: 12 }}>
+                  <div>{row.filename}</div>
+                  <div style={{ color: "#64748b" }}>
+                    {formatSize(row.bytes)} · v{row.version}
+                  </div>
+                </div>
+              ),
+            },
+            {
+              title: "被组合引用",
+              dataIndex: "usedByCount",
+              width: 130,
+              render: (count?: number) =>
+                count && count > 0 ? (
+                  <Tag color="blue">已用于 {count} 套模板</Tag>
+                ) : (
+                  <span style={{ fontSize: 12, color: "#94a3b8" }}>
+                    暂未被组合
+                  </span>
+                ),
+            },
+            {
+              title: "内部状态",
+              dataIndex: "published",
+              width: 120,
+              render: (pub: boolean) => (
+                <Tag color={pub ? "success" : "default"}>
+                  {pub ? "已启用" : "已停用"}
+                </Tag>
+              ),
+            },
+            {
+              title: "操作",
+              width: 210,
+              render: (_: unknown, row) => (
+                <Space size={4}>
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() => openUploadOrEdit(row)}
+                  >
+                    编辑
+                  </Button>
+                  <Popconfirm
+                    title={
+                      row.published
+                        ? "停用后，新建组合模板时无法再选用此片段（不影响已生成的成套模板）。确认停用？"
+                        : "启用后，可在组合新成套模板时选用此片段。确认启用？"
+                    }
+                    onConfirm={() => void togglePublish(row)}
+                  >
+                    <Button type="link" size="small">
+                      {row.published ? "停用" : "启用"}
+                    </Button>
+                  </Popconfirm>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<Download size={13} />}
+                    onClick={() => void handleDownload(row)}
+                  >
+                    下载
+                  </Button>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      )}
 
+      {/* 组合新成套模板弹窗 */}
+      <Modal
+        open={composing}
+        title={
+          composeSourceName
+            ? `重新组合新版本 · 基于「${composeSourceName}」`
+            : "组合新成套全流程模板"
+        }
+        width={720}
+        onCancel={() => !composeBusy && setComposing(false)}
+        onOk={() => composeForm.submit()}
+        confirmLoading={composeBusy}
+        okText="打包生成成套模板"
+        cancelText="取消"
+        destroyOnHidden
+      >
+        {composeError && (
+          <Alert
+            type="error"
+            showIcon
+            title={composeError}
+            style={{ marginBottom: 14 }}
+          />
+        )}
+
+        {/* 实时全流程预览条 */}
+        <div
+          style={{
+            padding: "12px 14px",
+            borderRadius: 8,
+            background: "rgba(15, 23, 42, 0.035)",
+            border: "1px solid rgba(15, 23, 42, 0.08)",
+            marginBottom: 16,
+            display: "grid",
+            gap: 8,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 8,
+              fontSize: 12,
+            }}
+          >
+            <strong>组装后全流程预览</strong>
+            <span style={{ color: "#64748b" }}>
+              识别画幅：{composedPreviewCanvas} ·{" "}
+              {watchedOpeningId ? "真人开场模式" : "纯口播无片头模式"}
+            </span>
+          </div>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 6,
+            }}
+          >
+            <Tag
+              color={watchedCoverId ? "blue" : "error"}
+              style={{ margin: 0 }}
+            >
+              封面：
+              {watchedCoverId
+                ? fragmentById.get(watchedCoverId)?.name || "已选"
+                : "待选择（必选）"}
+            </Tag>
+            <ArrowRight size={13} color="#94a3b8" />
+            <Tag
+              color={watchedOpeningId ? "orange" : "default"}
+              style={{ margin: 0 }}
+            >
+              开头：
+              {watchedOpeningId
+                ? fragmentById.get(watchedOpeningId)?.name || "已选"
+                : "无片头（内置空白）"}
+            </Tag>
+            <ArrowRight size={13} color="#94a3b8" />
+            <Tag
+              color={watchedBodyId ? "purple" : "error"}
+              style={{ margin: 0 }}
+            >
+              中段：
+              {watchedBodyId
+                ? fragmentById.get(watchedBodyId)?.name || "已选"
+                : "待选择（必选）"}
+            </Tag>
+            <ArrowRight size={13} color="#94a3b8" />
+            <Tag
+              color={watchedEndingId ? "cyan" : "default"}
+              style={{ margin: 0 }}
+            >
+              结尾：
+              {watchedEndingId
+                ? fragmentById.get(watchedEndingId)?.name || "已选"
+                : "无结尾（内置空白）"}
+            </Tag>
+            <Tag
+              color={watchedCopyId ? "geekblue" : "default"}
+              style={{ margin: "0 0 0 6px" }}
+            >
+              文案：
+              {watchedCopyId
+                ? fragmentById.get(watchedCopyId)?.name || "已选"
+                : "沿用片段内嵌规则"}
+            </Tag>
+          </div>
+        </div>
+
+        <Form
+          form={composeForm}
+          layout="vertical"
+          onFinish={(v) => void handleComposeSubmit(v)}
+        >
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: "0 14px",
+            }}
+          >
+            {renderSlotSelect(
+              "cover",
+              "封面片段（必选）",
+              true,
+              "请选择封面片段",
+            )}
+            {renderSlotSelect(
+              "body",
+              "中段片段（必选）",
+              true,
+              "请选择中段片段",
+            )}
+            {renderSlotSelect(
+              "opening",
+              "开头片段（可选）",
+              false,
+              "不选则默认纯口播无片头",
+            )}
+            {renderSlotSelect(
+              "ending",
+              "结尾片段（可选）",
+              false,
+              "不选则默认无独立片尾",
+            )}
+          </div>
+          {renderSlotSelect(
+            "copy",
+            "独立文案片段（可选）",
+            false,
+            "不选则自动沿用各阶段片段内嵌文案规则",
+          )}
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "2fr 1fr",
+              gap: "0 14px",
+            }}
+          >
+            <Form.Item
+              name="name"
+              label="成套模板名称（用户可见）"
+              rules={[
+                { required: true, whitespace: true, message: "请输入模板名称" },
+                { max: 120, message: "名称不能超过 120 字" },
+              ]}
+            >
+              <Input
+                maxLength={120}
+                placeholder="例如：短视频带看 · 经纪人开场"
+              />
+            </Form.Item>
+            <Form.Item
+              name="version"
+              label="版本号"
+              rules={[
+                { required: true, message: "请输入版本号" },
+                {
+                  pattern: SEMVER_PATTERN,
+                  message: "须为三段数字，如 1.0.0",
+                },
+              ]}
+            >
+              <Input maxLength={20} placeholder="1.0.0" />
+            </Form.Item>
+          </div>
+
+          <Form.Item name="description" label="模板使用说明（用户可见，可选）">
+            <Input.TextArea
+              rows={2}
+              maxLength={500}
+              placeholder="简述适合的房源类型、画幅风格或开场提示"
+            />
+          </Form.Item>
+
+          <Form.Item
+            name="published"
+            label="生成后立即上架给桌面端用户使用"
+            valuePropName="checked"
+          >
+            <Switch checkedChildren="立即上架" unCheckedChildren="暂不上架" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* 上传 / 编辑信息弹窗 */}
       <Modal
         open={Boolean(editing)}
-        title={editing === "new" ? "上传 FrameCraft 模板包" : "编辑模板包信息"}
+        title={
+          editing === "upload-pack"
+            ? "直接上传成套模板包 (.zip)"
+            : editing === "upload-fragment"
+              ? "上传片段模板 (.yaml / .zip)"
+              : editingIsFragment
+                ? "编辑片段模板信息"
+                : "编辑成套模板信息"
+        }
         onCancel={() => !busy && setEditing(null)}
-        onOk={() => form.submit()}
+        onOk={() => editForm.submit()}
         confirmLoading={busy}
-        okText={editing === "new" ? "上传" : "保存"}
+        okText={editingIsUpload ? "上传" : "保存"}
+        cancelText="取消"
         destroyOnHidden
       >
         {error && (
@@ -369,18 +1261,25 @@ export default function AdminFrameCraft() {
           />
         )}
         <Form
-          form={form}
+          form={editForm}
           layout="vertical"
-          onFinish={(v) => void handleSave(v)}
+          onFinish={(v) => void handleSaveUploadOrEdit(v)}
         >
-          {editing === "new" && (
-            <Form.Item label="模板包文件（.zip / .yaml）" required>
+          {editingIsUpload && (
+            <Form.Item
+              label={
+                editing === "upload-pack"
+                  ? "成套模板文件（.zip）"
+                  : "片段模板文件（.yaml / .yml / .zip）"
+              }
+              required
+            >
               <Upload.Dragger
-                accept=".zip,.yaml,.yml"
+                accept={editing === "upload-pack" ? ".zip" : ".yaml,.yml,.zip"}
                 maxCount={1}
                 beforeUpload={(f) => {
                   if (f.size > 50 * 1024 * 1024) {
-                    setError("模板包不能超过 50 MB");
+                    setError("模板文件不能超过 50 MB");
                     return Upload.LIST_IGNORE;
                   }
                   setFile(f);
@@ -405,12 +1304,16 @@ export default function AdminFrameCraft() {
                   <UploadCloud size={26} />
                 </p>
                 <p style={{ margin: 0, fontWeight: 600 }}>
-                  点击或拖拽 FrameCraft 导出的 .zip / .yaml 到这里
+                  {editing === "upload-pack"
+                    ? "点击或拖拽完整的 FrameCraft .zip 整包到这里"
+                    : "点击或拖拽封面 / 开头 / 中段 / 结尾 / 文案片段到这里"}
                 </p>
                 <p
                   style={{ margin: "4px 0 0", fontSize: 12, color: "#64748b" }}
                 >
-                  单文件不超过 50 MB，系统会自动校验模板结构与版本
+                  {editing === "upload-pack"
+                    ? "单文件不超过 50 MB，上架后直接对桌面端用户可见"
+                    : "单文件不超过 50 MB，仅保存在管理员片段库，不会直接暴露给用户"}
                 </p>
               </Upload.Dragger>
             </Form.Item>
@@ -419,23 +1322,42 @@ export default function AdminFrameCraft() {
             name="name"
             label="显示名称"
             extra={
-              editing === "new" ? "留空则自动读取模板包内定义的名称" : undefined
+              editingIsUpload ? "留空则自动读取模板文件内定义的名称" : undefined
             }
           >
             <Input
               maxLength={120}
-              placeholder="例如：短视频带看 · 经纪人开场"
+              placeholder={
+                editingIsFragment
+                  ? "例如：竖屏三行房源封面"
+                  : "例如：短视频带看 · 经纪人开场"
+              }
             />
           </Form.Item>
           <Form.Item name="description" label="模板说明">
             <Input.TextArea
               rows={3}
               maxLength={500}
-              placeholder="简述适用场景、画幅比例或使用提示"
+              placeholder={
+                editingIsFragment
+                  ? "备注片段用途、画幅或适用场景（仅管理员可见）"
+                  : "简述适用场景、画幅比例或使用提示（桌面端用户可见）"
+              }
             />
           </Form.Item>
-          <Form.Item name="published" label="上架状态" valuePropName="checked">
-            <Switch checkedChildren="上架" unCheckedChildren="下架" />
+          <Form.Item
+            name="published"
+            label={
+              editingIsFragment
+                ? "启用状态（启用后可在组合模板时选用）"
+                : "上架状态（上架后桌面端用户可见）"
+            }
+            valuePropName="checked"
+          >
+            <Switch
+              checkedChildren={editingIsFragment ? "启用" : "上架"}
+              unCheckedChildren={editingIsFragment ? "停用" : "下架"}
+            />
           </Form.Item>
         </Form>
       </Modal>

@@ -122,7 +122,7 @@ async function listPackages(ownerDir, signal) {
       "packages",
       rec.storedName || "",
     );
-    if (rec.storedName && fs.existsSync(file)) {
+    if (rec.kind === "pack" && rec.storedName && fs.existsSync(file)) {
       validUsers.push({
         ...rec,
         builtin: false,
@@ -130,7 +130,7 @@ async function listPackages(ownerDir, signal) {
       });
     }
   }
-  return [...builtins, ...validUsers];
+  return [...builtins.filter((row) => row.kind === "pack"), ...validUsers];
 }
 
 async function resolvePackage(ownerDir, id, signal) {
@@ -144,14 +144,11 @@ async function resolvePackage(ownerDir, id, signal) {
 async function importPackage(ownerDir, sourcePath, signal) {
   domain.ensure(
     typeof sourcePath === "string" && sourcePath.trim(),
-    "请选择要导入的模板包（.zip 或 .yaml）",
+    "请选择要导入的成套全流程模板包（.zip）",
   );
   const resolved = path.resolve(sourcePath);
   const ext = path.extname(resolved).toLowerCase();
-  domain.ensure(
-    [".zip", ".yaml", ".yml"].includes(ext),
-    "仅支持导入 FrameCraft 导出的 .zip 模板包或 .yaml / .yml 单模板文件",
-  );
+  domain.ensure(ext === ".zip", "仅支持导入成套全流程模板包（.zip）");
   const stat = await fsp.stat(resolved);
   domain.ensure(
     stat.isFile() && stat.size > 0 && stat.size <= MAX_PACKAGE_BYTES,
@@ -160,6 +157,7 @@ async function importPackage(ownerDir, sourcePath, signal) {
 
   // Validate with FrameCraft CLI before storing.
   const schema = await framecraft.inspectPackage(resolved, { signal });
+  domain.ensure(schema.kind === "pack", "仅支持导入成套全流程模板包（.zip）");
   const bytes = await fsp.readFile(resolved);
   const hash = sha256Hex(bytes);
   const id = `pkg:${hash.slice(0, 16)}`;

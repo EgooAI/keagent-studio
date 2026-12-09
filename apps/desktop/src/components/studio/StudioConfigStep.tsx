@@ -4,11 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
   Button,
-  Input,
   Modal,
   Radio,
   Segmented,
-  Select,
   Space,
   Spin,
   Switch,
@@ -16,73 +14,37 @@ import {
 } from "antd";
 import {
   AudioLines,
-  Bookmark,
   Check,
   Expand,
   Film,
   Image as Picture,
   Music2,
   RefreshCw,
-  Scissors,
   Sliders,
-  TextAlignStart,
   Upload,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ListingCoverPreview } from "@keagent/theme/listing-cover";
-import type { Property, TemplatePartKind } from "@keagent/shared-types";
+import type { Property } from "@keagent/shared-types";
 import {
   factoryRequest,
+  frameCraftCanvas,
   frameCraftHasCover,
+  frameCraftHasEnding,
   frameCraftNeedsOpening,
   matchesMix,
   partFor,
-  partKinds,
-  partLabel,
-  scriptOptions,
   templateKey,
   type FactoryBundle,
   type FactoryFrameCraftPackage,
   type FactoryLibrary,
   type FactoryOpeningClip,
-  type FactoryPart,
   type FactoryTemplate,
   type FrameCraftCoverPhoto,
 } from "../factoryClient";
 import { request } from "../panoramaClient";
 import { OpeningCaptions } from "../OpeningCaptions";
 import { isVrImporting, vrStatusQuery } from "../../lib/propertyVr";
-
-const partIcons = {
-  edit: Scissors,
-  cover: Picture,
-  script: TextAlignStart,
-};
-
-function describePart(part: FactoryPart) {
-  if (part.config) {
-    return [
-      part.config.videoMode === "avatar" ? "真人开场" : "纯口播",
-      part.config.aspectRatio,
-      part.config.resolution,
-    ].join(" · ");
-  }
-  if (part.cover) {
-    if (part.cover.imageSource === "listing-frame")
-      return "成片首帧 · 三行标题";
-    if (part.cover.imageSource === "frame") return "成片首秒原生画面";
-    const styleMap = {
-      standard: "品牌信息栏",
-      classic: "简洁标题",
-      "short-tour": "醒目大标题",
-    };
-    return styleMap[part.cover.design];
-  }
-  return (
-    (part.language === "en-US" ? "英文" : "中文") +
-    (part.narration ? " · 按房源资料写整篇" : " · 上传图片逐镜写稿")
-  );
-}
 
 function bundleThumb(library: FactoryLibrary, bundle: FactoryBundle) {
   return partFor(library.parts, bundle, "edit")?.config?.videoMode === "avatar"
@@ -146,7 +108,6 @@ export interface StudioConfigStepProps {
 export function StudioConfigStep({
   framecraftPackages,
   templateSource,
-  onTemplateSourceChange,
   selectedFrameCraftId,
   selectedFrameCraftUnpublished,
   onSelectFrameCraft,
@@ -158,14 +119,9 @@ export function StudioConfigStep({
   selectedTemplateIds,
   onLegacyTemplatesChange,
   currentMix,
-  onMixChange,
   onMixApply,
-  onMixSave,
   onRefreshCatalog,
   refreshingCatalog,
-  additionalBundles,
-  selectedAdditional,
-  onAdditionalChange,
   property,
   previewReason,
   sceneIds,
@@ -195,12 +151,6 @@ export function StudioConfigStep({
   onRetryLayout,
   equationText,
 }: StudioConfigStepProps) {
-  const [bundleTab, setBundleTab] = useState<"recommended" | "personal">(
-    "recommended",
-  );
-  const [saveOpen, setSaveOpen] = useState(false);
-  const [mixName, setMixName] = useState("");
-  const [savingMix, setSavingMix] = useState(false);
   const [showSafeZone, setShowSafeZone] = useState(false);
   const [backdropMode, setBackdropMode] = useState<"real" | "contrast">("real");
   const [zoomCover, setZoomCover] = useState(false);
@@ -210,10 +160,7 @@ export function StudioConfigStep({
     (pkg) => pkg.id === selectedFrameCraftId,
   );
   const fcHasCover = frameCraftHasCover(activeFrameCraft);
-  const fcCanvas = activeFrameCraft?.schema?.canvas;
-  const fcWidth = Number(fcCanvas?.width_px ?? fcCanvas?.width ?? 0);
-  const fcHeight = Number(fcCanvas?.height_px ?? fcCanvas?.height ?? 0);
-  const fcLandscape = fcWidth > 0 && fcHeight > 0 && fcWidth > fcHeight;
+  const fcCanvas = frameCraftCanvas(activeFrameCraft);
 
   const editPart =
     library && currentMix
@@ -223,18 +170,12 @@ export function StudioConfigStep({
     library && currentMix
       ? partFor(library.parts, currentMix, "cover")
       : undefined;
-  const scriptPart =
-    library && currentMix
-      ? partFor(library.parts, currentMix, "script")
-      : undefined;
 
   const cover = coverPart?.cover;
   const ratio = usingFrameCraft
-    ? fcLandscape
-      ? "16:9"
-      : "9:16"
+    ? fcCanvas?.ratio
     : (editPart?.config?.aspectRatio ?? "9:16");
-  const landscape = ratio === "16:9";
+  const landscape = usingFrameCraft ? fcCanvas?.landscape : ratio === "16:9";
   const listingFrame =
     !usingFrameCraft && cover?.imageSource === "listing-frame";
   const isFrameOnly = !usingFrameCraft && cover?.imageSource === "frame";
@@ -303,20 +244,7 @@ export function StudioConfigStep({
     retry: false,
   });
 
-  function pickPart(kind: TemplatePartKind, part: FactoryPart) {
-    if (!library || !currentMix) return;
-    const nextParts = {
-      ...currentMix.parts,
-      [kind]: { id: part.id, version: part.version, name: part.name },
-    };
-    onMixChange({ ...currentMix, parts: nextParts });
-  }
-
-  const bundles = library
-    ? bundleTab === "recommended"
-      ? library.recommended
-      : library.personal
-    : [];
+  const bundles = library ? library.recommended : [];
 
   const titleText = property
     ? cover?.titleSource === "opening" && shortTour
@@ -341,6 +269,11 @@ export function StudioConfigStep({
       return (
         <div
           className={`cover-render-poster${landscape ? " is-landscape" : ""}${large ? " is-large" : ""}`}
+          style={{
+            aspectRatio: fcCanvas
+              ? `${fcCanvas.width} / ${fcCanvas.height}`
+              : "auto",
+          }}
         >
           {!fcHasCover ? (
             <div
@@ -564,10 +497,9 @@ export function StudioConfigStep({
     >
       <div className="wizard-step-header">
         <div>
-          <h2>配置视频风格、配音与封面样式</h2>
+          <h2>选择成套全流程模板与配音</h2>
           <p className="muted">
-            竖屏全景横摇默认每镜 4
-            秒。配音语速沿用剪辑模板，右侧可预览首镜封面。
+            直接选择一套完整模板即可套用对应的封面、开场、运镜与文案规则，右侧可实时预览封面效果。
           </p>
         </div>
         <div className="wizard-step-header-actions">
@@ -580,72 +512,22 @@ export function StudioConfigStep({
           >
             刷新云端模板
           </Button>
-          {!usingFrameCraft && library && currentMix && (
-            <Button
-              data-diag="ui.StudioConfigStep.存为我的搭配"
-              size="small"
-              icon={<Bookmark size={14} />}
-              disabled={disabled}
-              onClick={() => {
-                setMixName(currentMix.name + " · 常用");
-                setSaveOpen(true);
-              }}
-            >
-              存为我的搭配
-            </Button>
-          )}
         </div>
       </div>
 
       <div className="wizard-config-layout">
         {/* 左侧：全展开配置模块 */}
         <div className="wizard-config-main">
-          {/* 模板引擎来源切换（新版云端模板包优先，保留旧版兼容入口） */}
-          {(framecraftPackages.length > 0 || usingFrameCraft) &&
-            (library || templates.length > 0) && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  marginBottom: 12,
-                  flexWrap: "wrap",
-                }}
-              >
-                <Segmented
-                  value={templateSource}
-                  disabled={disabled}
-                  onChange={(val) =>
-                    onTemplateSourceChange(val as "framecraft" | "legacy")
-                  }
-                  options={[
-                    {
-                      label: `新版模板包 (${framecraftPackages.length})`,
-                      value: "framecraft",
-                    },
-                    {
-                      label: "旧版兼容搭配",
-                      value: "legacy",
-                    },
-                  ]}
-                />
-                <span className="muted" style={{ fontSize: 12 }}>
-                  管理员在后台上下架的模板包会实时同步到此处
-                </span>
-              </div>
-            )}
-
-          {/* 模块 1：新版云端模板包 或 旧版搭配方案 */}
+          {/* 模块 1：成套全流程模板（仅历史旧任务编辑时回显旧版整套方案） */}
           {usingFrameCraft ? (
             <>
               <div className="wizard-config-card">
                 <div className="wizard-config-card-head">
-                  <h3>1. 选择云端模板包</h3>
+                  <h3>1. 选择成套全流程模板</h3>
                   <span className="muted">
                     {framecraftPackages.length > 0
-                      ? `已上架 ${framecraftPackages.length} 个模板包`
-                      : "暂无已上架的新版模板包"}
+                      ? `已上架 ${framecraftPackages.length} 套全流程模板`
+                      : "暂无已上架的成套模板"}
                   </span>
                 </div>
                 {selectedFrameCraftUnpublished && (
@@ -653,7 +535,7 @@ export function StudioConfigStep({
                     type="warning"
                     showIcon
                     style={{ marginBottom: 12 }}
-                    title="之前选中的模板包已在云端下架，请重新选择其他模板"
+                    title="之前选中的成套模板已在云端下架，请重新选择其他模板"
                   />
                 )}
                 {framecraftPackages.length > 0 ? (
@@ -662,13 +544,11 @@ export function StudioConfigStep({
                       const active = pkg.id === activeFrameCraft?.id;
                       const needsIntro = frameCraftNeedsOpening(pkg);
                       const hasCover = frameCraftHasCover(pkg);
-                      const canvas = pkg.schema?.canvas;
-                      const w = Number(canvas?.width_px ?? canvas?.width ?? 0);
-                      const h = Number(
-                        canvas?.height_px ?? canvas?.height ?? 0,
-                      );
-                      const orient =
-                        w > 0 && h > 0 && w > h ? "横屏 16:9" : "竖屏 9:16";
+                      const hasEnding = frameCraftHasEnding(pkg);
+                      const canvas = frameCraftCanvas(pkg);
+                      const orient = canvas
+                        ? `${canvas.width === canvas.height ? "方形" : canvas.landscape ? "横屏" : "竖屏"} ${canvas.ratio}`
+                        : "比例待识别";
                       return (
                         <button
                           key={pkg.id}
@@ -692,6 +572,7 @@ export function StudioConfigStep({
                                 needsIntro ? "真人开场" : "纯口播",
                                 orient,
                                 hasCover ? "含封面" : "无封面",
+                                hasEnding ? "含结尾" : "",
                                 pkg.version ? `v${pkg.version}` : "",
                               ]
                                 .filter(Boolean)
@@ -720,18 +601,8 @@ export function StudioConfigStep({
                   <Alert
                     type="info"
                     showIcon
-                    title="当前没有已上架的新版模板包"
-                    description="请通知管理员在管理后台「公共模板」上传并上架 .zip 模板包，或切换至「旧版兼容搭配」继续制作。"
-                    action={
-                      library ? (
-                        <Button
-                          size="small"
-                          onClick={() => onTemplateSourceChange("legacy")}
-                        >
-                          改用旧版兼容搭配
-                        </Button>
-                      ) : undefined
-                    }
+                    title="当前没有已上架的成套全流程模板"
+                    description="请联系管理员在管理后台组合并上架成套模板后，点击右上角「刷新云端模板」。"
                   />
                 )}
               </div>
@@ -820,119 +691,51 @@ export function StudioConfigStep({
               )}
             </>
           ) : library && currentMix ? (
-            <>
-              <div className="wizard-config-card">
-                <div className="wizard-config-card-head">
-                  <h3>1. 视频搭配方案</h3>
-                  <Segmented
-                    size="small"
-                    value={bundleTab}
-                    onChange={(val) =>
-                      setBundleTab(val as "recommended" | "personal")
-                    }
-                    options={[
-                      {
-                        label: `推荐搭配 (${library.recommended.length})`,
-                        value: "recommended",
-                      },
-                      {
-                        label: `我的搭配 (${library.personal.length})`,
-                        value: "personal",
-                      },
-                    ]}
-                  />
-                </div>
-                <div className="wizard-bundle-grid">
-                  {bundles.map((bundle) => {
-                    const active = matchesMix(currentMix, bundle);
-                    return (
-                      <button
-                        key={templateKey(bundle)}
-                        type="button"
-                        disabled={disabled}
-                        className={`wizard-bundle-card${active ? " is-selected" : ""}`}
-                        onClick={() => onMixApply(bundle)}
-                      >
-                        <img
-                          src={bundle.thumbnail || bundleThumb(library, bundle)}
-                          alt=""
-                        />
-                        <div className="wizard-bundle-info">
-                          <strong>{bundle.name}</strong>
-                          <small>{bundle.description || "标准带看搭配"}</small>
-                        </div>
-                        <span className="wizard-bundle-state">
-                          {active ? (
-                            <>
-                              <Check size={14} /> 当前使用
-                            </>
-                          ) : (
-                            "使用"
-                          )}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {!bundles.length && (
-                    <p className="muted" style={{ margin: 0 }}>
-                      暂无个人搭配，调整好下方配置后可点击右上角「存为我的搭配」。
-                    </p>
-                  )}
-                </div>
+            <div className="wizard-config-card">
+              <div className="wizard-config-card-head">
+                <h3>1. 历史任务成套模板</h3>
+                <span className="muted">
+                  当前为历史旧版任务，仅支持选用管理员已上架的整套方案
+                </span>
               </div>
-
-              {/* 模块 2：剪辑 / 封面 / 文案 部件直选（平铺展开，无弹窗） */}
-              <div className="wizard-config-card">
-                <div className="wizard-config-card-head">
-                  <h3>2. 自由搭配画面风格、封面与文案</h3>
-                  <span className="muted">点击任意卡片即刻切换</span>
-                </div>
-                <div className="wizard-parts-unfolded">
-                  {partKinds.map((kind) => {
-                    const Icon = partIcons[kind];
-                    const options =
-                      kind === "script"
-                        ? scriptOptions(library, editPart, currentMix)
-                        : library.parts.filter(
-                            (p) => p.kind === kind && p.available,
-                          );
-                    const activePart =
-                      kind === "edit"
-                        ? editPart
-                        : kind === "cover"
-                          ? coverPart
-                          : scriptPart;
-                    return (
-                      <div className="wizard-part-group" key={kind}>
-                        <div className="wizard-part-label">
-                          <Icon size={15} aria-hidden="true" />
-                          <strong>{partLabel[kind]}</strong>
-                        </div>
-                        <div className="wizard-part-chips">
-                          {options.map((part) => {
-                            const selected =
-                              activePart &&
-                              templateKey(activePart) === templateKey(part);
-                            return (
-                              <button
-                                key={templateKey(part)}
-                                type="button"
-                                disabled={disabled}
-                                className={`wizard-part-chip${selected ? " is-selected" : ""}`}
-                                onClick={() => pickPart(kind, part)}
-                              >
-                                <strong>{part.name}</strong>
-                                <small>{describePart(part)}</small>
-                              </button>
-                            );
-                          })}
-                        </div>
+              <div className="wizard-bundle-grid">
+                {bundles.map((bundle) => {
+                  const active = matchesMix(currentMix, bundle);
+                  return (
+                    <button
+                      key={templateKey(bundle)}
+                      type="button"
+                      disabled={disabled}
+                      className={`wizard-bundle-card${active ? " is-selected" : ""}`}
+                      onClick={() => onMixApply(bundle)}
+                    >
+                      <img
+                        src={bundle.thumbnail || bundleThumb(library, bundle)}
+                        alt=""
+                      />
+                      <div className="wizard-bundle-info">
+                        <strong>{bundle.name}</strong>
+                        <small>{bundle.description || "标准带看搭配"}</small>
                       </div>
-                    );
-                  })}
-                </div>
+                      <span className="wizard-bundle-state">
+                        {active ? (
+                          <>
+                            <Check size={14} /> 当前使用
+                          </>
+                        ) : (
+                          "使用"
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+                {!bundles.length && (
+                  <p className="muted" style={{ margin: 0 }}>
+                    暂无可用的历史整套方案。
+                  </p>
+                )}
               </div>
-            </>
+            </div>
           ) : (
             <div className="wizard-config-card">
               <div className="wizard-config-card-head">
@@ -1105,36 +908,6 @@ export function StudioConfigStep({
                 {musicSelect}
               </div>
             </div>
-            {!usingFrameCraft && library && additionalBundles.length > 0 && (
-              <div
-                style={{
-                  marginTop: 14,
-                  paddingTop: 14,
-                  borderTop: "1px solid var(--line)",
-                  display: "flex",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: 10,
-                }}
-              >
-                <span style={{ fontWeight: 600, fontSize: 13 }}>
-                  本批额外追加搭配（一房多片）：
-                </span>
-                <Select
-                  mode="multiple"
-                  allowClear
-                  style={{ minWidth: 240, flex: 1, maxWidth: 420 }}
-                  placeholder="可选，同时为每套房源额外产出其他风格版本"
-                  value={selectedAdditional.map(templateKey)}
-                  disabled={disabled}
-                  options={additionalBundles.map((b) => ({
-                    value: templateKey(b),
-                    label: b.name,
-                  }))}
-                  onChange={onAdditionalChange}
-                />
-              </div>
-            )}
           </div>
         </div>
 
@@ -1171,7 +944,11 @@ export function StudioConfigStep({
             <div className="cover-stage-frame-wrap">{renderPoster(false)}</div>
             <div className="cover-stage-caption">
               <span>
-                {ratio} · {editPart?.config?.resolution || "1080p"}
+                {usingFrameCraft
+                  ? fcCanvas
+                    ? `${fcCanvas.ratio} · ${fcCanvas.width}×${fcCanvas.height}`
+                    : "比例待识别"
+                  : `${ratio} · ${editPart?.config?.resolution || "1080p"}`}
               </span>
               <Tooltip title="开启后可参考防遮挡框线，避免封面文字被抖音/视频号底部按钮遮挡">
                 <label
@@ -1204,35 +981,6 @@ export function StudioConfigStep({
           </div>
         </aside>
       </div>
-
-      {/* 仅“保存搭配命名”和“放大精看封面”使用轻量弹窗 */}
-      <Modal
-        open={saveOpen}
-        centered
-        width={420}
-        title="保存为我的搭配"
-        okText="保存"
-        confirmLoading={savingMix}
-        onCancel={() => setSaveOpen(false)}
-        onOk={async () => {
-          if (!currentMix || !mixName.trim()) return;
-          setSavingMix(true);
-          try {
-            await onMixSave(currentMix, mixName.trim());
-            setSaveOpen(false);
-          } finally {
-            setSavingMix(false);
-          }
-        }}
-      >
-        <Input
-          autoFocus
-          maxLength={40}
-          value={mixName}
-          placeholder="输入便于识别的搭配名称"
-          onChange={(e) => setMixName(e.target.value)}
-        />
-      </Modal>
 
       <Modal
         open={zoomCover}

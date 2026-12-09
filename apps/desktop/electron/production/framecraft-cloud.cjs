@@ -38,6 +38,7 @@ class FrameCraftCloud {
       .filter(
         (row) =>
           row &&
+          (!row.kind || row.kind === "pack") &&
           CLOUD_PKG_ID.test(row.id) &&
           typeof row.name === "string" &&
           row.name.trim(),
@@ -87,7 +88,10 @@ class FrameCraftCloud {
       "archiving",
     ]);
     for (const item of state.production?.items || []) {
-      if (unfinishedPhases.has(item.phase) && item.config?.framecraftPackageId) {
+      if (
+        unfinishedPhases.has(item.phase) &&
+        item.config?.framecraftPackageId
+      ) {
         pinned.add(item.config.framecraftPackageId);
       }
     }
@@ -133,7 +137,9 @@ class FrameCraftCloud {
       this.assertOwner(owner);
       if (requireFresh || error.status === 401 || error.status === 403)
         throw error;
-      return state.cloudFramecraftPackages || [];
+      return (state.cloudFramecraftPackages || []).filter(
+        (row) => row.kind === "pack",
+      );
     }
   }
 

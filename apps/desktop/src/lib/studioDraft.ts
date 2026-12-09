@@ -9,6 +9,7 @@ export interface StudioDraft {
   additionalMixes: string[];
   templateSource?: "framecraft" | "legacy";
   framecraftPackageId?: string;
+  framecraftCover?: { path: string; name: string };
   voiceId?: string;
   musicId: string;
   musicVolume: number;
@@ -61,6 +62,11 @@ export function readDraft(owner: string): StudioDraft | undefined {
     )
       delete d.manualRate;
     if (!["calm", "match", "brisk"].includes(d.pacePreset)) delete d.pacePreset;
+    if (
+      typeof d.framecraftCover?.path !== "string" ||
+      typeof d.framecraftCover?.name !== "string"
+    )
+      delete d.framecraftCover;
     if (stored == null) saveDraft(owner, d);
     return d;
   } catch {

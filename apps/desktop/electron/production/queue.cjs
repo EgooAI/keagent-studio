@@ -505,8 +505,20 @@ class ProductionQueue {
     }
     if (method === "catalog") {
       const cached = state.factoryCatalog;
-      if (input.cachedOnly === true)
-        return withMixMusic(cached?.data ?? null, state.mixMusic);
+      if (input.cachedOnly === true) {
+        const data = cached?.data;
+        return withMixMusic(
+          data?.framecraftPackages
+            ? {
+                ...data,
+                framecraftPackages: data.framecraftPackages.filter(
+                  (row) => row.kind === "pack",
+                ),
+              }
+            : (data ?? null),
+          state.mixMusic,
+        );
+      }
       const request = {};
       this.catalogRequests.set(state, request);
       const { catalogVersion, library, framecraftPackages, ...fresh } =
@@ -535,7 +547,12 @@ class ProductionQueue {
                 owner,
                 framecraftPackages,
               )
-            : framecraftPackages.filter((row) => isFcId(row?.id));
+            : framecraftPackages
+                .filter(
+                  (row) =>
+                    isFcId(row?.id) && (!row.kind || row.kind === "pack"),
+                )
+                .map((row) => ({ ...row, kind: "pack" }));
         assertCurrent();
       } else if (
         this.workflow.framecraftCloud &&
@@ -555,7 +572,7 @@ class ProductionQueue {
           cached?.version === version
             ? (cached.data.library ?? library)
             : (library ?? cached?.data?.library),
-        framecraftPackages: syncedFc,
+        framecraftPackages: syncedFc.filter((row) => row.kind === "pack"),
       };
       if (this.catalogRequests.get(state) !== request)
         return withMixMusic(data, state.mixMusic);
@@ -1191,11 +1208,19 @@ class ProductionQueue {
         const key = JSON.stringify([pair.templateId, pair.version]);
         const row = published.get(pair.templateId);
         if (!row || templates.has(key)) continue;
+        ensure(
+          row.kind === "pack",
+          "仅支持使用成套全流程模板制作视频，请重新选择",
+        );
         const pkg = await this.workflow.resolveFrameCraftPackage(
           owner,
           pair.templateId,
         );
         assertCurrent();
+        ensure(
+          pkg.kind === "pack",
+          "仅支持使用成套全流程模板制作视频，请重新选择",
+        );
         templates.set(key, framecraftTemplate(pkg, row, pair.version));
       }
     }
@@ -1599,9 +1624,11 @@ class ProductionQueue {
       if (this.workflow.framecraftCloud) {
         const liveFc = await this.workflow.framecraftCloud.list(owner, true);
         assertCurrent();
+        const row = liveFc.find((row) => row.id === id);
+        ensure(row, "模板已下架，请重新选择");
         ensure(
-          liveFc.some((row) => row.id === id),
-          "模板已下架，请重新选择",
+          row.kind === "pack",
+          "仅支持使用成套全流程模板制作视频，请重新选择",
         );
       }
       return null;

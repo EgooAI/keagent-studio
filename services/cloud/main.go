@@ -316,7 +316,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/v1/panorama/script-vision", "/v1/voices/create", "/v1/panorama/opening-asr", "/v1/admin/ai-config/test", "/v1/admin/ai-config/verify-enable", "/v1/panorama/script-narration", "/v1/admin/music/upload", "/v1/admin/framecraft/upload":
+	case "/v1/panorama/script-vision", "/v1/voices/create", "/v1/panorama/opening-asr", "/v1/admin/ai-config/test", "/v1/admin/ai-config/verify-enable", "/v1/panorama/script-narration", "/v1/admin/music/upload", "/v1/admin/framecraft/upload", "/v1/admin/framecraft/compose":
 		controller := http.NewResponseController(w)
 		_ = controller.SetReadDeadline(time.Now().Add(2 * time.Minute))
 		_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Minute))
@@ -985,6 +985,8 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 		return s.frameCraftPackages(ctx, true)
 	case r.URL.Path == "/v1/admin/framecraft/upload" && r.Method == http.MethodPost:
 		return s.uploadFrameCraftPackage(r, a)
+	case r.URL.Path == "/v1/admin/framecraft/compose" && r.Method == http.MethodPost:
+		return s.composeFrameCraftPackage(ctx, a, body)
 	case r.URL.Path == "/v1/admin/framecraft/update" && r.Method == http.MethodPost:
 		return s.updateFrameCraftPackage(ctx, a, body)
 	case r.URL.Path == "/v1/admin/runtime" && r.Method == http.MethodGet:

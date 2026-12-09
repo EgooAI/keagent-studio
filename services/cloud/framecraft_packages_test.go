@@ -71,7 +71,7 @@ func TestFrameCraftInspect(t *testing.T) {
 	}
 	for _, bad := range []string{
 		strings.Replace(frameCraftTestManifest, "'0.1'", "0.2", 1),
-		strings.Replace(frameCraftTestManifest, "kind: pack", "kind: copy", 1),
+		strings.Replace(frameCraftTestManifest, "kind: pack", "kind: rule", 1),
 		strings.Replace(frameCraftTestManifest, "id: wendujia-short-tour", "id: ''", 1),
 		strings.Replace(frameCraftTestManifest, `"短视频带看"`, `"不合法\n名"`, 1),
 		strings.Replace(frameCraftTestManifest, "version: 1.0.0", "other:\n  version: 1.0.0", 1),
@@ -104,6 +104,42 @@ func TestFrameCraftInspect(t *testing.T) {
 	}
 	if _, err := inspectFrameCraftPackage(bomb.Bytes(), ".zip"); !errors.Is(err, fail(413, "模板包解压后不能超过 100 MB")) {
 		t.Fatal("expanded size limit", err)
+	}
+}
+
+func TestFrameCraftCatalogCanvas(t *testing.T) {
+	const wide = "\ncanvas: {width_px: 1920, height_px: 1080}\n"
+	base := strings.Split(frameCraftTestManifest, "templates:")[0]
+	for _, tc := range []struct {
+		name, ext string
+		input     []byte
+		known     bool
+	}{
+		{"standalone", "yaml", []byte(strings.Replace(base, "kind: pack", "kind: body", 1) + wide), true},
+		{"video part overrides pack", "zip", frameCraftTestZip(t, map[string]string{
+			"pack.yaml": base + "canvas: {width_px: 1080, height_px: 1920}\ntemplates:\n  body: body.yaml\n",
+			"body.yaml": "kind: body\n" + wide,
+		}), true},
+		{"old manifest without dimensions", "yaml", []byte(base), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := inspectFrameCraftPackage(tc.input, tc.ext)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var meta object
+			if err := json.Unmarshal(p.Metadata, &meta); err != nil {
+				t.Fatal(err)
+			}
+			canvas := obj(meta["canvas"])
+			if tc.known {
+				if canvas["width_px"] != float64(1920) || canvas["height_px"] != float64(1080) {
+					t.Fatal(meta)
+				}
+			} else if canvas != nil {
+				t.Fatal(meta)
+			}
+		})
 	}
 }
 

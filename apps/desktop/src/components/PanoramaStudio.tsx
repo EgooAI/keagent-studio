@@ -61,6 +61,7 @@ import { StudioConfigStep } from "./studio/StudioConfigStep";
 import {
   factoryRequest,
   frameCraftAsTemplate,
+  frameCraftCanvas,
   frameCraftHasCover,
   mixRequest,
   mixTemplate,
@@ -273,8 +274,25 @@ function StudioWizard({ owner }: { owner: string }) {
   const [selectedFrameCraftId, setSelectedFrameCraftId] = useState<
     string | undefined
   >(draft?.framecraftPackageId);
-  const [framecraftCoverPhoto, setFramecraftCoverPhoto] =
-    useState<FrameCraftCoverPhoto | null>(null);
+  const [coverSelection, setCoverSelection] = useState(draft?.framecraftCover);
+  const coverQuery = useQuery({
+    queryKey: ["framecraft-cover-file", owner, coverSelection?.path],
+    queryFn: () =>
+      request<FrameCraftCoverPhoto | null>("framecraft-restore-cover", {
+        path: coverSelection!.path,
+      }),
+    enabled: desktop && !!coverSelection,
+    staleTime: 0,
+    refetchOnMount: "always",
+    retry: false,
+  });
+  const framecraftCoverPhoto =
+    coverQuery.isSuccess &&
+    !coverQuery.isFetching &&
+    coverQuery.data &&
+    coverSelection
+      ? { ...coverQuery.data, name: coverSelection.name }
+      : null;
   const [knownProperties, setKnownProperties] = useState<
     Record<string, Pick<FactoryProperty, "id" | "title" | "propertyNumber">>
   >({});
@@ -467,14 +485,61 @@ function StudioWizard({ owner }: { owner: string }) {
   }, [defaults.data, catalog.data]);
 
   const library = catalog.data?.library;
-  const framecraftPackages = catalog.data?.framecraftPackages ?? [];
-  const hasFrameCraftPackages = framecraftPackages.length > 0;
-  const templateSource: "framecraft" | "legacy" =
-    templateSourceChoice ?? (hasFrameCraftPackages ? "framecraft" : "legacy");
+  const videoPackages = useMemo(
+    () =>
+      (catalog.data?.framecraftPackages ?? []).filter(
+        (pkg) => !pkg.kind || pkg.kind === "pack",
+      ),
+    [catalog.data?.framecraftPackages],
+  );
+  const defaultPackageId = videoPackages[0]?.id;
+  const editingLegacyReview =
+    Boolean(editingSetup) && templateSourceChoice === "legacy";
+  useEffect(() => {
+    if (!editingLegacyReview && !selectedFrameCraftId && defaultPackageId) {
+      setSelectedFrameCraftId(defaultPackageId);
+      setTemplateSourceChoice("framecraft");
+    }
+  }, [editingLegacyReview, selectedFrameCraftId, defaultPackageId]);
+  const selectedPackage = videoPackages.find(
+    (pkg) => pkg.id === selectedFrameCraftId,
+  );
+  // Older catalog entries have no canvas metadata. Inspect the selected package once.
+  type PackageCanvas = NonNullable<
+    FactoryFrameCraftPackage["schema"]
+  >["canvas"];
+  const legacyCanvas = useQuery({
+    queryKey: ["framecraft-canvas", owner, selectedPackage?.id],
+    queryFn: () =>
+      request<PackageCanvas | null>("framecraft-canvas", {
+        packageId: selectedPackage!.id,
+      }),
+    enabled:
+      desktop &&
+      !editingLegacyReview &&
+      !!selectedPackage &&
+      !frameCraftCanvas(selectedPackage),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const framecraftPackages = videoPackages.map((pkg) => {
+    if (frameCraftCanvas(pkg)) return pkg;
+    const canvas =
+      pkg === selectedPackage
+        ? legacyCanvas.data
+        : client.getQueryData<PackageCanvas>([
+            "framecraft-canvas",
+            owner,
+            pkg.id,
+          ]);
+    return canvas ? { ...pkg, schema: { ...pkg.schema, canvas } } : pkg;
+  });
+  const templateSource: "framecraft" | "legacy" = editingLegacyReview
+    ? "legacy"
+    : "framecraft";
   const usingFrameCraft = templateSource === "framecraft";
   const activeFrameCraftPackage = usingFrameCraft
-    ? framecraftPackages.find((pkg) => pkg.id === selectedFrameCraftId) ||
-      (!selectedFrameCraftId ? framecraftPackages[0] : undefined)
+    ? framecraftPackages.find((pkg) => pkg.id === selectedFrameCraftId)
     : undefined;
   const selectedFrameCraftUnpublished =
     usingFrameCraft &&
@@ -586,7 +651,11 @@ function StudioWizard({ owner }: { owner: string }) {
         "framecraft-pick-cover",
       );
       if (picked) {
-        setFramecraftCoverPhoto(picked);
+        client.setQueryData(
+          ["framecraft-cover-file", owner, picked.path],
+          picked,
+        );
+        setCoverSelection({ path: picked.path, name: picked.name });
         setIssues([]);
       }
     } catch (error) {
@@ -892,6 +961,7 @@ function StudioWizard({ owner }: { owner: string }) {
             additionalMixes,
             templateSource: templateSourceChoice,
             framecraftPackageId: selectedFrameCraftId,
+            framecraftCover: coverSelection,
             voiceId,
             musicId,
             musicVolume,
@@ -917,6 +987,7 @@ function StudioWizard({ owner }: { owner: string }) {
     additionalMixes,
     templateSourceChoice,
     selectedFrameCraftId,
+    coverSelection,
     voiceId,
     musicId,
     musicVolume,
@@ -1080,7 +1151,7 @@ function StudioWizard({ owner }: { owner: string }) {
       setAdditionalMixes([]);
       setTemplateSourceChoice(undefined);
       setSelectedFrameCraftId(undefined);
-      setFramecraftCoverPhoto(null);
+      setCoverSelection(undefined);
       setVoiceId(undefined);
       setMusicId("");
       setMusicVolume(15);
@@ -1150,8 +1221,9 @@ function StudioWizard({ owner }: { owner: string }) {
         config.framecraftCoverImage || setup?.framecraftCoverImage;
       if (savedCover && savedCover !== framecraftCoverPhoto?.path) {
         const name = savedCover.split(/[\\/]/).pop() || "已选封面底图";
-        setFramecraftCoverPhoto({ path: savedCover, url: "", name });
+        setCoverSelection({ path: savedCover, name });
       }
+      if (!savedCover) setCoverSelection(undefined);
       setChosenMix(undefined);
     } else {
       setTemplateSourceChoice("legacy");
@@ -1718,10 +1790,10 @@ function StudioWizard({ owner }: { owner: string }) {
     if (selectedFrameCraftUnpublished)
       block(
         "blocked_factory_template",
-        "所选模板包已下架，请重新选择其他上架模板",
+        "所选成套模板已下架，请重新选择其他上架模板",
       );
     else if (!activeFrameCraftPackage)
-      block("blocked_factory_template", "请先选择一个已上架的模板包");
+      block("blocked_factory_template", "请先选择一套已上架的全流程模板");
     else if (activeFrameCraftHasCover && !framecraftCoverPhoto?.path)
       block("blocked_factory_template", "请先选择一张封面底图后再提交");
   } else if (
@@ -2034,7 +2106,7 @@ function StudioWizard({ owner }: { owner: string }) {
                   framecraftCoverPhoto={framecraftCoverPhoto}
                   onPickFrameCraftCover={() => void pickFrameCraftCover()}
                   onClearFrameCraftCover={() => {
-                    setFramecraftCoverPhoto(null);
+                    setCoverSelection(undefined);
                     setIssues([]);
                   }}
                   library={library}

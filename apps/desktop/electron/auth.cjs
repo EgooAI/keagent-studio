@@ -1551,6 +1551,7 @@ function registerAuth(
         "panorama.factory-list",
         "panorama.factory-detail",
         "panorama.framecraft-status",
+        "panorama.framecraft-restore-cover",
       ].includes(method)
         ? await previewIdentity()
         : cachedCatalog ||

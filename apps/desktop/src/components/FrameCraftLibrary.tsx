@@ -85,7 +85,7 @@ interface FrameCraftStatus {
 }
 
 const KIND_LABELS: Record<string, string> = {
-  pack: "组合模板",
+  pack: "成套全流程模板",
   cover: "封面模板",
   opening: "开头模板",
   body: "中段模板",
@@ -117,7 +117,6 @@ export function FrameCraftLibrary({
     "panorama-cc0-sample",
   );
   const [selectedOpeningId, setSelectedOpeningId] = useState<string>("");
-  const [targetStageKey, setTargetStageKey] = useState<string>("");
   const [coverPhoto, setCoverPhoto] = useState<{
     path: string;
     url: string;
@@ -162,7 +161,7 @@ export function FrameCraftLibrary({
 
   const data = statusQuery.data;
   const runtime = data?.runtime;
-  const packages = data?.packages || [];
+  const packages = (data?.packages || []).filter((pkg) => pkg.kind === "pack");
   const renders = data?.renders || [];
   const openingVideos = data?.openingVideos || [];
   const properties = workspace?.properties || [];
@@ -211,7 +210,6 @@ export function FrameCraftLibrary({
 
   const openTester = (pkg: FrameCraftPackageItem) => {
     setTestingPkg(pkg);
-    setTargetStageKey("");
     setSelectedOpeningId(openingVideos[0]?.id || "");
     setPreviewRes(null);
     setRenderRes(null);
@@ -249,29 +247,15 @@ export function FrameCraftLibrary({
     }
   };
 
-  const resolveEffectiveTarget = () => {
-    if (!testingPkg) return { key: undefined, targetKind: "pack" as const };
-    if (!targetStageKey) {
-      return { key: undefined, targetKind: testingPkg.kind };
-    }
-    const [role, key] = targetStageKey.split("::");
-    return {
-      key,
-      targetKind: (role || testingPkg.kind) as FrameCraftPackageItem["kind"],
-    };
-  };
-
   const handleGenerateAiCopy = async () => {
     if (!testingPkg) return;
     setGeneratingCopy(true);
     try {
-      const { key } = resolveEffectiveTarget();
       const chosenProp = properties.find((p) => p.id === selectedPropertyId);
       const res = await request<{ copy?: Record<string, string> }>(
         "framecraft-ai-copy",
         {
           packageId: testingPkg.id,
-          key,
           property: {
             community,
             title: chosenProp?.title || community,
@@ -298,11 +282,9 @@ export function FrameCraftLibrary({
   };
 
   const buildRequestPayload = () => {
-    const { key, targetKind } = resolveEffectiveTarget();
     return {
       packageId: testingPkg!.id,
-      key,
-      targetKind,
+      targetKind: "pack" as const,
       propertyId: selectedPropertyId || undefined,
       openingVideoId: selectedOpeningId || undefined,
       coverImagePath: coverPhoto?.path,
@@ -317,14 +299,13 @@ export function FrameCraftLibrary({
         cover_subtitle: coverSubtitle,
         body: bodyCopy,
       },
-      autoVoice: targetKind !== "cover",
+      autoVoice: true,
     };
   };
 
   const handlePreview = async () => {
     if (!testingPkg) return;
-    const { targetKind } = resolveEffectiveTarget();
-    if ((targetKind === "cover" || targetKind === "pack") && !coverPhoto) {
+    if (!coverPhoto) {
       message.warning("请先点击「选择封面底图」传入一张封面照片");
       return;
     }
@@ -347,8 +328,7 @@ export function FrameCraftLibrary({
 
   const handleRender = async () => {
     if (!testingPkg) return;
-    const { targetKind } = resolveEffectiveTarget();
-    if ((targetKind === "cover" || targetKind === "pack") && !coverPhoto) {
+    if (!coverPhoto) {
       message.warning("请先点击「选择封面底图」传入一张封面照片");
       return;
     }
@@ -386,27 +366,6 @@ export function FrameCraftLibrary({
     }
   };
 
-  const stageOptions = (() => {
-    if (!testingPkg) return [];
-    const opts = [
-      {
-        value: "",
-        label: `整套执行（${KIND_LABELS[testingPkg.kind] || testingPkg.kind}）`,
-      },
-    ];
-    const parts = testingPkg.schema?.parts || {};
-    for (const role of ["cover", "opening", "body", "ending"] as const) {
-      const ref = parts[role];
-      if (ref && !ref.startsWith("builtin.blank-")) {
-        opts.push({
-          value: `${role}::${ref}`,
-          label: `仅单独测试：${KIND_LABELS[role]} (${ref})`,
-        });
-      }
-    }
-    return opts;
-  })();
-
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div
@@ -420,11 +379,11 @@ export function FrameCraftLibrary({
       >
         <div>
           <h2 style={{ margin: 0, fontSize: embedded ? 17 : 20 }}>
-            FrameCraft 模板制作
+            成套全流程模板
           </h2>
           <p className="muted" style={{ margin: "4px 0 0" }}>
-            自动同步管理后台上架的云端模板包，也支持直接导入本地 .zip / .yaml
-            模板包，显式选图并生成成品。
+            自动同步管理后台上架的成套全流程模板包，也支持导入本地完整 .zip
+            成套模板包。
           </p>
         </div>
         <Space>
@@ -442,7 +401,7 @@ export function FrameCraftLibrary({
             disabled={!runtime?.available}
             onClick={() => void handleImport()}
           >
-            导入本地模板包 (.zip / .yaml)
+            导入本地成套模板 (.zip)
           </Button>
         </Space>
       </div>
@@ -474,10 +433,10 @@ export function FrameCraftLibrary({
 
       <div style={{ display: "grid", gap: 10 }}>
         <h3 style={{ margin: 0, fontSize: 15 }}>
-          可用模板包 ({packages.length})
+          可用成套模板 ({packages.length})
         </h3>
         {packages.length === 0 ? (
-          <Empty description="暂无可用模板包，请在管理后台上架或点击右上角导入 .zip / .yaml 模板" />
+          <Empty description="暂无可用的成套全流程模板，请等待管理员在后台组合并上架，或导入本地完整 .zip 成套模板包" />
         ) : (
           <div
             style={{
@@ -670,55 +629,35 @@ export function FrameCraftLibrary({
               description="依照 FrameCraft 规范，封面渲染需要显式传入一张照片（不会默认截取视频首帧）。"
             />
 
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr",
-                gap: 12,
-              }}
-            >
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
-                  制作范围
-                </div>
-                <Select
-                  style={{ width: "100%" }}
-                  value={targetStageKey}
-                  options={stageOptions}
-                  onChange={setTargetStageKey}
-                />
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                房源 VR 素材来源
               </div>
-
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
-                  房源 VR 素材来源
-                </div>
-                <Select
-                  style={{ width: "100%" }}
-                  value={selectedPropertyId}
-                  options={[
-                    { value: "panorama-cc0-sample", label: "内置示例全景房源" },
-                    ...properties.map((p) => ({
-                      value: p.id,
-                      label: p.community || p.title || p.id,
-                    })),
-                  ]}
-                  onChange={(id) => {
-                    setSelectedPropertyId(id);
-                    const found = properties.find((p) => p.id === id);
-                    if (found) {
-                      setCommunity(found.community || found.title || "");
-                      const sub = [
-                        found.areaSqm > 0 ? `建面${found.areaSqm}㎡` : "",
-                        found.layout || "",
-                      ]
-                        .filter(Boolean)
-                        .join(" · ");
-                      if (sub) setCoverSubtitle(sub);
-                    }
-                  }}
-                />
-              </div>
+              <Select
+                style={{ width: "100%" }}
+                value={selectedPropertyId}
+                options={[
+                  { value: "panorama-cc0-sample", label: "内置示例全景房源" },
+                  ...properties.map((p) => ({
+                    value: p.id,
+                    label: p.community || p.title || p.id,
+                  })),
+                ]}
+                onChange={(id) => {
+                  setSelectedPropertyId(id);
+                  const found = properties.find((p) => p.id === id);
+                  if (found) {
+                    setCommunity(found.community || found.title || "");
+                    const sub = [
+                      found.areaSqm > 0 ? `建面${found.areaSqm}㎡` : "",
+                      found.layout || "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    if (sub) setCoverSubtitle(sub);
+                  }
+                }}
+              />
             </div>
 
             {openingVideos.length > 0 && (

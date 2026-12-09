@@ -578,10 +578,26 @@ async function fixture(
               );
               return null;
             }
+            if (method === "panorama.framecraft-canvas")
+              return { width_px: 1920, height_px: 1080 };
+            if (
+              method === "panorama.framecraft-pick-cover" ||
+              method === "panorama.framecraft-restore-cover"
+            )
+              return {
+                path: "fixture/cover.jpg",
+                name: "客厅底图.jpg",
+                url: "/media/interior-1.jpg",
+              };
+            if (method === "panorama.framecraft-preview")
+              return { coverUrl: "/media/interior-1.jpg" };
             if (method === "panorama.factory-catalog") {
               if (input?.cachedOnly && !cachedBundles) return null;
               if (cachedBundles && !input?.cachedOnly) await catalogReady;
               return {
+                framecraftPackages: JSON.parse(
+                  sessionStorage.getItem("fixture-framecraft-packages") ?? "[]",
+                ),
                 ...(withBundles
                   ? {
                       library: {
@@ -1044,6 +1060,63 @@ test("先显示本机推荐搭配，云端同步后替换已删除的搭配", as
   );
   await expect(bundle(page, "门店新搭配")).toHaveClass(/is-selected/);
   await expect(cached).toHaveCount(0);
+});
+
+test("新版模板目录刷新保留默认选择，草稿恢复封面底图和横屏比例", async ({
+  page,
+}) => {
+  await fixture(page, false, false, true);
+  await page.addInitScript(() => {
+    const key = "fixture-framecraft-packages";
+    if (!sessionStorage.getItem(key))
+      sessionStorage.setItem(
+        key,
+        JSON.stringify([
+          { id: "fc-cover", name: "单独封面", kind: "cover", version: "1" },
+          {
+            id: "fc-wide",
+            name: "横屏视频",
+            kind: "pack",
+            version: "1",
+            schema: { parts: { cover: "cover.yaml" } },
+          },
+        ]),
+      );
+  });
+  await openConfig(page);
+  const original = bundle(page, "横屏视频");
+  await expect(original).toHaveClass(/is-selected/);
+  await expect(original).toContainText("横屏 16:9");
+  await expect(bundle(page, "单独封面")).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "选择封面底图", exact: true })
+    .first()
+    .click();
+  await expect(page.getByText("客厅底图.jpg", { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const key = "fixture-framecraft-packages";
+    const packages = JSON.parse(sessionStorage.getItem(key)!);
+    sessionStorage.setItem(
+      key,
+      JSON.stringify([
+        { id: "fc-new", name: "新上架视频", kind: "pack", version: "1" },
+        ...packages,
+      ]),
+    );
+  });
+  await page.getByRole("button", { name: "刷新云端模板" }).click();
+  await expect(bundle(page, "新上架视频")).toBeVisible();
+  await expect(original).toHaveClass(/is-selected/);
+  await page.reload();
+  await expect(original).toHaveClass(/is-selected/);
+  await expect(page.getByText("客厅底图.jpg", { exact: true })).toBeVisible();
+  await page.evaluate(() =>
+    sessionStorage.setItem("fixture-framecraft-packages", "[]"),
+  );
+  await page.getByRole("button", { name: "刷新云端模板" }).click();
+  await expect(
+    page.getByText("之前选中的模板包已在云端下架，请重新选择其他模板"),
+  ).toBeVisible();
 });
 
 test("云端下架后阻止提交旧搭配，重新选择可用搭配后恢复", async ({ page }) => {

@@ -825,6 +825,15 @@ async function renderJobWithFrameCraft({
     onProgress: (fraction) => onProgress?.(0, fraction, 1),
   });
 
+  const video =
+    result.video_path &&
+    path.resolve(result.video_path) === path.resolve(outVideo)
+      ? await fsp.stat(outVideo).catch(() => null)
+      : null;
+  domain.ensure(
+    video?.isFile() && video.size > 0,
+    "模板未生成视频文件，请选择可生成视频的模板",
+  );
   const duration =
     result.fps > 0 ? Number((result.frames / result.fps).toFixed(2)) : 0;
   return {

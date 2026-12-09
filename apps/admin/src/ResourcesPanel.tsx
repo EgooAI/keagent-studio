@@ -468,7 +468,7 @@ export default function ResourcesPanel() {
                 }
               }}
               options={[
-                { label: "模板包管理（新版 .zip / .yaml）", value: "packages" },
+                { label: "成套模板与片段库（新版）", value: "packages" },
                 { label: "旧版兼容模板", value: "compat" },
               ]}
             />
@@ -502,7 +502,7 @@ export default function ResourcesPanel() {
                 }
               }}
               options={[
-                { label: "模板包管理（新版 .zip / .yaml）", value: "packages" },
+                { label: "成套模板与片段库（新版）", value: "packages" },
                 { label: "旧版兼容模板", value: "compat" },
               ]}
             />

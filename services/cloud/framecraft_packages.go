@@ -18,17 +18,27 @@ import (
 	"unicode/utf8"
 
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
+	"gopkg.in/yaml.v3"
 )
 
 const framecraftPackageSchema = `
 CREATE TABLE IF NOT EXISTS keagent_framecraft_package (
  id text PRIMARY KEY CHECK (id ~ '^fc-[0-9a-f]{64}\.(zip|yaml|yml)$'),
- template_key text NOT NULL, kind text NOT NULL CHECK (kind IN ('pack','cover','opening','body','ending')),
+ template_key text NOT NULL, kind text NOT NULL CHECK (kind IN ('pack','cover','opening','body','ending','copy')),
  name text NOT NULL, version text NOT NULL, description text NOT NULL DEFAULT '',
  filename text NOT NULL, bytes bigint NOT NULL, sha256 text NOT NULL,
  storage text NOT NULL DEFAULT 'db' CHECK (storage IN ('oss','db')), content bytea,
  metadata jsonb NOT NULL DEFAULT '{}'::jsonb, ready boolean NOT NULL DEFAULT false,
  published boolean NOT NULL DEFAULT false, revision bigint NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now());
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint
+   WHERE conrelid='keagent_framecraft_package'::regclass AND conname='keagent_framecraft_package_kind_check'
+     AND position('''copy''' in pg_get_constraintdef(oid)) > 0) THEN
+   ALTER TABLE keagent_framecraft_package DROP CONSTRAINT IF EXISTS keagent_framecraft_package_kind_check;
+   ALTER TABLE keagent_framecraft_package ADD CONSTRAINT keagent_framecraft_package_kind_check
+     CHECK (kind IN ('pack','cover','opening','body','ending','copy'));
+ END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS keagent_framecraft_access (
  owner_id text NOT NULL, package_id text NOT NULL REFERENCES keagent_framecraft_package(id), PRIMARY KEY(owner_id,package_id));
 `
@@ -39,6 +49,7 @@ const framecraftExpandedLimit = 100 << 20
 var framecraftPackageID = regexp.MustCompile(`^fc-[0-9a-f]{64}\.(zip|yaml|yml)$`)
 
 type frameCraftPackage struct {
+	UsedByCount int             `json:"usedByCount,omitempty"`
 	ID          string          `json:"id"`
 	TemplateKey string          `json:"templateKey"`
 	Kind        string          `json:"kind"`
@@ -57,18 +68,20 @@ func validFrameCraftText(value string, max int) bool {
 	return strings.TrimSpace(value) != "" && utf8.ValidString(value) && !strings.ContainsAny(value, "\x00\r\n") && utf8.RuneCountInString(value) <= max
 }
 
-func frameCraftZipManifest(data []byte) ([]byte, error) {
+func frameCraftZipManifest(data []byte, collect func(string, io.Reader) error) ([]byte, error) {
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, fail(422, "无效的 ZIP 模板包")
 	}
 	var total uint64
+	seen := map[string]bool{}
 	var root, preferred []*zip.File
 	for _, f := range z.File {
 		name := strings.TrimSuffix(f.Name, "/")
-		if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:\x00") || (!f.Mode().IsRegular() && !f.Mode().IsDir()) {
+		if seen[name] || !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:\x00") || (!f.Mode().IsRegular() && !f.Mode().IsDir()) {
 			return nil, fail(422, "模板包内含有无效的文件路径或类型")
 		}
+		seen[name] = true
 		if f.UncompressedSize64 > framecraftExpandedLimit-total {
 			return nil, fail(413, "模板包解压后不能超过 100 MB")
 		}
@@ -102,9 +115,16 @@ func frameCraftZipManifest(data []byte) ([]byte, error) {
 		if f == root[0] {
 			dst = &manifest
 		}
-		n, err := io.Copy(dst, io.LimitReader(rc, int64(f.UncompressedSize64)+1))
+		reader := &io.LimitedReader{R: rc, N: int64(f.UncompressedSize64) + 1}
+		if collect != nil && f != root[0] && !f.Mode().IsDir() {
+			if err := collect(f.Name, reader); err != nil {
+				rc.Close()
+				return nil, err
+			}
+		}
+		_, err = io.Copy(dst, reader)
 		rc.Close()
-		if err != nil || n != int64(f.UncompressedSize64) {
+		if err != nil || reader.N != 1 {
 			return nil, fail(422, "模板包文件大小或校验和无效")
 		}
 	}
@@ -223,9 +243,11 @@ func inspectFrameCraftPackage(data []byte, ext string) (frameCraftPackage, error
 		return p, fail(413, "模板包不能超过 50 MB")
 	}
 	var err error
+	var archive []byte
 	switch strings.TrimPrefix(strings.ToLower(ext), ".") {
 	case "zip":
-		data, err = frameCraftZipManifest(data)
+		archive = data
+		data, err = frameCraftZipManifest(data, nil)
 		if err != nil {
 			return p, err
 		}
@@ -257,7 +279,7 @@ func inspectFrameCraftPackage(data []byte, ext string) (frameCraftPackage, error
 	}
 	p.Kind = str(fields["kind"])
 	switch p.Kind {
-	case "pack", "cover", "opening", "body", "ending":
+	case "pack", "cover", "opening", "body", "ending", "copy":
 	default:
 		return p, fail(422, "模板 kind 无效")
 	}
@@ -272,6 +294,9 @@ func inspectFrameCraftPackage(data []byte, ext string) (frameCraftPackage, error
 	if parts == nil {
 		parts = obj(fields["templates"])
 	}
+	if canvas := frameCraftCatalogCanvas(data, archive, p.Kind, parts); canvas != nil {
+		meta["canvas"] = canvas
+	}
 	if parts != nil {
 		refs := object{}
 		for _, part := range []string{"cover", "opening", "body", "ending", "copy"} {
@@ -285,9 +310,55 @@ func inspectFrameCraftPackage(data []byte, ext string) (frameCraftPackage, error
 	return p, nil
 }
 
+func frameCraftCatalogCanvas(manifest, archive []byte, kind string, parts object) object {
+	readCanvas := func(reader io.Reader) object {
+		var doc struct {
+			Canvas struct {
+				Width  int `yaml:"width_px"`
+				Height int `yaml:"height_px"`
+			} `yaml:"canvas"`
+		}
+		if yaml.NewDecoder(reader).Decode(&doc) != nil || doc.Canvas.Width <= 0 || doc.Canvas.Height <= 0 {
+			return nil
+		}
+		return object{"width_px": doc.Canvas.Width, "height_px": doc.Canvas.Height}
+	}
+	if kind == "pack" {
+		// FrameCraft uses the first nonblank video part's canvas before the pack default.
+		for _, role := range []string{"body", "opening", "ending"} {
+			ref := str(parts[role])
+			if ref == "" || strings.HasPrefix(ref, "builtin.blank-") {
+				continue
+			}
+			z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+			if err != nil {
+				return nil
+			}
+			f, err := z.Open(ref)
+			if err != nil {
+				return nil
+			} // Built-in or external reference: let the installed engine resolve it.
+			canvas := readCanvas(f)
+			f.Close()
+			if canvas != nil {
+				return canvas
+			}
+		}
+	}
+	return readCanvas(bytes.NewReader(manifest))
+}
+
 func (s *server) frameCraftPackages(ctx context.Context, admin bool) ([]frameCraftPackage, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,template_key,kind,name,version,description,filename,bytes,sha256,metadata,published,revision
-		FROM keagent_framecraft_package WHERE ready AND ($1 OR published) ORDER BY created_at DESC,id`, admin)
+	columns := "metadata - 'composedFrom',published,revision,0"
+	filter := "WHERE ready AND published AND kind = 'pack'"
+	if admin {
+		columns = `metadata,published,revision,CASE WHEN p.kind = 'pack' THEN 0 ELSE
+          (SELECT count(*) FROM keagent_framecraft_package pack WHERE pack.ready AND pack.kind='pack'
+           AND pack.metadata->'composedFrom'->p.kind->>'id'=p.id) END`
+		filter = "WHERE ready"
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT id,template_key,kind,name,version,description,filename,bytes,sha256,"+
+		columns+" FROM keagent_framecraft_package p "+filter+" ORDER BY created_at DESC,id")
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +366,7 @@ func (s *server) frameCraftPackages(ctx context.Context, admin bool) ([]frameCra
 	list := []frameCraftPackage{}
 	for rows.Next() {
 		var p frameCraftPackage
-		if err := rows.Scan(&p.ID, &p.TemplateKey, &p.Kind, &p.Name, &p.Version, &p.Description, &p.Filename, &p.Bytes, &p.SHA256, &p.Metadata, &p.Published, &p.Revision); err != nil {
+		if err := rows.Scan(&p.ID, &p.TemplateKey, &p.Kind, &p.Name, &p.Version, &p.Description, &p.Filename, &p.Bytes, &p.SHA256, &p.Metadata, &p.Published, &p.Revision, &p.UsedByCount); err != nil {
 			return nil, err
 		}
 		list = append(list, p)
@@ -367,38 +438,47 @@ func (s *server) uploadFrameCraftPackage(r *http.Request, a actor) (any, error) 
 			return nil, fail(422, "无效的上架状态")
 		}
 	}
-	p.SHA256 = digestBytes(data)
-	p.ID = "fc-" + p.SHA256 + ext
-	storage := "db"
+	p.Filename = filename
 	ctx := r.Context()
-	if store := s.mediaStore; store != nil {
-		var published bool
-		err = s.db.QueryRowContext(ctx, `SELECT published FROM keagent_framecraft_package WHERE id=$1 AND ready`, p.ID).Scan(&published)
-		if err == nil {
-			return object{"id": p.ID, "duplicate": true, "published": published}, nil
-		}
-		if err != sql.ErrNoRows {
-			return nil, err
-		}
-		// The object key is immutable. Retrying a failed DB commit can safely write the same bytes again.
-		key := frameCraftObjectKey(p.ID)
-		save, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		_, err = store.client.PutObject(save, &oss.PutObjectRequest{Bucket: &store.bucket, Key: &key, Body: bytes.NewReader(data), ContentType: oss.Ptr(frameCraftMIME(p.ID)), Acl: oss.ObjectACLPrivate})
-		cancel()
-		if err != nil {
-			return nil, fail(503, "模板包写入 OSS 失败，可重新上传同一文件")
-		}
-		storage, data = "oss", nil
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	return s.saveFrameCraftPackage(ctx, tx, a, p, data, "framecraft.upload", nil)
+}
+
+// Composition holds shared locks on its enabled parts until this transaction commits.
+func (s *server) saveFrameCraftPackage(ctx context.Context, tx *sql.Tx, a actor, p frameCraftPackage, data []byte, action string, composedFrom object) (any, error) {
+	p.SHA256 = digestBytes(data)
+	p.ID = "fc-" + p.SHA256 + strings.ToLower(path.Ext(p.Filename))
+	p.Bytes = int64(len(data))
+	response := func(duplicate bool) object {
+		return object{"id": p.ID, "duplicate": duplicate, "published": p.Published, "templateKey": p.TemplateKey, "name": p.Name, "version": p.Version}
+	}
+	existing := func() error {
+		return tx.QueryRowContext(ctx, `SELECT published,name FROM keagent_framecraft_package WHERE id=$1 AND ready`, p.ID).Scan(&p.Published, &p.Name)
+	}
+	storage := "db"
+	if store := s.mediaStore; store != nil {
+		if err := existing(); err == nil {
+			return response(true), nil
+		} else if err != sql.ErrNoRows {
+			return nil, err
+		}
+		key := frameCraftObjectKey(p.ID)
+		save, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		_, err := store.client.PutObject(save, &oss.PutObjectRequest{Bucket: &store.bucket, Key: &key, Body: bytes.NewReader(data), ContentType: oss.Ptr(frameCraftMIME(p.ID)), Acl: oss.ObjectACLPrivate})
+		cancel()
+		if err != nil {
+			return nil, fail(503, "模板包写入 OSS 失败，可重试")
+		}
+		storage, data = "oss", nil
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO keagent_framecraft_package
 		(id,template_key,kind,name,version,description,filename,bytes,sha256,storage,content,metadata,ready,published)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true,$13) ON CONFLICT(id) DO NOTHING`,
-		p.ID, p.TemplateKey, p.Kind, p.Name, p.Version, p.Description, filename, header.Size, p.SHA256, storage, data, p.Metadata, p.Published)
+		p.ID, p.TemplateKey, p.Kind, p.Name, p.Version, p.Description, p.Filename, p.Bytes, p.SHA256, storage, data, p.Metadata, p.Published)
 	if err != nil {
 		return nil, err
 	}
@@ -407,21 +487,25 @@ func (s *server) uploadFrameCraftPackage(r *http.Request, a actor) (any, error) 
 		return nil, err
 	}
 	if inserted == 0 {
-		if err = tx.QueryRowContext(ctx, `SELECT published FROM keagent_framecraft_package WHERE id=$1 AND ready`, p.ID).Scan(&p.Published); err != nil {
+		if err = existing(); err != nil {
 			return nil, err
 		}
-		return object{"id": p.ID, "duplicate": true, "published": p.Published}, nil
+		return response(true), nil
 	}
-	if err = writeCreditAudit(ctx, tx, a.UserID, "framecraft.upload", p.ID, object{"name": p.Name, "published": p.Published}); err != nil {
+	audit := object{"name": p.Name, "published": p.Published}
+	if composedFrom != nil {
+		audit["composedFrom"] = composedFrom
+	}
+	if err = writeCreditAudit(ctx, tx, a.UserID, action, p.ID, audit); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	if p.Published {
+	if p.Kind == "pack" && p.Published {
 		s.emitEvent(ctx, realtimeEvent{Type: "catalog.changed", UserID: "*"})
 	}
-	return object{"id": p.ID, "duplicate": false, "published": p.Published}, nil
+	return response(false), nil
 }
 
 func (s *server) updateFrameCraftPackage(ctx context.Context, a actor, body []byte) (any, error) {
@@ -444,7 +528,8 @@ func (s *server) updateFrameCraftPackage(ctx context.Context, a actor, body []by
 	defer tx.Rollback()
 	var published bool
 	var revision int64
-	err = tx.QueryRowContext(ctx, `SELECT published,revision FROM keagent_framecraft_package WHERE id=$1 AND ready FOR UPDATE`, in.ID).Scan(&published, &revision)
+	var kind, name, description string
+	err = tx.QueryRowContext(ctx, `SELECT published,revision,kind,name,description FROM keagent_framecraft_package WHERE id=$1 AND ready FOR UPDATE`, in.ID).Scan(&published, &revision, &kind, &name, &description)
 	if err == sql.ErrNoRows {
 		return nil, fail(404, "模板包不存在")
 	}
@@ -469,7 +554,11 @@ func (s *server) updateFrameCraftPackage(ctx context.Context, a actor, body []by
 	if err = writeCreditAudit(ctx, tx, a.UserID, action, in.ID, object{"name": in.Name, "published": *in.Published}); err != nil {
 		return nil, err
 	}
-	return object{"id": in.ID, "revision": revision + 1}, s.commitEvent(ctx, tx, realtimeEvent{Type: "catalog.changed", UserID: "*"})
+	result := object{"id": in.ID, "revision": revision + 1}
+	if kind == "pack" && (published != *in.Published || published && (in.Name != name || in.Description != description)) {
+		return result, s.commitEvent(ctx, tx, realtimeEvent{Type: "catalog.changed", UserID: "*"})
+	}
+	return result, tx.Commit()
 }
 
 func (s *server) frameCraftFile(w http.ResponseWriter, r *http.Request, a actor, id string) {
@@ -485,10 +574,10 @@ func (s *server) frameCraftFile(w http.ResponseWriter, r *http.Request, a actor,
 	var chunk []byte
 	// Acquire against the same publication snapshot used to authorize this download.
 	err := s.db.QueryRowContext(ctx, `WITH permitted AS (
-		SELECT id,published,storage,bytes,substring(content FROM 1 FOR $4) AS chunk
-		FROM keagent_framecraft_package p WHERE id=$1 AND ready AND (published OR $2 OR EXISTS
-		(SELECT 1 FROM keagent_framecraft_access WHERE owner_id=$3 AND package_id=p.id))
-	), acquired AS (INSERT INTO keagent_framecraft_access(owner_id,package_id) SELECT $3,id FROM permitted WHERE published ON CONFLICT DO NOTHING)
+		SELECT id,published,kind,storage,bytes,substring(content FROM 1 FOR $4) AS chunk
+		FROM keagent_framecraft_package p WHERE id=$1 AND ready AND ($2 OR kind='pack' AND (published OR EXISTS
+		(SELECT 1 FROM keagent_framecraft_access WHERE owner_id=$3 AND package_id=p.id)))
+	), acquired AS (INSERT INTO keagent_framecraft_access(owner_id,package_id) SELECT $3,id FROM permitted WHERE published AND kind='pack' ON CONFLICT DO NOTHING)
 	SELECT storage,bytes,chunk FROM permitted`, id, admin, a.UserID, chunkSize).Scan(&storage, &size, &chunk)
 	if err == sql.ErrNoRows {
 		respond(w, nil, fail(404, "模板包已下架或不存在"))

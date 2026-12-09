@@ -391,7 +391,11 @@ class PanoramaWorkflow {
     return {
       ...local,
       ...(Array.isArray(cloud.framecraftPackages)
-        ? { framecraftPackages: cloud.framecraftPackages }
+        ? {
+            framecraftPackages: cloud.framecraftPackages.filter(
+              (row) => row && (!row.kind || row.kind === "pack"),
+            ),
+          }
         : {}),
       ...(cloud.library ? { library: cloud.library } : {}),
       ...(cloud.catalogVersion ? { catalogVersion: cloud.catalogVersion } : {}),
@@ -2821,19 +2825,29 @@ class PanoramaWorkflow {
         job.templateSnapshot?.framecraftPackageId;
       const fcDirectPath = job.templateSnapshot?.framecraftPackagePath;
       if (fcPackageRef || fcDirectPath) {
-        const resolvedPkg = fcDirectPath
-          ? {
-              packagePath: fcDirectPath,
-              key: job.templateSnapshot?.framecraftKey,
-            }
-          : await this.resolveFrameCraftPackage(owner, fcPackageRef, signal);
+        let resolvedPkg;
+        if (fcDirectPath) {
+          const schema = await framecraft.inspectPackage(fcDirectPath, {
+            signal,
+          });
+          domain.ensure(
+            schema.kind === "pack",
+            "仅支持使用成套全流程模板制作视频，请重新选择",
+          );
+          resolvedPkg = { packagePath: fcDirectPath, key: schema.key };
+        } else {
+          resolvedPkg = await this.resolveFrameCraftPackage(
+            owner,
+            fcPackageRef,
+            signal,
+          );
+        }
         const openingVideoPath = job.config.openingVideo
           ? await this.readyOpeningFile(owner, job.config.openingVideo)
           : undefined;
         result = await framecraft.renderJobWithFrameCraft({
           packagePath: resolvedPkg.packagePath,
-          key: job.config?.framecraftKey || resolvedPkg.key,
-          parts: job.config?.framecraftParts,
+          key: resolvedPkg.key,
           job,
           audio,
           ownerDir: dir,
@@ -3127,6 +3141,10 @@ class PanoramaWorkflow {
     ) {
       const filePath = await this.framecraftCloud.resolve(owner, packageId);
       const schema = await framecraft.inspectPackage(filePath, { signal });
+      domain.ensure(
+        schema.kind === "pack",
+        "仅支持使用成套全流程模板制作视频，请重新选择",
+      );
       const cached = (this.store(owner).cloudFramecraftPackages || []).find(
         (item) => item.id === packageId,
       );
@@ -3169,7 +3187,9 @@ class PanoramaWorkflow {
           source: pub.builtin ? "builtin" : "local",
         }),
       );
-      const packages = [...cloudPackages, ...localTagged];
+      const packages = [...cloudPackages, ...localTagged].filter(
+        (row) => row.kind === "pack",
+      );
       const renders = (state.framecraftRenders || [])
         .slice(0, 20)
         .map((item) => ({
@@ -3198,8 +3218,7 @@ class PanoramaWorkflow {
       const schema = pkg.schema?.copy_plan
         ? pkg.schema
         : await framecraft.inspectPackage(pkg.packagePath, {
-            key: input.key,
-            parts: input.parts,
+            key: pkg.key,
           });
       assertCurrent();
       const res = await this.remote("framecraft-copy", {
@@ -3223,6 +3242,23 @@ class PanoramaWorkflow {
     }
     if (action === "remove") {
       return framecraftPackages.removePackage(dir, input.id);
+    }
+    if (action === "canvas") {
+      const pkg = await this.resolveFrameCraftPackage(owner, input.packageId);
+      assertCurrent();
+      return pkg.schema?.canvas || null;
+    }
+    if (action === "restore-cover") {
+      const file = await framecraft.ownedCoverFile(dir, input.path);
+      assertCurrent();
+      if (!file) return null;
+      const relative = path.relative(dir, file).split(path.sep).join("/");
+      return {
+        path: file,
+        relative,
+        url: this.url(owner, relative),
+        name: path.basename(file),
+      };
     }
     if (action === "pick-cover") {
       const source =
@@ -3259,8 +3295,22 @@ class PanoramaWorkflow {
       return { canceled: false, path: dest };
     }
     if (action === "preview" || action === "render") {
+      if (action === "render" && input.packageId?.startsWith("fc-")) {
+        const published = await this.framecraftCloud?.list(owner, true);
+        assertCurrent();
+        domain.ensure(
+          published?.some((p) => p.id === input.packageId),
+          "模板已下架，请重新选择",
+        );
+      }
       const pkg = await this.resolveFrameCraftPackage(owner, input.packageId);
       assertCurrent();
+      domain.ensure(
+        (!input.key || input.key === pkg.key) &&
+          (!input.targetKind || input.targetKind === "pack") &&
+          !Object.keys(input.parts || {}).length,
+        "仅支持预览或执行成套全流程模板包",
+      );
       let scenes = [];
       let property = input.property || {};
       if (input.propertyId) {
@@ -3327,8 +3377,7 @@ class PanoramaWorkflow {
             pkg.packagePath,
             payload,
             {
-              key: input.key,
-              parts: input.parts,
+              key: pkg.key,
               frame: input.frame ?? 0,
               outCover,
               outFrame,
@@ -3355,18 +3404,12 @@ class PanoramaWorkflow {
 
         const outDir = path.join(dir, "framecraft", "renders", runId);
         await fsp.mkdir(outDir, { recursive: true });
-        const targetKind = input.targetKind || pkg.kind;
-        const outVideo =
-          targetKind === "cover" ? undefined : path.join(outDir, "final.mp4");
-        const outCover =
-          targetKind === "cover" || targetKind === "pack"
-            ? path.join(outDir, "cover.jpg")
-            : undefined;
+        const outVideo = path.join(outDir, "final.mp4");
+        const outCover = path.join(outDir, "cover.jpg");
         const outManifest = path.join(outDir, "timeline.json");
 
         const res = await framecraft.renderPackage(pkg.packagePath, payload, {
-          key: input.key,
-          parts: input.parts,
+          key: pkg.key,
           outVideo,
           outCover,
           outManifest,
@@ -3382,7 +3425,7 @@ class PanoramaWorkflow {
           packageId: pkg.id,
           packageName: pkg.name,
           key: res.key,
-          kind: targetKind,
+          kind: pkg.kind,
           digest: res.digest,
           frames: res.frames,
           fps: res.fps,

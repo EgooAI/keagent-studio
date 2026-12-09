@@ -45,7 +45,7 @@ export interface FactoryFrameCraftPackage {
   id: string;
   name: string;
   version: string;
-  kind: "pack" | "cover" | "opening" | "body" | "ending";
+  kind: "pack" | "cover" | "opening" | "body" | "ending" | "copy";
   key?: string;
   templateKey?: string;
   description?: string;
@@ -74,6 +74,28 @@ export interface FrameCraftCoverPhoto {
   relative?: string;
 }
 
+export function frameCraftCanvas(pkg?: FactoryFrameCraftPackage) {
+  const canvas = pkg?.schema?.canvas;
+  const width = Number(canvas?.width_px ?? canvas?.width);
+  const height = Number(canvas?.height_px ?? canvas?.height);
+  if (!(
+    Number.isSafeInteger(width) &&
+    Number.isSafeInteger(height) &&
+    width > 0 &&
+    height > 0
+  ))
+    return;
+  let a = width,
+    b = height;
+  while (b) [a, b] = [b, a % b];
+  return {
+    width,
+    height,
+    landscape: width > height,
+    ratio: `${width / a}:${height / a}`,
+  };
+}
+
 export function frameCraftParts(
   pkg?: FactoryFrameCraftPackage,
 ): Record<string, string> {
@@ -98,13 +120,17 @@ export function frameCraftHasCover(pkg?: FactoryFrameCraftPackage): boolean {
   return Boolean(cover && !cover.startsWith("builtin.blank-"));
 }
 
+export function frameCraftHasEnding(pkg?: FactoryFrameCraftPackage): boolean {
+  if (!pkg) return false;
+  if (pkg.kind === "ending") return true;
+  const ending = frameCraftParts(pkg).ending;
+  return Boolean(ending && !ending.startsWith("builtin.blank-"));
+}
+
 export function frameCraftAsTemplate(
   pkg: FactoryFrameCraftPackage,
 ): FactoryTemplate {
-  const canvas = pkg.schema?.canvas;
-  const width = Number(canvas?.width_px ?? canvas?.width ?? 0);
-  const height = Number(canvas?.height_px ?? canvas?.height ?? 0);
-  const landscape = width > 0 && height > 0 && width > height;
+  const landscape = frameCraftCanvas(pkg)?.landscape;
   return {
     id: pkg.id,
     version: pkg.version || "1.0.0",
