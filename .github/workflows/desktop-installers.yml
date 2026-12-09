@@ -34,7 +34,7 @@ env:
   KEAGENT_SENTRY_ENVIRONMENT: production
   SENTRY_ORG: actify-uc
   SENTRY_PROJECT: wendujia-desktop
-  FRAMECRAFT_REF: cfe7e1930bca9d7dd7aed01c9382707b11f22dc4
+  FRAMECRAFT_REF: 1f68fba6a0cd046958abeb04d0b458e8ce199364
   VITE_API_MODE: live
 
 jobs:
@@ -79,7 +79,7 @@ jobs:
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           FRAMECRAFT_SIDECAR_DIR: ${{ github.workspace }}\.framecraft-src\outputs\sidecar\dist\framecraft-engine
-          FRAMECRAFT_TEMPLATES_SOURCE_DIR: ${{ github.workspace }}\.framecraft-src\examples\rules-v01
+          FRAMECRAFT_TEMPLATES_SOURCE_DIR: ${{ github.workspace }}\.framecraft-src\examples\rules-v01\timeline-cover
         run: pnpm package:desktop:installer:build
       - name: Check Windows installer
         shell: pwsh
@@ -144,7 +144,7 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           FRAMECRAFT_SIDECAR_DIR: ${{ github.workspace }}/.framecraft-src/outputs/sidecar/dist/framecraft-engine
-          FRAMECRAFT_TEMPLATES_SOURCE_DIR: ${{ github.workspace }}/.framecraft-src/examples/rules-v01
+          FRAMECRAFT_TEMPLATES_SOURCE_DIR: ${{ github.workspace }}/.framecraft-src/examples/rules-v01/timeline-cover
         run: |
           if [[ "${{ steps.saved.outputs.receipt }}" == true ]]; then
             echo "The signed archive for this receipt is missing; start a new build." >&2

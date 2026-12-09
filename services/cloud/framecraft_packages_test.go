@@ -107,6 +107,51 @@ func TestFrameCraftInspect(t *testing.T) {
 	}
 }
 
+func TestFrameCraftCatalogCoverSource(t *testing.T) {
+	base := strings.Split(frameCraftTestManifest, "templates:")[0]
+	cover := strings.Replace(base, "kind: pack", "kind: cover", 1)
+	for _, tc := range []struct {
+		source, mode string
+		ms           int
+		invalid      bool
+	}{
+		{"", "", 0, false},
+		{"{mode: uploaded_image}", "uploaded_image", 0, false},
+		{"{mode: timeline_frame}", "timeline_frame", 0, false},
+		{"{mode: timeline_frame, at_ms: 720}", "timeline_frame", 720, false},
+		{"{mode: timeline_frame, at_ms: -1}", "", 0, true},
+		{"{mode: timeline_frame, offset: 500}", "", 0, true},
+		{"{mode: uploaded_image, at_ms: 0}", "", 0, true},
+	} {
+		doc := cover
+		if tc.source != "" {
+			doc += "cover_source: " + tc.source + "\n"
+		}
+		for ext, data := range map[string][]byte{
+			"yaml": []byte(doc),
+			"zip": frameCraftTestZip(t, map[string]string{
+				"pack.yaml": base + "templates: {cover: parts/cover.yaml}\n", "parts/cover.yaml": doc,
+			}),
+		} {
+			p, err := inspectFrameCraftPackage(data, ext)
+			if (err != nil) != tc.invalid {
+				t.Fatalf("%s %s: %v", ext, tc.source, err)
+			}
+			if tc.invalid {
+				continue
+			}
+			var meta object
+			if err := json.Unmarshal(p.Metadata, &meta); err != nil {
+				t.Fatal(err)
+			}
+			source := obj(meta["cover_source"])
+			if str(source["mode"]) != tc.mode || (tc.mode == "timeline_frame" && source["at_ms"] != float64(tc.ms)) {
+				t.Fatal(ext, tc.source, meta)
+			}
+		}
+	}
+}
+
 func TestFrameCraftCatalogCanvas(t *testing.T) {
 	const wide = "\ncanvas: {width_px: 1920, height_px: 1080}\n"
 	base := strings.Split(frameCraftTestManifest, "templates:")[0]

@@ -56,6 +56,10 @@ export interface FactoryFrameCraftPackage {
   schema?: {
     parts?: Record<string, string>;
     templates?: Record<string, string>;
+    cover_source?: {
+      mode: "uploaded_image" | "timeline_frame";
+      at_ms?: number;
+    } | null;
     canvas?: {
       width?: number;
       height?: number;
@@ -96,9 +100,15 @@ export function frameCraftCanvas(pkg?: FactoryFrameCraftPackage) {
   };
 }
 
-export function frameCraftParts(
-  pkg?: FactoryFrameCraftPackage,
-): Record<string, string> {
+type CoverPackage = {
+  kind: string;
+  schema?: Pick<
+    NonNullable<FactoryFrameCraftPackage["schema"]>,
+    "parts" | "templates" | "cover_source"
+  > | null;
+};
+
+export function frameCraftParts(pkg?: CoverPackage): Record<string, string> {
   const schema = pkg?.schema;
   if (!schema || typeof schema !== "object") return {};
   return (schema.parts || schema.templates || {}) as Record<string, string>;
@@ -113,11 +123,24 @@ export function frameCraftNeedsOpening(
   return Boolean(opening && !opening.startsWith("builtin.blank-"));
 }
 
-export function frameCraftHasCover(pkg?: FactoryFrameCraftPackage): boolean {
+export function frameCraftHasCover(pkg?: CoverPackage): boolean {
   if (!pkg) return false;
   if (pkg.kind === "cover") return true;
   const cover = frameCraftParts(pkg).cover;
   return Boolean(cover && !cover.startsWith("builtin.blank-"));
+}
+
+export function frameCraftNeedsCoverImage(pkg?: CoverPackage): boolean {
+  return (
+    frameCraftHasCover(pkg) &&
+    pkg?.schema?.cover_source?.mode !== "timeline_frame"
+  );
+}
+
+export function frameCraftAutoCoverHint(pkg?: CoverPackage): string {
+  const ms = pkg?.schema?.cover_source?.at_ms || 0;
+  const position = ms ? `第 ${ms / 1000} 秒` : "开头";
+  return `将从拼接好的原片${position}自动取帧，再叠加封面文字。`;
 }
 
 export function frameCraftHasEnding(pkg?: FactoryFrameCraftPackage): boolean {

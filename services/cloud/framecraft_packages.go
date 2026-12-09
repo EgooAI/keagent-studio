@@ -224,6 +224,11 @@ func frameCraftYAMLFields(data []byte) (object, error) {
 		switch key {
 		case "templates", "parts":
 			parts = object{}
+			if strings.HasPrefix(strings.TrimSpace(raw), "{") {
+				if err := yaml.Unmarshal([]byte(raw), &parts); err != nil {
+					return nil, fail(422, "模板片段引用格式无效")
+				}
+			}
 			fields[key] = parts
 		case "spec_version", "kind", "id", "version", "name":
 			if _, exists := fields[key]; exists {
@@ -296,6 +301,11 @@ func inspectFrameCraftPackage(data []byte, ext string) (frameCraftPackage, error
 	if parts == nil {
 		parts = obj(fields["templates"])
 	}
+	if source, err := frameCraftCatalogCoverSource(data, archive, p.Kind, parts); err != nil {
+		return p, err
+	} else if source != nil {
+		meta["cover_source"] = source
+	}
 	if canvas := frameCraftCatalogCanvas(data, archive, p.Kind, parts); canvas != nil {
 		meta["canvas"] = canvas
 	}
@@ -310,6 +320,66 @@ func inspectFrameCraftPackage(data []byte, ext string) (frameCraftPackage, error
 	}
 	p.Metadata = mustJSON(meta)
 	return p, nil
+}
+
+// Read the policy from the selected cover document, including covers embedded by composition.
+func frameCraftCatalogCoverSource(manifest, archive []byte, kind string, parts object) (object, error) {
+	var reader io.Reader = bytes.NewReader(manifest)
+	switch kind {
+	case "pack":
+		ref := str(parts["cover"])
+		if ref == "" || len(archive) == 0 {
+			return nil, nil
+		}
+		z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+		if err != nil {
+			return nil, err
+		}
+		f, err := z.Open(ref)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil // Built-in and external references are resolved by the engine.
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		reader = f
+	case "cover":
+	default:
+		return nil, nil
+	}
+	var doc struct {
+		Source map[string]any `yaml:"cover_source"`
+	}
+	if err := yaml.NewDecoder(reader).Decode(&doc); err != nil {
+		return nil, fail(422, "封面模板清单格式无效")
+	}
+	if doc.Source == nil {
+		return nil, nil
+	}
+	for field := range doc.Source {
+		if field != "mode" && field != "at_ms" {
+			return nil, fail(422, "封面底图来源含有未知字段")
+		}
+	}
+	mode := str(doc.Source["mode"])
+	switch mode {
+	case "timeline_frame":
+		at := 0
+		if value, ok := doc.Source["at_ms"]; ok {
+			var valid bool
+			at, valid = value.(int)
+			if !valid || at < 0 {
+				return nil, fail(422, "封面取帧时间须为非负整数毫秒")
+			}
+		}
+		return object{"mode": mode, "at_ms": at}, nil
+	case "uploaded_image":
+		if _, ok := doc.Source["at_ms"]; !ok {
+			return object{"mode": mode}, nil
+		}
+	}
+	return nil, fail(422, "封面底图来源配置无效")
 }
 
 func frameCraftCatalogCanvas(manifest, archive []byte, kind string, parts object) object {

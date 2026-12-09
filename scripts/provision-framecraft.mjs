@@ -13,7 +13,7 @@ const sourceSidecar = process.env.FRAMECRAFT_SIDECAR_DIR
 
 const sourceTemplatesDir = process.env.FRAMECRAFT_TEMPLATES_SOURCE_DIR
   ? path.resolve(process.env.FRAMECRAFT_TEMPLATES_SOURCE_DIR)
-  : path.join(siblingEngine, "examples", "rules-v01");
+  : path.join(siblingEngine, "examples", "rules-v01", "timeline-cover");
 
 const targetSidecar = path.join(root, "output", "framecraft-engine");
 const targetTemplates = path.join(root, "output", "framecraft-templates");

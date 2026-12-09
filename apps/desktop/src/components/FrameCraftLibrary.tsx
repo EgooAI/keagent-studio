@@ -27,6 +27,12 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import {
+  frameCraftHasCover,
+  frameCraftNeedsCoverImage,
+  frameCraftAutoCoverHint,
+  type FactoryFrameCraftPackage,
+} from "./factoryClient";
 import { request } from "./panoramaClient";
 import { useWorkspace } from "../lib/workspace";
 
@@ -34,6 +40,9 @@ interface FrameCraftSchema {
   key: string;
   kind: "pack" | "cover" | "opening" | "body" | "ending";
   name: string;
+  cover_source?: NonNullable<
+    FactoryFrameCraftPackage["schema"]
+  >["cover_source"];
   parts?: Record<string, string>;
   canvas?: { width_px: number; height_px: number; fps: number };
   inputs?: Record<string, { label: string; type: string }>;
@@ -113,6 +122,7 @@ export function FrameCraftLibrary({
   const [testingPkg, setTestingPkg] = useState<FrameCraftPackageItem | null>(
     null,
   );
+  const needsCoverImage = frameCraftNeedsCoverImage(testingPkg ?? undefined);
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>(
     "panorama-cc0-sample",
   );
@@ -287,7 +297,7 @@ export function FrameCraftLibrary({
       targetKind: "pack" as const,
       propertyId: selectedPropertyId || undefined,
       openingVideoId: selectedOpeningId || undefined,
-      coverImagePath: coverPhoto?.path,
+      coverImagePath: needsCoverImage ? coverPhoto?.path : undefined,
       property: {
         community,
         verified_facts: [community, coverSubtitle, coverTitle, bodyCopy].filter(
@@ -305,7 +315,7 @@ export function FrameCraftLibrary({
 
   const handlePreview = async () => {
     if (!testingPkg) return;
-    if (!coverPhoto) {
+    if (needsCoverImage && !coverPhoto) {
       message.warning("请先点击「选择封面底图」传入一张封面照片");
       return;
     }
@@ -328,7 +338,7 @@ export function FrameCraftLibrary({
 
   const handleRender = async () => {
     if (!testingPkg) return;
-    if (!coverPhoto) {
+    if (needsCoverImage && !coverPhoto) {
       message.warning("请先点击「选择封面底图」传入一张封面照片");
       return;
     }
@@ -622,12 +632,17 @@ export function FrameCraftLibrary({
       >
         {testingPkg && (
           <div style={{ display: "grid", gap: 14 }}>
-            <Alert
-              type="info"
-              showIcon
-              title="封面底图需手动选择照片"
-              description="依照 FrameCraft 规范，封面渲染需要显式传入一张照片（不会默认截取视频首帧）。"
-            />
+            {frameCraftHasCover(testingPkg) && (
+              <Alert
+                type="info"
+                showIcon
+                title={
+                  needsCoverImage
+                    ? "请选择一张照片作为封面底图"
+                    : frameCraftAutoCoverHint(testingPkg)
+                }
+              />
+            )}
 
             <div>
               <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
@@ -679,57 +694,59 @@ export function FrameCraftLibrary({
               </div>
             )}
 
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 12,
-                padding: 10,
-                borderRadius: 8,
-                border: "1px solid var(--ant-color-border)",
-              }}
-            >
-              {coverPhoto?.url ? (
-                <img
-                  src={coverPhoto.url}
-                  alt="已选封面底图"
-                  style={{
-                    width: 56,
-                    height: 56,
-                    objectFit: "cover",
-                    borderRadius: 6,
-                  }}
-                />
-              ) : (
-                <div
-                  style={{
-                    width: 56,
-                    height: 56,
-                    borderRadius: 6,
-                    background: "rgba(148,163,184,0.15)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <ImageIcon size={20} />
-                </div>
-              )}
-              <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 600, fontSize: 13 }}>
-                  封面底图（显式传图）
-                </div>
-                <div className="muted" style={{ fontSize: 12 }}>
-                  {coverPhoto ? coverPhoto.name : "尚未选择本地图片"}
-                </div>
-              </div>
-              <Button
-                icon={<Upload size={14} />}
-                onClick={() => void handlePickCover()}
+            {needsCoverImage && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: 10,
+                  borderRadius: 8,
+                  border: "1px solid var(--ant-color-border)",
+                }}
               >
-                {coverPhoto ? "更换封面底图" : "选择封面底图"}
-              </Button>
-            </div>
+                {coverPhoto?.url ? (
+                  <img
+                    src={coverPhoto.url}
+                    alt="已选封面底图"
+                    style={{
+                      width: 56,
+                      height: 56,
+                      objectFit: "cover",
+                      borderRadius: 6,
+                    }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      width: 56,
+                      height: 56,
+                      borderRadius: 6,
+                      background: "rgba(148,163,184,0.15)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <ImageIcon size={20} />
+                  </div>
+                )}
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>
+                    封面底图（显式传图）
+                  </div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    {coverPhoto ? coverPhoto.name : "尚未选择本地图片"}
+                  </div>
+                </div>
+                <Button
+                  icon={<Upload size={14} />}
+                  onClick={() => void handlePickCover()}
+                >
+                  {coverPhoto ? "更换封面底图" : "选择封面底图"}
+                </Button>
+              </div>
+            )}
 
             <div
               style={{

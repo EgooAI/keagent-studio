@@ -1115,8 +1115,55 @@ test("新版模板目录刷新保留默认选择，草稿恢复封面底图和�
   );
   await page.getByRole("button", { name: "刷新云端模板" }).click();
   await expect(
-    page.getByText("之前选中的模板包已在云端下架，请重新选择其他模板"),
+    page.getByText("之前选中的成套模板已在云端下架，请重新选择其他模板"),
   ).toBeVisible();
+});
+
+test("自动取帧模板免选底图，切换到上传模板时恢复选图入口", async ({ page }) => {
+  await fixture(page, false, false, true);
+  await page.addInitScript(() => {
+    sessionStorage.setItem(
+      "fixture-framecraft-packages",
+      JSON.stringify([
+        {
+          id: "fc-auto",
+          name: "三行自动封面",
+          version: "1.1.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+          },
+        },
+        {
+          id: "fc-upload",
+          name: "上传底图封面",
+          version: "1",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml" },
+            cover_source: { mode: "uploaded_image" },
+          },
+        },
+      ]),
+    );
+  });
+  await openConfig(page);
+  const choose = page.getByRole("button", {
+    name: "选择封面底图",
+    exact: true,
+  });
+  await expect(bundle(page, "三行自动封面")).toHaveClass(/is-selected/);
+  await expect(choose).toHaveCount(0);
+  await expect(
+    page.getByText(/将从拼接好的原片开头自动取帧/).first(),
+  ).toBeVisible();
+  await bundle(page, "上传底图封面").click();
+  await choose.first().click();
+  await expect(page.getByText("客厅底图.jpg", { exact: true })).toBeVisible();
+  await bundle(page, "三行自动封面").click();
+  await expect(page.getByText("客厅底图.jpg", { exact: true })).toHaveCount(0);
+  await expect(page.getByAltText("新版封面渲染预览")).toHaveCount(0);
 });
 
 test("云端下架后阻止提交旧搭配，重新选择可用搭配后恢复", async ({ page }) => {

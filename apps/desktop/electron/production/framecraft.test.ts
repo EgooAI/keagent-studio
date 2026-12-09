@@ -32,10 +32,14 @@ function makeRoot() {
   return root;
 }
 
-function cloudQueueFixture(sample = false) {
+function cloudQueueFixture(sample = false, autoCover = false) {
   const root = makeRoot();
   const bytes = fs.readFileSync(
-    path.resolve("output/framecraft-templates/wendujia-short-tour.zip"),
+    path.resolve(
+      autoCover
+        ? "output/framecraft-templates/wendujia-short-tour.zip"
+        : "tests/fixtures/framecraft/legacy-short-tour.zip",
+    ),
   );
   const sha = createHash("sha256").update(bytes).digest("hex");
   const row = { id: `fc-${sha}.zip`, name: "云端短视频", version: "1.0.0" };
@@ -321,6 +325,23 @@ describe("FrameCraft desktop integration", () => {
     expect(state.production.items).toHaveLength(0);
   }, 30_000);
 
+  it("prepares an automatic cover without requiring a photo or reusing a stale draft photo", async () => {
+    const { state, call, input, workflow } = cloudQueueFixture(true, true);
+    const result = await call("factory-create", {
+      ...input,
+      framecraftCoverImage: "expired.jpg",
+    });
+    expect(result.issues).toEqual([]);
+    const [item] = state.production.items;
+    expect(item.templateSnapshot.schema.cover_source.mode).toBe(
+      "timeline_frame",
+    );
+    expect(item.setup.framecraftCoverImage).toBeUndefined();
+    await workflow.queue.run(workflow.queue.scope, item, "prepare");
+    expect(item.phase, item.error).toBe("review");
+    expect(state.drafts[0].config.framecraftCoverImage).toBeUndefined();
+  }, 30_000);
+
   it("prepares a single local sample narration using the explicit batch cover", async () => {
     const { state, call, input, workflow, remote } = cloudQueueFixture(true);
     const cover = await call("framecraft-pick-cover", {
@@ -496,9 +517,10 @@ describe("FrameCraft desktop integration", () => {
     expect(fs.existsSync(pkgPath)).toBe(true);
 
     const schema = await framecraft.inspectPackage(pkgPath);
-    expect(schema.key).toBe("wendujia-short-tour@1.0.0");
+    expect(schema.key).toBe("wendujia-short-tour@1.1.0");
+    expect(schema.cover_source).toEqual({ mode: "timeline_frame", at_ms: 0 });
     expect(schema.kind).toBe("pack");
-    expect(schema.parts.cover).toBe("wendujia-listing-cover@1.0.0");
+    expect(schema.parts.cover).toBe("wendujia-listing-cover@1.1.0");
     expect(schema.copy_plan.cover.bound_copy_keys).toContain("cover_title");
     expect(schema.copy_plan.cover.bound_copy_keys).toContain("cover_subtitle");
   }, 30_000);
@@ -506,7 +528,7 @@ describe("FrameCraft desktop integration", () => {
   it("renders standalone cover and full pack with explicit cover image and progress events", async () => {
     const root = makeRoot();
     const pkgPath = path.resolve(
-      "output/framecraft-templates/wendujia-short-tour.zip",
+      "tests/fixtures/framecraft/legacy-short-tour.zip",
     );
     const samplePano = path.resolve(
       "apps/desktop/public/media/panoramas/lebombo.jpg",
@@ -602,7 +624,7 @@ describe("FrameCraft desktop integration", () => {
   it("manages packages, explicit cover images, and workflow IPC handlers cleanly", async () => {
     const root = makeRoot();
     const pkgPath = path.resolve(
-      "output/framecraft-templates/wendujia-short-tour.zip",
+      "tests/fixtures/framecraft/legacy-short-tour.zip",
     );
     const sampleCover = path.resolve(
       "apps/desktop/public/media/interior-1.jpg",
@@ -653,6 +675,20 @@ describe("FrameCraft desktop integration", () => {
       }),
     ).rejects.toThrow("仅支持预览或执行成套全流程模板包");
 
+    const manualPreview = await workflow.handle(
+      "user-1",
+      "framecraft-preview",
+      {
+        packageId: imported.id,
+        coverOnly: true,
+        coverImagePath: cover.path,
+        property: { community: "示例小区" },
+        copy: { cover_title: "采光客厅", cover_subtitle: "南北通透" },
+      },
+    );
+    expect(manualPreview.coverUrl).toMatch(/cover\.jpg$/);
+    expect(manualPreview.frameUrl).toBeUndefined();
+
     const removed = await workflow.handle("user-1", "framecraft-remove", {
       id: imported.id,
     });
@@ -671,7 +707,7 @@ describe("FrameCraft desktop integration", () => {
     const { FrameCraftCloud } = require("./framecraft-cloud.cjs");
     const root = makeRoot();
     const pkgPath = path.resolve(
-      "output/framecraft-templates/wendujia-short-tour.zip",
+      "tests/fixtures/framecraft/legacy-short-tour.zip",
     );
     const pkgBytes = fs.readFileSync(pkgPath);
     const sha = crypto.createHash("sha256").update(pkgBytes).digest("hex");

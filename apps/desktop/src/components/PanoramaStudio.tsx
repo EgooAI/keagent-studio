@@ -62,7 +62,7 @@ import {
   factoryRequest,
   frameCraftAsTemplate,
   frameCraftCanvas,
-  frameCraftHasCover,
+  frameCraftNeedsCoverImage,
   mixRequest,
   mixTemplate,
   partFor,
@@ -545,7 +545,9 @@ function StudioWizard({ owner }: { owner: string }) {
     usingFrameCraft &&
     Boolean(selectedFrameCraftId) &&
     !framecraftPackages.some((pkg) => pkg.id === selectedFrameCraftId);
-  const activeFrameCraftHasCover = frameCraftHasCover(activeFrameCraftPackage);
+  const activeFrameCraftNeedsCoverImage = frameCraftNeedsCoverImage(
+    activeFrameCraftPackage,
+  );
   const bundles = library
     ? [...library.recommended, ...library.personal].filter((bundle) =>
         mixTemplate(library.parts, bundle),
@@ -1315,9 +1317,10 @@ function StudioWizard({ owner }: { owner: string }) {
             .filter((mix) => activeTemplateKeys.has(templateKey(mix)))
             .map(mixRequest)
         : undefined;
-    const fcCoverPath = usingFrameCraft
-      ? framecraftCoverPhoto?.path
-      : undefined;
+    const fcCoverPath =
+      usingFrameCraft && activeFrameCraftNeedsCoverImage
+        ? framecraftCoverPhoto?.path
+        : undefined;
     const submittedPairs = pairs.map((pair) => {
       const cr = previewReasons.get(pairKey(pair));
       const template = pairTemplate(pair);
@@ -1794,7 +1797,7 @@ function StudioWizard({ owner }: { owner: string }) {
       );
     else if (!activeFrameCraftPackage)
       block("blocked_factory_template", "请先选择一套已上架的全流程模板");
-    else if (activeFrameCraftHasCover && !framecraftCoverPhoto?.path)
+    else if (activeFrameCraftNeedsCoverImage && !framecraftCoverPhoto?.path)
       block("blocked_factory_template", "请先选择一张封面底图后再提交");
   } else if (
     (!chosenMix && preferred?.unavailable) ||

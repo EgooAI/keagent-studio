@@ -2543,8 +2543,9 @@ class PanoramaWorkflow {
     );
     if (owner) {
       if (
-        draft.config.framecraftCoverImage ||
-        draft.templateSnapshot?.framecraftHasCover
+        !framecraft.usesTimelineCover(draft.templateSnapshot?.schema) &&
+        (draft.config.framecraftCoverImage ||
+          draft.templateSnapshot?.framecraftHasCover)
       )
         domain.ensure(
           await framecraft.ownedCoverFile(
@@ -3334,20 +3335,13 @@ class PanoramaWorkflow {
         ? await this.resolveMusic(owner, input.musicId)
         : undefined;
 
-      // Explicit cover image only (never implicitly grab video first frame).
       let coverImagePath;
-      if (
-        typeof input.coverImagePath === "string" &&
-        input.coverImagePath.trim()
-      ) {
-        const resolved = path.resolve(input.coverImagePath);
-        const allowedCoversDir =
-          path.resolve(dir, "framecraft", "covers") + path.sep;
-        domain.ensure(
-          resolved.startsWith(allowedCoversDir) && fs.existsSync(resolved),
-          "请重新选择封面底图",
+      if (!framecraft.usesTimelineCover(pkg.schema) && input.coverImagePath) {
+        coverImagePath = await framecraft.ownedCoverFile(
+          dir,
+          input.coverImagePath,
         );
-        coverImagePath = resolved;
+        domain.ensure(coverImagePath, "请重新选择封面底图");
       }
 
       const payload = framecraft.buildFrameCraftPayload({
@@ -3362,6 +3356,7 @@ class PanoramaWorkflow {
         inputs: input.inputs,
         params: input.params,
         coverFields: input.coverFields,
+        voiceName: input.autoVoice ? "本机中文语音" : undefined,
       });
 
       const controller = new AbortController();
@@ -3377,11 +3372,15 @@ class PanoramaWorkflow {
             pkg.packagePath,
             payload,
             {
-              key: pkg.key,
+              key:
+                input.coverOnly && !framecraft.usesTimelineCover(pkg.schema)
+                  ? pkg.schema?.parts?.cover || pkg.key
+                  : pkg.key,
               frame: input.frame ?? 0,
               outCover,
               outFrame,
               autoCopy: Boolean(input.autoCopy),
+              autoVoice: Boolean(input.autoVoice),
               workDir: outDir,
               signal: controller.signal,
             },

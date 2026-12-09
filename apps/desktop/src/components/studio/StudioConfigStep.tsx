@@ -30,6 +30,8 @@ import {
   factoryRequest,
   frameCraftCanvas,
   frameCraftHasCover,
+  frameCraftNeedsCoverImage,
+  frameCraftAutoCoverHint,
   frameCraftHasEnding,
   frameCraftNeedsOpening,
   matchesMix,
@@ -160,6 +162,7 @@ export function StudioConfigStep({
     (pkg) => pkg.id === selectedFrameCraftId,
   );
   const fcHasCover = frameCraftHasCover(activeFrameCraft);
+  const needsCoverImage = frameCraftNeedsCoverImage(activeFrameCraft);
   const fcCanvas = frameCraftCanvas(activeFrameCraft);
 
   const editPart =
@@ -206,11 +209,12 @@ export function StudioConfigStep({
             }
           : undefined,
         coverImagePath: framecraftCoverPhoto!.path,
+        coverOnly: true,
       }),
     enabled:
       usingFrameCraft &&
       !!activeFrameCraft &&
-      fcHasCover &&
+      needsCoverImage &&
       !!framecraftCoverPhoto?.path,
     staleTime: 120_000,
     retry: false,
@@ -275,7 +279,7 @@ export function StudioConfigStep({
               : "auto",
           }}
         >
-          {!fcHasCover ? (
+          {!needsCoverImage ? (
             <div
               className="wizard-view-loading"
               style={{
@@ -289,7 +293,9 @@ export function StudioConfigStep({
               }}
             >
               <span style={{ fontSize: 12, color: "rgba(255,255,255,0.85)" }}>
-                当前模板不包含单独封面
+                {fcHasCover
+                  ? frameCraftAutoCoverHint(activeFrameCraft)
+                  : "当前模板不包含单独封面"}
               </span>
             </div>
           ) : !renderedCoverUrl ? (
@@ -499,7 +505,7 @@ export function StudioConfigStep({
         <div>
           <h2>选择成套全流程模板与配音</h2>
           <p className="muted">
-            直接选择一套完整模板即可套用对应的封面、开场、运镜与文案规则，右侧可实时预览封面效果。
+            选择成套模板后，会使用对应的封面、开场、运镜与文案规则。
           </p>
         </div>
         <div className="wizard-step-header-actions">
@@ -607,7 +613,7 @@ export function StudioConfigStep({
                 )}
               </div>
 
-              {activeFrameCraft && fcHasCover && (
+              {activeFrameCraft && needsCoverImage && (
                 <div className="wizard-config-card is-highlight">
                   <div className="wizard-config-card-head">
                     <h3>
@@ -637,7 +643,7 @@ export function StudioConfigStep({
                     </Space>
                   </div>
                   <p className="muted" style={{ margin: "0 0 10px" }}>
-                    封面将基于你选定的实景照片进行排版合成（不会自动截取视频首帧），右侧可实时查看合成效果。
+                    选择实景照片后，可在右侧预览封面效果。
                   </p>
                   {framecraftCoverPhoto ? (
                     <div

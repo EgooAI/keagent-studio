@@ -9,7 +9,7 @@ const { randomUUID } = require("node:crypto");
 const { operationContext } = require("../observability.cjs");
 const { scriptChanged, reuseReview } = require("./review-copy.cjs");
 const factory = require("./factory.cjs");
-const { ownedCoverFile } = require("./framecraft.cjs");
+const { ownedCoverFile, usesTimelineCover } = require("./framecraft.cjs");
 const { coverHooks } = require("./cover-hooks.mjs");
 const { listingCoverError } = require("./presentation.cjs");
 const media = require("../panorama/media.cjs");
@@ -1298,7 +1298,10 @@ class ProductionQueue {
       if (template.engine === "framecraft") {
         const rawCover =
           pair.framecraftCoverImage || input.framecraftCoverImage;
-        if (rawCover || template.framecraftHasCover) {
+        if (
+          !usesTimelineCover(template.schema) &&
+          (rawCover || template.framecraftHasCover)
+        ) {
           coverPath = await ownedCoverFile(
             this.workflow.directory(owner),
             rawCover,

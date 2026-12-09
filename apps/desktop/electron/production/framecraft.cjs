@@ -173,6 +173,7 @@ function defaultTemplateDirs(env = process.env) {
       "wendujia-template-engine",
       "examples",
       "rules-v01",
+      "timeline-cover",
     ),
   );
   return dirs;
@@ -475,6 +476,7 @@ async function previewPackage(packagePath, payload, options = {}) {
       args.push("--out-cover", path.resolve(options.outCover));
     if (options.outFrame)
       args.push("--out-frame", path.resolve(options.outFrame));
+    if (options.autoVoice) args.push("--auto-voice");
     if (options.autoCopy) args.push("--auto-copy");
     appendPartsArgs(args, options.parts);
     return runCommand(args, {
@@ -555,6 +557,7 @@ function buildFrameCraftPayload({
   inputs,
   params,
   coverFields,
+  voiceName = "云端配音",
 }) {
   const shots = scenes
     .filter((scene) => scene && (!scene.kind || scene.kind === "panorama"))
@@ -602,7 +605,7 @@ function buildFrameCraftPayload({
       community: String(property.community || property.title || "").trim(),
       verified_facts: buildVerifiedFacts(property),
     },
-    voice: "云端配音",
+    voice: voiceName,
     shots,
     ...(coverImagePath ? { cover_image: path.resolve(coverImagePath) } : {}),
     ...(coverFields && Object.keys(coverFields).length
@@ -708,7 +711,12 @@ async function ownedCoverFile(ownerDir, rawCover) {
   }
 }
 
+function usesTimelineCover(schema) {
+  return schema?.cover_source?.mode === "timeline_frame";
+}
+
 async function resolveExplicitCoverImage(job, ownerDir, jobDir, signal) {
+  if (usesTimelineCover(job.templateSnapshot?.schema)) return;
   const configured = job.config?.framecraftCoverImage;
   if (configured || job.templateSnapshot?.framecraftHasCover) {
     const file = await ownedCoverFile(ownerDir, configured);
@@ -859,5 +867,6 @@ module.exports = {
   buildVerifiedFacts,
   buildCoverSubtitle,
   ownedCoverFile,
+  usesTimelineCover,
   renderJobWithFrameCraft,
 };
