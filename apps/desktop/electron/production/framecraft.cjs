@@ -279,9 +279,11 @@ function runCommand(args, options = {}) {
       }
     }
 
+    let timedOut = false;
     if (timeoutMs && timeoutMs > 0) {
       timeoutTimer = setTimeout(() => {
         if (!settled) {
+          timedOut = true;
           lastError = "FrameCraft 引擎执行超时";
           requestCancel();
         }
@@ -342,6 +344,25 @@ function runCommand(args, options = {}) {
       if (settled) return;
       settled = true;
       cleanup();
+      if (timedOut) {
+        const err = Object.assign(new Error("FrameCraft 引擎执行超时"), {
+          code: "FRAMECRAFT_TIMEOUT",
+        });
+        globalThis.__keagentSentry?.captureDesktopException?.(
+          Object.assign(new Error("FrameCraft engine timed out"), {
+            code: "FRAMECRAFT_TIMEOUT",
+          }),
+          {
+            component: "framecraft-engine",
+            stage: "render",
+            code: "FRAMECRAFT_TIMEOUT",
+            extra: { timeoutMs },
+          },
+        );
+        err.__sentryCaptured = true;
+        reject(err);
+        return;
+      }
       if (aborted || signal?.aborted) {
         const reason =
           signal?.reason instanceof Error
@@ -356,6 +377,21 @@ function runCommand(args, options = {}) {
             `FrameCraft 渲染失败（退出码 ${code ?? termSignal ?? "unknown"}）`,
         );
         err.code = code;
+        globalThis.__keagentSentry?.captureDesktopException?.(
+          Object.assign(
+            new Error(
+              `FrameCraft engine failed (exit=${code ?? termSignal ?? "unknown"})`,
+            ),
+            { code: "FRAMECRAFT_FAILED" },
+          ),
+          {
+            component: "framecraft-engine",
+            stage: "render",
+            code: "FRAMECRAFT_FAILED",
+            exitCode: code,
+          },
+        );
+        err.__sentryCaptured = true;
         reject(err);
         return;
       }

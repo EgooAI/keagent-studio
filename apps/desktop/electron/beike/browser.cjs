@@ -587,7 +587,16 @@ function beikeBrowser(
             entry = { owner, profile, headless, context, authenticated: null };
             watchContext(entry);
           } catch (error) {
-            record(stage, "failed", launchEvidence(error));
+            const evidence = launchEvidence(error);
+            record(stage, "failed", evidence);
+            if (evidence !== "profile_busy") {
+              globalThis.__keagentSentry?.captureDesktopException?.(error, {
+                component: "beike-browser",
+                stage,
+                code: evidence,
+                extra: { headless: Boolean(headless) },
+              });
+            }
             throw new Error(
               "贝壳专用浏览器启动失败，请关闭正在使用该资料的窗口并检查安装包",
             );

@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { AsyncLocalStorage } = require("node:async_hooks");
+const sentry = require("./sentry.cjs");
 
 const taskContext = new AsyncLocalStorage();
 const operationContext = new AsyncLocalStorage();
@@ -827,6 +828,7 @@ class DesktopObservability {
   log(owner, entry) {
     if (!owner) return;
     entry = { ...entry, eventId: randomUUID() };
+    sentry.addDiagnosticBreadcrumb(entry);
     // Only internal callers construct entries; raw messages, headers, routes and paths never enter the log.
     try {
       const buffer = this.buffer(owner);

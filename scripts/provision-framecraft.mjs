@@ -31,27 +31,57 @@ async function exists(file) {
   }
 }
 
-if (!(await exists(path.join(sourceSidecar, exeName)))) {
+async function hasAllTemplates(dir) {
+  for (const filename of defaultTemplates) {
+    if (!(await exists(path.join(dir, filename)))) return false;
+  }
+  return true;
+}
+
+const sourceHasSidecar = await exists(path.join(sourceSidecar, exeName));
+const targetReady =
+  (await exists(path.join(targetSidecar, exeName))) &&
+  (await hasAllTemplates(targetTemplates));
+
+if (!sourceHasSidecar) {
+  if (
+    targetReady &&
+    !process.env.FRAMECRAFT_SIDECAR_DIR &&
+    !process.env.FRAMECRAFT_TEMPLATES_SOURCE_DIR
+  ) {
+    console.log(
+      `Using already provisioned FrameCraft sidecar (${targetSidecar}) and ${defaultTemplates.length} default templates.`,
+    );
+    process.exit(0);
+  }
   throw new Error(
     `Missing FrameCraft sidecar executable at ${path.join(sourceSidecar, exeName)}. Build it first with: python tools/build_sidecar.py`,
   );
 }
 
-await rm(targetSidecar, { recursive: true, force: true });
-await mkdir(targetSidecar, { recursive: true });
-await cp(sourceSidecar, targetSidecar, { recursive: true });
-
-await rm(targetTemplates, { recursive: true, force: true });
-await mkdir(targetTemplates, { recursive: true });
-const copiedTemplates = [];
 for (const filename of defaultTemplates) {
   const src = path.join(sourceTemplatesDir, filename);
-  if (await exists(src)) {
-    await copyFile(src, path.join(targetTemplates, filename));
-    copiedTemplates.push(filename);
+  if (!(await exists(src))) {
+    throw new Error(`Missing required FrameCraft default template at ${src}`);
   }
 }
 
+await rm(targetSidecar, { recursive: true, force: true });
+await mkdir(targetSidecar, { recursive: true });
+await cp(sourceSidecar, targetSidecar, {
+  recursive: true,
+  verbatimSymlinks: true,
+});
+
+await rm(targetTemplates, { recursive: true, force: true });
+await mkdir(targetTemplates, { recursive: true });
+for (const filename of defaultTemplates) {
+  await copyFile(
+    path.join(sourceTemplatesDir, filename),
+    path.join(targetTemplates, filename),
+  );
+}
+
 console.log(
-  `Provisioned FrameCraft sidecar (${targetSidecar}) and ${copiedTemplates.length} default templates: ${copiedTemplates.join(", ")}`,
+  `Provisioned FrameCraft sidecar (${targetSidecar}) and ${defaultTemplates.length} default templates: ${defaultTemplates.join(", ")}`,
 );

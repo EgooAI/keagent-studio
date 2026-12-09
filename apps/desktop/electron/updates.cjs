@@ -1,5 +1,12 @@
 // The installer is started only after the window accepts its normal close (including draft prompts).
-function createUpdates({ updater, version, busy, closeWindow, changed }) {
+function createUpdates({
+  updater,
+  version,
+  busy,
+  closeWindow,
+  changed,
+  onError,
+}) {
   let phase = updater ? "idle" : "unavailable";
   let nextVersion;
   let releaseNotes;
@@ -22,17 +29,22 @@ function createUpdates({ updater, version, busy, closeWindow, changed }) {
   const failed = (error) => {
     const details =
       String(error?.code || "") + " " + String(error?.message || "");
+    const isNetwork =
+      /network|ENOTFOUND|ECONN|timeout|offline|ERR_INTERNET|ETIMEDOUT/i.test(
+        details,
+      );
     failureReason = /ENOSPC|disk.*full/i.test(details)
       ? "磁盘空间不足，请释放空间后重试"
       : /signature|checksum|sha512|签名|校验/i.test(details)
         ? "更新包校验失败，请重新下载"
         : /EACCES|EPERM|permission/i.test(details)
           ? "无法写入更新文件，请检查安装目录权限"
-          : /network|ENOTFOUND|ECONN|timeout|offline|ERR_INTERNET|ETIMEDOUT/i.test(
-                details,
-              )
+          : isNetwork
             ? "无法连接更新服务，请检查网络后重试"
             : "更新服务或安装包暂不可用，请稍后重试";
+    if (!isNetwork && typeof onError === "function") {
+      onError(error, { phase, nextVersion });
+    }
     set("error");
   };
   const readTarget = (info) => {

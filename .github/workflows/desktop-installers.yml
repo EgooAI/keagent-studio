@@ -30,6 +30,11 @@ permissions:
 env:
   KEAGENT_PUBLIC_ORIGIN: ${{ inputs.public_origin || 'https://47.93.88.61' }}
   KEAGENT_UPDATE_ORIGIN: https://update.laike.zhaihealth.com
+  KEAGENT_SENTRY_DSN: https://5cd296393067ac35775bb53ed5188a9e@sentry-relay.actify.cc/4512569230295040
+  KEAGENT_SENTRY_ENVIRONMENT: production
+  SENTRY_ORG: actify-uc
+  SENTRY_PROJECT: wendujia-desktop
+  FRAMECRAFT_REF: cfe7e1930bca9d7dd7aed01c9382707b11f22dc4
   VITE_API_MODE: live
 
 jobs:
@@ -54,9 +59,27 @@ jobs:
         run: npm install --global pnpm@10.33.3
       - &deps
         run: pnpm install --frozen-lockfile
+      - name: Checkout FrameCraft engine
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: EgooAI/framecraft
+          ref: ${{ env.FRAMECRAFT_REF }}
+          path: .framecraft-src
+          token: ${{ secrets.FRAMECRAFT_REPO_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Build FrameCraft sidecar (Windows x64)
+        shell: pwsh
+        run: |
+          python -m venv .framecraft-venv
+          .\.framecraft-venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.framecraft-venv\Scripts\python.exe -m pip install pyinstaller==6.13.0 Pillow==11.2.1 PyYAML==6.0.2
+          .\.framecraft-venv\Scripts\python.exe .framecraft-src\tools\build_sidecar.py
       - env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          FRAMECRAFT_SIDECAR_DIR: ${{ github.workspace }}\.framecraft-src\outputs\sidecar\dist\framecraft-engine
+          FRAMECRAFT_TEMPLATES_SOURCE_DIR: ${{ github.workspace }}\.framecraft-src\examples\rules-v01
         run: pnpm package:desktop:installer:build
       - name: Check Windows installer
         shell: pwsh
@@ -64,6 +87,7 @@ jobs:
           if (!(Test-Path release/latest.yml) -or !(Test-Path release/*.exe.blockmap)) { throw 'Missing Windows update feed' }
           $installer = Get-ChildItem -LiteralPath release -Filter '*.exe'
           if (@($installer).Count -ne 1) { throw 'Expected one Windows installer' }
+          node scripts/verify-windows-package.mjs release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Wendujia-windows-x64
@@ -97,17 +121,37 @@ jobs:
       - *python
       - *pnpm
       - *deps
+      - name: Checkout FrameCraft engine
+        if: steps.saved.outputs.signed != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: EgooAI/framecraft
+          ref: ${{ env.FRAMECRAFT_REF }}
+          path: .framecraft-src
+          token: ${{ secrets.FRAMECRAFT_REPO_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Build FrameCraft sidecar (macOS arm64)
+        if: steps.saved.outputs.signed != 'true'
+        run: |
+          python3 -m venv .framecraft-venv
+          ./.framecraft-venv/bin/python -m pip install --upgrade pip
+          ./.framecraft-venv/bin/python -m pip install pyinstaller==6.13.0 Pillow==11.2.1 PyYAML==6.0.2
+          ./.framecraft-venv/bin/python .framecraft-src/tools/build_sidecar.py
       - name: Build and sign Apple Silicon app
         if: steps.saved.outputs.signed != 'true'
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          FRAMECRAFT_SIDECAR_DIR: ${{ github.workspace }}/.framecraft-src/outputs/sidecar/dist/framecraft-engine
+          FRAMECRAFT_TEMPLATES_SOURCE_DIR: ${{ github.workspace }}/.framecraft-src/examples/rules-v01
         run: |
           if [[ "${{ steps.saved.outputs.receipt }}" == true ]]; then
             echo "The signed archive for this receipt is missing; start a new build." >&2
             exit 1
           fi
           node scripts/provision-desktop-media.mjs
+          pnpm prepare:framecraft
           pnpm prepare:desktop-package --installer
           pnpm exec electron-builder --config scripts/desktop-installer.cjs --mac zip --arm64 --publish never
           codesign --verify --deep --strict "release/mac-arm64/温度家.app"
@@ -263,9 +307,24 @@ jobs:
           trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true; rmdir "$mount"' EXIT
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" release/*.dmg
           contents="$mount/温度家.app/Contents"
-          for binary in "$contents/MacOS/温度家" "$contents/Resources/channels-browser/Chromium.app/Contents/MacOS/Chromium" "$contents/Resources/channels-runtime/channels-worker"; do
+          for binary in "$contents/MacOS/温度家" "$contents/Resources/channels-browser/Chromium.app/Contents/MacOS/Chromium" "$contents/Resources/channels-runtime/channels-worker" "$contents/Resources/framecraft-engine/framecraft-engine"; do
             lipo "$binary" -verify_arch arm64
           done
+          python3 - "$contents/Resources/framecraft-engine" <<'PY'
+import os, sys
+root = os.path.realpath(sys.argv[1])
+for dirpath, dirnames, filenames in os.walk(root):
+    for name in dirnames + filenames:
+        full = os.path.join(dirpath, name)
+        if not os.path.islink(full):
+            continue
+        target = os.readlink(full)
+        if os.path.isabs(target):
+            raise SystemExit(f"Absolute symlink in sidecar: {full} -> {target}")
+        resolved = os.path.realpath(full)
+        if not os.path.exists(resolved) or not (resolved == root or resolved.startswith(root + os.sep)):
+            raise SystemExit(f"Broken or escaping symlink in sidecar: {full} -> {target}")
+PY
           spctl --assess --type execute --verbose "$mount/温度家.app"
           xcrun stapler validate "$mount/温度家.app"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

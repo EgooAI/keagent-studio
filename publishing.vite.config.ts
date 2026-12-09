@@ -1,7 +1,9 @@
 import { defineConfig } from "vite";
 import { builtinModules } from "node:module";
 import { fileURLToPath } from "node:url";
+import { desktopSentryVitePlugins } from "./scripts/sentry-vite.mjs";
 export default defineConfig({
+  plugins: [...desktopSentryVitePlugins()],
   resolve: {
     alias: {
       "@keagent/shared-types": fileURLToPath(

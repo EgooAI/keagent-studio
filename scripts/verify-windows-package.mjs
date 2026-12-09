@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -51,9 +51,48 @@ assert.equal(
   JSON.parse(asar.extractFile(archive, "package.json")).version,
   version,
 );
-for (const filename of ["window-interactions.cjs", "user-errors.cjs"]) {
+for (const filename of [
+  "window-interactions.cjs",
+  "user-errors.cjs",
+  "sentry.cjs",
+  "sse-client.cjs",
+  "event-bus.cjs",
+  "startup-cache.cjs",
+]) {
   const modulePath = path.join("apps", "desktop", "electron", filename);
   assert.deepEqual(asar.extractFile(archive, modulePath), await readFile(modulePath));
+}
+assert.ok(
+  asar.extractFile(
+    archive,
+    path.join("apps", "desktop", "electron", "sentry-runtime.cjs"),
+  ).length > 0,
+  "app.asar 缺少 sentry-runtime.cjs",
+);
+const leakedMaps = asar
+  .listPackage(archive)
+  .filter((entry) => entry.endsWith(".map"));
+assert.deepEqual(leakedMaps, [], "app.asar 不得包含 .map 源码映射文件");
+for (const rel of [
+  "win-unpacked/resources/framecraft-engine/framecraft-engine.exe",
+  "win-unpacked/resources/framecraft-templates/wendujia-short-tour.zip",
+  "win-unpacked/resources/framecraft-templates/wendujia-agent-opening.zip",
+  "win-unpacked/resources/media-tools/ffmpeg.exe",
+  "win-unpacked/resources/media-tools/ffprobe.exe",
+  "win-unpacked/resources/media-tools/speech.ps1",
+  "win-unpacked/resources/channels-runtime/channels-worker.exe",
+  "win-unpacked/resources/channels-runtime/_internal/playwright/driver/package/package.json",
+  "win-unpacked/resources/channels-browser/chrome.exe",
+]) {
+  const s = await stat(path.join(directory, rel));
+  assert.ok(s.isFile() && s.size > 0, `安装包缺少关键运行组件：${rel}`);
+}
+for (const dirRel of [
+  "win-unpacked/resources/framecraft-engine/_internal",
+  "win-unpacked/resources/channels-runtime/_internal",
+]) {
+  const entries = await readdir(path.join(directory, dirRel));
+  assert.ok(entries.length > 0, `安装包运行时目录为空：${dirRel}`);
 }
 const origin = JSON.parse(
   asar.extractFile(archive, "desktop-release.json"),

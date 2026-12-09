@@ -14,6 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { previewMediaResponse } = require("./media-protocol.cjs");
+const sentry = require("./sentry.cjs");
 const {
   watchRenderer,
   editMenu,
@@ -59,7 +60,11 @@ app.on("before-quit", () => {
   closingForQuit = true;
 });
 let releaseOrigin;
+let releaseConfig = null;
 const bundledMedia = [];
+const desktopVersion = app.isPackaged
+  ? app.getVersion()
+  : require("../../../package.json").version;
 if (!app.isPackaged) {
   const envFile = path.resolve(__dirname, "../../../.env.local");
   if (fs.existsSync(envFile)) {
@@ -75,6 +80,12 @@ if (!app.isPackaged) {
       "FRAMECRAFT_PYTHON_PATH",
       "FRAMECRAFT_APP_PATH",
       "FRAMECRAFT_VIDEO_ENCODER",
+      "KEAGENT_SENTRY_DSN",
+      "KEAGENT_SENTRY_ENABLE_DEV",
+      "KEAGENT_SENTRY_ENVIRONMENT",
+      "KEAGENT_SENTRY_TRACES_SAMPLE_RATE",
+      "KEAGENT_SENTRY_DISABLED",
+      "KEAGENT_SENTRY_DEBUG",
     ])
       if (process.env[key] === undefined && values[key] !== undefined)
         process.env[key] = values[key];
@@ -83,13 +94,42 @@ if (!app.isPackaged) {
   const releaseFile = path.join(app.getAppPath(), "desktop-release.json");
   if (fs.existsSync(releaseFile)) {
     try {
-      const { publicOrigin } = JSON.parse(fs.readFileSync(releaseFile, "utf8"));
+      releaseConfig = JSON.parse(fs.readFileSync(releaseFile, "utf8"));
+    } catch {}
+  }
+}
+const sentryInit = sentry.initMainSentry({
+  isPackaged: app.isPackaged,
+  version: desktopVersion,
+  releaseConfig,
+  argv: process.argv,
+});
+ipcMain.on("keagent-sentry:config", (event) => {
+  event.returnValue = {
+    enabled: Boolean(sentryInit.enabled),
+    tracesSampleRate: sentryInit.config?.tracesSampleRate ?? 0.08,
+  };
+});
+app.on("child-process-gone", (_event, details) => {
+  sentry.captureChildProcessGone(details);
+});
+if (app.isPackaged) {
+  const releaseFile = path.join(app.getAppPath(), "desktop-release.json");
+  if (fs.existsSync(releaseFile)) {
+    try {
+      const { publicOrigin } =
+        releaseConfig || JSON.parse(fs.readFileSync(releaseFile, "utf8"));
       const url = new URL(publicOrigin);
       if (url.protocol !== "https:" || url.href !== `${url.origin}/`)
         throw new Error("Expected a single HTTPS origin");
       releaseOrigin = url.origin;
     } catch (cause) {
-      throw new Error("安装包服务器地址配置无效", { cause });
+      const err = new Error("安装包服务器地址配置无效", { cause });
+      sentry.captureDesktopException(err, {
+        component: "startup",
+        stage: "bootstrap",
+      });
+      throw err;
     }
     process.env.CONTROL_API_URL ||= releaseOrigin;
     process.env.GO_API_URL ||= releaseOrigin;
@@ -102,7 +142,15 @@ if (!app.isPackaged) {
         "media-tools",
         binary + (process.platform === "win32" ? ".exe" : ""),
       );
-      if (!fs.existsSync(file)) throw new Error(`安装包缺少媒体工具 ${binary}`);
+      if (!fs.existsSync(file)) {
+        const err = new Error(`安装包缺少媒体工具 ${binary}`);
+        sentry.captureDesktopException(err, {
+          component: "startup",
+          stage: "bootstrap",
+          extra: { binary },
+        });
+        throw err;
+      }
       bundledMedia.push(file);
       process.env[variable] ||= file;
     }
@@ -115,6 +163,11 @@ if (!app.isPackaged) {
     );
     if (fs.existsSync(bundledFrameCraft)) {
       process.env.FRAMECRAFT_ENGINE_PATH ||= bundledFrameCraft;
+    } else {
+      sentry.captureDesktopException(
+        new Error("安装包缺少 FrameCraft 视频引擎"),
+        { component: "startup", stage: "bootstrap" },
+      );
     }
   }
 }
@@ -255,6 +308,13 @@ function returnWindowSetup(window) {
       lastUpdatePhase = phase;
       if (!window.isDestroyed()) window.webContents.send("updates:changed");
     },
+    onError: (error, detail) => {
+      sentry.captureDesktopException(error, {
+        component: "updater",
+        stage: "update",
+        extra: detail,
+      });
+    },
   });
   function assertWindowRequest(event) {
     const frame = event.senderFrame;
@@ -369,6 +429,9 @@ function createWindow() {
     () => closingForQuit,
     (code) => identity?.lifecycle("renderer_gone", code),
   );
+  window.webContents.on("render-process-gone", (_event, details) => {
+    sentry.captureRendererGone(details?.reason, details);
+  });
   window.on("close", (event) => {
     if (closingForQuit) {
       // The publish or unsaved-draft dialog can still cancel this quit.
@@ -478,6 +541,11 @@ function createWindow() {
             timeout: 5000,
             windowsHide: true,
           });
+        if (releaseOrigin) {
+          const fcPath = process.env.FRAMECRAFT_ENGINE_PATH;
+          if (!fcPath || !fs.existsSync(fcPath))
+            throw new Error("安装包缺少 FrameCraft 视频引擎");
+        }
         if (
           releaseOrigin &&
           process.env.CONTROL_API_URL === releaseOrigin &&
@@ -556,7 +624,11 @@ app.on("will-quit", (event) => {
 });
 function drainDesktop() {
   return (quitDrain ??= drainTasks(
-    [() => identity?.shutdown(), () => publishing?.shutdown()],
+    [
+      () => identity?.shutdown(),
+      () => publishing?.shutdown(),
+      () => sentry.flushSentry(2000),
+    ],
     8000,
   ).then(() => {
     drained = true;

@@ -1,3 +1,6 @@
+import { initRendererSentry } from "./lib/sentry";
+initRendererSentry();
+
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { App as AntApp, ConfigProvider } from "antd";

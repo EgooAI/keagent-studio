@@ -3,11 +3,12 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { readFileSync } from "node:fs";
 import manifest from "../../package.json" with { type: "json" };
+import { desktopSentryVitePlugins } from "../../scripts/sentry-vite.mjs";
 
 export default defineConfig({
   // The live and mock Playwright servers run concurrently with different defines.
   cacheDir: process.env.KEAGENT_VITE_CACHE_DIR,
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), ...desktopSentryVitePlugins()],
   base: "./",
   define: {
     __DESKTOP_RELEASE_NOTES__: JSON.stringify(

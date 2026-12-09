@@ -1,4 +1,40 @@
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
+
+// Expose Sentry IPC bridge in sandboxed preload when main enables telemetry.
+(() => {
+  let config;
+  try {
+    config = ipcRenderer.sendSync("keagent-sentry:config");
+  } catch {
+    return;
+  }
+  if (!config?.enabled) return;
+  const tracesSampleRate = Number(config.tracesSampleRate);
+  const ns = "sentry-ipc";
+  const ipcObject = Object.freeze({
+    sendRendererStart: () => ipcRenderer.send(`${ns}.start`),
+    sendScope: (scopeJson) => ipcRenderer.send(`${ns}.scope`, scopeJson),
+    sendEnvelope: (envelope) => ipcRenderer.send(`${ns}.envelope`, envelope),
+    sendFeedback: (envelope) => ipcRenderer.invoke(`${ns}.feedback`, envelope),
+    sendStatus: (status) => ipcRenderer.send(`${ns}.status`, status),
+    sendStructuredLog: (log) => ipcRenderer.send(`${ns}.structured-log`, log),
+    sendMetric: (metric) => ipcRenderer.send(`${ns}.metric`, metric),
+  });
+  contextBridge.exposeInMainWorld(
+    "__SENTRY_IPC__",
+    Object.freeze({ [ns]: ipcObject }),
+  );
+  contextBridge.exposeInMainWorld(
+    "__KEAGENT_SENTRY__",
+    Object.freeze({
+      enabled: true,
+      tracesSampleRate: Number.isFinite(tracesSampleRate)
+        ? tracesSampleRate
+        : 0.08,
+    }),
+  );
+})();
+
 ipcRenderer.on("identity:resume", () =>
   window.dispatchEvent(new Event("keagent:check-session")),
 );

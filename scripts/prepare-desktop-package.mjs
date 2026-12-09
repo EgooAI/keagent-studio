@@ -19,6 +19,13 @@ if (installer) {
   for (const name of ["ffmpeg", "ffprobe"]) {
     await access(path.join(mediaTools, name + executableSuffix));
   }
+  await access(path.join(framecraftSidecar, "framecraft-engine" + executableSuffix));
+  for (const template of [
+    "wendujia-short-tour.zip",
+    "wendujia-agent-opening.zip",
+  ]) {
+    await access(path.join(framecraftTemplates, template));
+  }
 }
 // Only this generated app directory can be replaced; never traverse another worktree or user data.
 if (
@@ -32,8 +39,12 @@ const files = [
   "apps/desktop/electron/media-protocol.cjs",
   "apps/desktop/electron/window-interactions.cjs",
   "apps/desktop/electron/auth.cjs",
+  "apps/desktop/electron/sse-client.cjs",
+  "apps/desktop/electron/event-bus.cjs",
+  "apps/desktop/electron/startup-cache.cjs",
   "apps/desktop/electron/user-errors.cjs",
   "apps/desktop/electron/observability.cjs",
+  "apps/desktop/electron/sentry.cjs",
   "services/cloud/diagnostic_catalog.json",
   "apps/desktop/electron/beike",
   "apps/desktop/electron/updates.cjs",
@@ -59,23 +70,46 @@ const bundledFrameCraft = path.join(stage, "framecraft-engine");
 const bundledTemplates = path.join(stage, "framecraft-templates");
 await mkdir(bundledFrameCraft);
 await mkdir(bundledTemplates);
-try {
-  await access(framecraftSidecar);
-  await cp(framecraftSidecar, bundledFrameCraft, { recursive: true });
-} catch {
-  // Optional until provisioned via scripts/provision-framecraft.mjs
-}
-try {
-  await access(framecraftTemplates);
+if (installer) {
+  await cp(framecraftSidecar, bundledFrameCraft, {
+    recursive: true,
+    verbatimSymlinks: true,
+  });
   await cp(framecraftTemplates, bundledTemplates, { recursive: true });
-} catch {
-  // Optional until provisioned via scripts/provision-framecraft.mjs
+} else {
+  try {
+    await access(framecraftSidecar);
+    await cp(framecraftSidecar, bundledFrameCraft, {
+      recursive: true,
+      verbatimSymlinks: true,
+    });
+  } catch {
+    // Optional in non-installer local packaging until provisioned via scripts/provision-framecraft.mjs
+  }
+  try {
+    await access(framecraftTemplates);
+    await cp(framecraftTemplates, bundledTemplates, { recursive: true });
+  } catch {
+    // Optional in non-installer local packaging until provisioned via scripts/provision-framecraft.mjs
+  }
 }
+await cp(
+  path.join(root, "apps/desktop/electron/panorama/speech.ps1"),
+  path.join(bundledTools, "speech.ps1"),
+);
 if (installer) {
   await cp(mediaTools, bundledTools, { recursive: true });
+  const releaseMetadata = { publicOrigin };
+  if (process.env.KEAGENT_SENTRY_DSN?.trim()) {
+    releaseMetadata.sentryDsn = process.env.KEAGENT_SENTRY_DSN.trim();
+  }
+  if (process.env.KEAGENT_SENTRY_ENVIRONMENT?.trim()) {
+    releaseMetadata.sentryEnvironment =
+      process.env.KEAGENT_SENTRY_ENVIRONMENT.trim();
+  }
   await writeFile(
     path.join(stage, "desktop-release.json"),
-    JSON.stringify({ publicOrigin }) + "\n",
+    JSON.stringify(releaseMetadata) + "\n",
   );
 }
 for (const file of files) {
@@ -86,6 +120,10 @@ for (const file of files) {
 await cp(
   path.join(root, "output/desktop-updater/runtime.cjs"),
   path.join(stage, "apps/desktop/electron/updater-runtime.cjs"),
+);
+await cp(
+  path.join(root, "output/desktop-sentry/runtime.cjs"),
+  path.join(stage, "apps/desktop/electron/sentry-runtime.cjs"),
 );
 const source = JSON.parse(
   await readFile(path.join(root, "package.json"), "utf8"),

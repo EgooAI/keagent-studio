@@ -21,6 +21,7 @@ const {
   desktopStage,
 } = require("./observability.cjs");
 const { formatUserError, toUserError } = require("./user-errors.cjs");
+const sentry = require("./sentry.cjs");
 
 function registerAuth(
   onTargetStopped,
@@ -428,6 +429,7 @@ function registerAuth(
     identityGeneration++;
     if (verifiedUserId) startup.length = 0;
     verifiedUserId = undefined;
+    sentry.clearUser();
     eventBus.stop();
     accessToken = "";
     accessExpires = 0;
@@ -659,6 +661,7 @@ function registerAuth(
       if (!data?.userId) throw new Error("服务返回无效会话");
       if (verifiedUserId && verifiedUserId !== data.userId) startup.length = 0;
       verifiedUserId = data.userId;
+      sentry.setUser(data.userId, deviceId);
       lastSessionData = data;
       startupCache.write(deviceId, data);
       offlineSince = undefined;
@@ -1687,8 +1690,14 @@ function registerAuth(
       const context = { operationId, record, failures: new Map() };
       record({ action, code: "running" });
       try {
-        const result = await openingContext.run(context, () =>
-          dispatch(event, method, args, files, clickId),
+        const result = await sentry.traceDesktopOperation(
+          `opening.${action}`,
+          "desktop.opening",
+          { action, operationId },
+          () =>
+            openingContext.run(context, () =>
+              dispatch(event, method, args, files, clickId),
+            ),
         );
         record({
           action,
@@ -1714,11 +1723,32 @@ function registerAuth(
     const stage = desktopStage(method),
       started = Date.now(),
       user = verifiedUserId;
+    const tracedOperations = new Set([
+      "panorama.property-vr-import",
+      "panorama.start",
+      "panorama.retry",
+      "panorama.export",
+      "panorama.factory-create",
+      "voice.create",
+      "library.download",
+      "beikeBrowser.check",
+      "beikeBrowser.detail",
+      "beikeBrowser.vr",
+    ]);
+    const runDispatch = () =>
+      tracedOperations.has(method)
+        ? sentry.traceDesktopOperation(
+            `desktop.${method}`,
+            "desktop.operation",
+            { method, stage: stage || "operation" },
+            () => dispatch(event, method, args, files, clickId),
+          )
+        : dispatch(event, method, args, files, clickId);
     if (!stage || !user || Object.hasOwn(catalog.operations, method))
-      return dispatch(event, method, args, files, clickId);
+      return runDispatch();
     let failure;
     try {
-      return await dispatch(event, method, args, files, clickId);
+      return await runDispatch();
     } catch (error) {
       failure = error;
       throw error;
@@ -1754,8 +1784,15 @@ function registerAuth(
       if (
         method !== "login" &&
         !(typeof method === "string" && method.startsWith("phone."))
-      )
+      ) {
+        sentry.captureDesktopException(error, {
+          component: "ipc",
+          stage: desktopStage(method) || "request",
+          action: typeof method === "string" ? method : "unknown",
+          operationId: safeID(clickId),
+        });
         throw toUserError(error);
+      }
       return {
         error: {
           status: error.status || 0,
@@ -1796,6 +1833,12 @@ function registerAuth(
           clickId,
         );
       } catch (error) {
+        sentry.captureDesktopException(error, {
+          component: "ipc-files",
+          stage: desktopStage(method) || "assets",
+          action: typeof method === "string" ? method : "unknown",
+          operationId: safeID(clickId),
+        });
         throw toUserError(error, "导入文件失败，请重试");
       }
     },
@@ -1851,6 +1894,11 @@ function registerAuth(
       const action = Object.hasOwn(catalog.actions, entry.step)
         ? entry.step
         : "platform_step";
+      const detail =
+        entry.errorCode &&
+        (catalog.publishErrors.includes(entry.errorCode)
+          ? entry.errorCode
+          : "EXECUTION_FAILED");
       diagnostics.log(workflow.owner(user), {
         at: entry.timestamp,
         kind: "desktop",
@@ -1861,15 +1909,47 @@ function registerAuth(
         code: { started: "running", completed: "ok", failed: "failed" }[
           entry.status
         ],
-        detail:
-          entry.errorCode &&
-          (catalog.publishErrors.includes(entry.errorCode)
-            ? entry.errorCode
-            : "EXECUTION_FAILED"),
+        detail,
         durationMs: Number.isFinite(entry.durationMs)
           ? Math.max(0, Math.min(86400000, Math.round(entry.durationMs)))
           : undefined,
       });
+      if (
+        entry.status === "failed" &&
+        detail &&
+        [
+          "EXECUTION_FAILED",
+          "BROWSER_START_FAILED",
+          "BROWSER_COMPONENT_UNAVAILABLE",
+          "BROWSER_PROFILE_NEWER",
+          "VIDEO_UPLOAD_FAILED",
+          "VIDEO_UPLOAD_TIMEOUT",
+          "COVER_UPLOAD_FAILED",
+          "COVER_PREPARE_FAILED",
+          "DESKTOP_ACK_TIMEOUT",
+          "PUBLISH_CLICK_TIMEOUT",
+          "SUBMIT_TIMEOUT",
+          "QUEUE_WRITE",
+          "PUBLISH_OUTCOME_UNKNOWN",
+          "OUTCOME_UNRESOLVED",
+        ].includes(detail)
+      ) {
+        const workerError = Object.assign(
+          new Error(`Publish worker failed at ${action}: ${detail}`),
+          { code: detail },
+        );
+        sentry.captureDesktopException(workerError, {
+          component: "channels-worker",
+          stage: "publish",
+          action,
+          taskId: id,
+          operationId: safeID(operationId),
+          code: detail,
+          extra: {
+            durationMs: entry.durationMs,
+          },
+        });
+      }
     },
     get updateBusy() {
       return (

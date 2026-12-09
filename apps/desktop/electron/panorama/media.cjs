@@ -18,7 +18,7 @@ const {
 } = require("./opening-source.cjs");
 const fs = require("node:fs/promises");
 const { linkOrCopy } = require("./cas-link.cjs");
-const { createReadStream } = require("node:fs");
+const { createReadStream, existsSync } = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { ensure, hash, sentences, motion, audioKey } = require("./domain.cjs");
@@ -297,6 +297,17 @@ async function exportVideo(jobDir, output, listingFrame) {
     await fs.rm(temp, { force: true });
   }
 }
+function speechScriptPath() {
+  if (process.resourcesPath) {
+    const unpacked = path.join(
+      process.resourcesPath,
+      "media-tools",
+      "speech.ps1",
+    );
+    if (existsSync(unpacked)) return unpacked;
+  }
+  return path.join(__dirname, "speech.ps1");
+}
 async function speech(input, cwd, signal) {
   const file = path.join(cwd, `speech-${hash(input)}.json`);
   await fs.writeFile(file, JSON.stringify(input));
@@ -307,7 +318,7 @@ async function speech(input, cwd, signal) {
         "-NoProfile",
         "-NonInteractive",
         "-File",
-        path.join(__dirname, "speech.ps1"),
+        speechScriptPath(),
         "-InputPath",
         file,
       ],

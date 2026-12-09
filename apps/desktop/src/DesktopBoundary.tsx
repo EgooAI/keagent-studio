@@ -1,5 +1,7 @@
-import { Component, type ReactNode } from "react";
+import { Component, useEffect, type ErrorInfo, type ReactNode } from "react";
+import { useRouteError } from "react-router-dom";
 import { DiagnosticUpload } from "./components/DiagnosticUpload";
+import { captureReactBoundaryError } from "./lib/sentry";
 
 export function RecoveryDiagnostics() {
   return (
@@ -9,7 +11,7 @@ export function RecoveryDiagnostics() {
     </main>
   );
 }
-export function DesktopRecovery() {
+function DesktopRecoveryView() {
   function open(page: string) {
     window.location.hash = page;
     window.location.reload();
@@ -37,6 +39,15 @@ export function DesktopRecovery() {
     </main>
   );
 }
+export function DesktopRecovery() {
+  const routeError = useRouteError();
+  useEffect(() => {
+    if (routeError) {
+      captureReactBoundaryError(routeError, undefined, "router-error");
+    }
+  }, [routeError]);
+  return <DesktopRecoveryView />;
+}
 export class DesktopBoundary extends Component<
   { children: ReactNode },
   { failed: boolean }
@@ -45,7 +56,10 @@ export class DesktopBoundary extends Component<
   static getDerivedStateFromError() {
     return { failed: true };
   }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    captureReactBoundaryError(error, info.componentStack);
+  }
   render() {
-    return this.state.failed ? <DesktopRecovery /> : this.props.children;
+    return this.state.failed ? <DesktopRecoveryView /> : this.props.children;
   }
 }
