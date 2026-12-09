@@ -1,0 +1,398 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
+	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss/credentials"
+)
+
+const frameCraftTestManifest = `spec_version: '0.1' # FrameCraft
+kind: pack
+id: wendujia-short-tour
+version: 1.0.0
+name: "短视频带看"
+templates:
+  cover: cover.yaml
+  body: builtin.body@1.0.0
+`
+
+func frameCraftTestZip(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	for name, content := range files {
+		f, err := w.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = io.WriteString(f, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestFrameCraftInspect(t *testing.T) {
+	for _, tc := range []struct {
+		name, ext string
+		data      []byte
+	}{
+		{"pack manifest", ".zip", frameCraftTestZip(t, map[string]string{"pack.yaml": frameCraftTestManifest, "cover.yaml": "kind: cover", "assets/c.png": "image"})},
+		{"unique root", "zip", frameCraftTestZip(t, map[string]string{"custom.yml": frameCraftTestManifest, "parts/cover.yaml": "kind: cover"})},
+		{"standalone", ".yaml", []byte(strings.Replace(frameCraftTestManifest, "'0.1'", `"0.1"`, 1))},
+		{"unquoted version", ".yml", []byte(strings.Replace(frameCraftTestManifest, "'0.1'", "0.1", 1))},
+		{"json", ".yaml", []byte(`{"spec_version":0.1,"kind":"pack","id":"wendujia-short-tour","version":"1.0.0","name":"短视频带看","parts":{"cover":"cover.yaml"}}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := inspectFrameCraftPackage(tc.data, tc.ext)
+			if err != nil || p.TemplateKey != "wendujia-short-tour@1.0.0" || p.Name != "短视频带看" || p.Kind != "pack" || p.Version != "1.0.0" {
+				t.Fatal(p, err)
+			}
+			var meta object
+			if err = json.Unmarshal(p.Metadata, &meta); err != nil || meta["key"] != p.TemplateKey || obj(meta["parts"])["cover"] != "cover.yaml" {
+				t.Fatal(string(p.Metadata), err)
+			}
+		})
+	}
+	for _, bad := range []string{
+		strings.Replace(frameCraftTestManifest, "'0.1'", "0.2", 1),
+		strings.Replace(frameCraftTestManifest, "kind: pack", "kind: copy", 1),
+		strings.Replace(frameCraftTestManifest, "id: wendujia-short-tour", "id: ''", 1),
+		strings.Replace(frameCraftTestManifest, `"短视频带看"`, `"不合法\n名"`, 1),
+		strings.Replace(frameCraftTestManifest, "version: 1.0.0", "other:\n  version: 1.0.0", 1),
+	} {
+		if _, err := inspectFrameCraftPackage([]byte(bad), ".yaml"); err == nil {
+			t.Fatal("invalid manifest accepted", bad)
+		}
+	}
+	for _, name := range []string{"../evil.yaml", "assets/../evil", "/absolute", "C:/drive", "C:drive", `a\..\evil`, "pack.yml"} {
+		if _, err := inspectFrameCraftPackage(frameCraftTestZip(t, map[string]string{"pack.yaml": frameCraftTestManifest, name: "x"}), ".zip"); err == nil {
+			t.Fatalf("unsafe or ambiguous member accepted: %s", name)
+		}
+	}
+	corrupt := frameCraftTestZip(t, map[string]string{"pack.yaml": frameCraftTestManifest, "asset": "CHECKSUM"})
+	corrupt[bytes.Index(corrupt, []byte("CHECKSUM"))] ^= 1
+	for _, bad := range [][]byte{corrupt, []byte("invalid ZIP"), frameCraftTestZip(t, map[string]string{"nested/pack.yaml": frameCraftTestManifest})} {
+		if _, err := inspectFrameCraftPackage(bad, ".zip"); err == nil {
+			t.Fatal("invalid archive accepted")
+		}
+	}
+	var bomb bytes.Buffer
+	w := zip.NewWriter(&bomb)
+	for _, name := range []string{"pack.yaml", "asset"} {
+		if _, err := w.CreateRaw(&zip.FileHeader{Name: name, UncompressedSize64: framecraftExpandedLimit/2 + 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inspectFrameCraftPackage(bomb.Bytes(), ".zip"); !errors.Is(err, fail(413, "模板包解压后不能超过 100 MB")) {
+		t.Fatal("expanded size limit", err)
+	}
+}
+
+func TestFrameCraftCopyPlan(t *testing.T) {
+	field := func(key string) object {
+		return object{"key": key, "label": "卖点", "instruction": "概括户型", "chars": object{"min": 4, "max": 12}}
+	}
+	plan := object{"cover": object{"tone": "亲切", "fields": []object{field("cover_title"), field("cover_subtitle")}},
+		"opening": object{"fields": []object{}}, "body": object{"fields": []object{field("body")}},
+		"ending": object{"tone": "克制", "fields": []object{field("cta")}}}
+	prompt, keys, err := buildFrameCraftCopyInstruction(plan)
+	if err != nil || !slices.Equal(keys, []string{"cover_title", "cover_subtitle", "body", "cta"}) {
+		t.Fatal(keys, err)
+	}
+	for _, part := range append(slices.Clone(keys), "亲切", "克制", "概括户型", "卖点", "4–12", "开场白", "学区", "产权", "朝向", "价格", "JSON") {
+		if !strings.Contains(prompt, part) {
+			t.Fatal("prompt missing", part)
+		}
+	}
+	result := object{"cover_title": "窗边采光", "cover_subtitle": "两房一厅", "body": " 接着看客厅 ", "cta": "预约看房"}
+	copy, err := parseFrameCraftCopyOutput(string(mustJSON(result)), keys)
+	if err != nil || copy["body"] != "接着看客厅" || copy["cta"] != result["cta"] {
+		t.Fatal(copy, err)
+	}
+	for _, value := range []any{" ", nil, 42, strings.Repeat("字", 3001)} {
+		result["body"] = value
+		if _, err = parseFrameCraftCopyOutput(string(mustJSON(result)), keys); err == nil {
+			t.Fatalf("accepted invalid output value of type %T", value)
+		}
+	}
+	result["body"] = strings.Repeat("字", 3000)
+	if _, err = parseFrameCraftCopyOutput(string(mustJSON(result)), keys); err != nil {
+		t.Fatal(err)
+	}
+	result["extra"] = "unexpected"
+	if _, err = parseFrameCraftCopyOutput(string(mustJSON(result)), keys); err == nil {
+		t.Fatal("extra field accepted")
+	}
+	for _, bad := range []string{"[]", `{"cover_title":"one"}`, "null", "not JSON"} {
+		if _, err = parseFrameCraftCopyOutput(bad, keys); err == nil {
+			t.Fatal("malformed output accepted", bad)
+		}
+	}
+	full := make([]object, 20)
+	for i := range full {
+		full[i] = field(strconv.Itoa(i))
+	}
+	if _, _, err := buildFrameCraftCopyInstruction(object{"cover": object{"fields": full}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []object{nil, {}, {"body": 1}, {"cover": object{"fields": append(full, field("21"))}},
+		{"body": object{"fields": []object{field("a"), field("a")}}}, {"ending": object{"fields": []object{field("")}}}} {
+		if _, _, err := buildFrameCraftCopyInstruction(bad); err == nil {
+			t.Fatal("invalid plan accepted", bad)
+		}
+	}
+	s := &server{}
+	for _, body := range []string{`{"property":{"x":1},"copyPlan":[1]}`, `{"copyPlan":{},"billingContext":{}}`} {
+		if _, err := s.panorama(t.Context(), actor{}, "framecraft-copy", []byte(body)); err == nil {
+			t.Fatal("invalid input admitted to billing")
+		}
+	}
+}
+
+func TestFrameCraftUploadRequiresBearerBeforeReading(t *testing.T) {
+	for _, header := range []string{"", "Bearer invalid"} {
+		body := strings.NewReader("unread multipart body")
+		r := httptest.NewRequest("POST", "/v1/admin/framecraft/upload", body)
+		if header != "" {
+			r.Header.Set("Authorization", header)
+		}
+		w := httptest.NewRecorder()
+		(&server{}).ServeHTTP(w, r)
+		if w.Code != 401 || int64(body.Len()) != body.Size() {
+			t.Fatal("upload was not rejected before reading", w.Code, body.Len())
+		}
+	}
+}
+
+func TestFrameCraftPackageLifecycle(t *testing.T) {
+	for _, storage := range []string{"db", "oss"} {
+		t.Run(storage, func(t *testing.T) {
+			s := adminCreditServer(t)
+			s.secret = "synthetic-local-test-secret"
+			admin := actor{UserID: "admin", Role: "admin"}
+			// Exercise more than one database chunk, and both download MIME types.
+			data := []byte(frameCraftTestManifest + "#" + strings.Repeat("a", 1<<20))
+			filename, mime := "tour.yaml", "application/x-yaml"
+			puts := 0
+			if storage == "oss" {
+				filename, mime = "tour.zip", "application/zip"
+				data = frameCraftTestZip(t, map[string]string{"pack.yaml": frameCraftTestManifest})
+				key := "/private-local/framecraft-packages/v1/" + digestBytes(data) + ".zip"
+				var stored []byte
+				endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != key || r.Header.Get("Authorization") == "" {
+						t.Error("incorrect OSS request", r.Method, r.URL.Path)
+						w.WriteHeader(403)
+						return
+					}
+					switch r.Method {
+					case "PUT":
+						puts++
+						if puts == 1 {
+							w.WriteHeader(403)
+							return
+						}
+						if r.Header.Get("x-oss-object-acl") != "private" {
+							t.Error("missing private ACL")
+						}
+						stored, _ = io.ReadAll(r.Body)
+					case "GET":
+						_, _ = w.Write(stored)
+					default:
+						w.WriteHeader(405)
+					}
+				}))
+				defer endpoint.Close()
+				cfg := oss.LoadDefaultConfig().WithRegion("cn-beijing").WithEndpoint(endpoint.URL).WithUsePathStyle(true).WithCredentialsProvider(credentials.NewStaticCredentialsProvider("local", "test-only"))
+				s.mediaStore = &ossLibrary{oss.NewClient(cfg), "private-local"}
+			}
+			upload := func(published string) (any, error) {
+				var buf bytes.Buffer
+				form := multipart.NewWriter(&buf)
+				if published != "" {
+					if err := form.WriteField("published", published); err != nil {
+						t.Fatal(err)
+					}
+				}
+				part, err := form.CreateFormFile("package", filename)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = part.Write(data); err != nil {
+					t.Fatal(err)
+				}
+				if err = form.Close(); err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest("POST", "/v1/admin/framecraft/upload", &buf)
+				req.Header.Set("Content-Type", form.FormDataContentType())
+				return s.admin(req, admin, nil)
+			}
+			list := func(isAdmin bool, count int) {
+				t.Helper()
+				packages, err := s.frameCraftPackages(t.Context(), isAdmin)
+				if err != nil || len(packages) != count {
+					t.Fatalf("list admin=%v: count=%d err=%v", isAdmin, len(packages), err)
+				}
+			}
+			if storage == "oss" {
+				if _, err := upload(""); err == nil {
+					t.Fatal("failed OSS put reported success")
+				}
+				list(true, 0)
+			}
+			initial := ""
+			if storage == "oss" {
+				initial = "false"
+			}
+			value, err := upload(initial)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := str(value.(object)["id"])
+			if !framecraftPackageID.MatchString(id) || value.(object)["duplicate"] != false || value.(object)["published"] != (initial == "") {
+				t.Fatal(value)
+			}
+			var dbStorage string
+			var storedBytes int
+			if err := s.db.QueryRow("SELECT storage,COALESCE(octet_length(content),0) FROM keagent_framecraft_package WHERE id=$1", id).Scan(&dbStorage, &storedBytes); err != nil || dbStorage != storage || (storage == "db" && storedBytes != len(data)) || (storage == "oss" && storedBytes != 0) {
+				t.Fatal(dbStorage, storedBytes, err)
+			}
+			update := func(rev int, published bool) error {
+				_, err := adminCall(t, s, admin, "POST", "/v1/admin/framecraft/update", object{"id": id, "revision": rev, "name": "新名称", "description": "新描述", "published": published})
+				return err
+			}
+			rev := 1
+			list(true, 1)
+			if initial == "false" {
+				list(false, 0)
+				if err := update(rev, true); err != nil {
+					t.Fatal(err)
+				}
+				rev++
+			}
+			get := func(owner string, status int) {
+				t.Helper()
+				w := signedCreditsRequest(t, s, "GET", "/v1/framecraft/file/"+id, nil, owner)
+				if w.Code != status {
+					t.Fatal("file", owner, w.Code, w.Body.Len())
+				}
+				if status == 200 && (!bytes.Equal(w.Body.Bytes(), data) || w.Header().Get("Content-Length") != strconv.Itoa(len(data)) || w.Header().Get("Content-Type") != mime || w.Header().Get("Cache-Control") != "private, no-store" || w.Header().Get("X-Content-Type-Options") != "nosniff") {
+					t.Fatal("download mismatch", owner, w.Header())
+				}
+			}
+			get("old", 200)
+			w := signedCreditsRequest(t, s, "GET", "/v1/framecraft/packages", nil, "other")
+			if w.Code != 200 || !strings.Contains(w.Body.String(), "wendujia-short-tour@1.0.0") || strings.Contains(w.Body.String(), `"content":`) {
+				t.Fatal("public catalog", w.Code)
+			}
+			if err := update(rev, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := update(rev, true); err == nil || err.(fault).status != 409 {
+				t.Fatal("stale revision", err)
+			}
+			if dup, err := upload("true"); err != nil || dup.(object)["duplicate"] != true || dup.(object)["published"] != false || storage == "oss" && puts != 2 {
+				t.Fatal("duplicate changed package", dup, err, puts)
+			}
+			list(false, 0)
+			get("new", 404)
+			get("old", 200)
+			w = httptest.NewRecorder()
+			s.frameCraftFile(w, httptest.NewRequest("GET", "/", nil), admin, id)
+			if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) {
+				t.Fatal("admin preview", w.Code)
+			}
+			if err := update(rev+1, true); err != nil {
+				t.Fatal(err)
+			}
+			if err := update(rev+2, true); err != nil {
+				t.Fatal(err)
+			}
+			list(false, 1)
+			items, err := adminCall(t, s, admin, "GET", "/v1/admin/framecraft", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := items.([]frameCraftPackage)[0]
+			if p.Name != "新名称" || p.Description != "新描述" || p.Revision != int64(rev+3) {
+				t.Fatal("edited catalog entry", p)
+			}
+			if w := signedCreditsRequest(t, s, "POST", "/v1/admin/framecraft/update", []byte("{}"), "ordinary"); w.Code != 403 {
+				t.Fatal("admin authorization", w.Code)
+			}
+			for _, action := range []string{"upload", "edit", "unpublish", "publish"} {
+				want := int64(1)
+				if action == "publish" && initial == "false" {
+					want++
+				}
+				if got := scalar(t, s, "SELECT count(*) FROM keagent_audit WHERE target_id=$1 AND action=$2", id, "framecraft."+action); got != want {
+					t.Fatal("audit", action, got)
+				}
+			}
+		})
+	}
+}
+
+func TestFrameCraftCopyRoute(t *testing.T) {
+	s := adminCreditServer(t)
+	s.secret = "synthetic-local-test-secret"
+	t.Setenv("AI_BASE_URL", "https://framecraft.example/v1")
+	t.Setenv("AI_ALLOWED_HOSTS", "framecraft.example")
+	t.Setenv("AI_API_KEY", "synthetic-test-key")
+	t.Setenv("AI_MODEL", "synthetic-test-model")
+	transport := &http.Transport{Protocols: new(http.Protocols)}
+	transport.Protocols.SetHTTP1(true)
+	reply := `{"body":"接着去客厅看看。"}`
+	transport.RegisterProtocol("https", commentTransport(func(r *http.Request) (*http.Response, error) {
+		var payload struct {
+			Messages []struct{ Role, Content string }
+		}
+		if r.URL.String() != "https://framecraft.example/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&payload) != nil || len(payload.Messages) != 2 {
+			return nil, errors.New("unexpected provider request")
+		}
+		var facts object
+		if json.Unmarshal([]byte(payload.Messages[1].Content), &facts) != nil || obj(facts["property"])["layout"] != "两居" || facts["openingText"] != "进门看一眼。" || len(facts) != 2 {
+			t.Error("incorrect property or opening context", facts)
+		}
+		return openCommentResponse(string(mustJSON(object{"choices": []object{{"message": object{"content": reply}}}}))), nil
+	}))
+	old := providerTransport
+	providerTransport = transport
+	t.Cleanup(func() { providerTransport = old })
+	request := []byte(`{"property":{"layout":"两居"},"openingText":"进门看一眼。","copyPlan":{"body":{"tone":"自然","fields":[{"key":"body","label":"口播","instruction":"介绍客厅","chars":{"min":5,"max":30}}]}},"billingContext":{"taskId":"fc-copy-test"}}`)
+	call := func() *httptest.ResponseRecorder {
+		return signedCreditsRequest(t, s, "POST", "/v1/panorama/framecraft-copy", request, "u1")
+	}
+	w := call()
+	var output struct{ Copy map[string]string }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &output) != nil || output.Copy["body"] != "接着去客厅看看。" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if got := scalar(t, s, `SELECT count(*) FROM keagent_audit WHERE action='credit.video.draft-ai' AND actor_id='u1' AND target_id='fc-copy-test' AND metadata->>'stage'='framecraft-copy'`); got != 1 {
+		t.Fatal("billing context lost", got)
+	}
+	reply = `{"body":null}`
+	if w := call(); w.Code != 502 {
+		t.Fatal("invalid provider output", w.Code, w.Body.String())
+	}
+}

@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS keagent_audit (id text PRIMARY KEY, actor_id text NOT
 CREATE INDEX IF NOT EXISTS keagent_audit_actor_target_action ON keagent_audit(actor_id,target_id,action);
 CREATE INDEX IF NOT EXISTS keagent_audit_created ON keagent_audit(created_at);
 ALTER TABLE keagent_audit ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
-` + channelCommercialSchema + governanceSchema + observabilitySchema + publicMusicSchema + announcementSchema + profileNameMigration
+` + channelCommercialSchema + governanceSchema + observabilitySchema + publicMusicSchema + framecraftPackageSchema + announcementSchema + profileNameMigration
 
 func (s *server) verify(r *http.Request, body []byte) (actor, error) {
 	var a actor
@@ -305,7 +305,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.eventStream(w, r)
 		return
 	}
-	if !strings.HasPrefix(r.URL.Path, "/v1/music/file/") {
+	if !strings.HasPrefix(r.URL.Path, "/v1/music/file/") && !strings.HasPrefix(r.URL.Path, "/v1/framecraft/file/") {
 		w.Header().Add("Vary", "Accept-Encoding")
 		if acceptsGzip(r.Header.Values("Accept-Encoding")) {
 			w = &gzipResponseWriter{ResponseWriter: w}
@@ -316,7 +316,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/v1/panorama/script-vision", "/v1/voices/create", "/v1/panorama/opening-asr", "/v1/admin/ai-config/test", "/v1/admin/ai-config/verify-enable", "/v1/panorama/script-narration", "/v1/admin/music/upload":
+	case "/v1/panorama/script-vision", "/v1/voices/create", "/v1/panorama/opening-asr", "/v1/admin/ai-config/test", "/v1/admin/ai-config/verify-enable", "/v1/panorama/script-narration", "/v1/admin/music/upload", "/v1/admin/framecraft/upload":
 		controller := http.NewResponseController(w)
 		_ = controller.SetReadDeadline(time.Now().Add(2 * time.Minute))
 		_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Minute))
@@ -342,13 +342,18 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var body []byte
 	var err error
-	if r.Method == http.MethodPost && r.URL.Path == "/v1/admin/music/upload" {
+	adminUpload := r.Method == http.MethodPost && (r.URL.Path == "/v1/admin/music/upload" || r.URL.Path == "/v1/admin/framecraft/upload")
+	if adminUpload {
 		// Authenticate the bearer and check platform access before consuming a large file.
 		if r.Header.Get("Authorization") == "" {
 			respond(w, nil, fail(401, "请使用管理员账号登录"))
 			return
 		}
-		r.Body = http.MaxBytesReader(bodyLimitWriter, r.Body, publicMusicLimit+(256<<10))
+		limit = publicMusicLimit
+		if r.URL.Path == "/v1/admin/framecraft/upload" {
+			limit = framecraftPackageLimit
+		}
+		r.Body = http.MaxBytesReader(bodyLimitWriter, r.Body, limit+(256<<10))
 	} else {
 		body, err = io.ReadAll(http.MaxBytesReader(bodyLimitWriter, r.Body, limit))
 		if err != nil {
@@ -379,6 +384,16 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if track, ok := strings.CutPrefix(r.URL.Path, "/v1/music/file/"); ok && r.Method == http.MethodGet {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(4 * time.Minute))
 		s.publicMusicAudio(w, r, a, track)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/framecraft/packages" {
+		packages, err := s.frameCraftPackages(r.Context(), false)
+		respond(w, packages, err)
+		return
+	}
+	if id, ok := strings.CutPrefix(r.URL.Path, "/v1/framecraft/file/"); ok && r.Method == http.MethodGet {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(4 * time.Minute))
+		s.frameCraftFile(w, r, a, id)
 		return
 	}
 	if r.URL.Path == "/v1/diagnostics/upload" || r.URL.Path == "/v1/monitor/tasks" {
@@ -439,7 +454,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(w, nil, fail(403, "需要管理员权限"))
 			return
 		}
-		if r.Method == http.MethodPost && r.URL.Path == "/v1/admin/music/upload" {
+		if adminUpload {
 			controller := http.NewResponseController(w)
 			_ = controller.SetReadDeadline(time.Now().Add(3 * time.Minute))
 			_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Minute))
@@ -966,6 +981,12 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 		return s.uploadPublicMusic(r, a)
 	case r.URL.Path == "/v1/admin/music/update" && r.Method == http.MethodPost:
 		return s.updatePublicMusic(ctx, a, body)
+	case r.URL.Path == "/v1/admin/framecraft" && r.Method == http.MethodGet:
+		return s.frameCraftPackages(ctx, true)
+	case r.URL.Path == "/v1/admin/framecraft/upload" && r.Method == http.MethodPost:
+		return s.uploadFrameCraftPackage(r, a)
+	case r.URL.Path == "/v1/admin/framecraft/update" && r.Method == http.MethodPost:
+		return s.updateFrameCraftPackage(ctx, a, body)
 	case r.URL.Path == "/v1/admin/runtime" && r.Method == http.MethodGet:
 		return s.runtimeMonitor(ctx, r.URL.Query())
 	case r.URL.Path == "/v1/admin/diagnostics" && r.Method == http.MethodGet:

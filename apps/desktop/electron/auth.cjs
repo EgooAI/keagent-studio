@@ -97,6 +97,32 @@ function registerAuth(
         });
         return result.canceled ? null : result.filePath;
       },
+      openFrameCraftPackage: async () => {
+        const result = await dialog.showOpenDialog({
+          title: "导入 FrameCraft 模板包",
+          properties: ["openFile"],
+          filters: [
+            {
+              name: "FrameCraft 模板包 (.zip / .yaml)",
+              extensions: ["zip", "yaml", "yml"],
+            },
+          ],
+        });
+        return result.canceled ? undefined : result.filePaths[0];
+      },
+      openCoverImage: async () => {
+        const result = await dialog.showOpenDialog({
+          title: "选择封面底图",
+          properties: ["openFile"],
+          filters: [
+            {
+              name: "封面图片 (JPG / PNG / WebP)",
+              extensions: ["jpg", "jpeg", "png", "webp"],
+            },
+          ],
+        });
+        return result.canceled ? undefined : result.filePaths[0];
+      },
     },
     async (operation, payload, signal) => {
       signal?.throwIfAborted();
@@ -290,6 +316,17 @@ function registerAuth(
     },
   );
   identityListeners.add(() => workflow.publicMusic.stop());
+  const { FrameCraftCloud } = require("./production/framecraft-cloud.cjs");
+  workflow.framecraftCloud = new FrameCraftCloud(
+    workflow,
+    async (route, binary, signal) =>
+      (await request(route, undefined, true, signal, binary)).data,
+    (owner) => {
+      if (!verifiedUserId || workflow.owner(verifiedUserId) !== owner)
+        throw Error("请重新登录后读取云端模板包");
+    },
+  );
+  identityListeners.add(() => workflow.framecraftCloud.stop());
   let offlineSince;
   function localWorkPending() {
     return Boolean(
@@ -1496,6 +1533,7 @@ function registerAuth(
         "panorama.factory-materials",
         "panorama.factory-list",
         "panorama.factory-detail",
+        "panorama.framecraft-status",
       ].includes(method)
         ? await previewIdentity()
         : cachedCatalog ||
@@ -1725,6 +1763,8 @@ function registerAuth(
         ![
           "panorama.opening-clip-import",
           "panorama.music-import",
+          "panorama.framecraft-import",
+          "panorama.framecraft-pick-cover",
           "voice.prepare",
         ].includes(method) ||
         !Array.isArray(paths) ||
@@ -1763,6 +1803,7 @@ function registerAuth(
       workflow.stop();
       library.stop();
       workflow.publicMusic.stop();
+      workflow.framecraftCloud?.stop();
       pending.push(require("./panorama/media-command.cjs").stopMediaChildren());
       return Promise.allSettled(pending)
         .then(() => workflow.close?.())

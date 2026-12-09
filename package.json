@@ -18,6 +18,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "prepare:channels": "node scripts/provision-channels-worker.mjs && node scripts/provision-channels-browser.mjs",
+    "prepare:framecraft": "node scripts/provision-framecraft.mjs",
     "prepare:desktop-package": "pnpm prepare:channels && pnpm build:publishing && pnpm --filter @keagent/desktop build && node scripts/build-desktop-updater.mjs && node scripts/prepare-desktop-package.mjs",
     "package:desktop": "pnpm prepare:desktop-package && electron-builder --dir",
     "regression:local": "node scripts/local-regression.mjs",
@@ -57,6 +58,14 @@
       {
         "from": "output/desktop-app/media-tools",
         "to": "media-tools"
+      },
+      {
+        "from": "output/desktop-app/framecraft-engine",
+        "to": "framecraft-engine"
+      },
+      {
+        "from": "output/desktop-app/framecraft-templates",
+        "to": "framecraft-templates"
       }
     ],
     "extraMetadata": {

@@ -71,6 +71,10 @@ if (!app.isPackaged) {
       "GO_API_URL",
       "FFMPEG_PATH",
       "FFPROBE_PATH",
+      "FRAMECRAFT_ENGINE_PATH",
+      "FRAMECRAFT_PYTHON_PATH",
+      "FRAMECRAFT_APP_PATH",
+      "FRAMECRAFT_VIDEO_ENCODER",
     ])
       if (process.env[key] === undefined && values[key] !== undefined)
         process.env[key] = values[key];
@@ -101,6 +105,16 @@ if (!app.isPackaged) {
       if (!fs.existsSync(file)) throw new Error(`安装包缺少媒体工具 ${binary}`);
       bundledMedia.push(file);
       process.env[variable] ||= file;
+    }
+    const bundledFrameCraft = path.join(
+      process.resourcesPath,
+      "framecraft-engine",
+      process.platform === "win32"
+        ? "framecraft-engine.exe"
+        : "framecraft-engine",
+    );
+    if (fs.existsSync(bundledFrameCraft)) {
+      process.env.FRAMECRAFT_ENGINE_PATH ||= bundledFrameCraft;
     }
   }
 }

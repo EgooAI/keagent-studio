@@ -24,6 +24,8 @@ const sources = require("../production/sources.cjs");
 const { coverHooks } = require("../production/cover-hooks.mjs");
 const templateLibrary = require("../production/templates.cjs");
 const factory = require("../production/factory.cjs");
+const framecraft = require("../production/framecraft.cjs");
+const framecraftPackages = require("../production/framecraft-packages.cjs");
 const spatialSource = require("../production/spatial-source.cjs");
 const spatialRender = require("../production/spatial-render.cjs");
 const { reviewCover } = require("../production/review-copy.cjs");
@@ -1248,6 +1250,14 @@ class PanoramaWorkflow {
         owner,
         method.slice(8),
         input,
+        assertCurrent,
+      );
+    if (method.startsWith("framecraft-"))
+      return this.handleFrameCraft(
+        owner,
+        method.slice(11),
+        input,
+        selectedFiles,
         assertCurrent,
       );
     if (method === "template-save") {
@@ -2724,27 +2734,60 @@ class PanoramaWorkflow {
       }
       const renderStart = spatialClips ? 80 : 40;
       let last = 0;
-      const result = await media.render(
-        job,
-        audio,
-        dir,
-        jobDir,
-        signal,
-        (index, fraction, count = audio.length) => {
-          if (count <= 0 || !Number.isFinite(fraction)) return;
-          const unit = Math.max(0, Math.min(1, fraction));
-          if (unit === 0 || Date.now() - last > 1000) {
-            last = Date.now();
-            update(
-              "render",
-              renderStart + ((index + unit) / count) * (96 - renderStart),
-            );
-          }
-        },
-        spatialClips,
-        musicFile,
-        { encoderMode: renderOptions?.encoderMode },
-      );
+      const onRenderProgress = (index, fraction, count = audio.length) => {
+        if (count <= 0 || !Number.isFinite(fraction)) return;
+        const unit = Math.max(0, Math.min(1, fraction));
+        if (unit === 0 || Date.now() - last > 1000) {
+          last = Date.now();
+          update(
+            "render",
+            renderStart + ((index + unit) / count) * (96 - renderStart),
+          );
+        }
+      };
+      let result;
+      const fcPackageRef =
+        job.config?.framecraftPackageId ||
+        job.templateSnapshot?.framecraftPackageId;
+      const fcDirectPath = job.templateSnapshot?.framecraftPackagePath;
+      if (fcPackageRef || fcDirectPath) {
+        const resolvedPkg = fcDirectPath
+          ? {
+              packagePath: fcDirectPath,
+              key: job.templateSnapshot?.framecraftKey,
+            }
+          : await this.resolveFrameCraftPackage(owner, fcPackageRef, signal);
+        const openingVideoPath = job.config.openingVideo
+          ? await this.readyOpeningFile(owner, job.config.openingVideo)
+          : undefined;
+        result = await framecraft.renderJobWithFrameCraft({
+          packagePath: resolvedPkg.packagePath,
+          key: job.config?.framecraftKey || resolvedPkg.key,
+          parts: job.config?.framecraftParts,
+          job,
+          audio,
+          ownerDir: dir,
+          jobDir,
+          signal,
+          onProgress: onRenderProgress,
+          spatialClips,
+          musicFile,
+          openingVideoPath,
+          encoderMode: renderOptions?.encoderMode,
+        });
+      } else {
+        result = await media.render(
+          job,
+          audio,
+          dir,
+          jobDir,
+          signal,
+          onRenderProgress,
+          spatialClips,
+          musicFile,
+          { encoderMode: renderOptions?.encoderMode },
+        );
+      }
       signal.throwIfAborted();
       Object.assign(job, result, {
         status: "succeeded",
@@ -2991,10 +3034,316 @@ class PanoramaWorkflow {
         /^preview\/segment-[a-f0-9]{64}\.wav$/.test(relative) ||
         /^jobs\/[a-f0-9-]{36}\/(final\.mp4|cover\.jpg|narration\.wav)$/.test(
           relative,
+        ) ||
+        /^framecraft\/covers\/[a-f0-9]{24}\.(jpg|jpeg|png|webp)$/.test(
+          relative,
+        ) ||
+        /^framecraft\/previews\/[a-f0-9-]{36}\/(cover|frame)\.jpg$/.test(
+          relative,
+        ) ||
+        /^framecraft\/renders\/[a-f0-9-]{36}\/(final\.mp4|cover\.jpg)$/.test(
+          relative,
         ),
       "素材地址无效",
     );
     return path.join(this.directory(owner), relative);
+  }
+  async resolveFrameCraftPackage(owner, packageId, signal) {
+    const dir = this.directory(owner);
+    if (
+      typeof packageId === "string" &&
+      packageId.startsWith("fc-") &&
+      this.framecraftCloud
+    ) {
+      const filePath = await this.framecraftCloud.resolve(owner, packageId);
+      const schema = await framecraft.inspectPackage(filePath, { signal });
+      const cached = (this.store(owner).cloudFramecraftPackages || []).find(
+        (item) => item.id === packageId,
+      );
+      return {
+        id: packageId,
+        source: "cloud",
+        builtin: false,
+        cloud: true,
+        filename: cached?.filename || path.basename(filePath),
+        packagePath: filePath,
+        key: schema.key,
+        kind: schema.kind,
+        name: cached?.name || schema.name,
+        schema,
+      };
+    }
+    return framecraftPackages.resolvePackage(dir, packageId, signal);
+  }
+  async handleFrameCraft(
+    owner,
+    action,
+    input = {},
+    selectedFiles,
+    assertCurrent,
+  ) {
+    const dir = this.directory(owner);
+    const state = this.store(owner);
+    if (action === "status") {
+      const [localPackages, cloudPackages] = await Promise.all([
+        framecraftPackages.listPackages(dir),
+        this.framecraftCloud
+          ? this.framecraftCloud
+              .list(owner, Boolean(input.refresh))
+              .catch(() => state.cloudFramecraftPackages || [])
+          : Promise.resolve([]),
+      ]);
+      const localTagged = localPackages.map(
+        ({ packagePath: _hidden, ...pub }) => ({
+          ...pub,
+          source: pub.builtin ? "builtin" : "local",
+        }),
+      );
+      const packages = [...cloudPackages, ...localTagged];
+      const renders = (state.framecraftRenders || [])
+        .slice(0, 20)
+        .map((item) => ({
+          ...item,
+          videoUrl: item.videoRel ? this.url(owner, item.videoRel) : undefined,
+          coverUrl: item.coverRel ? this.url(owner, item.coverRel) : undefined,
+        }));
+      const openingVideos = Object.values(state.openingAssets || {})
+        .filter((clip) => clip && clip.id && !clip.deleted)
+        .map((clip) => ({
+          id: clip.id,
+          name: clip.name || "已导入开场视频",
+          duration: clip.duration || 0,
+        }));
+      return {
+        runtime: framecraft.runtimeInfo(),
+        packages,
+        renders,
+        openingVideos,
+      };
+    }
+    if (action === "ai-copy") {
+      domain.ensure(this.remote, "当前处于离线模式，无法调用云端 AI 生成文案");
+      const pkg = await this.resolveFrameCraftPackage(owner, input.packageId);
+      assertCurrent();
+      const schema = pkg.schema?.copy_plan
+        ? pkg.schema
+        : await framecraft.inspectPackage(pkg.packagePath, {
+            key: input.key,
+            parts: input.parts,
+          });
+      assertCurrent();
+      const res = await this.remote("framecraft-copy", {
+        property: input.property || {},
+        copyPlan: schema.copy_plan || {},
+        openingText: input.openingText || "",
+      });
+      return res;
+    }
+    if (action === "import") {
+      const source =
+        selectedFiles?.[0] ||
+        input.filePath ||
+        (await this.dialogs.openFrameCraftPackage?.());
+      assertCurrent();
+      if (!source) return null;
+      const imported = await framecraftPackages.importPackage(dir, source);
+      assertCurrent();
+      const { packagePath: _hidden, ...pub } = imported;
+      return pub;
+    }
+    if (action === "remove") {
+      return framecraftPackages.removePackage(dir, input.id);
+    }
+    if (action === "pick-cover") {
+      const source =
+        selectedFiles?.[0] ||
+        input.filePath ||
+        (await this.dialogs.openCoverImage?.());
+      assertCurrent();
+      if (!source) return null;
+      const saved = await framecraftPackages.importCoverImage(dir, source);
+      return {
+        ...saved,
+        url: this.url(owner, saved.relative),
+      };
+    }
+    if (action === "export-file") {
+      const target = (state.framecraftRenders || []).find(
+        (item) => item.id === input.renderId,
+      );
+      domain.ensure(target, "找不到对应的生成记录");
+      const isCover = input.kind === "cover";
+      const rel = isCover ? target.coverRel : target.videoRel;
+      domain.ensure(rel, isCover ? "此记录没有封面图" : "此记录没有视频文件");
+      const src = path.join(dir, rel);
+      const base = (target.packageName || "framecraft").replace(
+        /[\\/:*?"<>|]/g,
+        "_",
+      );
+      const dest = isCover
+        ? await this.dialogs.saveImage?.(`${base}-cover.jpg`)
+        : await this.dialogs.save?.(`${base}.mp4`);
+      assertCurrent();
+      if (!dest) return { canceled: true };
+      await fsp.copyFile(src, dest);
+      return { canceled: false, path: dest };
+    }
+    if (action === "preview" || action === "render") {
+      const pkg = await this.resolveFrameCraftPackage(owner, input.packageId);
+      assertCurrent();
+      let scenes = [];
+      let property = input.property || {};
+      if (input.propertyId) {
+        const savedImport = state.imports?.[input.propertyId];
+        if (savedImport?.scenes?.length) {
+          scenes = savedImport.scenes;
+          property = { ...(savedImport.property || {}), ...property };
+        } else if (input.propertyId === "panorama-cc0-sample") {
+          const sample = await this.loadSample(owner, assertCurrent);
+          scenes = sample.scenes || [];
+          property = { ...(sample.property || {}), ...property };
+        }
+      }
+      const openingVideoPath = input.openingVideoId
+        ? await this.readyOpeningFile(owner, input.openingVideoId)
+        : undefined;
+      const openingAsset = input.openingVideoId
+        ? state.openingAssets?.[input.openingVideoId]
+        : undefined;
+      const musicFile = input.musicId
+        ? await this.resolveMusic(owner, input.musicId)
+        : undefined;
+
+      // Explicit cover image only (never implicitly grab video first frame).
+      let coverImagePath;
+      if (
+        typeof input.coverImagePath === "string" &&
+        input.coverImagePath.trim()
+      ) {
+        const resolved = path.resolve(input.coverImagePath);
+        const allowedCoversDir =
+          path.resolve(dir, "framecraft", "covers") + path.sep;
+        domain.ensure(
+          resolved.startsWith(allowedCoversDir) && fs.existsSync(resolved),
+          "请重新选择封面底图",
+        );
+        coverImagePath = resolved;
+      }
+
+      const payload = framecraft.buildFrameCraftPayload({
+        property,
+        scenes,
+        ownerDir: dir,
+        coverImagePath,
+        openingVideoPath,
+        openingCaptions: input.openingCaptions || openingAsset?.captions || [],
+        musicFile,
+        copy: input.copy || {},
+        inputs: input.inputs,
+        params: input.params,
+        coverFields: input.coverFields,
+      });
+
+      const controller = new AbortController();
+      this.previews.add(controller);
+      try {
+        const runId = crypto.randomUUID();
+        if (action === "preview") {
+          const outDir = path.join(dir, "framecraft", "previews", runId);
+          await fsp.mkdir(outDir, { recursive: true });
+          const outCover = path.join(outDir, "cover.jpg");
+          const outFrame = path.join(outDir, "frame.jpg");
+          const res = await framecraft.previewPackage(
+            pkg.packagePath,
+            payload,
+            {
+              key: input.key,
+              parts: input.parts,
+              frame: input.frame ?? 0,
+              outCover,
+              outFrame,
+              autoCopy: Boolean(input.autoCopy),
+              workDir: outDir,
+              signal: controller.signal,
+            },
+          );
+          assertCurrent();
+          return {
+            coverUrl: res.cover_path
+              ? this.url(owner, `framecraft/previews/${runId}/cover.jpg`)
+              : undefined,
+            frameUrl: res.frame_path
+              ? this.url(owner, `framecraft/previews/${runId}/frame.jpg`)
+              : undefined,
+            frames: res.frames,
+            fps: res.fps,
+            layout: res.layout,
+            canvas: res.canvas,
+            coverCanvas: res.cover_canvas,
+          };
+        }
+
+        const outDir = path.join(dir, "framecraft", "renders", runId);
+        await fsp.mkdir(outDir, { recursive: true });
+        const targetKind = input.targetKind || pkg.kind;
+        const outVideo =
+          targetKind === "cover" ? undefined : path.join(outDir, "final.mp4");
+        const outCover =
+          targetKind === "cover" || targetKind === "pack"
+            ? path.join(outDir, "cover.jpg")
+            : undefined;
+        const outManifest = path.join(outDir, "timeline.json");
+
+        const res = await framecraft.renderPackage(pkg.packagePath, payload, {
+          key: input.key,
+          parts: input.parts,
+          outVideo,
+          outCover,
+          outManifest,
+          autoCopy: Boolean(input.autoCopy),
+          autoVoice: Boolean(input.autoVoice),
+          workDir: outDir,
+          signal: controller.signal,
+        });
+        assertCurrent();
+
+        const record = {
+          id: runId,
+          packageId: pkg.id,
+          packageName: pkg.name,
+          key: res.key,
+          kind: targetKind,
+          digest: res.digest,
+          frames: res.frames,
+          fps: res.fps,
+          duration: res.fps > 0 ? Number((res.frames / res.fps).toFixed(2)) : 0,
+          videoRel: res.video_path
+            ? `framecraft/renders/${runId}/final.mp4`
+            : undefined,
+          coverRel: res.cover_path
+            ? `framecraft/renders/${runId}/cover.jpg`
+            : undefined,
+          createdAt: new Date().toISOString(),
+        };
+        state.framecraftRenders = [
+          record,
+          ...(state.framecraftRenders || []),
+        ].slice(0, 30);
+        this.persist(owner);
+        return {
+          ...record,
+          videoUrl: record.videoRel
+            ? this.url(owner, record.videoRel)
+            : undefined,
+          coverUrl: record.coverRel
+            ? this.url(owner, record.coverRel)
+            : undefined,
+        };
+      } finally {
+        this.previews.delete(controller);
+      }
+    }
+    throw new Error("不支持的 FrameCraft 操作：" + action);
   }
 }
 module.exports = { PanoramaWorkflow };

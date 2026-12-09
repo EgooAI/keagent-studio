@@ -47,6 +47,7 @@ import {
 import { CreditsPanel } from "../components/CreditsPanel";
 import { OpeningVideos } from "../components/OpeningVideos";
 import { MusicLibrary } from "../components/MusicLibrary";
+import { FrameCraftLibrary } from "../components/FrameCraftLibrary";
 import { ThemeSettings } from "@keagent/theme";
 import { platformLabels } from "@keagent/shared-types";
 import { PageHeader } from "../components/common";
@@ -613,6 +614,15 @@ export default function SettingsPage({
     { key: "account", label: "个人面板", children: accountSettings },
     { key: "appearance", label: "开场视频库", children: <OpeningVideos /> },
     { key: "music", label: "背景音乐库", children: <MusicLibrary /> },
+    ...(window.desktop
+      ? [
+          {
+            key: "framecraft",
+            label: "模板引擎",
+            children: <FrameCraftLibrary />,
+          },
+        ]
+      : []),
     {
       key: "voices",
       label: "声音与音色",

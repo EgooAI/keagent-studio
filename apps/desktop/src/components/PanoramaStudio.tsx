@@ -55,6 +55,7 @@ import {
   BuiltinMusicPicker,
 } from "./MusicLibrary";
 import { FactoryTaskDetail } from "./FactoryResult";
+import { FrameCraftLibrary } from "./FrameCraftLibrary";
 import { StudioPropertyStep } from "./studio/StudioPropertyStep";
 import { StudioShotStep } from "./studio/StudioShotStep";
 import { StudioConfigStep } from "./studio/StudioConfigStep";
@@ -221,6 +222,9 @@ function StudioWizard({ owner }: { owner: string }) {
   const navigate = useNavigate();
   const initialProperty = params.get("propertyId");
   const initialTaskId = params.get("taskId") || undefined;
+  const [studioMode, setStudioMode] = useState<"standard" | "framecraft">(() =>
+    params.get("engine") === "framecraft" ? "framecraft" : "standard",
+  );
 
   const [draft] = useState(() =>
     initialTaskId || initialProperty ? undefined : readDraft(owner),
@@ -1749,6 +1753,18 @@ function StudioWizard({ owner }: { owner: string }) {
         description="专注视频创作：选房源 → 6 镜导播 → 风格与封面预演 → 统一限字核对 → 渲染与成片。"
         actions={
           <Space wrap>
+            {desktop && (
+              <Segmented
+                value={studioMode}
+                onChange={(val) =>
+                  setStudioMode(val as "standard" | "framecraft")
+                }
+                options={[
+                  { label: "标准带看向导", value: "standard" },
+                  { label: "FrameCraft 模板制作", value: "framecraft" },
+                ]}
+              />
+            )}
             <Button
               data-diag="ui.PanoramaStudio.作品与发布"
               icon={<Send size={15} />}
@@ -1773,6 +1789,10 @@ function StudioWizard({ owner }: { owner: string }) {
           description="网页预览模式仅用于查看房源与记录，视频选景、制作与封面合成需在 温度家 桌面客户端中完成。"
           action={<Link to="/properties">管理房源与素材</Link>}
         />
+      ) : studioMode === "framecraft" ? (
+        <section className="card" style={{ padding: 20 }}>
+          <FrameCraftLibrary embedded />
+        </section>
       ) : (
         <>
           {list.data?.storageError && (

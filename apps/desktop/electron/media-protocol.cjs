@@ -11,6 +11,7 @@ const types = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".png": "image/png",
+  ".webp": "image/webp",
 };
 const immutableImage =
   /^\/[^/]+\/(?:assets\/[a-f0-9]{64}\.(?:jpg|png)|thumbnail\/[a-f0-9]{64}\.(?:jpg|png)|cache\/frame-[a-f0-9]{64}\.jpg)$/i;

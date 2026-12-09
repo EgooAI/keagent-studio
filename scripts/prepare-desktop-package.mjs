@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const stage = path.resolve(root, "output", "desktop-app");
 const mediaTools = path.join(root, "output", "desktop-media-tools");
+const framecraftSidecar = path.join(root, "output", "framecraft-engine");
+const framecraftTemplates = path.join(root, "output", "framecraft-templates");
 const installer = process.argv.includes("--installer");
 let publicOrigin;
 if (installer) {
@@ -53,6 +55,22 @@ await rm(stage, { recursive: true, force: true });
 await mkdir(stage, { recursive: true });
 const bundledTools = path.join(stage, "media-tools");
 await mkdir(bundledTools);
+const bundledFrameCraft = path.join(stage, "framecraft-engine");
+const bundledTemplates = path.join(stage, "framecraft-templates");
+await mkdir(bundledFrameCraft);
+await mkdir(bundledTemplates);
+try {
+  await access(framecraftSidecar);
+  await cp(framecraftSidecar, bundledFrameCraft, { recursive: true });
+} catch {
+  // Optional until provisioned via scripts/provision-framecraft.mjs
+}
+try {
+  await access(framecraftTemplates);
+  await cp(framecraftTemplates, bundledTemplates, { recursive: true });
+} catch {
+  // Optional until provisioned via scripts/provision-framecraft.mjs
+}
 if (installer) {
   await cp(mediaTools, bundledTools, { recursive: true });
   await writeFile(
