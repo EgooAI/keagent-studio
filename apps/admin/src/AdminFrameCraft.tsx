@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   App,
@@ -71,6 +71,21 @@ interface FrameCraftCloudPackage {
   revision: number;
   usedByCount?: number;
 }
+
+type UploadEntry = {
+  file: File;
+  uid: string;
+  status: "pending" | "uploading" | "success" | "duplicate" | "failed";
+  detail?: string;
+};
+
+const uploadLabels = {
+  pending: "待上传",
+  uploading: "上传中",
+  success: "已上传",
+  duplicate: "已存在",
+  failed: "上传失败",
+};
 
 interface EditFormFields {
   name?: string;
@@ -179,7 +194,14 @@ export default function AdminFrameCraft() {
   const [editing, setEditing] = useState<
     FrameCraftCloudPackage | "upload-pack" | "upload-fragment" | null
   >(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [queue, setQueue] = useState<UploadEntry[]>([]);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -262,7 +284,7 @@ export default function AdminFrameCraft() {
         published: target.published,
       });
     }
-    setFile(null);
+    setQueue([]);
     setError("");
     setEditing(target);
   };
@@ -304,11 +326,96 @@ export default function AdminFrameCraft() {
     setComposing(true);
   };
 
+  const pendingUploads = queue.filter(
+    (entry) => entry.status === "pending" || entry.status === "failed",
+  );
+  const uploadFinished =
+    queue.length > 0 &&
+    queue.every(
+      (entry) => entry.status === "success" || entry.status === "duplicate",
+    );
+
+  const updateUpload = (
+    uid: string,
+    status: UploadEntry["status"],
+    detail?: string,
+  ) => {
+    setQueue((entries) =>
+      entries.map((entry) =>
+        entry.uid === uid ? { ...entry, status, detail } : entry,
+      ),
+    );
+  };
+
+  const uploadTemplates = async (values: EditFormFields) => {
+    const results = new Map<string, { id: string; duplicate?: boolean }>();
+    setQueue((entries) =>
+      entries.map((entry) =>
+        entry.status === "failed"
+          ? { ...entry, status: "pending", detail: undefined }
+          : entry,
+      ),
+    );
+    for (const { uid, file } of pendingUploads) {
+      if (!mounted.current) return;
+      updateUpload(uid, "uploading");
+      const body = new FormData();
+      body.set("package", file, file.name);
+      if (queue.length === 1 && values.name?.trim())
+        body.set("name", values.name.trim());
+      if (values.description?.trim())
+        body.set("description", values.description.trim());
+      body.set("published", String(values.published !== false));
+      try {
+        const result = await serviceRequest<{
+          id: string;
+          duplicate?: boolean;
+        }>("/v1/admin/framecraft/upload", body, "POST");
+        results.set(uid, result);
+        updateUpload(uid, result.duplicate ? "duplicate" : "success");
+      } catch (err) {
+        updateUpload(
+          uid,
+          "failed",
+          err instanceof Error ? err.message : "上传失败，请重试",
+        );
+      }
+    }
+    if (!mounted.current || !results.size) return;
+    const refreshed = await list.refetch();
+    if (!mounted.current) return;
+    const catalog = new Map(
+      refreshed.data?.map((item) => [item.id, item.kind]),
+    );
+    if (queue.length === 1) {
+      const result = results.get(queue[0].uid)!;
+      const kind = catalog.get(result.id);
+      if (kind && !result.duplicate)
+        setView(kind === "pack" ? "packs" : "fragments");
+      message.success(
+        result.duplicate
+          ? "云端已存在相同内容的模板文件"
+          : kind === "pack" || (!kind && editing === "upload-pack")
+            ? "已上传至成套全流程模板"
+            : "已上传至片段模板库",
+      );
+      setEditing(null);
+      return;
+    }
+    setQueue((entries) =>
+      entries.map((entry) => {
+        const result = results.get(entry.uid);
+        const kind = result && catalog.get(result.id);
+        return kind ? { ...entry, detail: KIND_LABELS[kind] } : entry;
+      }),
+    );
+  };
+
   const handleSaveUploadOrEdit = async (values: EditFormFields) => {
     if (!editing || changing.current) return;
     setError("");
     const isUpload = editing === "upload-pack" || editing === "upload-fragment";
-    if (isUpload && !file) {
+    if (isUpload && !queue.length) {
       setError(
         editing === "upload-pack"
           ? "请选择完整的 FrameCraft 成套模板 .zip 文件"
@@ -319,40 +426,10 @@ export default function AdminFrameCraft() {
     changing.current = true;
     setBusy(true);
     try {
-      if (isUpload && file) {
-        const body = new FormData();
-        body.set("package", file, file.name);
-        if (values.name?.trim()) body.set("name", values.name.trim());
-        if (values.description?.trim())
-          body.set("description", values.description.trim());
-        body.set("published", values.published === false ? "false" : "true");
-        const res = await serviceRequest<{
-          id: string;
-          duplicate?: boolean;
-        }>("/v1/admin/framecraft/upload", body, "POST");
-        const refreshed = await list.refetch();
-        const uploaded = refreshed.data?.find((item) => item.id === res.id);
-        const uploadedIsPack = uploaded
-          ? uploaded.kind === "pack"
-          : editing === "upload-pack";
-        if (res.duplicate) {
-          message.success("云端已存在相同内容的模板文件");
-        } else if (uploadedIsPack && editing === "upload-fragment") {
-          setView("packs");
-          message.success("检测到上传的是成套模板包，已放入「成套全流程模板」");
-        } else if (!uploadedIsPack && editing === "upload-pack") {
-          setView("fragments");
-          message.success(
-            "检测到上传的是单个片段，已放入「片段模板库」供组合使用",
-          );
-        } else {
-          message.success(
-            uploadedIsPack ? "成套模板已上传" : "片段模板已上传至管理员片段库",
-          );
-        }
-        setEditing(null);
+      if (isUpload) {
+        await uploadTemplates(values);
         return;
-      } else if (!isUpload) {
+      } else {
         await serviceRequest("/v1/admin/framecraft/update", {
           id: editing.id,
           name: values.name?.trim() || editing.name,
@@ -1288,9 +1365,24 @@ export default function AdminFrameCraft() {
                 : "编辑成套模板信息"
         }
         onCancel={() => !busy && setEditing(null)}
-        onOk={() => editForm.submit()}
+        onOk={() =>
+          editingIsUpload && uploadFinished
+            ? setEditing(null)
+            : editForm.submit()
+        }
         confirmLoading={busy}
-        okText={editingIsUpload ? "上传" : "保存"}
+        okText={
+          !editingIsUpload
+            ? "保存"
+            : uploadFinished
+              ? "完成"
+              : pendingUploads.some((item) => item.status === "failed")
+                ? "上传剩余文件"
+                : "上传"
+        }
+        cancelButtonProps={{ disabled: busy }}
+        afterClose={() => setQueue([])}
+        closable={!busy}
         cancelText="取消"
         destroyOnHidden
       >
@@ -1304,6 +1396,7 @@ export default function AdminFrameCraft() {
         )}
         <Form
           form={editForm}
+          disabled={busy}
           layout="vertical"
           onFinish={(v) => void handleSaveUploadOrEdit(v)}
         >
@@ -1318,37 +1411,37 @@ export default function AdminFrameCraft() {
             >
               <Upload.Dragger
                 accept={editing === "upload-pack" ? ".zip" : ".yaml,.yml,.zip"}
-                maxCount={1}
-                beforeUpload={(f) => {
-                  if (f.size > 50 * 1024 * 1024) {
-                    setError("模板文件不能超过 50 MB");
+                multiple
+                disabled={busy}
+                showUploadList={false}
+                fileList={[]}
+                beforeUpload={(file) => {
+                  if (changing.current) return Upload.LIST_IGNORE;
+                  if (file.size > 50 * 1024 * 1024) {
+                    message.error(`${file.name} 超过单文件 50 MB 限制`);
                     return Upload.LIST_IGNORE;
                   }
-                  setFile(f);
+                  const allowed =
+                    editing === "upload-pack" ? /\.zip$/i : /\.(zip|ya?ml)$/i;
+                  if (!allowed.test(file.name)) {
+                    message.error(`${file.name} 的文件格式不适用于当前入口`);
+                    return Upload.LIST_IGNORE;
+                  }
+                  setQueue((entries) => [
+                    ...entries,
+                    { uid: file.uid, file, status: "pending" },
+                  ]);
                   setError("");
-                  return false;
+                  return Upload.LIST_IGNORE;
                 }}
-                onRemove={() => setFile(null)}
-                fileList={
-                  file
-                    ? [
-                        {
-                          uid: file.name,
-                          name: file.name,
-                          size: file.size,
-                          status: "done",
-                        },
-                      ]
-                    : []
-                }
               >
                 <p style={{ marginBottom: 6 }}>
                   <UploadCloud size={26} />
                 </p>
                 <p style={{ margin: 0, fontWeight: 600 }}>
                   {editing === "upload-pack"
-                    ? "点击或拖拽完整的 FrameCraft .zip 整包到这里"
-                    : "点击或拖拽封面 / 开头 / 中段 / 结尾 / 文案片段到这里"}
+                    ? "选择或拖入多个 .zip 整包，按列表顺序上传"
+                    : "选择或拖入多个片段文件，按列表顺序上传"}
                 </p>
                 <p
                   style={{ margin: "4px 0 0", fontSize: 12, color: "#64748b" }}
@@ -1358,25 +1451,94 @@ export default function AdminFrameCraft() {
                     : "单文件不超过 50 MB，仅保存在管理员片段库，不会直接暴露给用户"}
                 </p>
               </Upload.Dragger>
+              {busy && queue.length > 1 && (
+                <div role="status">
+                  已处理{" "}
+                  {
+                    queue.filter(
+                      (entry) =>
+                        entry.status !== "pending" &&
+                        entry.status !== "uploading",
+                    ).length
+                  }{" "}
+                  / {queue.length} 个文件
+                </div>
+              )}
+              {queue.length > 0 && (
+                <ol
+                  aria-label="模板上传队列"
+                  style={{ maxHeight: 240, overflowY: "auto", paddingLeft: 28 }}
+                >
+                  {queue.map((entry) => (
+                    <li
+                      key={entry.uid}
+                      style={{ paddingBlock: 3, overflowWrap: "anywhere" }}
+                    >
+                      {entry.file.name}{" "}
+                      <Tag
+                        color={
+                          entry.status === "failed"
+                            ? "red"
+                            : entry.status === "uploading"
+                              ? "blue"
+                              : undefined
+                        }
+                      >
+                        {uploadLabels[entry.status]}
+                      </Tag>
+                      {entry.detail && <span>{entry.detail}</span>}
+                      {!busy &&
+                        (entry.status === "pending" ||
+                          entry.status === "failed") && (
+                          <Button
+                            size="small"
+                            type="link"
+                            onClick={() =>
+                              setQueue((entries) =>
+                                entries.filter(
+                                  (item) => item.uid !== entry.uid,
+                                ),
+                              )
+                            }
+                          >
+                            移除
+                          </Button>
+                        )}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </Form.Item>
+          )}
+          {(!editingIsUpload || queue.length < 2) && (
+            <Form.Item
+              preserve={false}
+              name="name"
+              label="显示名称"
+              extra={
+                editingIsUpload
+                  ? "留空则自动读取模板文件内定义的名称"
+                  : undefined
+              }
+            >
+              <Input
+                maxLength={120}
+                placeholder={
+                  editingIsFragment
+                    ? "例如：竖屏三行房源封面"
+                    : "例如：短视频带看 · 经纪人开场"
+                }
+              />
             </Form.Item>
           )}
           <Form.Item
-            name="name"
-            label="显示名称"
-            extra={
-              editingIsUpload ? "留空则自动读取模板文件内定义的名称" : undefined
+            name="description"
+            label={
+              editingIsUpload && queue.length > 1
+                ? "模板说明（应用到本批文件）"
+                : "模板说明"
             }
           >
-            <Input
-              maxLength={120}
-              placeholder={
-                editingIsFragment
-                  ? "例如：竖屏三行房源封面"
-                  : "例如：短视频带看 · 经纪人开场"
-              }
-            />
-          </Form.Item>
-          <Form.Item name="description" label="模板说明">
             <Input.TextArea
               rows={3}
               maxLength={500}

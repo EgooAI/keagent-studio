@@ -2394,3 +2394,82 @@ test("新版模板库确认删除片段和整套模板", async ({ page }) => {
     { id: "pack", revision: 7 },
   ]);
 });
+
+for (const destination of ["成套模板", "片段库"] as const) {
+  test(`${destination}多文件上传依次执行并仅重试失败项`, async ({ page }) => {
+    await fixture(page);
+    const suffix = destination === "片段库" ? ".yaml" : ".zip";
+    const names = ["first", "second", "third"].map((base) => base + suffix);
+    const calls: string[] = [];
+    let allowFirst!: () => void;
+    const firstResponse = new Promise<void>((resolve) => {
+      allowFirst = resolve;
+    });
+    await page.route("**/v1/admin/framecraft**", async (route) => {
+      const req = route.request();
+      if (req.method() === "OPTIONS") return route.fallback();
+      if (req.method() !== "POST") return route.fulfill({ json: [] });
+      const body = req.postDataBuffer()!.toString();
+      const filename =
+        body.match(/name="package"; filename="([^"]+)"/)?.[1] || "";
+      expect(body).not.toContain('name="name"');
+      expect(body).toContain('name="published"\r\n\r\nfalse');
+      calls.push(filename);
+      if (filename === names[0]) await firstResponse;
+      if (filename === names[1] && calls.length === 2)
+        return route.fulfill({
+          status: 503,
+          json: { message: "写入失败，请重试" },
+        });
+      return route.fulfill({
+        json: { id: filename, duplicate: filename === names[2] },
+      });
+    });
+    await page.goto(adminBase + "/#/admin/resources");
+    if (destination === "片段库") {
+      await page.getByText("片段模板库 (0)", { exact: true }).click();
+      await page.getByRole("button", { name: /上传片段模板/ }).click();
+    } else {
+      await page.getByRole("button", { name: "直接上传整套 .zip" }).click();
+    }
+    const dialog = page.getByRole("dialog");
+    const input = dialog.locator("input[type=file]");
+    const file = (name: string) => ({
+      name,
+      mimeType: "application/octet-stream",
+      buffer: Buffer.from(name),
+    });
+    // One multi-selection plus a second selection must append to the same queue.
+    await input.setInputFiles([
+      file(names[0]),
+      file("omit" + suffix),
+      file(names[1]),
+    ]);
+    await input.setInputFiles(file(names[2]));
+    const items = dialog.getByRole("listitem");
+    await items
+      .filter({ hasText: "omit" + suffix })
+      .getByRole("button")
+      .click();
+    await expect(items).toHaveCount(3);
+    await dialog.getByRole("switch").click();
+    await dialog.getByRole("button", { name: /^上\s*传$/ }).click();
+    try {
+      await expect(items.nth(0)).toContainText("上传中");
+      await expect(items.nth(1)).toContainText("待上传");
+      await expect.poll(() => calls.slice()).toEqual([names[0]]);
+      await expect(input).toBeDisabled();
+    } finally {
+      allowFirst();
+    }
+    await expect(items.nth(0)).toContainText("已上传");
+    await expect(items.nth(1)).toContainText("写入失败，请重试");
+    await expect(items.nth(2)).toContainText("已存在");
+    expect(calls).toEqual(names);
+    await dialog.getByRole("button", { name: "上传剩余文件" }).click();
+    await expect(items.nth(1)).toContainText("已上传");
+    await dialog.getByRole("button", { name: /^完\s*成$/ }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(calls).toEqual([...names, names[1]]);
+  });
+}
