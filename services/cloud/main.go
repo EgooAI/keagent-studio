@@ -987,6 +987,8 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 		return s.uploadFrameCraftPackage(r, a)
 	case r.URL.Path == "/v1/admin/framecraft/compose" && r.Method == http.MethodPost:
 		return s.composeFrameCraftPackage(ctx, a, body)
+	case r.URL.Path == "/v1/admin/framecraft/delete" && r.Method == http.MethodPost:
+		return s.deleteFrameCraftPackage(ctx, a, body)
 	case r.URL.Path == "/v1/admin/framecraft/update" && r.Method == http.MethodPost:
 		return s.updateFrameCraftPackage(ctx, a, body)
 	case r.URL.Path == "/v1/admin/runtime" && r.Method == http.MethodGet:
@@ -1631,6 +1633,7 @@ func main() {
 	go s.startEventListener(context.Background(), os.Getenv("DATABASE_URL"))
 	go s.diagnosticJanitor(context.Background())
 	go s.libraryJanitor(context.Background())
+	go s.frameCraftDeleteJanitor(context.Background())
 	go s.work(context.Background())
 	go s.douyinBackground(context.Background())
 	go s.runAIProbes(context.Background())

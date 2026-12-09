@@ -447,8 +447,10 @@ func TestFrameCraftPackageLifecycle(t *testing.T) {
 			if p.Name != "新名称" || p.Description != "新描述" || p.Revision != int64(rev+3) {
 				t.Fatal("edited catalog entry", p)
 			}
-			if w := signedCreditsRequest(t, s, "POST", "/v1/admin/framecraft/update", []byte("{}"), "ordinary"); w.Code != 403 {
-				t.Fatal("admin authorization", w.Code)
+			for _, op := range []string{"update", "delete"} {
+				if w := signedCreditsRequest(t, s, "POST", "/v1/admin/framecraft/"+op, []byte("{}"), "ordinary"); w.Code != 403 {
+					t.Fatal("admin authorization", op, w.Code)
+				}
 			}
 			for _, action := range []string{"upload", "edit", "unpublish", "publish"} {
 				want := int64(1)

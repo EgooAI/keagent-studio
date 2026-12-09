@@ -39,6 +39,8 @@ DO $$ BEGIN
      CHECK (kind IN ('pack','cover','opening','body','ending','copy'));
  END IF;
 END $$;
+ALTER TABLE keagent_framecraft_package ADD COLUMN IF NOT EXISTS oss_delete_after timestamptz;
+CREATE INDEX IF NOT EXISTS keagent_framecraft_pending_delete ON keagent_framecraft_package(oss_delete_after) WHERE oss_delete_after IS NOT NULL;
 CREATE TABLE IF NOT EXISTS keagent_framecraft_access (
  owner_id text NOT NULL, package_id text NOT NULL REFERENCES keagent_framecraft_package(id), PRIMARY KEY(owner_id,package_id));
 `
@@ -456,29 +458,20 @@ func (s *server) saveFrameCraftPackage(ctx context.Context, tx *sql.Tx, a actor,
 	response := func(duplicate bool) object {
 		return object{"id": p.ID, "duplicate": duplicate, "published": p.Published, "templateKey": p.TemplateKey, "name": p.Name, "version": p.Version}
 	}
-	existing := func() error {
-		return tx.QueryRowContext(ctx, `SELECT published,name FROM keagent_framecraft_package WHERE id=$1 AND ready`, p.ID).Scan(&p.Published, &p.Name)
+	// Reserve the content-addressed ID before touching its OSS key. Uploads,
+	// deletes and cleanup all serialize on this row, including re-uploads.
+	storage, content := "db", data
+	if s.mediaStore != nil {
+		storage, content = "oss", nil
 	}
-	storage := "db"
-	if store := s.mediaStore; store != nil {
-		if err := existing(); err == nil {
-			return response(true), nil
-		} else if err != sql.ErrNoRows {
-			return nil, err
-		}
-		key := frameCraftObjectKey(p.ID)
-		save, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		_, err := store.client.PutObject(save, &oss.PutObjectRequest{Bucket: &store.bucket, Key: &key, Body: bytes.NewReader(data), ContentType: oss.Ptr(frameCraftMIME(p.ID)), Acl: oss.ObjectACLPrivate})
-		cancel()
-		if err != nil {
-			return nil, fail(503, "模板包写入 OSS 失败，可重试")
-		}
-		storage, data = "oss", nil
-	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO keagent_framecraft_package
+	result, err := tx.ExecContext(ctx, `INSERT INTO keagent_framecraft_package AS p
 		(id,template_key,kind,name,version,description,filename,bytes,sha256,storage,content,metadata,ready,published)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true,$13) ON CONFLICT(id) DO NOTHING`,
-		p.ID, p.TemplateKey, p.Kind, p.Name, p.Version, p.Description, p.Filename, p.Bytes, p.SHA256, storage, data, p.Metadata, p.Published)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true,$13)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,filename=excluded.filename,
+		storage=excluded.storage,content=excluded.content,metadata=excluded.metadata,ready=true,published=excluded.published,
+		revision=p.revision+1,created_at=now(),oss_delete_after=NULL
+		WHERE NOT p.ready AND p.oss_delete_after IS NULL`,
+		p.ID, p.TemplateKey, p.Kind, p.Name, p.Version, p.Description, p.Filename, p.Bytes, p.SHA256, storage, content, p.Metadata, p.Published)
 	if err != nil {
 		return nil, err
 	}
@@ -487,10 +480,23 @@ func (s *server) saveFrameCraftPackage(ctx context.Context, tx *sql.Tx, a actor,
 		return nil, err
 	}
 	if inserted == 0 {
-		if err = existing(); err != nil {
+		var ready bool
+		if err = tx.QueryRowContext(ctx, `SELECT ready,published,name FROM keagent_framecraft_package WHERE id=$1`, p.ID).Scan(&ready, &p.Published, &p.Name); err != nil {
 			return nil, err
 		}
+		if !ready {
+			return nil, fail(409, "同一模板的 OSS 文件正在清理，请稍后重试")
+		}
 		return response(true), nil
+	}
+	if store := s.mediaStore; store != nil {
+		key := frameCraftObjectKey(p.ID)
+		save, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		_, err = store.client.PutObject(save, &oss.PutObjectRequest{Bucket: &store.bucket, Key: &key, Body: bytes.NewReader(data), ContentType: oss.Ptr(frameCraftMIME(p.ID)), Acl: oss.ObjectACLPrivate})
+		cancel()
+		if err != nil {
+			return nil, fail(503, "模板包写入 OSS 失败，可重试")
+		}
 	}
 	audit := object{"name": p.Name, "published": p.Published}
 	if composedFrom != nil {
@@ -576,7 +582,7 @@ func (s *server) frameCraftFile(w http.ResponseWriter, r *http.Request, a actor,
 	err := s.db.QueryRowContext(ctx, `WITH permitted AS (
 		SELECT id,published,kind,storage,bytes,substring(content FROM 1 FOR $4) AS chunk
 		FROM keagent_framecraft_package p WHERE id=$1 AND ready AND ($2 OR kind='pack' AND (published OR EXISTS
-		(SELECT 1 FROM keagent_framecraft_access WHERE owner_id=$3 AND package_id=p.id)))
+		(SELECT 1 FROM keagent_framecraft_access WHERE owner_id=$3 AND package_id=p.id))) FOR SHARE
 	), acquired AS (INSERT INTO keagent_framecraft_access(owner_id,package_id) SELECT $3,id FROM permitted WHERE published AND kind='pack' ON CONFLICT DO NOTHING)
 	SELECT storage,bytes,chunk FROM permitted`, id, admin, a.UserID, chunkSize).Scan(&storage, &size, &chunk)
 	if err == sql.ErrNoRows {

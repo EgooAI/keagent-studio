@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
@@ -176,8 +177,16 @@ func TestFrameCraftComposeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	objects := map[string][]byte{}
+	var failDelete atomic.Bool
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
+		case "DELETE":
+			if failDelete.Load() {
+				w.WriteHeader(403)
+				return
+			}
+			delete(objects, r.URL.Path)
+			w.WriteHeader(204)
 		case "PUT":
 			objects[r.URL.Path], _ = io.ReadAll(r.Body)
 		case "GET":
@@ -296,4 +305,81 @@ func TestFrameCraftComposeLifecycle(t *testing.T) {
 	edit(id, 1, false)
 	get(user, id, 200)
 	get(actor{UserID: "new"}, id, 404)
+	remove := func(target string, rev int, pending bool) {
+		t.Helper()
+		res, err := adminCall(t, s, admin, "POST", "/v1/admin/framecraft/delete", object{"id": target, "revision": rev})
+		if err != nil || obj(res)["cleanupPending"] != pending {
+			t.Fatal("delete", target, res, err)
+		}
+	}
+	verifyObject := func(id string, status int) {
+		t.Helper()
+		resp, err := http.Get(endpoint.URL + "/test/" + frameCraftObjectKey(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != status {
+			t.Fatal(id, status, resp.StatusCode)
+		}
+	}
+	// Deleting the source changes neither the ZIP bytes nor the pack's availability.
+	edit(id, 2, true)
+	download := func() []byte {
+		w := httptest.NewRecorder()
+		s.frameCraftFile(w, httptest.NewRequest("GET", "/", nil), user, id)
+		if w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+		return w.Body.Bytes()
+	}
+	original := download()
+	if _, err := adminCall(t, s, admin, "POST", "/v1/admin/framecraft/delete", object{"id": body, "revision": 1}); err == nil || err.(fault).status != 409 {
+		t.Fatal("stale delete", err)
+	}
+	failDelete.Store(true)
+	remove(body, 3, true)
+	get(admin, body, 404)
+	verifyObject(body, 200)
+	failDelete.Store(false)
+	if _, err := s.db.ExecContext(ctx, "UPDATE keagent_framecraft_package SET oss_delete_after=now() WHERE id=$1 AND oss_delete_after IS NOT NULL", body); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.retryFrameCraftDeletes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	verifyObject(body, 404)
+	remove(body, 3, false)
+	if !bytes.Equal(original, download()) {
+		t.Fatal("deleting fragment changed the composed pack")
+	}
+	if _, err := compose(); err == nil || err.(fault).status != 409 {
+		t.Fatal("deleted fragment reused", err)
+	}
+	if got := add(testFrameCraftBody); got != body {
+		t.Fatal(got)
+	}
+	if err := s.clearFrameCraftObject(ctx, body); err != nil {
+		t.Fatal(err)
+	}
+	verifyObject(body, 200)
+	if _, err := adminCall(t, s, admin, "POST", "/v1/admin/framecraft/delete", object{"id": body, "revision": 3}); err == nil || err.(fault).status != 409 {
+		t.Fatal("old delete removed re-upload", err)
+	}
+	remove(id, 3, false)
+	verifyObject(id, 404)
+	verifyObject(copyID, 200)
+	verifyObject(body, 200)
+	get(user, id, 404)
+	if got := scalar(t, s, "SELECT count(*) FROM keagent_framecraft_access WHERE package_id=$1", id); got != 0 {
+		t.Fatal("access retained", got)
+	}
+	if got := scalar(t, s, "SELECT count(*) FROM keagent_audit WHERE target_id=$1 AND action='framecraft.delete'", body); got != 1 {
+		t.Fatal("repeat delete audit", got)
+	}
+	remove(cover, 1, false)
+	get(admin, cover, 404)
+	if got := scalar(t, s, "SELECT count(*) FROM keagent_framecraft_package WHERE id=$1 AND content IS NOT NULL", cover); got != 0 {
+		t.Fatal("database file retained", got)
+	}
 }

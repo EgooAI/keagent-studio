@@ -2344,3 +2344,53 @@ test("贝壳正常返回的启动失败优先于后台轮询，并保留用户�
     drawer.getByRole("button", { name: /展开后台成功请求.*369/ }),
   ).toBeVisible();
 });
+
+test("新版模板库确认删除片段和整套模板", async ({ page }) => {
+  await fixture(page);
+  let rows = ["body", "pack"].map((kind, index) => ({
+    kind,
+    id: kind,
+    name: index ? "已组合的测试整包" : "可复用的测试中段",
+    version: "1.0.0",
+    revision: 7,
+    published: true,
+    templateKey: kind + "@1.0.0",
+    filename: kind + ".zip",
+    bytes: 1024,
+    usedByCount: index ? 0 : 1,
+  }));
+  const deleted: unknown[] = [];
+  await page.route("**/v1/admin/framecraft**", async (route) => {
+    const req = route.request();
+    if (req.method() === "OPTIONS") return route.fallback();
+    if (new URL(req.url()).pathname.endsWith("/delete")) {
+      const payload = req.postDataJSON();
+      deleted.push(payload);
+      rows = rows.filter((row) => row.id !== payload.id);
+      return route.fulfill({ json: { cleanupPending: false } });
+    }
+    return route.fulfill({ json: rows });
+  });
+  await page.goto(adminBase + "/#/admin/resources");
+  await page.getByText("片段模板库 (1)", { exact: true }).click();
+  const remove = page.getByRole("button", { name: /^删\s*除$/ });
+  await remove.click();
+  await page.getByRole("button", { name: /^取\s*消$/ }).click();
+  expect(deleted).toEqual([]);
+  await remove.click();
+  await page.getByRole("button", { name: "永久删除", exact: true }).click();
+  await expect(page.getByText("片段模板库 (0)", { exact: true })).toBeVisible();
+  await page.getByText("成套全流程模板 (1)", { exact: true }).click();
+  await expect(
+    page.getByText("已组合的测试整包", { exact: true }),
+  ).toBeVisible();
+  await remove.click();
+  await page.getByRole("button", { name: "永久删除", exact: true }).click();
+  await expect(
+    page.getByText("成套全流程模板 (0)", { exact: true }),
+  ).toBeVisible();
+  expect(deleted).toEqual([
+    { id: "body", revision: 7 },
+    { id: "pack", revision: 7 },
+  ]);
+});

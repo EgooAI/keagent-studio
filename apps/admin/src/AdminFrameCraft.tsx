@@ -453,6 +453,46 @@ export default function AdminFrameCraft() {
     }
   };
 
+  const deletePackage = async (row: FrameCraftCloudPackage) => {
+    if (changing.current) return;
+    changing.current = true;
+    try {
+      const result = await serviceRequest<{ cleanupPending: boolean }>(
+        "/v1/admin/framecraft/delete",
+        { id: row.id, revision: row.revision },
+      );
+      if (result.cleanupPending) {
+        message.warning("模板已移除，后台将重试清理 OSS 文件");
+      } else {
+        message.success(`已删除「${row.name}」`);
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      changing.current = false;
+      await list.refetch();
+    }
+  };
+
+  const deleteAction = (row: FrameCraftCloudPackage) => (
+    <Popconfirm
+      title={`永久删除「${row.name}」？`}
+      description={
+        row.kind === "pack"
+          ? "将删除整包文件。桌面端将无法下载此版本或用它重做任务。"
+          : "将删除片段文件。已用它生成的成套模板仍可正常使用。"
+      }
+      okText="永久删除"
+      okButtonProps={{ danger: true }}
+      cancelText="取消"
+      onConfirm={() => deletePackage(row)}
+    >
+      <Button type="link" size="small" danger>
+        删除
+      </Button>
+    </Popconfirm>
+  );
+
   const handleDownload = async (row: FrameCraftCloudPackage) => {
     try {
       const blob = await serviceRequest<Blob>(
@@ -907,6 +947,7 @@ export default function AdminFrameCraft() {
                   >
                     下载
                   </Button>
+                  {deleteAction(row)}
                 </Space>
               ),
             },
@@ -989,7 +1030,7 @@ export default function AdminFrameCraft() {
               title: "操作",
               width: 210,
               render: (_: unknown, row) => (
-                <Space size={4}>
+                <Space size={4} wrap>
                   <Button
                     type="link"
                     size="small"
@@ -1017,6 +1058,7 @@ export default function AdminFrameCraft() {
                   >
                     下载
                   </Button>
+                  {deleteAction(row)}
                 </Space>
               ),
             },
