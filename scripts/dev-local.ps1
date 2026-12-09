@@ -18,21 +18,19 @@ $env:Path = "$goBin;$env:Path"
 if (!$env:GOPROXY) { $env:GOPROXY = 'https://goproxy.cn,direct' }
 
 if ($Action -eq 'stop-db') {
-  throw 'PostgreSQL on port 5432 is shared. This script does not stop it.'
+  throw 'PostgreSQL is managed separately. This script does not stop it.'
 }
 
 if ($Action -eq 'status') {
-  foreach ($port in @(5173, 5174, 18080, 18081, 5432)) {
+  foreach ($port in @(5173, 5174, 18080, 18081)) {
     $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue
     Write-Host ("Port {0}: {1}" -f $port, $(if ($listener) { 'listening' } else { 'stopped' }))
   }
-  exit 0
 }
 
 if (!(Test-Path -LiteralPath '.env.local')) { throw '.env.local is missing.' }
-if (!(Get-NetTCPConnection -State Listen -LocalPort 5432 -ErrorAction SilentlyContinue)) {
-  throw 'Start the local PostgreSQL service on port 5432 first.'
-}
+& node --env-file=.env.local scripts/check-dev-database.mjs
+if ($Action -eq 'status' -or $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $busyPorts = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in @(5173, 5174, 18080, 18081) }
 if ($busyPorts) { throw 'Application ports are already in use. Run -Action status and use the existing services, or stop them before starting again.' }

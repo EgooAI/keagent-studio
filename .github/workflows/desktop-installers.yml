@@ -311,20 +311,20 @@ jobs:
             lipo "$binary" -verify_arch arm64
           done
           python3 - "$contents/Resources/framecraft-engine" <<'PY'
-import os, sys
-root = os.path.realpath(sys.argv[1])
-for dirpath, dirnames, filenames in os.walk(root):
-    for name in dirnames + filenames:
-        full = os.path.join(dirpath, name)
-        if not os.path.islink(full):
-            continue
-        target = os.readlink(full)
-        if os.path.isabs(target):
-            raise SystemExit(f"Absolute symlink in sidecar: {full} -> {target}")
-        resolved = os.path.realpath(full)
-        if not os.path.exists(resolved) or not (resolved == root or resolved.startswith(root + os.sep)):
-            raise SystemExit(f"Broken or escaping symlink in sidecar: {full} -> {target}")
-PY
+          import os, sys
+          root = os.path.realpath(sys.argv[1])
+          for dirpath, dirnames, filenames in os.walk(root):
+              for name in dirnames + filenames:
+                  full = os.path.join(dirpath, name)
+                  if not os.path.islink(full):
+                      continue
+                  target = os.readlink(full)
+                  if os.path.isabs(target):
+                      raise SystemExit(f"Absolute symlink in sidecar: {full} -> {target}")
+                  resolved = os.path.realpath(full)
+                  if not os.path.exists(resolved) or not (resolved == root or resolved.startswith(root + os.sep)):
+                      raise SystemExit(f"Broken or escaping symlink in sidecar: {full} -> {target}")
+          PY
           spctl --assess --type execute --verbose "$mount/温度家.app"
           xcrun stapler validate "$mount/温度家.app"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

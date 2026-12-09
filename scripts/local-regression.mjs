@@ -112,6 +112,7 @@ const checkDouyin =
     changed,
   );
 const nodeTests = [
+  "scripts/desktop-installers-workflow.test.mjs",
   "scripts/probe-beike-listing.test.mjs",
   "scripts/realsee-panorama.test.mjs",
   "scripts/load-test.test.mjs",
