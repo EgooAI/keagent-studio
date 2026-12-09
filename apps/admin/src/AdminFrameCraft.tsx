@@ -41,6 +41,7 @@ interface ComposedPartRef {
 }
 
 interface FrameCraftMetadata {
+  previews?: string[];
   key?: string;
   kind?: PackageKind;
   name?: string;
@@ -73,6 +74,7 @@ interface FrameCraftCloudPackage {
 }
 
 type UploadEntry = {
+  previews?: Partial<Record<"cover.jpg" | "caption.jpg" | "sample.mp4", File>>;
   file: File;
   uid: string;
   status: "pending" | "uploading" | "success" | "duplicate" | "failed";
@@ -347,6 +349,22 @@ export default function AdminFrameCraft() {
     );
   };
 
+  function setPreviewFile(
+    uid: string,
+    name: "cover.jpg" | "caption.jpg" | "sample.mp4",
+    file?: File,
+  ) {
+    setQueue((entries) =>
+      entries.map((entry) => {
+        if (entry.uid !== uid) return entry;
+        const previews = { ...entry.previews };
+        if (file) previews[name] = file;
+        else delete previews[name];
+        return { ...entry, previews };
+      }),
+    );
+  }
+
   const uploadTemplates = async (values: EditFormFields) => {
     const results = new Map<string, { id: string; duplicate?: boolean }>();
     setQueue((entries) =>
@@ -356,11 +374,13 @@ export default function AdminFrameCraft() {
           : entry,
       ),
     );
-    for (const { uid, file } of pendingUploads) {
+    for (const { uid, file, previews } of pendingUploads) {
       if (!mounted.current) return;
       updateUpload(uid, "uploading");
       const body = new FormData();
       body.set("package", file, file.name);
+      for (const [name, attachment] of Object.entries(previews ?? {}))
+        body.set(name, attachment, attachment.name);
       if (queue.length === 1 && values.name?.trim())
         body.set("name", values.name.trim());
       if (values.description?.trim())
@@ -946,6 +966,21 @@ export default function AdminFrameCraft() {
                       {row.templateKey}
                       {canvas ? ` · ${canvas}` : ""}
                     </span>
+                    {!!row.metadata?.previews?.length && (
+                      <span style={{ fontSize: 12, color: "#64748b" }}>
+                        随包样板 ·{" "}
+                        {[
+                          ["cover.jpg", "封面"],
+                          ["caption.jpg", "字幕"],
+                          ["sample.mp4", "视频"],
+                        ]
+                          .filter(([file]) =>
+                            row.metadata?.previews?.includes(file),
+                          )
+                          .map(([, label]) => label)
+                          .join("、")}
+                      </span>
+                    )}
                     {row.description && (
                       <span style={{ fontSize: 12, color: "#475569" }}>
                         {row.description}
@@ -1447,7 +1482,7 @@ export default function AdminFrameCraft() {
                   style={{ margin: "4px 0 0", fontSize: 12, color: "#64748b" }}
                 >
                   {editing === "upload-pack"
-                    ? "单文件不超过 50 MB，上架后直接对桌面端用户可见"
+                    ? "每套模板连同样板最多 50 MB。可在下方逐套添加样板，也可直接上传已含 previews/ 附件的 ZIP。"
                     : "单文件不超过 50 MB，仅保存在管理员片段库，不会直接暴露给用户"}
                 </p>
               </Upload.Dragger>
@@ -1487,6 +1522,69 @@ export default function AdminFrameCraft() {
                         {uploadLabels[entry.status]}
                       </Tag>
                       {entry.detail && <span>{entry.detail}</span>}
+                      {editing === "upload-pack" &&
+                        (entry.status === "pending" ||
+                          entry.status === "failed") && (
+                          <details>
+                            <summary style={{ cursor: "pointer" }}>
+                              随包上传样板（可选）
+                            </summary>
+                            {(
+                              [
+                                ["cover.jpg", "封面样板", "image/jpeg"],
+                                ["caption.jpg", "字幕样板", "image/jpeg"],
+                                ["sample.mp4", "样片视频", "video/mp4"],
+                              ] as const
+                            ).map(([name, label, accept]) => (
+                              <div
+                                key={name}
+                                style={{ display: "block", paddingBlock: 3 }}
+                              >
+                                <label>
+                                  {label}{" "}
+                                  {!entry.previews?.[name] && (
+                                    <input
+                                      type="file"
+                                      accept={accept}
+                                      disabled={busy}
+                                      onChange={(event) => {
+                                        const selected =
+                                          event.currentTarget.files?.[0];
+                                        if (
+                                          selected &&
+                                          selected.size > 50 * 1024 * 1024
+                                        ) {
+                                          message.error(
+                                            "每套模板连同样板最多 50 MB",
+                                          );
+                                          event.currentTarget.value = "";
+                                          return;
+                                        }
+                                        if (selected)
+                                          setPreviewFile(
+                                            entry.uid,
+                                            name,
+                                            selected,
+                                          );
+                                      }}
+                                    />
+                                  )}
+                                </label>
+                                {entry.previews?.[name] && (
+                                  <Button
+                                    type="link"
+                                    size="small"
+                                    onClick={() =>
+                                      setPreviewFile(entry.uid, name)
+                                    }
+                                  >
+                                    移除 {entry.previews[name]?.name}
+                                  </Button>
+                                )}
+                              </div>
+                            ))}
+                          </details>
+                        )}
                       {!busy &&
                         (entry.status === "pending" ||
                           entry.status === "failed") && (

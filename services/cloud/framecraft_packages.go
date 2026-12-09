@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"image/jpeg"
 	"io"
 	"io/fs"
 	"net/http"
@@ -76,6 +77,7 @@ func frameCraftZipManifest(data []byte, collect func(string, io.Reader) error) (
 		return nil, fail(422, "无效的 ZIP 模板包")
 	}
 	var total uint64
+	hasPreviews := false
 	seen := map[string]bool{}
 	var root, preferred []*zip.File
 	for _, f := range z.File {
@@ -84,6 +86,9 @@ func frameCraftZipManifest(data []byte, collect func(string, io.Reader) error) (
 			return nil, fail(422, "模板包内含有无效的文件路径或类型")
 		}
 		seen[name] = true
+		if strings.HasPrefix(name, "previews/") && !f.Mode().IsDir() {
+			hasPreviews = true
+		}
 		if f.UncompressedSize64 > framecraftExpandedLimit-total {
 			return nil, fail(413, "模板包解压后不能超过 100 MB")
 		}
@@ -99,6 +104,9 @@ func frameCraftZipManifest(data []byte, collect func(string, io.Reader) error) (
 				preferred = append(preferred, f)
 			}
 		}
+	}
+	if hasPreviews && (len(z.File) > 150 || total > 64<<20) {
+		return nil, fail(413, "带样板的模板包解压后不能超过 64 MiB 或 150 个条目")
 	}
 	if len(preferred) != 0 {
 		root = preferred
@@ -251,10 +259,30 @@ func inspectFrameCraftPackage(data []byte, ext string) (frameCraftPackage, error
 	}
 	var err error
 	var archive []byte
+	var previews []string
 	switch strings.TrimPrefix(strings.ToLower(ext), ".") {
 	case "zip":
 		archive = data
-		data, err = frameCraftZipManifest(data, nil)
+		data, err = frameCraftZipManifest(data, func(name string, r io.Reader) error {
+			if !strings.HasPrefix(name, "previews/") {
+				return nil
+			}
+			switch name {
+			case "previews/cover.jpg", "previews/caption.jpg":
+				if cfg, err := jpeg.DecodeConfig(r); err != nil || int64(cfg.Width)*int64(cfg.Height) > 48_000_000 {
+					return fail(422, "封面和字幕样板需要 4800 万像素以内的 JPEG 图片")
+				}
+			case "previews/sample.mp4":
+				var header [16]byte
+				if _, err := io.ReadFull(r, header[:]); err != nil || string(header[4:8]) != "ftyp" || string(header[8:12]) == "qt  " {
+					return fail(422, "样片视频需要 MP4 文件")
+				}
+			default:
+				return fail(422, "previews 目录仅支持 cover.jpg、caption.jpg 和 sample.mp4")
+			}
+			previews = append(previews, path.Base(name))
+			return nil
+		})
 		if err != nil {
 			return p, err
 		}
@@ -297,6 +325,9 @@ func inspectFrameCraftPackage(data []byte, ext string) (frameCraftPackage, error
 	}
 	p.TemplateKey = id + "@" + p.Version
 	meta := object{"key": p.TemplateKey, "kind": p.Kind, "name": p.Name, "version": p.Version}
+	if len(previews) != 0 {
+		meta["previews"] = previews
+	}
 	parts := obj(fields["parts"])
 	if parts == nil {
 		parts = obj(fields["templates"])
@@ -492,6 +523,32 @@ func (s *server) uploadFrameCraftPackage(r *http.Request, a actor) (any, error) 
 	if err != nil || int64(len(data)) != header.Size {
 		return nil, fail(422, "模板包传输不完整")
 	}
+	attachments := map[string][]byte{}
+	for _, name := range []string{"cover.jpg", "caption.jpg", "sample.mp4"} {
+		files := r.MultipartForm.File[name]
+		if len(files) == 0 {
+			continue
+		}
+		if ext != ".zip" || len(files) != 1 || files[0].Size > framecraftPackageLimit {
+			return nil, fail(422, "每个 ZIP 可各附一份封面、字幕和视频样板")
+		}
+		f, err := files[0].Open()
+		if err != nil {
+			return nil, err
+		}
+		content, err := io.ReadAll(io.LimitReader(f, framecraftPackageLimit+1))
+		f.Close()
+		if err != nil || int64(len(content)) != files[0].Size {
+			return nil, fail(422, "样板附件传输不完整")
+		}
+		attachments["previews/"+name] = content
+	}
+	if len(attachments) > 0 {
+		data, err = frameCraftAttachPreviews(data, attachments)
+		if err != nil {
+			return nil, err
+		}
+	}
 	p, err := inspectFrameCraftPackage(data, ext)
 	if err != nil {
 		return nil, err
@@ -518,6 +575,41 @@ func (s *server) uploadFrameCraftPackage(r *http.Request, a actor) (any, error) 
 	}
 	defer tx.Rollback()
 	return s.saveFrameCraftPackage(ctx, tx, a, p, data, "framecraft.upload", nil)
+}
+
+// Copy the original compressed entries verbatim. Fixed order makes retries idempotent.
+func frameCraftAttachPreviews(data []byte, attachments map[string][]byte) ([]byte, error) {
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, fail(422, "无效的 ZIP 模板包")
+	}
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, f := range z.File {
+		if _, replaced := attachments[f.Name]; replaced {
+			continue
+		}
+		if err := w.Copy(f); err != nil {
+			return nil, fail(422, "模板包文件无法读取")
+		}
+	}
+	for _, name := range []string{"previews/cover.jpg", "previews/caption.jpg", "previews/sample.mp4"} {
+		content, found := attachments[name]
+		if !found {
+			continue
+		}
+		f, err := w.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := f.Write(content); err != nil {
+			return nil, err
+		}
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // Composition holds shared locks on its enabled parts until this transaction commits.

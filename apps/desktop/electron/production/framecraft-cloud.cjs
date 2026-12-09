@@ -181,9 +181,11 @@ class FrameCraftCloud {
     }
 
     await fsp.mkdir(path.dirname(target), { recursive: true });
-    const stream = await this.api(`/v1/framecraft/file/${id}`, true, signal);
+    const response = await this.api(`/v1/framecraft/file/${id}`, true, signal);
     signal.throwIfAborted();
     this.assertOwner(owner);
+    const stream = response?.body === undefined ? response : response.body;
+    if (!stream) throw Error("云端模板包下载失败，服务器未返回文件内容");
 
     const tmp = `${target}.${randomUUID()}.tmp`;
     let total = 0;

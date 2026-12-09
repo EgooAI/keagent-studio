@@ -2414,6 +2414,9 @@ for (const destination of ["成套模板", "片段库"] as const) {
         body.match(/name="package"; filename="([^"]+)"/)?.[1] || "";
       expect(body).not.toContain('name="name"');
       expect(body).toContain('name="published"\r\n\r\nfalse');
+      expect(body.includes('name="caption.jpg"; filename="caption.jpg"')).toBe(
+        destination === "成套模板" && filename === names[1],
+      );
       calls.push(filename);
       if (filename === names[0]) await firstResponse;
       if (filename === names[1] && calls.length === 2)
@@ -2433,7 +2436,7 @@ for (const destination of ["成套模板", "片段库"] as const) {
       await page.getByRole("button", { name: "直接上传整套 .zip" }).click();
     }
     const dialog = page.getByRole("dialog");
-    const input = dialog.locator("input[type=file]");
+    const input = dialog.locator(".ant-upload-drag input[type=file]");
     const file = (name: string) => ({
       name,
       mimeType: "application/octet-stream",
@@ -2452,6 +2455,13 @@ for (const destination of ["成套模板", "片段库"] as const) {
       .getByRole("button")
       .click();
     await expect(items).toHaveCount(3);
+    if (destination === "成套模板") {
+      await items.nth(1).getByText("随包上传样板（可选）").click();
+      await items
+        .nth(1)
+        .getByLabel("字幕样板")
+        .setInputFiles(file("caption.jpg"));
+    }
     await dialog.getByRole("switch").click();
     await dialog.getByRole("button", { name: /^上\s*传$/ }).click();
     try {

@@ -34,6 +34,11 @@ import {
   type FactoryFrameCraftPackage,
 } from "./factoryClient";
 import { request } from "./panoramaClient";
+import {
+  FrameCraftTemplateSamples,
+  TemplateSampleCover,
+  useTemplateAttachments,
+} from "./FrameCraftTemplateSamples";
 import { useWorkspace } from "../lib/workspace";
 
 interface FrameCraftSchema {
@@ -119,6 +124,8 @@ export function FrameCraftLibrary({
   const { data: workspace } = useWorkspace();
 
   const [importing, setImporting] = useState(false);
+  const [samplePackage, setSamplePackage] =
+    useState<FrameCraftPackageItem | null>(null);
   const [testingPkg, setTestingPkg] = useState<FrameCraftPackageItem | null>(
     null,
   );
@@ -141,7 +148,7 @@ export function FrameCraftLibrary({
   const [generatingCopy, setGeneratingCopy] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [rendering, setRendering] = useState(false);
-  const [previewRes, setPreviewRes] = useState<{
+  const [materialPreview, setPreviewRes] = useState<{
     coverUrl?: string;
     frameUrl?: string;
     frames: number;
@@ -151,6 +158,35 @@ export function FrameCraftLibrary({
     null,
   );
 
+  const layoutPhoto = needsCoverImage ? coverPhoto?.path : undefined;
+  const attachments = useTemplateAttachments(testingPkg?.id);
+  const bundledCover = layoutPhoto ? undefined : attachments.data?.coverUrl;
+  const samplePreview = useQuery({
+    queryKey: ["framecraft-library-cover-example", testingPkg?.id, layoutPhoto],
+    queryFn: () =>
+      request<{ coverUrl: string; frameUrl?: string }>("framecraft-preview", {
+        packageId: testingPkg!.id,
+        coverOnly: true,
+        coverImagePath: layoutPhoto,
+        property: { community: "示例小区" },
+        copy: {
+          cover_title: "跟着镜头看户型",
+          cover_subtitle: "建面89㎡ · 两室一厅",
+        },
+      }),
+    enabled:
+      !!testingPkg &&
+      frameCraftHasCover(testingPkg) &&
+      attachments.isSuccess &&
+      !bundledCover,
+    staleTime: 120_000,
+    retry: false,
+  });
+  const previewRes =
+    materialPreview ??
+    (bundledCover
+      ? { coverUrl: bundledCover, frameUrl: undefined }
+      : samplePreview.data);
   const statusQuery = useQuery({
     queryKey: ["framecraft-status"],
     queryFn: () => request<FrameCraftStatus>("framecraft-status", {}),
@@ -250,6 +286,7 @@ export function FrameCraftLibrary({
       } | null>("framecraft-pick-cover", {});
       if (picked) {
         setCoverPhoto(picked);
+        setPreviewRes(null);
         message.success(`已选择封面底图：${picked.name}`);
       }
     } catch (error) {
@@ -315,10 +352,6 @@ export function FrameCraftLibrary({
 
   const handlePreview = async () => {
     if (!testingPkg) return;
-    if (needsCoverImage && !coverPhoto) {
-      message.warning("请先点击「选择封面底图」传入一张封面照片");
-      return;
-    }
     setPreviewing(true);
     try {
       const res = await request<{
@@ -326,7 +359,10 @@ export function FrameCraftLibrary({
         frameUrl?: string;
         frames: number;
         fps: number;
-      }>("framecraft-preview", buildRequestPayload());
+      }>("framecraft-preview", {
+        ...buildRequestPayload(),
+        coverOnly: needsCoverImage && !coverPhoto,
+      });
       setPreviewRes(res);
       message.success("画面预览已生成");
     } catch (error) {
@@ -476,6 +512,16 @@ export function FrameCraftLibrary({
                 }
                 actions={[
                   <Button
+                    key="samples"
+                    type="link"
+                    size="small"
+                    icon={<Eye size={13} />}
+                    disabled={!runtime?.available}
+                    onClick={() => setSamplePackage(pkg)}
+                  >
+                    查看样板
+                  </Button>,
+                  <Button
                     key="test"
                     type="link"
                     size="small"
@@ -621,6 +667,26 @@ export function FrameCraftLibrary({
           </div>
         </div>
       )}
+
+      <Modal
+        open={!!samplePackage}
+        title={samplePackage?.name}
+        footer={null}
+        onCancel={() => setSamplePackage(null)}
+        destroyOnHidden
+      >
+        {samplePackage && (
+          <FrameCraftTemplateSamples
+            key={samplePackage.id}
+            packageId={samplePackage.id}
+          >
+            <TemplateSampleCover
+              packageId={samplePackage.id}
+              hasCover={frameCraftHasCover(samplePackage)}
+            />
+          </FrameCraftTemplateSamples>
+        )}
+      </Modal>
 
       <Modal
         open={Boolean(testingPkg)}
@@ -834,6 +900,25 @@ export function FrameCraftLibrary({
               </Button>
             </Space>
 
+            {!materialPreview && samplePreview.isFetching && (
+              <span>正在生成封面预览…</span>
+            )}
+            {!materialPreview && samplePreview.isError && (
+              <Alert
+                type="warning"
+                showIcon
+                title="封面预览生成失败"
+                description={samplePreview.error.message}
+                action={
+                  <Button
+                    size="small"
+                    onClick={() => void samplePreview.refetch()}
+                  >
+                    重试
+                  </Button>
+                }
+              />
+            )}
             {previewRes && (previewRes.coverUrl || previewRes.frameUrl) && (
               <div
                 style={{
@@ -846,7 +931,18 @@ export function FrameCraftLibrary({
                 }}
               >
                 {previewRes.coverUrl && (
-                  <Card size="small" title="封面预览">
+                  <Card
+                    size="small"
+                    title={
+                      !materialPreview && bundledCover
+                        ? "模板自带封面样板"
+                        : (!materialPreview ||
+                              (needsCoverImage && !coverPhoto)) &&
+                            !layoutPhoto
+                          ? "封面预览（示例底图）"
+                          : "封面预览"
+                    }
+                  >
                     <img
                       src={previewRes.coverUrl}
                       alt="封面预览"

@@ -31,7 +31,6 @@ import {
   frameCraftCanvas,
   frameCraftHasCover,
   frameCraftNeedsCoverImage,
-  frameCraftAutoCoverHint,
   frameCraftHasEnding,
   frameCraftNeedsOpening,
   matchesMix,
@@ -46,6 +45,10 @@ import {
 } from "../factoryClient";
 import { request } from "../panoramaClient";
 import { OpeningCaptions } from "../OpeningCaptions";
+import {
+  FrameCraftTemplateSamples,
+  useTemplateAttachments,
+} from "../FrameCraftTemplateSamples";
 import { isVrImporting, vrStatusQuery } from "../../lib/propertyVr";
 
 function bundleThumb(library: FactoryLibrary, bundle: FactoryBundle) {
@@ -187,38 +190,69 @@ export function StudioConfigStep({
   const hasRealShot =
     !usingFrameCraft && !isFrameOnly && !!property && !!sceneIds?.length;
 
+  const previewPhoto = needsCoverImage ? framecraftCoverPhoto?.path : undefined;
+  const attachments = useTemplateAttachments(
+    usingFrameCraft ? activeFrameCraft?.id : undefined,
+  );
+  const bundledCover = previewPhoto ? undefined : attachments.data?.coverUrl;
+  const [imageSize, setImageSize] = useState<{
+    src: string;
+    width_px: number;
+    height_px: number;
+  }>();
+  const previewProperty = {
+    community: property?.community || property?.title || "示例小区",
+    areaSqm: property?.areaSqm,
+    layout: property?.layout,
+    priceCents: property?.priceCents,
+    sellingPoints: property?.sellingPoints,
+  };
+  const previewCopy = {
+    cover_title: previewReason || "跟着镜头看户型",
+    cover_subtitle:
+      [property?.areaSqm && `建面${property.areaSqm}㎡`, property?.layout]
+        .filter(Boolean)
+        .join(" · ") || "房源实景带看",
+  };
   const fcCoverPreviewQuery = useQuery({
     queryKey: [
-      "framecraft-live-cover-preview",
+      "framecraft-cover-layout",
       activeFrameCraft?.id,
-      framecraftCoverPhoto?.path,
-      property?.id,
+      previewPhoto,
+      previewProperty,
+      previewCopy,
     ],
     queryFn: () =>
-      request<{ coverUrl?: string; frameUrl?: string }>("framecraft-preview", {
+      request<{
+        coverUrl: string;
+        coverCanvas?: { width_px: number; height_px: number };
+      }>("framecraft-preview", {
         packageId: activeFrameCraft!.id,
-        propertyId: property?.id,
-        property: property
-          ? {
-              title: property.title,
-              community: property.community,
-              layout: property.layout,
-              areaSqm: property.areaSqm,
-              priceCents: property.priceCents,
-              sellingPoints: property.sellingPoints,
-            }
-          : undefined,
-        coverImagePath: framecraftCoverPhoto!.path,
+        property: previewProperty,
+        copy: previewCopy,
+        coverImagePath: previewPhoto,
         coverOnly: true,
       }),
     enabled:
       usingFrameCraft &&
       !!activeFrameCraft &&
-      needsCoverImage &&
-      !!framecraftCoverPhoto?.path,
+      fcHasCover &&
+      attachments.isSuccess &&
+      !bundledCover,
     staleTime: 120_000,
     retry: false,
   });
+  const previewCanvas =
+    bundledCover && imageSize?.src === bundledCover
+      ? imageSize
+      : fcCoverPreviewQuery.data?.coverCanvas;
+  const fcCoverCanvas =
+    previewCanvas && activeFrameCraft
+      ? frameCraftCanvas({
+          ...activeFrameCraft,
+          schema: { canvas: previewCanvas },
+        })
+      : fcCanvas;
 
   const vrStatus = useQuery({
     ...vrStatusQuery(property?.id || "", false),
@@ -269,17 +303,17 @@ export function StudioConfigStep({
   const renderPoster = (large = false) => {
     if (usingFrameCraft) {
       const renderedCoverUrl =
-        fcCoverPreviewQuery.data?.coverUrl || framecraftCoverPhoto?.url;
+        bundledCover || fcCoverPreviewQuery.data?.coverUrl;
       return (
         <div
-          className={`cover-render-poster${landscape ? " is-landscape" : ""}${large ? " is-large" : ""}`}
+          className={`cover-render-poster${fcCoverCanvas?.landscape ? " is-landscape" : ""}${large ? " is-large" : ""}`}
           style={{
-            aspectRatio: fcCanvas
-              ? `${fcCanvas.width} / ${fcCanvas.height}`
-              : "auto",
+            aspectRatio: fcCoverCanvas
+              ? `${fcCoverCanvas.width} / ${fcCoverCanvas.height}`
+              : undefined,
           }}
         >
-          {!needsCoverImage ? (
+          {!renderedCoverUrl ? (
             <div
               className="wizard-view-loading"
               style={{
@@ -288,45 +322,50 @@ export function StudioConfigStep({
                 gap: 8,
                 padding: 16,
                 textAlign: "center",
-                background:
-                  "radial-gradient(circle at 50% 30%, #1e293b 0%, #060913 100%)",
+                color: "#fff",
               }}
             >
-              <span style={{ fontSize: 12, color: "rgba(255,255,255,0.85)" }}>
-                {fcHasCover
-                  ? frameCraftAutoCoverHint(activeFrameCraft)
-                  : "当前模板不包含单独封面"}
-              </span>
-            </div>
-          ) : !renderedCoverUrl ? (
-            <div
-              className="wizard-view-loading"
-              style={{
-                height: "100%",
-                flexDirection: "column",
-                gap: 10,
-                padding: 16,
-                textAlign: "center",
-                background:
-                  "radial-gradient(circle at 50% 30%, #1e293b 0%, #060913 100%)",
-              }}
-            >
-              <Picture size={28} color="rgba(255,255,255,0.65)" />
-              <span style={{ fontSize: 12, color: "rgba(255,255,255,0.85)" }}>
-                请先在左侧选择一张封面底图
-              </span>
-              <Button
-                size="small"
-                type="primary"
-                disabled={disabled}
-                onClick={onPickFrameCraftCover}
-              >
-                选择封面底图
-              </Button>
+              {!fcHasCover ? (
+                "当前模板不包含单独封面"
+              ) : fcCoverPreviewQuery.isError ? (
+                <>
+                  <span>
+                    {fcCoverPreviewQuery.error.message || "封面预览生成失败"}
+                  </span>
+                  <Button
+                    size="small"
+                    onClick={() => void fcCoverPreviewQuery.refetch()}
+                  >
+                    重试封面预览
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Spin size="small" />
+                  <span>正在合成封面预览…</span>
+                </>
+              )}
             </div>
           ) : (
             <>
-              <img src={renderedCoverUrl} alt="新版封面渲染预览" />
+              <img
+                src={renderedCoverUrl}
+                alt="新版封面渲染预览"
+                style={{ objectFit: "contain" }}
+                onLoad={
+                  bundledCover
+                    ? (event) => {
+                        const { naturalWidth, naturalHeight } =
+                          event.currentTarget;
+                        setImageSize({
+                          src: bundledCover,
+                          width_px: naturalWidth,
+                          height_px: naturalHeight,
+                        });
+                      }
+                    : undefined
+                }
+              />
               {fcCoverPreviewQuery.isFetching && (
                 <div
                   style={{
@@ -346,7 +385,7 @@ export function StudioConfigStep({
                   <Spin size="small" /> 正在合成封面预览…
                 </div>
               )}
-              {showSafeZone && !landscape && (
+              {showSafeZone && !fcCoverCanvas?.landscape && (
                 <div
                   aria-hidden="true"
                   style={{
@@ -920,60 +959,73 @@ export function StudioConfigStep({
         {/* 右侧：粘性实景封面准备渲染预览台 */}
         <aside className="wizard-config-preview">
           <div className="cover-stage-card">
-            <div className="cover-stage-header">
-              <strong>封面效果预览</strong>
-              <Button
-                data-diag="ui.StudioConfigStep.单独精看"
-                size="small"
-                icon={<Expand size={13} />}
-                onClick={() => setZoomCover(true)}
-              >
-                放大查看
-              </Button>
-            </div>
-            {!usingFrameCraft && (
-              <div style={{ marginBottom: 10 }}>
-                <Segmented
-                  block
+            <FrameCraftTemplateSamples
+              key={activeFrameCraft?.id}
+              packageId={usingFrameCraft ? activeFrameCraft?.id : undefined}
+            >
+              <div className="cover-stage-header">
+                <strong>
+                  {bundledCover
+                    ? "模板自带封面样板"
+                    : usingFrameCraft && fcHasCover && !previewPhoto
+                      ? "封面效果预览（示例底图）"
+                      : "封面效果预览"}
+                </strong>
+                <Button
+                  data-diag="ui.StudioConfigStep.单独精看"
                   size="small"
-                  value={backdropMode}
-                  onChange={(val) =>
-                    setBackdropMode(val as "real" | "contrast")
-                  }
-                  options={[
-                    { label: "实景底图", value: "real" },
-                    { label: "深色背景（方便核对文字）", value: "contrast" },
-                  ]}
-                />
-              </div>
-            )}
-            <div className="cover-stage-frame-wrap">{renderPoster(false)}</div>
-            <div className="cover-stage-caption">
-              <span>
-                {usingFrameCraft
-                  ? fcCanvas
-                    ? `${fcCanvas.ratio} · ${fcCanvas.width}×${fcCanvas.height}`
-                    : "比例待识别"
-                  : `${ratio} · ${editPart?.config?.resolution || "1080p"}`}
-              </span>
-              <Tooltip title="开启后可参考防遮挡框线，避免封面文字被抖音/视频号底部按钮遮挡">
-                <label
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    cursor: "pointer",
-                  }}
+                  icon={<Expand size={13} />}
+                  onClick={() => setZoomCover(true)}
                 >
-                  <span>防遮挡参考线</span>
-                  <Switch
+                  放大查看
+                </Button>
+              </div>
+              {!usingFrameCraft && (
+                <div style={{ marginBottom: 10 }}>
+                  <Segmented
+                    block
                     size="small"
-                    checked={showSafeZone}
-                    onChange={setShowSafeZone}
+                    value={backdropMode}
+                    onChange={(val) =>
+                      setBackdropMode(val as "real" | "contrast")
+                    }
+                    options={[
+                      { label: "实景底图", value: "real" },
+                      { label: "深色背景（方便核对文字）", value: "contrast" },
+                    ]}
                   />
-                </label>
-              </Tooltip>
-            </div>
+                </div>
+              )}
+              <div className="cover-stage-frame-wrap">
+                {renderPoster(false)}
+              </div>
+              <div className="cover-stage-caption">
+                <span>
+                  {usingFrameCraft
+                    ? fcCoverCanvas
+                      ? `${fcCoverCanvas.ratio} · ${fcCoverCanvas.width}×${fcCoverCanvas.height}`
+                      : "比例待识别"
+                    : `${ratio} · ${editPart?.config?.resolution || "1080p"}`}
+                </span>
+                <Tooltip title="开启后可参考防遮挡框线，避免封面文字被抖音/视频号底部按钮遮挡">
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span>防遮挡参考线</span>
+                    <Switch
+                      size="small"
+                      checked={showSafeZone}
+                      onChange={setShowSafeZone}
+                    />
+                  </label>
+                </Tooltip>
+              </div>
+            </FrameCraftTemplateSamples>
             <p className="muted" style={{ margin: "10px 0 0", fontSize: 12 }}>
               点击下一步生成文案后，可统一核对每一行标题与口播字数，确认无误再开始制作。
             </p>

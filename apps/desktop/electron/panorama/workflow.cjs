@@ -25,6 +25,10 @@ const { coverHooks } = require("../production/cover-hooks.mjs");
 const templateLibrary = require("../production/templates.cjs");
 const factory = require("../production/factory.cjs");
 const framecraft = require("../production/framecraft.cjs");
+const {
+  renderSamples,
+  attachedSamples,
+} = require("../production/framecraft-samples.cjs");
 const framecraftPackages = require("../production/framecraft-packages.cjs");
 const spatialSource = require("../production/spatial-source.cjs");
 const spatialRender = require("../production/spatial-render.cjs");
@@ -3113,6 +3117,12 @@ class PanoramaWorkflow {
       return music.file(this.root, this.directory(owner), relative.slice(6));
     domain.ensure(
       /^assets\/[a-f0-9]{64}\.(jpg|png)$/.test(relative) ||
+        /^framecraft\/samples\/[a-f0-9]{64}\/(sample\.mp4|caption\.jpg)$/.test(
+          relative,
+        ) ||
+        /^framecraft\/attachments\/[a-f0-9]{64}\/(sample\.mp4|cover\.jpg|caption\.jpg)$/.test(
+          relative,
+        ) ||
         /^cache\/spatial-[a-f0-9]{64}\.mp4$/.test(relative) ||
         /^cache\/frame-[a-f0-9]{64}\.jpg$/.test(relative) ||
         /^opening\/[a-f0-9]{64}\.mp4$/.test(relative) ||
@@ -3295,7 +3305,7 @@ class PanoramaWorkflow {
       await fsp.copyFile(src, dest);
       return { canceled: false, path: dest };
     }
-    if (action === "preview" || action === "render") {
+    if (["preview", "render", "samples", "attached-samples"].includes(action)) {
       if (action === "render" && input.packageId?.startsWith("fc-")) {
         const published = await this.framecraftCloud?.list(owner, true);
         assertCurrent();
@@ -3312,6 +3322,60 @@ class PanoramaWorkflow {
           !Object.keys(input.parts || {}).length,
         "仅支持预览或执行成套全流程模板包",
       );
+      if (action === "samples" || action === "attached-samples") {
+        const controller = new AbortController();
+        this.previews.add(controller);
+        try {
+          if (action === "attached-samples") {
+            const attached = await attachedSamples(dir, pkg, controller.signal);
+            assertCurrent();
+            return Object.fromEntries(
+              Object.entries(attached).map(([key, relative]) => [
+                key,
+                this.url(owner, relative),
+              ]),
+            );
+          }
+          const samples = await renderSamples(
+            dir,
+            pkg,
+            path.resolve(this.sampleRoot, ".."),
+            controller.signal,
+          );
+          assertCurrent();
+          return {
+            videoUrl: this.url(owner, samples.video),
+            captionUrl: samples.caption
+              ? this.url(owner, samples.caption)
+              : null,
+          };
+        } finally {
+          this.previews.delete(controller);
+        }
+      }
+      if (action === "preview" && input.coverOnly) {
+        const chosenPhoto =
+          !framecraft.usesTimelineCover(pkg.schema) && input.coverImagePath;
+        const imageFile = chosenPhoto
+          ? await framecraft.ownedCoverFile(dir, chosenPhoto)
+          : path.resolve(this.sampleRoot, "..", "interior-1.jpg");
+        domain.ensure(imageFile, "请重新选择封面底图");
+        const controller = new AbortController();
+        this.previews.add(controller);
+        try {
+          const layout = await framecraft.previewCoverLayout(
+            pkg,
+            imageFile,
+            input.property,
+            input.copy,
+            controller.signal,
+          );
+          assertCurrent();
+          return layout;
+        } finally {
+          this.previews.delete(controller);
+        }
+      }
       let scenes = [];
       let property = input.property || {};
       if (input.propertyId) {
@@ -3372,10 +3436,7 @@ class PanoramaWorkflow {
             pkg.packagePath,
             payload,
             {
-              key:
-                input.coverOnly && !framecraft.usesTimelineCover(pkg.schema)
-                  ? pkg.schema?.parts?.cover || pkg.key
-                  : pkg.key,
+              key: pkg.key,
               frame: input.frame ?? 0,
               outCover,
               outFrame,

@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/jpeg"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -104,6 +106,48 @@ func TestFrameCraftInspect(t *testing.T) {
 	}
 	if _, err := inspectFrameCraftPackage(bomb.Bytes(), ".zip"); !errors.Is(err, fail(413, "模板包解压后不能超过 100 MB")) {
 		t.Fatal("expanded size limit", err)
+	}
+}
+
+func TestFrameCraftOptionalPreviews(t *testing.T) {
+	var photo bytes.Buffer
+	if err := jpeg.Encode(&photo, image.NewGray(image.Rect(0, 0, 2, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"pack.yaml": frameCraftTestManifest, "previews/caption.jpg": photo.String()}
+	p, err := inspectFrameCraftPackage(frameCraftTestZip(t, files), ".zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta struct{ Previews []string }
+	if err := json.Unmarshal(p.Metadata, &meta); err != nil || !slices.Equal(meta.Previews, []string{"caption.jpg"}) {
+		t.Fatal(meta, err)
+	}
+	base := frameCraftTestZip(t, files)
+	attachments := map[string][]byte{"previews/cover.jpg": photo.Bytes()}
+	updated, err := frameCraftAttachPreviews(base, attachments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := frameCraftAttachPreviews(base, attachments)
+	if err != nil || !bytes.Equal(updated, second) {
+		t.Fatal("retry changed the package", err)
+	}
+	replaced, err := frameCraftAttachPreviews(updated, attachments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err = inspectFrameCraftPackage(replaced, ".zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(p.Metadata, &meta); err != nil || len(meta.Previews) != 2 ||
+		!slices.Contains(meta.Previews, "caption.jpg") || !slices.Contains(meta.Previews, "cover.jpg") {
+		t.Fatal(meta, err)
+	}
+	files["previews/sample.mp4"] = "invalid video"
+	if _, err := inspectFrameCraftPackage(frameCraftTestZip(t, files), ".zip"); err == nil {
+		t.Fatal("invalid video accepted")
 	}
 }
 

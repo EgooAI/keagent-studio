@@ -34,7 +34,7 @@ env:
   KEAGENT_SENTRY_ENVIRONMENT: production
   SENTRY_ORG: actify-uc
   SENTRY_PROJECT: wendujia-desktop
-  FRAMECRAFT_REF: 1f68fba6a0cd046958abeb04d0b458e8ce199364
+  FRAMECRAFT_REF: 670d74f8ed8e577cbc05d0bc1c6f5597ca8773cd
   VITE_API_MODE: live
 
 jobs:

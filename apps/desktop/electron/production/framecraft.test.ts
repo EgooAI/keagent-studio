@@ -525,6 +525,94 @@ describe("FrameCraft desktop integration", () => {
     expect(schema.copy_plan.cover.bound_copy_keys).toContain("cover_subtitle");
   }, 30_000);
 
+  it.each([1, 2])(
+    "renders an agent opening with %i synthesized narration segments from the desktop cache",
+    async (count) => {
+      const root = makeRoot();
+      const cache = path.join(root, "cache");
+      const jobDir = path.join(root, "job");
+      fs.mkdirSync(cache);
+      fs.mkdirSync(jobDir);
+      const segments = ["走进客厅。", "看看窗边的采光。"]
+        .slice(0, count)
+        .map((text, i) => ({ id: String(i), kind: "narration", text }));
+      const config = {
+        ttsProvider: "personal",
+        voice: "test",
+        rate: 1.02,
+        language: "zh-CN",
+      };
+      const signal = new AbortController().signal;
+      const pcm = Buffer.alloc(24000).toString("base64");
+      const audio = await Promise.all(
+        segments.map((segment) =>
+          media.synthesize(segment, config, cache, signal, async () => ({
+            pcm,
+          })),
+        ),
+      );
+      const pkg = path.resolve(
+        "output/framecraft-templates/wendujia-agent-opening.zip",
+      );
+      const schema = await framecraft.inspectPackage(pkg);
+      const result = await framecraft.renderJobWithFrameCraft({
+        packagePath: pkg,
+        key: schema.key,
+        jobDir,
+        ownerDir: root,
+        signal,
+        audio: [{ kind: "opening", audio: "opening.wav" }, ...audio],
+        openingVideoPath: path.resolve(
+          "apps/desktop/public/media/template-samples/opening.mp4",
+        ),
+        job: {
+          property: { community: "示例小区", areaSqm: 89, layout: "两室一厅" },
+          config: {
+            ...config,
+            openingCaptions: [{ start: 0, end: 1, text: "一起看房。" }],
+          },
+          coverReason: "看看窗边的采光",
+          templateSnapshot: { schema },
+          segments,
+          scenes: [
+            {
+              id: "room",
+              room: "客厅",
+              panorama: path.resolve(
+                "apps/desktop/public/media/panoramas/lebombo.jpg",
+              ),
+            },
+          ],
+        },
+      });
+      expect(result.duration).toBeGreaterThan(2);
+      const renderedVoice = path.join(jobDir, "narration.wav");
+      const seconds = Number(
+        execFileSync(
+          framecraft.resolveMediaTools().ffprobe,
+          [
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+            renderedVoice,
+          ],
+          { encoding: "utf8" },
+        ).trim(),
+      );
+      expect(seconds).toBeCloseTo(
+        audio.reduce((sum, segment) => sum + segment.duration, 0),
+        2,
+      );
+      expect(fs.statSync(path.join(jobDir, "final.mp4")).size).toBeGreaterThan(
+        5000,
+      );
+    },
+    60_000,
+  );
+
   it("renders standalone cover and full pack with explicit cover image and progress events", async () => {
     const root = makeRoot();
     const pkgPath = path.resolve(
@@ -686,8 +774,103 @@ describe("FrameCraft desktop integration", () => {
         copy: { cover_title: "采光客厅", cover_subtitle: "南北通透" },
       },
     );
-    expect(manualPreview.coverUrl).toMatch(/cover\.jpg$/);
+    expect(manualPreview.coverUrl).toMatch(/^data:image\/jpeg;base64,/);
     expect(manualPreview.frameUrl).toBeUndefined();
+
+    const automatic = await workflow.handle("user-1", "framecraft-import", {
+      filePath: path.resolve(
+        "output/framecraft-templates/wendujia-short-tour.zip",
+      ),
+    });
+    const example = await workflow.handle("user-1", "framecraft-preview", {
+      packageId: automatic.id,
+      coverOnly: true,
+      copy: { cover_title: "三行房源封面", cover_subtitle: "示例户型" },
+      property: { community: "示例小区" },
+    });
+    const jpeg = Buffer.from(example.coverUrl.split(",")[1], "base64");
+    expect(jpeg.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    expect(jpeg.length).toBeGreaterThan(5_000);
+    expect(example.frames).toBe(0);
+    expect(example.coverCanvas).toMatchObject({
+      width_px: 1080,
+      height_px: 1920,
+    });
+    const getSamples = () =>
+      workflow.handle("user-1", "framecraft-samples", {
+        packageId: automatic.id,
+      });
+    const [samples, duplicate] = await Promise.all([
+      getSamples(),
+      getSamples(),
+    ]);
+    expect(duplicate).toEqual(samples);
+    const captionFile = workflow.mediaFile(
+      "user-1",
+      new URL(samples.captionUrl),
+    );
+    expect(fs.readFileSync(captionFile).subarray(0, 2)).toEqual(
+      Buffer.from([0xff, 0xd8]),
+    );
+    const videoFile = workflow.mediaFile("user-1", new URL(samples.videoUrl));
+    const probe = JSON.parse(
+      execFileSync(
+        framecraft.resolveMediaTools().ffprobe,
+        ["-v", "error", "-show_streams", "-of", "json", videoFile],
+        { encoding: "utf8" },
+      ),
+    );
+    expect(
+      probe.streams.map((s: { codec_name: string }) => s.codec_name),
+    ).toEqual(expect.arrayContaining(["h264", "aac"]));
+    const modified = fs.statSync(videoFile).mtimeMs;
+    expect(await getSamples()).toEqual(samples);
+    expect(fs.statSync(videoFile).mtimeMs).toBe(modified);
+    expect(() =>
+      workflow.mediaFile("user-2", new URL(samples.videoUrl)),
+    ).toThrow();
+    const attachments = (packageId: string) =>
+      workflow.handle("user-1", "framecraft-attached-samples", { packageId });
+    expect(await attachments(automatic.id)).toEqual({});
+    const packaged = path.join(root, "with-samples.zip");
+    const runtime = framecraft.resolveRuntime();
+    const mediaTools = framecraft.resolveMediaTools();
+    execFileSync(
+      runtime.command,
+      [
+        ...runtime.prefixArgs,
+        "attach-previews",
+        "--package",
+        pkgPath,
+        "--out",
+        packaged,
+        "--cover",
+        sampleCover,
+        "--sample",
+        videoFile,
+      ],
+      {
+        env: {
+          ...process.env,
+          FFPROBE_PATH: mediaTools.ffprobe,
+          FFMPEG_PATH: mediaTools.ffmpeg,
+        },
+      },
+    );
+    const bundled = await workflow.handle("user-1", "framecraft-import", {
+      filePath: packaged,
+    });
+    const supplied = await attachments(bundled.id);
+    expect(Object.keys(supplied).sort()).toEqual(["coverUrl", "videoUrl"]);
+    expect(
+      fs.readFileSync(workflow.mediaFile("user-1", new URL(supplied.videoUrl))),
+    ).toEqual(fs.readFileSync(videoFile));
+    expect(
+      fs.readFileSync(workflow.mediaFile("user-1", new URL(supplied.coverUrl))),
+    ).toEqual(fs.readFileSync(sampleCover));
+    expect(
+      (await workflow.handle("user-1", "framecraft-status", {})).renders,
+    ).toHaveLength(0);
 
     const removed = await workflow.handle("user-1", "framecraft-remove", {
       id: imported.id,
@@ -700,7 +883,36 @@ describe("FrameCraft desktop integration", () => {
         )
       ).some((p: { id: string }) => p.id === imported.id),
     ).toBe(false);
-  }, 45_000);
+  }, 90_000);
+
+  it("shares the first download, reuses a verified package across restarts and repairs a damaged cache", async () => {
+    const { workflow, row, api } = cloudQueueFixture();
+    const owner = workflow.owner("user-queue");
+    const newClient = () => new FrameCraftCloud(workflow, api, () => {});
+    const downloads = () =>
+      api.mock.calls.filter(([, binary]) => binary).length;
+    const client = newClient();
+    const [first, concurrent] = await Promise.all([
+      client.resolve(owner, row.id),
+      client.resolve(owner, row.id),
+    ]);
+    expect(first).toBe(concurrent);
+    expect(downloads()).toBe(1);
+    const restarted = newClient();
+    expect(await restarted.resolve(owner, row.id)).toBe(first);
+    expect(downloads()).toBe(1);
+    fs.writeFileSync(first, "incomplete");
+    await Promise.all([
+      restarted.resolve(owner, row.id),
+      restarted.resolve(owner, row.id),
+    ]);
+    expect(downloads()).toBe(2);
+    expect(
+      "fc-" +
+        createHash("sha256").update(fs.readFileSync(first)).digest("hex") +
+        ".zip",
+    ).toBe(row.id);
+  });
 
   it("syncs cloud FrameCraft packages with SHA-256 verification and invokes AI copy endpoint", async () => {
     const crypto = require("node:crypto");
@@ -751,7 +963,7 @@ describe("FrameCraft desktop integration", () => {
           ];
         }
         if (route === `/v1/framecraft/file/${cloudId}` && binary) {
-          return pkgBytes;
+          return new Response(new Uint8Array(pkgBytes));
         }
         throw new Error("Unexpected route: " + route);
       },
@@ -765,6 +977,20 @@ describe("FrameCraft desktop integration", () => {
     expect(cloudPkg).toBeTruthy();
     expect(cloudPkg.source).toBe("cloud");
     expect(cloudPkg.name).toBe("云端 · 短视频带看");
+    // A newly selected cloud package has no local file yet. The authenticated
+    // downloader returns a Fetch Response, including for packs without samples.
+    expect(
+      await workflow.handle("user-cloud", "framecraft-attached-samples", {
+        packageId: cloudId,
+      }),
+    ).toEqual({});
+    const poster = await workflow.handle("user-cloud", "framecraft-preview", {
+      packageId: cloudId,
+      coverOnly: true,
+      property: { community: "示例小区" },
+      copy: { cover_title: "看看客厅", cover_subtitle: "两室一厅" },
+    });
+    expect(poster.coverUrl).toMatch(/^data:image\/jpeg;base64,/);
 
     const aiCopy = await workflow.handle("user-cloud", "framecraft-ai-copy", {
       packageId: cloudId,

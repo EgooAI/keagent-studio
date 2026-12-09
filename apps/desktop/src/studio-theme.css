@@ -2246,3 +2246,23 @@
   cursor: pointer;
   padding: 2px 8px;
 }
+.template-sample-gallery {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.template-sample-media {
+  display: block;
+  width: 100%;
+  max-height: min(56vh, 540px);
+  object-fit: contain;
+  border-radius: 8px;
+  background: #10151d;
+}
+.template-sample-status {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 32px 16px;
+  text-align: center;
+}

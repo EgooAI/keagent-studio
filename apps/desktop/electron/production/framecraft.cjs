@@ -459,6 +459,53 @@ async function validatePackage(packagePath, payload, options = {}) {
   });
 }
 
+async function previewCoverLayout(pkg, imageFile, property, copy, signal) {
+  const payload = buildFrameCraftPayload({ property, copy });
+  // The native renderer cannot open a sample stored inside Electron's app.asar.
+  payload.input.cover_image = "background.jpg";
+  return withTempPayload(payload, undefined, async (payloadFile, scratch) => {
+    await fsp.copyFile(
+      imageFile,
+      path.join(scratch, payload.input.cover_image),
+    );
+    const output = path.join(scratch, "cover.jpg");
+    const result = await runCommand(
+      [
+        "preview-template",
+        "--cover-layout",
+        "--package",
+        pkg.packagePath,
+        "--payload",
+        payloadFile,
+        "--out-cover",
+        output,
+      ],
+      { cwd: scratch, signal, timeoutMs: 90_000 },
+    );
+    domain.ensure(result.cover_path, "当前模板没有可预览的封面");
+    const jpeg = await fsp.readFile(output);
+    return {
+      coverUrl: "data:image/jpeg;base64," + jpeg.toString("base64"),
+      coverCanvas: result.cover_canvas,
+      frames: 0,
+      fps: result.fps,
+    };
+  });
+}
+
+function extractPackagePreviews(packagePath, folder, signal) {
+  return runCommand(
+    [
+      "extract-previews",
+      "--package",
+      path.resolve(packagePath),
+      "--out-dir",
+      folder,
+    ],
+    { cwd: folder, signal, timeoutMs: 90_000 },
+  );
+}
+
 async function previewPackage(packagePath, payload, options = {}) {
   domain.ensure(isFile(packagePath), "找不到模板包文件");
   return withTempPayload(payload, options.workDir, async (payloadFile) => {
@@ -501,6 +548,8 @@ async function renderPackage(packagePath, payload, options = {}) {
       "--cancel-stdin",
     );
     if (options.outVideo) args.push("--out", path.resolve(options.outVideo));
+    if (options.outCaptionFrame)
+      args.push("--out-caption-frame", path.resolve(options.outCaptionFrame));
     if (options.outCover) args.push("--cover", path.resolve(options.outCover));
     if (options.outManifest)
       args.push("--manifest", path.resolve(options.outManifest));
@@ -652,18 +701,42 @@ function buildFrameCraftPayload({
   return payload;
 }
 
-async function resolveNarrationVoice(audio, jobDir, signal) {
+async function resolveNarrationVoice(audio, ownerDir, jobDir, signal) {
   const narrationSegments = (audio || []).filter(
-    (seg) => seg && seg.kind !== "opening" && seg.file,
+    (seg) => seg && seg.kind !== "opening",
   );
   if (!narrationSegments.length) return undefined;
 
   const narrationWav = path.join(jobDir, "narration.wav");
-  const files = narrationSegments.map((seg) => path.resolve(seg.file));
+  const files = narrationSegments.map((seg) => {
+    if (seg.audio) {
+      domain.ensure(
+        /^[a-z0-9-]+\.wav$/.test(seg.audio),
+        "正文配音缓存文件名无效",
+      );
+      return path.join(ownerDir, "cache", seg.audio);
+    }
+    domain.ensure(seg.file, "正文配音缺少音频文件，请重试任务");
+    return path.resolve(seg.file);
+  });
   if (files.length === 1) {
     await fsp.copyFile(files[0], narrationWav);
   } else {
-    await media.concatAudio(files, narrationWav, jobDir, signal);
+    // concatAudio accepts local WAV basenames. Stage each job separately so
+    // simultaneous renders cannot overwrite each other's FFmpeg concat list.
+    const scratch = await fsp.mkdtemp(path.join(jobDir, "narration-"));
+    try {
+      const names = [];
+      for (const [index, file] of files.entries()) {
+        signal?.throwIfAborted();
+        const name = `part-${index}.wav`;
+        await fsp.copyFile(file, path.join(scratch, name));
+        names.push(name);
+      }
+      await media.concatAudio(names, narrationWav, scratch, signal);
+    } finally {
+      await fsp.rm(scratch, { recursive: true, force: true });
+    }
   }
 
   let offset = 0;
@@ -774,7 +847,12 @@ async function renderJobWithFrameCraft({
   openingVideoPath,
   encoderMode,
 }) {
-  const voiceTrack = await resolveNarrationVoice(audio, jobDir, signal);
+  const voiceTrack = await resolveNarrationVoice(
+    audio,
+    ownerDir,
+    jobDir,
+    signal,
+  );
   const coverImagePath = await resolveExplicitCoverImage(
     job,
     ownerDir,
@@ -809,7 +887,8 @@ async function renderJobWithFrameCraft({
       ...(job.config?.framecraftCopy || {}),
       cover_title: coverTitle,
       cover_subtitle:
-        job.config?.framecraftCopy?.cover_subtitle || buildCoverSubtitle(job.property),
+        job.config?.framecraftCopy?.cover_subtitle ||
+        buildCoverSubtitle(job.property),
       body: bodyText || job.config?.framecraftCopy?.body || "",
     },
     inputs: job.config?.framecraftInputs,
@@ -862,6 +941,8 @@ module.exports = {
   inspectPackage,
   validatePackage,
   previewPackage,
+  previewCoverLayout,
+  extractPackagePreviews,
   renderPackage,
   buildFrameCraftPayload,
   buildVerifiedFacts,

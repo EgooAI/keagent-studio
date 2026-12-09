@@ -23,3 +23,5 @@ demo-property.mp4 由 interior-1.jpg 在本地生成，为九秒静音示例，�
 素材下载清单通过 Poly Haven 官方公共 API 核对，使用标识为 `KeAgentStudio-DevelopmentAssets/0.1`。当前仅使用已下载的静态文件，没有在产品内接入实时素材 API。素材来源：Poly Haven。
 
 开发样片的中文文案只描述已经核对过的画面，配音使用本机 Windows 中文系统音色；这不代表云端 TTS、声音克隆或数字人已接通。
+
+`template-samples/opening.mp4` 使用上列 `interior-2.jpg` 和本机合成的示例口播“一起看看这套房”。`template-samples/narration.wav` 是同一音色录制的正文“走进客厅，看看窗边的采光”，用于本地制作模板样片。

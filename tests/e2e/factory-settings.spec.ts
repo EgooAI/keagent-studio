@@ -591,6 +591,21 @@ async function fixture(
               };
             if (method === "panorama.framecraft-preview")
               return { coverUrl: "/media/interior-1.jpg" };
+            if (method === "panorama.framecraft-attached-samples")
+              return input.packageId === "fc-upload"
+                ? {
+                    coverUrl: "/media/interior-3.jpg",
+                    videoUrl: "/media/demo-property.mp4",
+                  }
+                : {};
+            if (method === "panorama.framecraft-samples")
+              return {
+                videoUrl: "/media/demo-property.mp4",
+                captionUrl:
+                  input.packageId === "fc-auto"
+                    ? "/media/interior-2.jpg"
+                    : null,
+              };
             if (method === "panorama.factory-catalog") {
               if (input?.cachedOnly && !cachedBundles) return null;
               if (cachedBundles && !input?.cachedOnly) await catalogReady;
@@ -1119,7 +1134,7 @@ test("新版模板目录刷新保留默认选择，草稿恢复封面底图和�
   ).toBeVisible();
 });
 
-test("自动取帧模板免选底图，切换到上传模板时恢复选图入口", async ({ page }) => {
+test("自动取帧模板显示封面样图，上传模板可在选图前预览", async ({ page }) => {
   await fixture(page, false, false, true);
   await page.addInitScript(() => {
     sessionStorage.setItem(
@@ -1155,15 +1170,69 @@ test("自动取帧模板免选底图，切换到上传模板时恢复选图入�
   });
   await expect(bundle(page, "三行自动封面")).toHaveClass(/is-selected/);
   await expect(choose).toHaveCount(0);
+  const poster = page
+    .locator(".wizard-config-preview")
+    .getByAltText("新版封面渲染预览");
+  await expect(poster).toBeVisible();
+  await expect
+    .poll(() =>
+      poster.evaluate((img) => (img as HTMLImageElement).naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await page.getByRole("button", { name: "放大查看" }).click();
   await expect(
-    page.getByText(/将从拼接好的原片开头自动取帧/).first(),
+    page.getByRole("dialog").getByAltText("新版封面渲染预览"),
   ).toBeVisible();
+  await page.getByRole("button", { name: "关闭预览" }).click();
+  const sampleCalls = () =>
+    page.evaluate(
+      () =>
+        (window as any).factorySettingsTest.calls.filter(
+          (c: { method: string }) => c.method === "panorama.framecraft-samples",
+        ).length,
+    );
+  expect(await sampleCalls()).toBe(0);
+  await page.getByText("字幕样板", { exact: true }).click();
+  await expect(page.getByAltText("样片中的字幕效果")).toBeVisible();
+  await page.getByText("样片视频", { exact: true }).click();
+  const video = page.locator("video[aria-label='样片视频']");
+  await expect(video).toBeVisible();
+  await expect
+    .poll(() => video.evaluate((el) => (el as HTMLVideoElement).videoWidth))
+    .toBeGreaterThan(0);
+  expect(await sampleCalls()).toBe(1);
   await bundle(page, "上传底图封面").click();
+  await expect(poster).toBeVisible();
+  await expect(poster).toHaveAttribute("src", "/media/interior-3.jpg");
+  await page.getByText("样片视频", { exact: true }).click();
+  await expect(video).toBeVisible();
+  expect(await sampleCalls()).toBe(1);
+  await page.getByText("字幕样板", { exact: true }).click();
+  await expect(page.getByText("这部样片中没有可见字幕")).toBeVisible();
+  await page.getByText("封面样板", { exact: true }).click();
   await choose.first().click();
+  await expect(poster).toHaveAttribute("src", "/media/interior-1.jpg");
   await expect(page.getByText("客厅底图.jpg", { exact: true })).toBeVisible();
   await bundle(page, "三行自动封面").click();
   await expect(page.getByText("客厅底图.jpg", { exact: true })).toHaveCount(0);
-  await expect(page.getByAltText("新版封面渲染预览")).toHaveCount(0);
+  await expect(poster).toBeVisible();
+  const calls = await page.evaluate(() =>
+    (window as any).factorySettingsTest.calls
+      .filter((c: any) => c.method === "panorama.framecraft-preview")
+      .map((c: any) => c.input),
+  );
+  expect(calls).toContainEqual(
+    expect.objectContaining({ packageId: "fc-auto", coverOnly: true }),
+  );
+  expect(
+    calls.some((c: any) => c.packageId === "fc-auto" && c.coverImagePath),
+  ).toBe(false);
+  expect(calls).toContainEqual(
+    expect.objectContaining({
+      packageId: "fc-upload",
+      coverImagePath: "fixture/cover.jpg",
+    }),
+  );
 });
 
 test("云端下架后阻止提交旧搭配，重新选择可用搭配后恢复", async ({ page }) => {
@@ -2649,7 +2718,9 @@ test("缺面 VR 的原图在制作素材可见，并保留重新获取入口", a
     });
   });
   await page.goto("/#/properties/user-property?tab=materials");
-  await expect(page.getByRole("img", { name: "拍摄点 3 · 左面" })).toBeVisible();
+  await expect(
+    page.getByRole("img", { name: "拍摄点 3 · 左面" }),
+  ).toBeVisible();
   await expect(
     page.getByText("已保留 1 张单方向原图", { exact: true }),
   ).toBeVisible();
@@ -2921,7 +2992,9 @@ test("贝壳未配置时可从正式房源导入切换到手动添加", async ({
   await fixture(page);
   await page.goto("/#/properties?import=1");
   const dialog = page.getByRole("dialog", { name: "从贝壳找房", exact: true });
-  await expect(dialog.getByRole("status")).toHaveText("暂未开通贝壳快速查询，请改用浏览器查询或手动添加。");
+  await expect(dialog.getByRole("status")).toHaveText(
+    "暂未开通贝壳快速查询，请改用浏览器查询或手动添加。",
+  );
   await expect(
     dialog.getByRole("button", { name: "开始模拟导入" }),
   ).toHaveCount(0);
