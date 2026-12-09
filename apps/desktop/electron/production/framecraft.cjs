@@ -656,9 +656,30 @@ async function resolveNarrationVoice(audio, jobDir, signal) {
   };
 }
 
+async function ownedCoverFile(ownerDir, rawCover) {
+  if (typeof rawCover !== "string" || !rawCover.trim()) return;
+  const covers = path.resolve(ownerDir, "framecraft", "covers") + path.sep;
+  const file = path.resolve(rawCover);
+  if (!file.startsWith(covers)) return;
+  try {
+    const realFile = await fsp.realpath(file);
+    const realOwner = await fsp.realpath(ownerDir);
+    const realCovers = path.join(realOwner, "framecraft", "covers") + path.sep;
+    if (realFile.startsWith(realCovers) && (await fsp.stat(realFile)).isFile())
+      return file;
+  } catch {
+    // A missing or inaccessible selection must be picked again.
+  }
+}
+
 async function resolveExplicitCoverImage(job, ownerDir, jobDir, signal) {
   const configured = job.config?.framecraftCoverImage;
-  if (configured && isFile(configured)) return path.resolve(configured);
+  if (configured || job.templateSnapshot?.framecraftHasCover) {
+    const file = await ownedCoverFile(ownerDir, configured);
+    domain.ensure(file, "封面底图已失效，请重新选择封面底图");
+    return file;
+  }
+  if (job.templateSnapshot?.framecraftHasCover === false) return;
 
   const chosenScene =
     job.scenes?.find((s) => s.id === job.config?.coverSceneId) ||
@@ -679,11 +700,11 @@ async function resolveExplicitCoverImage(job, ownerDir, jobDir, signal) {
     const panoFile = path.join(ownerDir, "assets", chosenScene.asset);
     if (isFile(panoFile)) {
       const dataUrl = await media.previewCoverImage(
-        panoFile,
         ownerDir,
-        signal,
         chosenScene,
-        job.config,
+        job.config?.aspectRatio !== "16:9",
+        job.config?.design === "short-tour",
+        signal,
       );
       const base64 = dataUrl.replace(/^data:image\/\w+;base64,/, "");
       const outPath = path.join(jobDir, "cover-source.jpg");
@@ -725,6 +746,7 @@ async function renderJobWithFrameCraft({
   const coverTitle =
     job.coverReason ||
     job.config?.coverTitle ||
+    job.config?.framecraftCopy?.cover_title ||
     job.property?.sellingPoints?.[0] ||
     job.property?.title ||
     "";
@@ -740,10 +762,11 @@ async function renderJobWithFrameCraft({
     musicFile,
     spatialClips,
     copy: {
-      cover_title: coverTitle,
-      cover_subtitle: buildCoverSubtitle(job.property),
-      body: bodyText,
       ...(job.config?.framecraftCopy || {}),
+      cover_title: coverTitle,
+      cover_subtitle:
+        job.config?.framecraftCopy?.cover_subtitle || buildCoverSubtitle(job.property),
+      body: bodyText || job.config?.framecraftCopy?.body || "",
     },
     inputs: job.config?.framecraftInputs,
     params: job.config?.framecraftParams,
@@ -790,5 +813,6 @@ module.exports = {
   buildFrameCraftPayload,
   buildVerifiedFacts,
   buildCoverSubtitle,
+  ownedCoverFile,
   renderJobWithFrameCraft,
 };

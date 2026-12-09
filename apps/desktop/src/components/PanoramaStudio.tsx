@@ -55,12 +55,13 @@ import {
   BuiltinMusicPicker,
 } from "./MusicLibrary";
 import { FactoryTaskDetail } from "./FactoryResult";
-import { FrameCraftLibrary } from "./FrameCraftLibrary";
 import { StudioPropertyStep } from "./studio/StudioPropertyStep";
 import { StudioShotStep } from "./studio/StudioShotStep";
 import { StudioConfigStep } from "./studio/StudioConfigStep";
 import {
   factoryRequest,
+  frameCraftAsTemplate,
+  frameCraftHasCover,
   mixRequest,
   mixTemplate,
   partFor,
@@ -73,6 +74,7 @@ import {
   type FactoryCatalog,
   type FactoryBundle,
   type FactoryDetail,
+  type FactoryFrameCraftPackage,
   type FactoryIssue,
   type FactoryList,
   type FactoryOpeningClip,
@@ -81,6 +83,7 @@ import {
   type FactoryProperty,
   type FactoryRow,
   type FactoryTemplate,
+  type FrameCraftCoverPhoto,
 } from "./factoryClient";
 import { request } from "./panoramaClient";
 import "./video-factory.css";
@@ -222,9 +225,6 @@ function StudioWizard({ owner }: { owner: string }) {
   const navigate = useNavigate();
   const initialProperty = params.get("propertyId");
   const initialTaskId = params.get("taskId") || undefined;
-  const [studioMode, setStudioMode] = useState<"standard" | "framecraft">(() =>
-    params.get("engine") === "framecraft" ? "framecraft" : "standard",
-  );
 
   const [draft] = useState(() =>
     initialTaskId || initialProperty ? undefined : readDraft(owner),
@@ -267,6 +267,14 @@ function StudioWizard({ owner }: { owner: string }) {
   const [additionalMixes, setAdditionalMixes] = useState<string[]>(
     draft?.additionalMixes ?? [],
   );
+  const [templateSourceChoice, setTemplateSourceChoice] = useState<
+    "framecraft" | "legacy" | undefined
+  >(draft?.templateSource);
+  const [selectedFrameCraftId, setSelectedFrameCraftId] = useState<
+    string | undefined
+  >(draft?.framecraftPackageId);
+  const [framecraftCoverPhoto, setFramecraftCoverPhoto] =
+    useState<FrameCraftCoverPhoto | null>(null);
   const [knownProperties, setKnownProperties] = useState<
     Record<string, Pick<FactoryProperty, "id" | "title" | "propertyNumber">>
   >({});
@@ -459,6 +467,20 @@ function StudioWizard({ owner }: { owner: string }) {
   }, [defaults.data, catalog.data]);
 
   const library = catalog.data?.library;
+  const framecraftPackages = catalog.data?.framecraftPackages ?? [];
+  const hasFrameCraftPackages = framecraftPackages.length > 0;
+  const templateSource: "framecraft" | "legacy" =
+    templateSourceChoice ?? (hasFrameCraftPackages ? "framecraft" : "legacy");
+  const usingFrameCraft = templateSource === "framecraft";
+  const activeFrameCraftPackage = usingFrameCraft
+    ? framecraftPackages.find((pkg) => pkg.id === selectedFrameCraftId) ||
+      (!selectedFrameCraftId ? framecraftPackages[0] : undefined)
+    : undefined;
+  const selectedFrameCraftUnpublished =
+    usingFrameCraft &&
+    Boolean(selectedFrameCraftId) &&
+    !framecraftPackages.some((pkg) => pkg.id === selectedFrameCraftId);
+  const activeFrameCraftHasCover = frameCraftHasCover(activeFrameCraftPackage);
   const bundles = library
     ? [...library.recommended, ...library.personal].filter((bundle) =>
         mixTemplate(library.parts, bundle),
@@ -516,25 +538,63 @@ function StudioWizard({ owner }: { owner: string }) {
   const selectedAdditional = additionalBundles.filter((bundle) =>
     additionalMixes.includes(templateKey(bundle)),
   );
-  const selectedMixes = currentMix ? [currentMix, ...selectedAdditional] : [];
-  const templates = library
-    ? selectedMixes.flatMap((bundle) => {
+  const legacySelectedMixes = currentMix
+    ? [currentMix, ...selectedAdditional]
+    : [];
+  const legacyTemplates = library
+    ? legacySelectedMixes.flatMap((bundle) => {
         const t = mixTemplate(library.parts, bundle);
         return t ? [t] : [];
       })
     : catalog.data?.templates || [];
   const legacyAvailable = legacyTemplateIds.filter((key) =>
-    templates.some((template) => templateKey(template) === key),
+    legacyTemplates.some((template) => templateKey(template) === key),
   );
   const legacyFallback =
     !library && legacyTemplateIds.length && !legacyAvailable.length
-      ? templates.find(isOrdinaryShortTour)
+      ? legacyTemplates.find(isOrdinaryShortTour)
       : undefined;
-  const templateIds = library
-    ? templates.map(templateKey)
+  const legacySelectedIds = library
+    ? legacyTemplates.map(templateKey)
     : legacyFallback
       ? [templateKey(legacyFallback)]
       : legacyAvailable;
+
+  const fcTemplates = useMemo(
+    () =>
+      activeFrameCraftPackage
+        ? [frameCraftAsTemplate(activeFrameCraftPackage)]
+        : [],
+    [activeFrameCraftPackage],
+  );
+  const selectedMixes = usingFrameCraft ? [] : legacySelectedMixes;
+  const templates = usingFrameCraft ? fcTemplates : legacyTemplates;
+  const templateIds = usingFrameCraft
+    ? fcTemplates.map(templateKey)
+    : legacySelectedIds;
+
+  function selectFrameCraft(pkg: FactoryFrameCraftPackage) {
+    setTemplateSourceChoice("framecraft");
+    setSelectedFrameCraftId(pkg.id);
+    setExcluded(new Set());
+    setIssues([]);
+  }
+
+  async function pickFrameCraftCover() {
+    try {
+      const picked = await request<FrameCraftCoverPhoto | null>(
+        "framecraft-pick-cover",
+      );
+      if (picked) {
+        setFramecraftCoverPhoto(picked);
+        setIssues([]);
+      }
+    } catch (error) {
+      void message.error(
+        error instanceof Error ? error.message : "选择封面底图失败",
+      );
+    }
+  }
 
   function applyMix(mix: FactoryBundle) {
     if (
@@ -830,6 +890,8 @@ function StudioWizard({ owner }: { owner: string }) {
             legacyTemplateIds,
             chosenMix,
             additionalMixes,
+            templateSource: templateSourceChoice,
+            framecraftPackageId: selectedFrameCraftId,
             voiceId,
             musicId,
             musicVolume,
@@ -853,6 +915,8 @@ function StudioWizard({ owner }: { owner: string }) {
     legacyTemplateIds,
     chosenMix,
     additionalMixes,
+    templateSourceChoice,
+    selectedFrameCraftId,
     voiceId,
     musicId,
     musicVolume,
@@ -1014,6 +1078,9 @@ function StudioWizard({ owner }: { owner: string }) {
       );
       setChosenMix(undefined);
       setAdditionalMixes([]);
+      setTemplateSourceChoice(undefined);
+      setSelectedFrameCraftId(undefined);
+      setFramecraftCoverPhoto(null);
       setVoiceId(undefined);
       setMusicId("");
       setMusicVolume(15);
@@ -1073,18 +1140,34 @@ function StudioWizard({ owner }: { owner: string }) {
         version: row.templateVersion ?? "1",
       }),
     ]);
-    const parts = row.draft.templateSnapshot?.parts;
-    const mix =
-      setup?.mix ??
-      (parts && {
-        id: "free-mix",
-        name: "当前任务搭配",
-        version: "1.0.0",
-        parts,
-      });
-    setChosenMix(
-      mix ? { ...mix, name: mix.name || row.templateName } : undefined,
-    );
+    const fcPkgId =
+      config.framecraftPackageId ||
+      (config.templateId.startsWith("fc-") ? config.templateId : undefined);
+    if (fcPkgId) {
+      setTemplateSourceChoice("framecraft");
+      setSelectedFrameCraftId(fcPkgId);
+      const savedCover =
+        config.framecraftCoverImage || setup?.framecraftCoverImage;
+      if (savedCover && savedCover !== framecraftCoverPhoto?.path) {
+        const name = savedCover.split(/[\\/]/).pop() || "已选封面底图";
+        setFramecraftCoverPhoto({ path: savedCover, url: "", name });
+      }
+      setChosenMix(undefined);
+    } else {
+      setTemplateSourceChoice("legacy");
+      const parts = row.draft.templateSnapshot?.parts;
+      const mix =
+        setup?.mix ??
+        (parts && {
+          id: "free-mix",
+          name: "当前任务搭配",
+          version: "1.0.0",
+          parts,
+        });
+      setChosenMix(
+        mix ? { ...mix, name: mix.name || row.templateName } : undefined,
+      );
+    }
     setAdditionalMixes([]);
     setExcluded(new Set());
     setIssues([]);
@@ -1154,10 +1237,14 @@ function StudioWizard({ owner }: { owner: string }) {
           .fetchQuery(options)
           .catch(() => undefined);
     }
-    const mixes = library
-      ? selectedMixes
-          .filter((mix) => activeTemplateKeys.has(templateKey(mix)))
-          .map(mixRequest)
+    const mixes =
+      !usingFrameCraft && library
+        ? selectedMixes
+            .filter((mix) => activeTemplateKeys.has(templateKey(mix)))
+            .map(mixRequest)
+        : undefined;
+    const fcCoverPath = usingFrameCraft
+      ? framecraftCoverPhoto?.path
       : undefined;
     const submittedPairs = pairs.map((pair) => {
       const cr = previewReasons.get(pairKey(pair));
@@ -1169,6 +1256,7 @@ function StudioWizard({ owner }: { owner: string }) {
           : undefined;
       return {
         ...pair,
+        ...(fcCoverPath ? { framecraftCoverImage: fcCoverPath } : {}),
         ...(cr ? { coverReason: cr } : {}),
         ...(overrides || rate !== undefined
           ? {
@@ -1208,6 +1296,7 @@ function StudioWizard({ owner }: { owner: string }) {
       openingFit,
       backgroundMusic,
       mixes,
+      fcCoverPath,
       editingSetup,
       reviewEdits,
     ]);
@@ -1227,6 +1316,7 @@ function StudioWizard({ owner }: { owner: string }) {
         pairs: submittedPairs,
         pacePreset,
         ...(mixes ? { mixes } : {}),
+        ...(fcCoverPath ? { framecraftCoverImage: fcCoverPath } : {}),
         sceneIdsByProperty: selectedImages,
         voiceId,
         openingVideo: openingClipId,
@@ -1624,7 +1714,17 @@ function StudioWizard({ owner }: { owner: string }) {
     step3Blockers.push(text);
     blockerCodes.push(code);
   };
-  if (
+  if (usingFrameCraft) {
+    if (selectedFrameCraftUnpublished)
+      block(
+        "blocked_factory_template",
+        "所选模板包已下架，请重新选择其他上架模板",
+      );
+    else if (!activeFrameCraftPackage)
+      block("blocked_factory_template", "请先选择一个已上架的模板包");
+    else if (activeFrameCraftHasCover && !framecraftCoverPhoto?.path)
+      block("blocked_factory_template", "请先选择一张封面底图后再提交");
+  } else if (
     (!chosenMix && preferred?.unavailable) ||
     !chosenListed ||
     (library && currentMix && !mixTemplate(library.parts, currentMix))
@@ -1690,7 +1790,9 @@ function StudioWizard({ owner }: { owner: string }) {
     {
       step: 3,
       title: "导演配置",
-      sub: currentMix?.name || "模板与配音",
+      sub:
+        (usingFrameCraft ? activeFrameCraftPackage?.name : currentMix?.name) ||
+        "模板与配音",
       canJump:
         (propertyIds.length > 0 &&
           selectedPropertyCount === shotProperties.length &&
@@ -1753,18 +1855,6 @@ function StudioWizard({ owner }: { owner: string }) {
         description="专注视频创作：选房源 → 6 镜导播 → 风格与封面预演 → 统一限字核对 → 渲染与成片。"
         actions={
           <Space wrap>
-            {desktop && (
-              <Segmented
-                value={studioMode}
-                onChange={(val) =>
-                  setStudioMode(val as "standard" | "framecraft")
-                }
-                options={[
-                  { label: "标准带看向导", value: "standard" },
-                  { label: "FrameCraft 模板制作", value: "framecraft" },
-                ]}
-              />
-            )}
             <Button
               data-diag="ui.PanoramaStudio.作品与发布"
               icon={<Send size={15} />}
@@ -1789,10 +1879,6 @@ function StudioWizard({ owner }: { owner: string }) {
           description="网页预览模式仅用于查看房源与记录，视频选景、制作与封面合成需在 温度家 桌面客户端中完成。"
           action={<Link to="/properties">管理房源与素材</Link>}
         />
-      ) : studioMode === "framecraft" ? (
-        <section className="card" style={{ padding: 20 }}>
-          <FrameCraftLibrary embedded />
-        </section>
       ) : (
         <>
           {list.data?.storageError && (
@@ -1935,9 +2021,25 @@ function StudioWizard({ owner }: { owner: string }) {
                   />
                 )}
                 <StudioConfigStep
+                  framecraftPackages={framecraftPackages}
+                  templateSource={templateSource}
+                  onTemplateSourceChange={(next) => {
+                    setTemplateSourceChoice(next);
+                    setExcluded(new Set());
+                    setIssues([]);
+                  }}
+                  selectedFrameCraftId={activeFrameCraftPackage?.id}
+                  selectedFrameCraftUnpublished={selectedFrameCraftUnpublished}
+                  onSelectFrameCraft={selectFrameCraft}
+                  framecraftCoverPhoto={framecraftCoverPhoto}
+                  onPickFrameCraftCover={() => void pickFrameCraftCover()}
+                  onClearFrameCraftCover={() => {
+                    setFramecraftCoverPhoto(null);
+                    setIssues([]);
+                  }}
                   library={library}
-                  templates={templates}
-                  selectedTemplateIds={templateIds}
+                  templates={legacyTemplates}
+                  selectedTemplateIds={legacySelectedIds}
                   onLegacyTemplatesChange={(ids) => {
                     setTemplateIds(ids);
                     setIssues([]);

@@ -71,9 +71,11 @@ async function discoverBuiltins(signal) {
 
   const runtime = framecraft.resolveRuntime();
   const items = [];
+  let hadFailure = false;
   for (const entry of files) {
     const id = `builtin:${path.basename(entry.filename, path.extname(entry.filename))}`;
     if (!runtime) {
+      hadFailure = true;
       items.push({
         id,
         builtin: true,
@@ -101,10 +103,12 @@ async function discoverBuiltins(signal) {
         schema,
       });
     } catch {
-      // Skip malformed external file gracefully.
+      hadFailure = true;
     }
   }
-  builtinCache = { cacheKey, items };
+  if (!hadFailure && items.length === files.length && items.length > 0) {
+    builtinCache = { cacheKey, items };
+  }
   return items;
 }
 

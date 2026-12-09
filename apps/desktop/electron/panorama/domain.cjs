@@ -193,6 +193,25 @@ function config(input, personalTemplates = []) {
     ensure(["panorama", "spatial"].includes(input.cameraMode), "镜头模式无效");
     c.cameraMode = input.cameraMode;
   }
+  if (typeof input.framecraftPackageId === "string" && input.framecraftPackageId) {
+    c.framecraftPackageId = input.framecraftPackageId;
+  }
+  if (typeof input.framecraftKey === "string" && input.framecraftKey) {
+    c.framecraftKey = input.framecraftKey;
+  }
+  if (
+    typeof input.framecraftCoverImage === "string" &&
+    input.framecraftCoverImage
+  ) {
+    c.framecraftCoverImage = input.framecraftCoverImage;
+  }
+  if (
+    input.framecraftCopy &&
+    typeof input.framecraftCopy === "object" &&
+    !Array.isArray(input.framecraftCopy)
+  ) {
+    c.framecraftCopy = { ...input.framecraftCopy };
+  }
   ensure(
     [...templates, ...personalTemplates].some((t) => t.id === c.templateId),
     "文案模板不存在",

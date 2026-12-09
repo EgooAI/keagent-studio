@@ -183,12 +183,53 @@ func TestFrameCraftUploadRequiresBearerBeforeReading(t *testing.T) {
 	}
 }
 
+func TestFrameCraftRemoteCatalogEventStream(t *testing.T) {
+	s := &server{}
+	ts := testStreamHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.serveEventStream(w, r, actor{UserID: r.Header.Get("User")})
+	}), 0)
+	var streams []streamReader
+	for _, user := range []string{"first", "second"} {
+		stream := openTestStream(t, ts, http.Header{"User": {user}})
+		stream.frame(t, "ready")
+		streams = append(streams, stream)
+	}
+	s.events.receiveNotification(`{"originId":"another-instance","type":"catalog.changed","userId":"*"}`)
+	for _, stream := range streams {
+		if data := stream.frame(t, "catalog.changed"); data["type"] != "catalog.changed" || len(data) != 1 {
+			t.Fatal("unexpected catalog event payload", data)
+		}
+	}
+}
+
 func TestFrameCraftPackageLifecycle(t *testing.T) {
 	for _, storage := range []string{"db", "oss"} {
 		t.Run(storage, func(t *testing.T) {
 			s := adminCreditServer(t)
 			s.secret = "synthetic-local-test-secret"
 			admin := actor{UserID: "admin", Role: "admin"}
+			sub := s.events.subscribe(actor{UserID: "catalog-reader"})
+			defer s.events.unsubscribe(sub)
+			assertCatalogEvent := func() {
+				t.Helper()
+				select {
+				case ev := <-sub.queue:
+					if ev.Type != "catalog.changed" || ev.UserID != "*" {
+						t.Fatal("unexpected catalog event", ev)
+					}
+				default:
+					t.Fatal("missing committed catalog change")
+				}
+			}
+			catalog := func(version string) object {
+				t.Helper()
+				result, err := s.panorama(t.Context(), actor{UserID: sub.userID}, "capabilities",
+					mustJSON(object{"bundleCatalog": true, "catalogVersion": version}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return obj(result)
+			}
 			// Exercise more than one database chunk, and both download MIME types.
 			data := []byte(frameCraftTestManifest + "#" + strings.Repeat("a", 1<<20))
 			filename, mime := "tour.yaml", "application/x-yaml"
@@ -259,6 +300,9 @@ func TestFrameCraftPackageLifecycle(t *testing.T) {
 					t.Fatal("failed OSS put reported success")
 				}
 				list(true, 0)
+				if len(sub.queue) != 0 {
+					t.Fatal("failed upload notified subscribers")
+				}
 			}
 			initial := ""
 			if storage == "oss" {
@@ -277,18 +321,31 @@ func TestFrameCraftPackageLifecycle(t *testing.T) {
 			if err := s.db.QueryRow("SELECT storage,COALESCE(octet_length(content),0) FROM keagent_framecraft_package WHERE id=$1", id).Scan(&dbStorage, &storedBytes); err != nil || dbStorage != storage || (storage == "db" && storedBytes != len(data)) || (storage == "oss" && storedBytes != 0) {
 				t.Fatal(dbStorage, storedBytes, err)
 			}
-			update := func(rev int, published bool) error {
-				_, err := adminCall(t, s, admin, "POST", "/v1/admin/framecraft/update", object{"id": id, "revision": rev, "name": "新名称", "description": "新描述", "published": published})
+			update := func(rev int, published bool, name string) error {
+				_, err := adminCall(t, s, admin, "POST", "/v1/admin/framecraft/update", object{"id": id, "revision": rev, "name": name, "description": "新描述", "published": published})
 				return err
 			}
 			rev := 1
 			list(true, 1)
 			if initial == "false" {
 				list(false, 0)
-				if err := update(rev, true); err != nil {
+				if len(sub.queue) != 0 {
+					t.Fatal("draft upload notified subscribers")
+				}
+				if err := update(rev, true, "新名称"); err != nil {
 					t.Fatal(err)
 				}
 				rev++
+			}
+			assertCatalogEvent()
+			published := catalog("")
+			version := str(published["catalogVersion"])
+			packages, ok := published["framecraftPackages"].([]frameCraftPackage)
+			if version == "" || published["library"] == nil || !ok || len(packages) != 1 || packages[0].ID != id {
+				t.Fatal("published package missing from capabilities", published)
+			}
+			if cached := catalog(version); cached["catalogVersion"] != version || cached["library"] != nil || cached["framecraftPackages"] != nil {
+				t.Fatal("unchanged catalog returned different version or lists", cached)
 			}
 			get := func(owner string, status int) {
 				t.Helper()
@@ -305,14 +362,23 @@ func TestFrameCraftPackageLifecycle(t *testing.T) {
 			if w.Code != 200 || !strings.Contains(w.Body.String(), "wendujia-short-tour@1.0.0") || strings.Contains(w.Body.String(), `"content":`) {
 				t.Fatal("public catalog", w.Code)
 			}
-			if err := update(rev, false); err != nil {
+			if err := update(rev, false, "新名称"); err != nil {
 				t.Fatal(err)
 			}
-			if err := update(rev, true); err == nil || err.(fault).status != 409 {
+			assertCatalogEvent()
+			removed := catalog(version)
+			packages, ok = removed["framecraftPackages"].([]frameCraftPackage)
+			if str(removed["catalogVersion"]) == "" || removed["catalogVersion"] == version || removed["library"] == nil || !ok || packages == nil || len(packages) != 0 {
+				t.Fatal("unpublish must send a new version and an empty package list", removed)
+			}
+			if err := update(rev, true, "新名称"); err == nil || err.(fault).status != 409 {
 				t.Fatal("stale revision", err)
 			}
 			if dup, err := upload("true"); err != nil || dup.(object)["duplicate"] != true || dup.(object)["published"] != false || storage == "oss" && puts != 2 {
 				t.Fatal("duplicate changed package", dup, err, puts)
+			}
+			if len(sub.queue) != 0 {
+				t.Fatal("stale edit or duplicate upload notified subscribers")
 			}
 			list(false, 0)
 			get("new", 404)
@@ -322,11 +388,19 @@ func TestFrameCraftPackageLifecycle(t *testing.T) {
 			if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) {
 				t.Fatal("admin preview", w.Code)
 			}
-			if err := update(rev+1, true); err != nil {
+			if err := update(rev+1, true, "重新上架"); err != nil {
 				t.Fatal(err)
 			}
-			if err := update(rev+2, true); err != nil {
+			assertCatalogEvent()
+			version = str(catalog(str(removed["catalogVersion"]))["catalogVersion"])
+			if err := update(rev+2, true, "新名称"); err != nil {
 				t.Fatal(err)
+			}
+			assertCatalogEvent()
+			renamed := catalog(version)
+			packages, ok = renamed["framecraftPackages"].([]frameCraftPackage)
+			if renamed["catalogVersion"] == version || !ok || len(packages) != 1 || packages[0].Name != "新名称" {
+				t.Fatal("renamed package missing from capabilities", renamed)
 			}
 			list(false, 1)
 			items, err := adminCall(t, s, admin, "GET", "/v1/admin/framecraft", nil)

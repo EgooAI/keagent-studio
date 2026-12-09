@@ -49,6 +49,10 @@ export interface PanoramaConfig {
   coverTitle?: string;
   agentName?: string;
   agentContact?: string;
+  framecraftPackageId?: string;
+  framecraftKey?: string;
+  framecraftCoverImage?: string;
+  framecraftCopy?: Record<string, unknown>;
 }
 export interface PanoramaTemplate {
   id: string;

@@ -195,13 +195,26 @@ export default function AdminFrameCraft() {
   });
 
   return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <Alert
-        type="info"
-        showIcon
-        title="FrameCraft 模板包云端分发"
-        description="上传在 FrameCraft 模板工坊设计并导出的 .zip 组合包或 .yaml 单模板，上架后温度家桌面端会自动同步拉取并直接使用。"
-      />
+    <section
+      className="admin-panel admin-table-panel"
+      style={{ display: "grid", gap: 16 }}
+    >
+      <div className="admin-section-heading" style={{ marginBottom: 0 }}>
+        <div>
+          <h2 style={{ margin: 0 }}>FrameCraft 模板包</h2>
+          <p className="admin-secondary" style={{ margin: "4px 0 0" }}>
+            上传在 FrameCraft 模板工坊导出的 .zip 组合包或 .yaml
+            单模板，上架后温度家桌面端会自动同步使用。
+          </p>
+        </div>
+        <Button
+          type="primary"
+          icon={<Plus size={15} />}
+          onClick={() => openModal("new")}
+        >
+          上传模板包 (.zip / .yaml)
+        </Button>
+      </div>
 
       <div
         style={{
@@ -231,22 +244,13 @@ export default function AdminFrameCraft() {
             ]}
           />
         </Space>
-        <Space>
-          <Button
-            icon={<RefreshCw size={14} />}
-            loading={list.isFetching}
-            onClick={() => void list.refetch()}
-          >
-            刷新
-          </Button>
-          <Button
-            type="primary"
-            icon={<Plus size={14} />}
-            onClick={() => openModal("new")}
-          >
-            上传模板包 (.zip / .yaml)
-          </Button>
-        </Space>
+        <Button
+          icon={<RefreshCw size={14} />}
+          loading={list.isFetching}
+          onClick={() => void list.refetch()}
+        >
+          刷新
+        </Button>
       </div>
 
       {list.error && (
@@ -435,6 +439,6 @@ export default function AdminFrameCraft() {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </section>
   );
 }

@@ -288,6 +288,20 @@ function registerAuth(
       } else {
         if (type === "credits.changed") eventBus.emit("credits");
         if (type === "announcements.changed") eventBus.emit("announcements");
+        if (type === "catalog.changed") {
+          if (verifiedUserId) {
+            try {
+              const owner = workflow.owner(verifiedUserId);
+              const state = workflow.store(owner);
+              if (state.factoryCatalog) {
+                state.factoryCatalog = undefined;
+                workflow.persist(owner);
+              }
+              void workflow.framecraftCloud?.list(owner, true).catch(() => {});
+            } catch {}
+          }
+          eventBus.emit("catalog");
+        }
         broadcast("desktop:sse-event", { type });
       }
     },

@@ -19,6 +19,7 @@ const topicKeys = new Map<string, QueryKey[]>([
   ],
   ["credits", [creditSummaryQuery.queryKey]],
   ["announcements", [["announcements"]]],
+  ["catalog", [["factory-catalog"], ["framecraft-status"]]],
 ]);
 
 const healthListeners = new Set<() => void>();
@@ -62,7 +63,9 @@ export function subscribeDesktopEvents(client: QueryClient) {
         ? "credits"
         : type === "announcements.changed"
           ? "announcements"
-          : undefined;
+          : type === "catalog.changed"
+            ? "catalog"
+            : undefined;
     if (!topic) return;
     if (!hasDesktopPush()) {
       invalidate([topic]);
@@ -79,7 +82,8 @@ export function subscribeDesktopEvents(client: QueryClient) {
     const next = Boolean(
       window.desktop && (event as CustomEvent).detail?.healthy === true,
     );
-    if (next && disconnected) invalidate(["credits", "announcements"]);
+    if (next && disconnected)
+      invalidate(["credits", "announcements", "catalog"]);
     disconnected = !next;
     setHealthy(next);
   }

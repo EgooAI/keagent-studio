@@ -415,7 +415,13 @@ func (s *server) uploadFrameCraftPackage(r *http.Request, a actor) (any, error) 
 	if err = writeCreditAudit(ctx, tx, a.UserID, "framecraft.upload", p.ID, object{"name": p.Name, "published": p.Published}); err != nil {
 		return nil, err
 	}
-	return object{"id": p.ID, "duplicate": false, "published": p.Published}, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	if p.Published {
+		s.emitEvent(ctx, realtimeEvent{Type: "catalog.changed", UserID: "*"})
+	}
+	return object{"id": p.ID, "duplicate": false, "published": p.Published}, nil
 }
 
 func (s *server) updateFrameCraftPackage(ctx context.Context, a actor, body []byte) (any, error) {
@@ -463,7 +469,7 @@ func (s *server) updateFrameCraftPackage(ctx context.Context, a actor, body []by
 	if err = writeCreditAudit(ctx, tx, a.UserID, action, in.ID, object{"name": in.Name, "published": *in.Published}); err != nil {
 		return nil, err
 	}
-	return object{"id": in.ID, "revision": revision + 1}, tx.Commit()
+	return object{"id": in.ID, "revision": revision + 1}, s.commitEvent(ctx, tx, realtimeEvent{Type: "catalog.changed", UserID: "*"})
 }
 
 func (s *server) frameCraftFile(w http.ResponseWriter, r *http.Request, a actor, id string) {

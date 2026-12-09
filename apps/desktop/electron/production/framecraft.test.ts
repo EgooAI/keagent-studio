@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createHash, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,10 +9,13 @@ const require = createRequire(import.meta.url);
 const framecraft = require("./framecraft.cjs");
 const framecraftPackages = require("./framecraft-packages.cjs");
 const { PanoramaWorkflow } = require("../panorama/workflow.cjs");
+const { FrameCraftCloud } = require("./framecraft-cloud.cjs");
+const media = require("../panorama/media.cjs");
 
 const roots: string[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await require("../panorama/local-store.cjs").closeAllSync();
   for (const root of roots.splice(0)) {
     if (!root.startsWith(path.resolve("output/framecraft-tests") + path.sep))
@@ -25,6 +30,106 @@ function makeRoot() {
   const root = fs.mkdtempSync(path.join(parent, "case-"));
   roots.push(root);
   return root;
+}
+
+function cloudQueueFixture(sample = false) {
+  const root = makeRoot();
+  const bytes = fs.readFileSync(
+    path.resolve("output/framecraft-templates/wendujia-short-tour.zip"),
+  );
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  const row = { id: `fc-${sha}.zip`, name: "云端短视频", version: "1.0.0" };
+  const published = [row];
+  const copy = {
+    cover_title: "原始封面",
+    cover_subtitle: "示例副标题",
+    body: "跟随镜头走进客厅，看看通向其他房间的路线。".repeat(4),
+  };
+  const remote = vi.fn(async (op: string, input: any) => {
+    if (op === "capabilities") {
+      expect(input).not.toHaveProperty("templateIds");
+      return {
+        ai: true,
+        ...(input.bundleCatalog && {
+          catalogVersion: "v1",
+          framecraftPackages: published,
+        }),
+      };
+    }
+    if (op === "framecraft-copy") return { copy };
+    if (op === "voice-list" || op === "reserve-video-hold") return {};
+    throw new Error("Unexpected operation " + op);
+  });
+  const workflow = new PanoramaWorkflow(root, "", {}, remote);
+  workflow.capabilityPromise = Promise.resolve({
+    ffmpeg: true,
+    ffprobe: true,
+    voices: [{ name: "本机测试音色", language: "zh-CN" }],
+  });
+  const owner = workflow.owner("user-queue");
+  const dir = workflow.directory(owner);
+  const api = vi.fn(async (route: string, binary: boolean) => {
+    if (!binary && route === "/v1/framecraft/packages") return published;
+    if (binary && published.length && route === "/v1/framecraft/file/" + row.id)
+      return bytes;
+    throw new Error("Unexpected route " + route);
+  });
+  workflow.framecraftCloud = new FrameCraftCloud(workflow, api, () => {});
+  vi.spyOn(workflow.queue, "pump").mockImplementation(() => {});
+  const property = {
+    id: sample ? "panorama-cc0-sample" : "house",
+    sample,
+    title: "示例两居",
+    community: "测试小区",
+    sellingPoints: ["南北通透"],
+  };
+  const state = workflow.store(owner);
+  const panorama = fs.readFileSync(
+    path.resolve("apps/desktop/public/media/panoramas/lebombo.jpg"),
+  );
+  const asset = createHash("sha256").update(panorama).digest("hex") + ".jpg";
+  fs.mkdirSync(path.join(dir, "assets"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "assets", asset), panorama);
+  const faces = ["front", "left", "right"];
+  const scenes = ["客厅", "卧室"].map((room) => ({
+    id: randomUUID(),
+    kind: "panorama",
+    asset,
+    room,
+    description: "",
+    yaw: 0,
+    views: Object.fromEntries(faces.map((face) => [face, asset])),
+  }));
+  state.imports[property.id] = { property, scenes };
+  workflow.factoryProperties = async () => ({ rows: [property] });
+  const pair = {
+    propertyId: property.id,
+    templateId: row.id,
+    version: row.version,
+  };
+  const input = {
+    requestId: randomUUID(),
+    pairs: [pair],
+    sceneIdsByProperty: {
+      [property.id]: scenes.flatMap((scene) =>
+        faces.map((face) => scene.id + ":" + face),
+      ),
+    },
+  };
+  const call = (method: string, data = {}) =>
+    workflow.handle("user-queue", method, data);
+  return {
+    workflow,
+    state,
+    dir,
+    call,
+    input,
+    row,
+    published,
+    api,
+    remote,
+    copy,
+  };
 }
 
 function writeSilentWav(filePath: string, durationSec = 0.6) {
@@ -48,6 +153,227 @@ function writeSilentWav(filePath: string, durationSec = 0.6) {
 }
 
 describe("FrameCraft desktop integration", () => {
+  it("refreshes a package-only catalog, retaining unlisted files until their tasks finish", async () => {
+    const { state, dir, call, row, published, remote } = cloudQueueFixture();
+    const removed = { ...row, id: "fc-" + "b".repeat(64) + ".zip" };
+    published.push(removed);
+    const catalog = await call("factory-catalog");
+    expect(catalog.framecraftPackages).toEqual(state.cloudFramecraftPackages);
+    expect(catalog.framecraftPackages.map((pkg: any) => pkg.id)).toEqual([
+      row.id,
+      removed.id,
+    ]);
+    const folder = path.join(dir, "framecraft", "cloud");
+    fs.mkdirSync(folder, { recursive: true });
+    for (const pkg of published)
+      fs.writeFileSync(path.join(folder, pkg.id), "cached");
+    const task = { phase: "review", config: { framecraftPackageId: row.id } };
+    state.production.items.push(task);
+    published.length = 0;
+    remote.mockResolvedValueOnce({ catalogVersion: "v1" });
+    expect((await call("factory-catalog")).framecraftPackages).toEqual(
+      catalog.framecraftPackages,
+    );
+    expect((await call("factory-catalog")).framecraftPackages).toEqual([]);
+    expect(state.cloudFramecraftPackages).toEqual([]);
+    expect(
+      (await call("factory-catalog", { cachedOnly: true })).framecraftPackages,
+    ).toEqual([]);
+    expect(fs.existsSync(path.join(folder, removed.id))).toBe(false);
+    expect(fs.existsSync(path.join(folder, row.id))).toBe(true);
+    task.phase = "done";
+    remote.mockResolvedValueOnce({ catalogVersion: "v1" });
+    await call("factory-catalog");
+    expect(fs.existsSync(path.join(folder, row.id))).toBe(false);
+  });
+
+  it("rejects unlisted packages and missing, foreign or non-file cover selections at create", async () => {
+    const { state, dir, call, input, published, api } = cloudQueueFixture();
+    const coverDir = path.join(dir, "framecraft", "covers");
+    fs.mkdirSync(coverDir, { recursive: true });
+    for (const selection of [
+      undefined,
+      path.join(coverDir, "missing.jpg"),
+      coverDir,
+      path.resolve("apps/desktop/public/media/interior-1.jpg"),
+    ]) {
+      const result = await call("factory-create", {
+        ...input,
+        mixes: [],
+        framecraftCoverImage: selection,
+      });
+      expect(result.issues).toMatchObject([
+        { error: "请选择一张封面底图后再提交" },
+      ]);
+    }
+    published.length = 0;
+    api.mockClear();
+    const result = await call("factory-create", input);
+    expect(result.issues).toMatchObject([
+      { error: "模板已更新或下架，请重新选择" },
+    ]);
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(state.production.items).toHaveLength(0);
+  }, 30_000);
+
+  it("prepares a single local sample narration using the explicit batch cover", async () => {
+    const { state, call, input, workflow, remote } = cloudQueueFixture(true);
+    const cover = await call("framecraft-pick-cover", {
+      filePath: path.resolve("apps/desktop/public/media/interior-1.jpg"),
+    });
+    expect(
+      await call("factory-create", {
+        ...input,
+        mixes: [],
+        framecraftCoverImage: cover.path,
+      }),
+    ).toMatchObject({ issues: [] });
+    const [item] = state.production.items;
+    await workflow.queue.run(workflow.queue.scope, item, "prepare");
+    expect(item.phase, item.error).toBe("review");
+    const [draft] = state.drafts;
+    expect(draft.segments).toEqual([
+      {
+        id: "narration",
+        kind: "narration",
+        sceneId: draft.scenes[0].id,
+        text: draft.config.framecraftCopy.body,
+      },
+    ]);
+    expect(draft.config.framecraftCopy).toMatchObject({
+      cover_title: item.property.title,
+      cover_subtitle: "示例实景看房",
+    });
+    expect(remote.mock.calls.some(([op]) => op === "framecraft-copy")).toBe(
+      false,
+    );
+  });
+
+  it("renders the reviewed narration and cover from a queued package even after unlisting", async () => {
+    const { workflow, state, dir, call, input, row, published, remote, copy } =
+      cloudQueueFixture();
+    const cover = await call("framecraft-pick-cover", {
+      filePath: path.resolve("apps/desktop/public/media/interior-1.jpg"),
+    });
+    expect(
+      await call("factory-create", {
+        ...input,
+        pairs: [{ ...input.pairs[0], framecraftCoverImage: cover.path }],
+      }),
+    ).toMatchObject({ issues: [] });
+    const [item] = state.production.items;
+    expect(item.setup.framecraftCoverImage).toBe(cover.path);
+    const queue = workflow.queue;
+    await queue.run(queue.scope, item, "prepare");
+    expect(item.phase, item.error).toBe("review");
+    expect(remote).toHaveBeenCalledWith(
+      "framecraft-copy",
+      expect.objectContaining({
+        billingContext: expect.any(Object),
+        property: expect.objectContaining({ title: "示例两居" }),
+        copyPlan: expect.objectContaining({ cover: expect.any(Object) }),
+        openingText: "",
+      }),
+      expect.any(AbortSignal),
+    );
+    const regenerated = await call("factory-regenerate-script", {
+      id: item.id,
+    });
+    const draft = regenerated.draft;
+    expect(draft.segments).toMatchObject([
+      { kind: "narration", text: copy.body },
+    ]);
+    expect(draft.config.coverTitle).toBe(copy.cover_title);
+    published.length = 0;
+    remote.mockClear();
+    await expect(
+      call("factory-regenerate-script", { id: item.id }),
+    ).rejects.toThrow("模板已下架，请重新选择");
+    expect(remote).not.toHaveBeenCalled();
+    const config = { ...draft.config, coverTitle: "核对后的标题" };
+    for (const key of [
+      "framecraftPackageId",
+      "framecraftKey",
+      "framecraftCoverImage",
+      "framecraftCopy",
+    ])
+      delete config[key];
+    const body = "从核对后的客厅镜头开始，可以看清卧室的位置。".repeat(4);
+    const saved = await call("save", {
+      id: draft.id,
+      revision: draft.revision,
+      config,
+      segments: [{ ...draft.segments[0], text: body }],
+    });
+    expect(saved.config).toMatchObject({
+      framecraftPackageId: row.id,
+      framecraftKey: item.templateSnapshot.framecraftKey,
+      framecraftCoverImage: cover.path,
+      framecraftCopy: copy,
+    });
+    const confirm = () =>
+      call("factory-act", {
+        action: "confirm",
+        rows: [{ id: item.id, revision: saved.revision }],
+      });
+    const image = fs.readFileSync(cover.path);
+    fs.unlinkSync(cover.path);
+    expect(await confirm()).toMatchObject([
+      { ok: false, error: "封面底图已失效，请重新选择封面底图" },
+    ]);
+    fs.writeFileSync(cover.path, image);
+    expect(await confirm()).toMatchObject([{ ok: true }]);
+    const wav = path.join(dir, "test.wav");
+    writeSilentWav(wav);
+    vi.spyOn(media, "synthesize").mockImplementation(async (segment: any) => ({
+      ...segment,
+      file: wav,
+      duration: 0.6,
+    }));
+    const writes = vi.spyOn(fs.promises, "writeFile");
+    await queue.run(queue.scope, item, "render", { encoderMode: "ffmpeg" });
+    const job = state.jobs.find((j: any) => j.id === item.jobId);
+    expect(job?.status, job?.error || item.error).toBe("succeeded");
+    const payload = writes.mock.calls.find(
+      ([file]) => path.basename(String(file)) === "payload.json",
+    );
+    expect(JSON.parse(String(payload?.[1]))).toMatchObject({
+      input: { cover_image: cover.path },
+      copy: {
+        body,
+        cover_title: config.coverTitle,
+        cover_subtitle: copy.cover_subtitle,
+      },
+    });
+    const jobDir = path.join(dir, "jobs", job.id);
+    const { ffprobe } = framecraft.resolveMediaTools();
+    for (const [file, codec] of [
+      ["final.mp4", "h264"],
+      ["cover.jpg", "mjpeg"],
+    ]) {
+      const streams = JSON.parse(
+        execFileSync(
+          ffprobe,
+          [
+            "-v",
+            "error",
+            "-show_streams",
+            "-of",
+            "json",
+            path.join(jobDir, file),
+          ],
+          { encoding: "utf8" },
+        ),
+      ).streams;
+      expect(streams).toContainEqual(
+        expect.objectContaining({
+          codec_name: codec,
+          width: expect.any(Number),
+        }),
+      );
+    }
+  }, 120_000);
+
   it("resolves sidecar runtime and inspects default Wendujia package", async () => {
     const info = framecraft.runtimeInfo();
     expect(info.available).toBe(true);

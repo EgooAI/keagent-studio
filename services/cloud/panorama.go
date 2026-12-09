@@ -158,10 +158,15 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 		}
 		caps := object{"templates": templates, "ai": services[0].State == "configured", "bailianTts": qwenSpeechConfigured(ctx), "managedVoices": true, "beike": aiValue(ctx, "BEIKE_ACCESS_TOKEN") != "", "minimaxOpening": false}
 		if library != nil {
-			version := digestBytes(mustJSON(library))
+			fcPackages, err := s.frameCraftPackages(ctx, false)
+			if err != nil {
+				return nil, err
+			}
+			version := digestBytes(mustJSON(object{"library": library, "framecraftPackages": fcPackages}))
 			caps["catalogVersion"] = version
 			if input["catalogVersion"] != version {
 				caps["library"] = library
+				caps["framecraftPackages"] = fcPackages
 			}
 		}
 		return caps, nil

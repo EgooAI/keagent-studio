@@ -9,6 +9,7 @@ const { randomUUID } = require("node:crypto");
 const { operationContext } = require("../observability.cjs");
 const { scriptChanged, reuseReview } = require("./review-copy.cjs");
 const factory = require("./factory.cjs");
+const { ownedCoverFile } = require("./framecraft.cjs");
 const { coverHooks } = require("./cover-hooks.mjs");
 const { listingCoverError } = require("./presentation.cjs");
 const media = require("../panorama/media.cjs");
@@ -81,6 +82,51 @@ const reason = (error) =>
 const validID = (id) =>
   typeof id === "string" && id.length > 0 && id.length <= 160;
 const mixKey = ({ id, version }) => JSON.stringify([id, version]);
+const isFcId = (id) => typeof id === "string" && id.startsWith("fc-");
+const optionalCover = (value) =>
+  value === undefined || (typeof value === "string" && value.trim().length > 0);
+
+function framecraftTemplate(pkg, liveRow, version) {
+  const parts = pkg.schema?.parts || {};
+  const hasPart = (kind) =>
+    pkg.kind === kind ||
+    Boolean(parts[kind] && !String(parts[kind]).startsWith("builtin.blank-"));
+  const canvas = pkg.schema?.canvas || {};
+  return {
+    id: pkg.id,
+    version: String(liveRow.version || version || "1.0.0"),
+    name: liveRow.name || pkg.name,
+    description: liveRow.description || "",
+    engine: "framecraft",
+    framecraftPackageId: pkg.id,
+    framecraftKey: pkg.key,
+    framecraftHasCover: hasPart("cover"),
+    schema: pkg.schema,
+    production: {
+      schemaVersion: 2,
+      config: {
+        language: "zh-CN",
+        videoMode: hasPart("opening") ? "avatar" : "voiceover",
+        aspectRatio:
+          Number(canvas.width ?? canvas.width_px) >
+          Number(canvas.height ?? canvas.height_px)
+            ? "16:9"
+            : "9:16",
+        resolution: "1080p",
+        rate: 1,
+        speed: 4,
+        direction: 1,
+        maxSweep: 100,
+        subtitles: true,
+        design: "short-tour",
+        brandColor: "#FFD447",
+        subtitleSize: "standard",
+      },
+      scriptRules: { narrationOnly: true, overall: "" },
+    },
+  };
+}
+
 function taskEstimate(estimate) {
   if (
     Number.isInteger(estimate?.estimatedCredits) &&
@@ -463,19 +509,53 @@ class ProductionQueue {
         return withMixMusic(cached?.data ?? null, state.mixMusic);
       const request = {};
       this.catalogRequests.set(state, request);
-      const { catalogVersion, library, ...fresh } =
+      const { catalogVersion, library, framecraftPackages, ...fresh } =
         await this.workflow.capabilities(
           true,
           cached?.version,
           AbortSignal.timeout(10000),
         );
       assertCurrent();
-      if (!library && (!cached || catalogVersion !== cached.version))
+      if (
+        !library &&
+        !Array.isArray(framecraftPackages) &&
+        (!cached || catalogVersion !== cached.version)
+      )
         return fresh;
-      const version = catalogVersion || hash(library);
+      const version =
+        catalogVersion ||
+        (library ? hash(library) : cached?.version || hash(framecraftPackages));
+      let syncedFc =
+        cached?.data?.framecraftPackages ?? state.cloudFramecraftPackages ?? [];
+      if (Array.isArray(framecraftPackages)) {
+        syncedFc =
+          this.workflow.framecraftCloud &&
+          this.catalogRequests.get(state) === request
+            ? await this.workflow.framecraftCloud.syncPackages(
+                owner,
+                framecraftPackages,
+              )
+            : framecraftPackages.filter((row) => isFcId(row?.id));
+        assertCurrent();
+      } else if (
+        this.workflow.framecraftCloud &&
+        this.catalogRequests.get(state) === request &&
+        Array.isArray(state.cloudFramecraftPackages)
+      ) {
+        // An earlier refresh may have kept an unlisted file for a now-finished task.
+        await this.workflow.framecraftCloud.pruneUnpublished(
+          owner,
+          new Set(state.cloudFramecraftPackages.map((row) => row.id)),
+        );
+        assertCurrent();
+      }
       const data = {
         ...fresh,
-        library: cached?.version === version ? cached.data.library : library,
+        library:
+          cached?.version === version
+            ? (cached.data.library ?? library)
+            : (library ?? cached?.data?.library),
+        framecraftPackages: syncedFc,
       };
       if (this.catalogRequests.get(state) !== request)
         return withMixMusic(data, state.mixMusic);
@@ -852,6 +932,7 @@ class ProductionQueue {
       });
       try {
         const fresh = await this.latestTemplate(
+          owner,
           item,
           assertCurrent,
           controller.signal,
@@ -954,6 +1035,7 @@ class ProductionQueue {
     const overrides = renderOverrides(input.renderOverrides);
     const music = backgroundMusic(input.backgroundMusic);
     const billingEstimate = taskEstimate(input.billingEstimate);
+    ensure(optionalCover(input.framecraftCoverImage), "封面底图引用无效");
     ensure(
       validID(input.requestId) &&
         Array.isArray(input.pairs) &&
@@ -976,6 +1058,7 @@ class ProductionQueue {
           validID(pair.propertyId) &&
           validID(pair.templateId) &&
           validID(pair.version) &&
+          optionalCover(pair.framecraftCoverImage) &&
           (pair.coverReason === undefined ||
             (typeof pair.coverReason === "string" &&
               pair.coverReason.trim().length > 0 &&
@@ -986,7 +1069,9 @@ class ProductionQueue {
     const mixes = input.mixes;
     if (mixes !== undefined) {
       const required = new Set(
-        input.pairs.map((p) => JSON.stringify([p.templateId, p.version])),
+        input.pairs
+          .filter((p) => !isFcId(p.templateId))
+          .map((p) => JSON.stringify([p.templateId, p.version])),
       );
       ensure(
         Array.isArray(mixes) &&
@@ -1010,6 +1095,9 @@ class ProductionQueue {
       input.sceneIdsByProperty,
       input.voiceId,
       input.openingVideo,
+      ...(input.framecraftCoverImage
+        ? [{ framecraftCoverImage: input.framecraftCoverImage }]
+        : []),
       ...(input.openingFit !== undefined
         ? [{ openingFit: input.openingFit }]
         : []),
@@ -1052,18 +1140,19 @@ class ProductionQueue {
       assertCurrent();
     }
     ensure(this.workflow.factoryProperties, "房源服务未连接");
+    const templateIds = mixes
+      ? []
+      : [
+          ...new Set(
+            input.pairs.map((p) => p.templateId).filter((id) => !isFcId(id)),
+          ),
+        ];
     const [propertyData, caps, voices, resolvedMixes] = await Promise.all([
       this.workflow.factoryProperties({
         ids: [...new Set(input.pairs.map((pair) => pair.propertyId))],
       }),
       this.workflow.capabilities(
-        mixes
-          ? "runtime"
-          : {
-              templateIds: [
-                ...new Set(input.pairs.map((pair) => pair.templateId)),
-              ],
-            },
+        templateIds.length ? { templateIds } : "runtime",
       ),
       this.workflow.remote("voice-list", {}),
       mixes
@@ -1081,7 +1170,9 @@ class ProductionQueue {
     const properties = new Map(propertyData.rows.map((p) => [p.id, p]));
     const templates = new Map(
       resolvedMixes ||
-        caps.templates.map((t) => [JSON.stringify([t.id, t.version]), t]),
+        (caps.templates || [])
+          .filter((t) => !isFcId(t.id))
+          .map((t) => [mixKey(t), t]),
     );
     const defaults = propertyData.defaults || {};
     const publicVoices = voices.publicVoices || [];
@@ -1089,6 +1180,25 @@ class ProductionQueue {
       ? (voices.voices || []).filter((voice) => voice.status === "ready")
       : [];
     const state = this.workflow.store(owner);
+    const fcPairs = input.pairs.filter((pair) => isFcId(pair.templateId));
+    if (fcPairs.length) {
+      const liveFc = this.workflow.framecraftCloud
+        ? await this.workflow.framecraftCloud.list(owner, true)
+        : state.cloudFramecraftPackages || [];
+      assertCurrent();
+      const published = new Map(liveFc.map((row) => [row.id, row]));
+      for (const pair of fcPairs) {
+        const key = JSON.stringify([pair.templateId, pair.version]);
+        const row = published.get(pair.templateId);
+        if (!row || templates.has(key)) continue;
+        const pkg = await this.workflow.resolveFrameCraftPackage(
+          owner,
+          pair.templateId,
+        );
+        assertCurrent();
+        templates.set(key, framecraftTemplate(pkg, row, pair.version));
+      }
+    }
     const openingVideo =
       input.openingVideo &&
       (await media.exists(
@@ -1158,6 +1268,22 @@ class ProductionQueue {
       if (!template) {
         issue("模板已更新或下架，请重新选择");
         continue;
+      }
+      let coverPath;
+      if (template.engine === "framecraft") {
+        const rawCover =
+          pair.framecraftCoverImage || input.framecraftCoverImage;
+        if (rawCover || template.framecraftHasCover) {
+          coverPath = await ownedCoverFile(
+            this.workflow.directory(owner),
+            rawCover,
+          );
+          assertCurrent();
+          if (!coverPath) {
+            issue("请选择一张封面底图后再提交");
+            continue;
+          }
+        }
       }
       if (template.cover?.imageSource === "listing-frame") {
         const error = listingCoverError(property);
@@ -1263,6 +1389,11 @@ class ProductionQueue {
           ...recipe,
           ...effectiveOverrides,
           templateId: template.id,
+          ...(template.engine === "framecraft" && {
+            framecraftPackageId: template.framecraftPackageId,
+            framecraftKey: template.framecraftKey,
+            ...(coverPath && { framecraftCoverImage: coverPath }),
+          }),
           scriptProvider: sample ? "template" : "ai",
           ttsProvider:
             sample || !caps.managedVoices
@@ -1340,6 +1471,7 @@ class ProductionQueue {
         templateName: template.name,
         templateSnapshot: { ...template, production },
         setup: {
+          ...(coverPath && { framecraftCoverImage: coverPath }),
           sceneIds: input.sceneIdsByProperty?.[property.id],
           mix: mixes?.find(
             (mix) => mix.id === pair.templateId && mix.version === pair.version,
@@ -1461,8 +1593,19 @@ class ProductionQueue {
     return { taskId: source.id, batchId, issues: [] };
   }
 
-  async latestTemplate(item, assertCurrent, signal) {
+  async latestTemplate(owner, item, assertCurrent, signal) {
     const id = item.config.templateId;
+    if (isFcId(id)) {
+      if (this.workflow.framecraftCloud) {
+        const liveFc = await this.workflow.framecraftCloud.list(owner, true);
+        assertCurrent();
+        ensure(
+          liveFc.some((row) => row.id === id),
+          "模板已下架，请重新选择",
+        );
+      }
+      return null;
+    }
     const latest = id.startsWith("mix:")
       ? await this.workflow.remote(
           "mix-resolve",
@@ -1647,7 +1790,7 @@ class ProductionQueue {
         patch({ phase: "archiving", error: undefined });
       else {
         const phase = item.phase;
-        const fresh = await this.latestTemplate(item, assertCurrent);
+        const fresh = await this.latestTemplate(owner, item, assertCurrent);
         ensure(item.phase === phase, "任务状态已变化，请刷新后重试");
         if (fresh)
           patch({
@@ -1734,7 +1877,7 @@ class ProductionQueue {
         return existing?.id;
       };
       if (previousCopy()) return requestId;
-      const fresh = await this.latestTemplate(item, assertCurrent);
+      const fresh = await this.latestTemplate(owner, item, assertCurrent);
       if (previousCopy()) return requestId;
       const original = state.drafts.find((value) => value.id === item.draftId);
       const copy = {

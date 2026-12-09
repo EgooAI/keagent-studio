@@ -8,6 +8,7 @@ import {
   Form,
   Input,
   Modal,
+  Segmented,
   Select,
   Skeleton,
   Space,
@@ -48,6 +49,7 @@ import {
   useAdminList,
   useAdminParams,
 } from "./admin-api";
+import AdminFrameCraft from "./AdminFrameCraft";
 
 export const resourceTypeLabels: Record<
   ResourceType | CatalogTemplate["kind"],
@@ -90,6 +92,9 @@ export default function ResourcesPanel() {
   const { modal } = App.useApp();
   const { params, setParams } = useAdminParams();
   const tab = params.get("catalog");
+  const templateId = params.get("templateId");
+  const isLegacyMode =
+    Boolean(templateId) || Boolean(tab && Object.hasOwn(catalogSections, tab));
   const section: CatalogSection =
     tab && Object.hasOwn(catalogSections, tab)
       ? (tab as CatalogSection)
@@ -103,7 +108,6 @@ export default function ResourcesPanel() {
   const [preview, setPreview] = useState<ProductionTemplatePreview>();
   const [creating, setCreating] = useState<Resource | true>();
   const [dirty, setDirty] = useState(false);
-  const templateId = params.get("templateId");
   const versionId = params.get("versionId");
   const updating = params.get("update") === "1";
   const history = useQuery({
@@ -449,8 +453,63 @@ export default function ResourcesPanel() {
             </>
           )}
         </section>
+      ) : !isLegacyMode ? (
+        <>
+          <div style={{ marginBottom: 14 }}>
+            <Segmented
+              value="packages"
+              onChange={(val) => {
+                if (val === "compat") {
+                  setParams({
+                    catalog: "bundle",
+                    q: undefined,
+                    state: undefined,
+                  });
+                }
+              }}
+              options={[
+                { label: "模板包管理（新版 .zip / .yaml）", value: "packages" },
+                { label: "旧版兼容模板", value: "compat" },
+              ]}
+            />
+          </div>
+          <AdminFrameCraft />
+        </>
       ) : (
         <>
+          <div
+            style={{
+              marginBottom: 14,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 10,
+            }}
+          >
+            <Segmented
+              value="compat"
+              onChange={(val) => {
+                if (val === "packages") {
+                  setParams({
+                    catalog: undefined,
+                    templateId: undefined,
+                    versionId: undefined,
+                    update: undefined,
+                    q: undefined,
+                    state: undefined,
+                  });
+                }
+              }}
+              options={[
+                { label: "模板包管理（新版 .zip / .yaml）", value: "packages" },
+                { label: "旧版兼容模板", value: "compat" },
+              ]}
+            />
+            <span className="admin-secondary" style={{ fontSize: 12 }}>
+              仅供兼容旧版历史任务使用，新模板请统一通过新版压缩包上传。
+            </span>
+          </div>
           <CatalogNav
             current={section}
             onSelect={(catalog) =>

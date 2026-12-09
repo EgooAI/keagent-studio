@@ -41,9 +41,92 @@ export type FactoryOpeningClip = {
   captions?: import("@keagent/shared-types").OpeningCaption[];
 };
 
+export interface FactoryFrameCraftPackage {
+  id: string;
+  name: string;
+  version: string;
+  kind: "pack" | "cover" | "opening" | "body" | "ending";
+  key?: string;
+  templateKey?: string;
+  description?: string;
+  filename?: string;
+  bytes?: number;
+  sha256?: string;
+  source?: "cloud" | "builtin" | "local";
+  schema?: {
+    parts?: Record<string, string>;
+    templates?: Record<string, string>;
+    canvas?: {
+      width?: number;
+      height?: number;
+      width_px?: number;
+      height_px?: number;
+      fps?: number;
+    };
+    [key: string]: unknown;
+  } | null;
+}
+
+export interface FrameCraftCoverPhoto {
+  path: string;
+  url: string;
+  name: string;
+  relative?: string;
+}
+
+export function frameCraftParts(
+  pkg?: FactoryFrameCraftPackage,
+): Record<string, string> {
+  const schema = pkg?.schema;
+  if (!schema || typeof schema !== "object") return {};
+  return (schema.parts || schema.templates || {}) as Record<string, string>;
+}
+
+export function frameCraftNeedsOpening(
+  pkg?: FactoryFrameCraftPackage,
+): boolean {
+  if (!pkg) return false;
+  if (pkg.kind === "opening") return true;
+  const opening = frameCraftParts(pkg).opening;
+  return Boolean(opening && !opening.startsWith("builtin.blank-"));
+}
+
+export function frameCraftHasCover(pkg?: FactoryFrameCraftPackage): boolean {
+  if (!pkg) return false;
+  if (pkg.kind === "cover") return true;
+  const cover = frameCraftParts(pkg).cover;
+  return Boolean(cover && !cover.startsWith("builtin.blank-"));
+}
+
+export function frameCraftAsTemplate(
+  pkg: FactoryFrameCraftPackage,
+): FactoryTemplate {
+  const canvas = pkg.schema?.canvas;
+  const width = Number(canvas?.width_px ?? canvas?.width ?? 0);
+  const height = Number(canvas?.height_px ?? canvas?.height ?? 0);
+  const landscape = width > 0 && height > 0 && width > height;
+  return {
+    id: pkg.id,
+    version: pkg.version || "1.0.0",
+    name: pkg.name,
+    description: pkg.description,
+    config: {
+      language: "zh-CN",
+      videoMode: frameCraftNeedsOpening(pkg) ? "avatar" : "voiceover",
+      aspectRatio: landscape ? "16:9" : "9:16",
+      resolution: "1080p",
+      speed: 4,
+      rate: 1,
+      maxSweep: 100,
+      design: "short-tour",
+    },
+  };
+}
+
 export type FactoryCatalog = Omit<PanoramaCapabilities, "templates"> & {
   templates: FactoryTemplate[];
   library?: FactoryLibrary;
+  framecraftPackages?: FactoryFrameCraftPackage[];
 };
 export type FactoryBundle = {
   id: string;
@@ -223,6 +306,7 @@ export type FactoryDetail = FactoryRow & {
     mix?: FactoryBundle;
     manualRate?: number;
     pacePreset?: "calm" | "match" | "brisk";
+    framecraftCoverImage?: string;
   };
   config: PanoramaConfig;
   draft?: PanoramaDraft;

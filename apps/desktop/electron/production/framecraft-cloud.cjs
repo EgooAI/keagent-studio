@@ -32,6 +32,84 @@ class FrameCraftCloud {
     this.verified.clear();
   }
 
+  normalizeRows(rows) {
+    if (!Array.isArray(rows)) throw Error("云端模板包目录无效");
+    return rows
+      .filter(
+        (row) =>
+          row &&
+          CLOUD_PKG_ID.test(row.id) &&
+          typeof row.name === "string" &&
+          row.name.trim(),
+      )
+      .map((row) => ({
+        id: row.id,
+        source: "cloud",
+        builtin: false,
+        cloud: true,
+        filename: row.filename || row.id,
+        key: row.templateKey || row.id,
+        kind: row.kind || "pack",
+        name: row.name,
+        version: row.version || "1.0.0",
+        description: row.description || "",
+        bytes: Number(row.bytes) || 0,
+        sha256: row.sha256 || CLOUD_PKG_ID.exec(row.id)[1],
+        schema: row.metadata || null,
+      }));
+  }
+
+  async syncPackages(owner, rows) {
+    const state = this.workflow.store(owner);
+    const packages = this.normalizeRows(rows);
+    if (
+      JSON.stringify(state.cloudFramecraftPackages) !== JSON.stringify(packages)
+    ) {
+      state.cloudFramecraftPackages = packages;
+      this.workflow.persist(owner);
+    }
+    await this.pruneUnpublished(
+      owner,
+      new Set(packages.map((item) => item.id)),
+    );
+    return packages;
+  }
+
+  async pruneUnpublished(owner, activeIds) {
+    const state = this.workflow.store(owner);
+    const pinned = new Set(activeIds);
+    const unfinishedPhases = new Set([
+      "pending",
+      "preparing",
+      "review",
+      "queued",
+      "running",
+      "archiving",
+    ]);
+    for (const item of state.production?.items || []) {
+      if (unfinishedPhases.has(item.phase) && item.config?.framecraftPackageId) {
+        pinned.add(item.config.framecraftPackageId);
+      }
+    }
+    const cloudDir = path.join(
+      this.workflow.directory(owner),
+      "framecraft",
+      "cloud",
+    );
+    let entries = [];
+    try {
+      entries = await fsp.readdir(cloudDir);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!CLOUD_PKG_ID.test(entry) || pinned.has(entry)) continue;
+      const file = path.join(cloudDir, entry);
+      this.verified.delete(file);
+      await fsp.rm(file, { force: true }).catch(() => {});
+    }
+  }
+
   async list(owner, requireFresh = false) {
     this.assertOwner(owner);
     const state = this.workflow.store(owner);
@@ -39,41 +117,10 @@ class FrameCraftCloud {
     if (!pending) {
       const signal = this.controller.signal;
       pending = this.api("/v1/framecraft/packages", false, signal)
-        .then((rows) => {
+        .then(async (rows) => {
           signal.throwIfAborted();
           this.assertOwner(owner);
-          if (!Array.isArray(rows)) throw Error("云端模板包目录无效");
-          const packages = rows
-            .filter(
-              (row) =>
-                row &&
-                CLOUD_PKG_ID.test(row.id) &&
-                typeof row.name === "string" &&
-                row.name.trim(),
-            )
-            .map((row) => ({
-              id: row.id,
-              source: "cloud",
-              builtin: false,
-              cloud: true,
-              filename: row.filename || row.id,
-              key: row.templateKey || row.id,
-              kind: row.kind || "pack",
-              name: row.name,
-              version: row.version || "1.0.0",
-              description: row.description || "",
-              bytes: Number(row.bytes) || 0,
-              sha256: row.sha256 || CLOUD_PKG_ID.exec(row.id)[1],
-              schema: row.metadata || null,
-            }));
-          if (
-            JSON.stringify(state.cloudFramecraftPackages) !==
-            JSON.stringify(packages)
-          ) {
-            state.cloudFramecraftPackages = packages;
-            this.workflow.persist(owner);
-          }
-          return packages;
+          return this.syncPackages(owner, rows);
         })
         .finally(() => {
           if (this.catalogs.get(owner) === pending) this.catalogs.delete(owner);

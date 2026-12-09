@@ -1306,6 +1306,9 @@ func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 		ev.DeviceID = target
 		s.emitEvent(ctx, ev)
 	}
+	if kind == "resources" || kind == "resources/delete" {
+		s.emitEvent(ctx, realtimeEvent{Type: "catalog.changed", UserID: "*"})
+	}
 	return object{"id": target}, nil
 }
 

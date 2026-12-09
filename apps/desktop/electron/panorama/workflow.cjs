@@ -390,6 +390,9 @@ class PanoramaWorkflow {
       : {};
     return {
       ...local,
+      ...(Array.isArray(cloud.framecraftPackages)
+        ? { framecraftPackages: cloud.framecraftPackages }
+        : {}),
       ...(cloud.library ? { library: cloud.library } : {}),
       ...(cloud.catalogVersion ? { catalogVersion: cloud.catalogVersion } : {}),
       templates:
@@ -1813,6 +1816,20 @@ class PanoramaWorkflow {
       const draft = this.draft(owner, input.id, input.revision);
       this.queue.assertEditable(owner, draft.id);
       const c = domain.config(input.config, [{ id: draft.config.templateId }]);
+      if (draft.config.framecraftPackageId) {
+        for (const key of [
+          "framecraftPackageId",
+          "framecraftKey",
+          "framecraftCoverImage",
+          "framecraftCopy",
+        ]) {
+          if (
+            input.config[key] === undefined &&
+            draft.config[key] !== undefined
+          )
+            c[key] = draft.config[key];
+        }
+      }
       if (input.reviewRate !== undefined) {
         domain.ensure(
           c.voice === draft.config.voice &&
@@ -2282,135 +2299,177 @@ class PanoramaWorkflow {
           "开场或封面空间已移除，请重新选择",
         );
       const rules = templateSnapshot?.production.scriptRules;
+      const isFrameCraft =
+        templateSnapshot?.engine === "framecraft" ||
+        Boolean(c.framecraftPackageId || templateSnapshot?.framecraftPackageId);
       const wholeNarration =
-        preparing &&
-        (rules?.narrationOnly === true ||
-          (!templateSnapshot?.parts &&
-            rules?.narrationOnly === undefined &&
-            c.design === "short-tour" &&
-            !!c.openingVideo &&
-            c.cameraMode !== "spatial"));
+        isFrameCraft ||
+        (preparing &&
+          (rules?.narrationOnly === true ||
+            (!templateSnapshot?.parts &&
+              rules?.narrationOnly === undefined &&
+              c.design === "short-tour" &&
+              !!c.openingVideo &&
+              c.cameraMode !== "spatial")));
       const expected = wholeNarration
         ? [{ id: "narration", kind: "narration", sceneId: scenes[0].id }]
         : domain.segments(property, scenes, c);
-      const segments =
-        preparing && !property.sample
-          ? domain.validateSegments(
-              await this.remote(
-                wholeNarration ? "script-narration" : "script-vision",
-                {
-                  billingContext,
-                  ...(wholeNarration
-                    ? {
-                        narrationRate: c.rate,
-                        ...(c.pace
-                          ? {
-                              narrationAim: Math.round(
-                                scenes.length *
-                                  panDuration(c.speed) *
-                                  c.pace.targetCps,
-                              ),
-                            }
-                          : {}),
-                        shotCount: scenes.length,
-                      }
-                    : {}),
-                  property: {
-                    ...Object.fromEntries(
-                      [
-                        "title",
-                        "propertyNumber",
-                        "city",
-                        "district",
-                        "community",
-                        "layout",
-                        "areaSqm",
-                        "priceCents",
-                        "description",
-                        "sellingPoints",
-                        "lastVerifiedAt",
-                        ...(!wholeNarration ? ["details", "source"] : []),
-                      ].map((key) => [key, property[key]]),
-                    ),
-                    ...(wholeNarration && property.details
+      const openingText = Array.from(
+        (c.openingCaptions || []).map((cue) => cue.text).join(" "),
+      )
+        .slice(0, 300)
+        .join("");
+      const scriptProperty = {
+        ...Object.fromEntries(
+          [
+            "title",
+            "propertyNumber",
+            "city",
+            "district",
+            "community",
+            "layout",
+            "areaSqm",
+            "priceCents",
+            "description",
+            "sellingPoints",
+            "lastVerifiedAt",
+            ...(!wholeNarration ? ["details", "source"] : []),
+          ].map((key) => [key, property[key]]),
+        ),
+        ...(wholeNarration && property.details
+          ? {
+              details: Object.fromEntries(
+                [
+                  "floor",
+                  "orientation",
+                  "elevator",
+                  "buildingAge",
+                  "transactionAttributes",
+                  "listingStatus",
+                ].map((key) => [key, property.details[key]]),
+              ),
+            }
+          : {}),
+      };
+      let segments;
+      if (isFrameCraft) {
+        let copy = c.framecraftCopy;
+        if (preparing && !property.sample) {
+          ({ copy } = await this.remote(
+            "framecraft-copy",
+            {
+              billingContext,
+              property: scriptProperty,
+              copyPlan: templateSnapshot?.schema?.copy_plan || {},
+              openingText,
+            },
+            AbortSignal.any([signal, AbortSignal.timeout(310000)]),
+          ));
+        } else if (property.sample) {
+          const sampleBody = `一起看看${Array.from(property.title).slice(0, 16).join("")}的实景画面。跟随镜头在几个空间之间走一圈，留意房间的布局和彼此连接的位置。你可以暂停画面，仔细看看窗户的位置、家具的摆放，以及从一个空间走到另一个空间的路线。`;
+          copy = {
+            cover_title: property.title,
+            cover_subtitle: "示例实景看房",
+            body: sampleBody,
+          };
+        }
+        c.framecraftCopy = { ...copy };
+        const bodyText = String(
+          copy?.body ||
+            copy?.narration ||
+            property.description ||
+            property.title ||
+            "",
+        ).trim();
+        segments = domain.validateSegments(
+          [{ ...expected[0], text: bodyText }],
+          expected,
+          c.language,
+        );
+        if (String(copy?.cover_title || "").trim())
+          c.coverTitle = String(copy.cover_title).trim().slice(0, 60);
+      } else if (preparing && !property.sample) {
+        segments = domain.validateSegments(
+          await this.remote(
+            wholeNarration ? "script-narration" : "script-vision",
+            {
+              billingContext,
+              ...(wholeNarration
+                ? {
+                    narrationRate: c.rate,
+                    ...(c.pace
                       ? {
-                          details: Object.fromEntries(
-                            [
-                              "floor",
-                              "orientation",
-                              "elevator",
-                              "buildingAge",
-                              "transactionAttributes",
-                              "listingStatus",
-                            ].map((key) => [key, property.details[key]]),
+                          narrationAim: Math.round(
+                            scenes.length *
+                              panDuration(c.speed) *
+                              c.pace.targetCps,
                           ),
                         }
                       : {}),
-                  },
-                  templateId: templateSnapshot.id,
-                  templateVersion: templateSnapshot.version,
-                  openingRecipe:
-                    !!c.openingVideo || !!templateSnapshot.production.opening,
-                  ...(c.openingVideo
-                    ? {
-                        omitOpening: true,
-                        openingText: Array.from(
-                          (c.openingCaptions || [])
-                            .map((cue) => cue.text)
-                            .join(" "),
-                        )
-                          .slice(0, 300)
-                          .join(""),
-                      }
-                    : {}),
-                  ...(wholeNarration
-                    ? {}
-                    : {
-                        images: await factory.scriptImages(
-                          this,
-                          owner,
-                          scenes,
-                          state.imports[property.id]?.references || [],
-                          signal,
-                          c,
-                        ),
-                      }),
-                },
-                AbortSignal.any([signal, AbortSignal.timeout(310000)]),
-              ),
-              expected,
-              c.language,
-            )
-          : c.scriptProvider === "ai"
-            ? domain.validateSegments(
-                await this.remote(
-                  "script",
-                  {
-                    billingContext,
-                    property,
-                    scenes: scenes.map(({ room, description }) => ({
-                      room,
-                      description,
-                    })),
-                    template: Object.fromEntries(
-                      Object.entries(c).filter(
-                        ([key]) =>
-                          key !== "backgroundMusic" &&
-                          key !== "openingFit" &&
-                          (!c.openingVideo ||
-                            (key !== "openingVideo" &&
-                              key !== "openingCaptions" &&
-                              key !== "openingTemplate")),
-                      ),
+                    shotCount: scenes.length,
+                  }
+                : {}),
+              property: scriptProperty,
+              templateId: templateSnapshot.id,
+              templateVersion: templateSnapshot.version,
+              openingRecipe:
+                !!c.openingVideo || !!templateSnapshot.production.opening,
+              ...(c.openingVideo
+                ? {
+                    omitOpening: true,
+                    openingText,
+                  }
+                : {}),
+              ...(wholeNarration
+                ? {}
+                : {
+                    images: await factory.scriptImages(
+                      this,
+                      owner,
+                      scenes,
+                      state.imports[property.id]?.references || [],
+                      signal,
+                      c,
                     ),
-                    language: c.language,
-                    segments: expected,
-                  },
-                  AbortSignal.any([signal, AbortSignal.timeout(310000)]),
+                  }),
+            },
+            AbortSignal.any([signal, AbortSignal.timeout(310000)]),
+          ),
+          expected,
+          c.language,
+        );
+      } else if (c.scriptProvider === "ai") {
+        segments = domain.validateSegments(
+          await this.remote(
+            "script",
+            {
+              billingContext,
+              property,
+              scenes: scenes.map(({ room, description }) => ({
+                room,
+                description,
+              })),
+              template: Object.fromEntries(
+                Object.entries(c).filter(
+                  ([key]) =>
+                    key !== "backgroundMusic" &&
+                    key !== "openingFit" &&
+                    (!c.openingVideo ||
+                      (key !== "openingVideo" &&
+                        key !== "openingCaptions" &&
+                        key !== "openingTemplate")),
                 ),
-                expected,
-              )
-            : domain.validateSegments(expected, expected);
+              ),
+              language: c.language,
+              segments: expected,
+            },
+            AbortSignal.any([signal, AbortSignal.timeout(310000)]),
+          ),
+          expected,
+        );
+      } else {
+        segments = domain.validateSegments(expected, expected);
+      }
       assertCurrent();
       const draft = {
         id: draftId,
@@ -2479,6 +2538,17 @@ class PanoramaWorkflow {
       "空间走动带看需要完整 VR 空间，请先导入 VR 链接",
     );
     if (owner) {
+      if (
+        draft.config.framecraftCoverImage ||
+        draft.templateSnapshot?.framecraftHasCover
+      )
+        domain.ensure(
+          await framecraft.ownedCoverFile(
+            this.directory(owner),
+            draft.config.framecraftCoverImage,
+          ),
+          "封面底图已失效，请重新选择封面底图",
+        );
       this.scenes(owner, draft.scenes);
       for (const scene of draft.scenes) {
         const asset = scene.viewAsset || scene.asset;

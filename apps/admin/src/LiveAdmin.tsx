@@ -33,7 +33,6 @@ import {
   Cpu,
   Eye,
   LayoutDashboard,
-  Layers,
   Megaphone,
   Music2,
   LogOut,
@@ -61,7 +60,6 @@ import AdminAudit from "./AdminAudit";
 import AdminCredits from "./AdminCredits";
 import AdminSettings from "./AdminSettings";
 import AdminMusic from "./AdminMusic";
-import AdminFrameCraft from "./AdminFrameCraft";
 import AdminAnnouncements from "./AdminAnnouncements";
 import ResourcesPanel from "./ResourcesPanel";
 import { auth, unwrap, useAdminAction, userLabel } from "./admin-api";
@@ -122,15 +120,8 @@ const pages = [
     label: "公共模板",
     group: "运营与生产",
     icon: <Boxes size={17} />,
-    description: "维护剪辑、封面与文案模板，为视频创作发布推荐搭配。",
-  },
-  {
-    key: "framecraft",
-    label: "模板包（FrameCraft）",
-    group: "运营与生产",
-    icon: <Layers size={17} />,
     description:
-      "上传并上下架 FrameCraft 导出的 .zip / .yaml 模板包，供桌面端自动同步使用。",
+      "上传并上下架 FrameCraft 导出的 .zip / .yaml 模板包，兼容维护旧版历史模板。",
   },
   {
     key: "tasks",
@@ -600,7 +591,10 @@ export default function LiveAdmin() {
               element={<AdminAnnouncements />}
             />
             <Route path="/admin/resources" element={<ResourcesPanel />} />
-            <Route path="/admin/framecraft" element={<AdminFrameCraft />} />
+            <Route
+              path="/admin/framecraft"
+              element={<Navigate replace to="/admin/resources" />}
+            />
             <Route path="/admin/tasks" element={<AdminTasks />} />
             <Route path="/admin/publishing" element={<AdminPublishing />} />
             <Route

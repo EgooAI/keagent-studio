@@ -7,6 +7,8 @@ export interface StudioDraft {
   legacyTemplateIds: string[];
   chosenMix?: FactoryBundle;
   additionalMixes: string[];
+  templateSource?: "framecraft" | "legacy";
+  framecraftPackageId?: string;
   voiceId?: string;
   musicId: string;
   musicVolume: number;

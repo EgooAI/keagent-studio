@@ -33,6 +33,8 @@ import { ListingCoverPreview } from "@keagent/theme/listing-cover";
 import type { Property, TemplatePartKind } from "@keagent/shared-types";
 import {
   factoryRequest,
+  frameCraftHasCover,
+  frameCraftNeedsOpening,
   matchesMix,
   partFor,
   partKinds,
@@ -40,11 +42,14 @@ import {
   scriptOptions,
   templateKey,
   type FactoryBundle,
+  type FactoryFrameCraftPackage,
   type FactoryLibrary,
   type FactoryOpeningClip,
   type FactoryPart,
   type FactoryTemplate,
+  type FrameCraftCoverPhoto,
 } from "../factoryClient";
+import { request } from "../panoramaClient";
 import { OpeningCaptions } from "../OpeningCaptions";
 import { isVrImporting, vrStatusQuery } from "../../lib/propertyVr";
 
@@ -86,6 +91,15 @@ function bundleThumb(library: FactoryLibrary, bundle: FactoryBundle) {
 }
 
 export interface StudioConfigStepProps {
+  framecraftPackages: FactoryFrameCraftPackage[];
+  templateSource: "framecraft" | "legacy";
+  onTemplateSourceChange: (source: "framecraft" | "legacy") => void;
+  selectedFrameCraftId?: string;
+  selectedFrameCraftUnpublished?: boolean;
+  onSelectFrameCraft: (pkg: FactoryFrameCraftPackage) => void;
+  framecraftCoverPhoto: FrameCraftCoverPhoto | null;
+  onPickFrameCraftCover: () => void;
+  onClearFrameCraftCover: () => void;
   library?: FactoryLibrary;
   templates: FactoryTemplate[];
   selectedTemplateIds: string[];
@@ -130,6 +144,15 @@ export interface StudioConfigStepProps {
 }
 
 export function StudioConfigStep({
+  framecraftPackages,
+  templateSource,
+  onTemplateSourceChange,
+  selectedFrameCraftId,
+  selectedFrameCraftUnpublished,
+  onSelectFrameCraft,
+  framecraftCoverPhoto,
+  onPickFrameCraftCover,
+  onClearFrameCraftCover,
   library,
   templates,
   selectedTemplateIds,
@@ -182,6 +205,16 @@ export function StudioConfigStep({
   const [backdropMode, setBackdropMode] = useState<"real" | "contrast">("real");
   const [zoomCover, setZoomCover] = useState(false);
 
+  const usingFrameCraft = templateSource === "framecraft";
+  const activeFrameCraft = framecraftPackages.find(
+    (pkg) => pkg.id === selectedFrameCraftId,
+  );
+  const fcHasCover = frameCraftHasCover(activeFrameCraft);
+  const fcCanvas = activeFrameCraft?.schema?.canvas;
+  const fcWidth = Number(fcCanvas?.width_px ?? fcCanvas?.width ?? 0);
+  const fcHeight = Number(fcCanvas?.height_px ?? fcCanvas?.height ?? 0);
+  const fcLandscape = fcWidth > 0 && fcHeight > 0 && fcWidth > fcHeight;
+
   const editPart =
     library && currentMix
       ? partFor(library.parts, currentMix, "edit")
@@ -196,12 +229,51 @@ export function StudioConfigStep({
       : undefined;
 
   const cover = coverPart?.cover;
-  const ratio = editPart?.config?.aspectRatio ?? "9:16";
+  const ratio = usingFrameCraft
+    ? fcLandscape
+      ? "16:9"
+      : "9:16"
+    : (editPart?.config?.aspectRatio ?? "9:16");
   const landscape = ratio === "16:9";
-  const listingFrame = cover?.imageSource === "listing-frame";
-  const isFrameOnly = cover?.imageSource === "frame";
-  const shortTour = editPart?.config?.design === "short-tour";
-  const hasRealShot = !isFrameOnly && !!property && !!sceneIds?.length;
+  const listingFrame =
+    !usingFrameCraft && cover?.imageSource === "listing-frame";
+  const isFrameOnly = !usingFrameCraft && cover?.imageSource === "frame";
+  const shortTour =
+    !usingFrameCraft && editPart?.config?.design === "short-tour";
+  const hasRealShot =
+    !usingFrameCraft && !isFrameOnly && !!property && !!sceneIds?.length;
+
+  const fcCoverPreviewQuery = useQuery({
+    queryKey: [
+      "framecraft-live-cover-preview",
+      activeFrameCraft?.id,
+      framecraftCoverPhoto?.path,
+      property?.id,
+    ],
+    queryFn: () =>
+      request<{ coverUrl?: string; frameUrl?: string }>("framecraft-preview", {
+        packageId: activeFrameCraft!.id,
+        propertyId: property?.id,
+        property: property
+          ? {
+              title: property.title,
+              community: property.community,
+              layout: property.layout,
+              areaSqm: property.areaSqm,
+              priceCents: property.priceCents,
+              sellingPoints: property.sellingPoints,
+            }
+          : undefined,
+        coverImagePath: framecraftCoverPhoto!.path,
+      }),
+    enabled:
+      usingFrameCraft &&
+      !!activeFrameCraft &&
+      fcHasCover &&
+      !!framecraftCoverPhoto?.path,
+    staleTime: 120_000,
+    retry: false,
+  });
 
   const vrStatus = useQuery({
     ...vrStatusQuery(property?.id || "", false),
@@ -263,6 +335,95 @@ export function StudioConfigStep({
     : "三室两厅 · 128㎡";
 
   const renderPoster = (large = false) => {
+    if (usingFrameCraft) {
+      const renderedCoverUrl =
+        fcCoverPreviewQuery.data?.coverUrl || framecraftCoverPhoto?.url;
+      return (
+        <div
+          className={`cover-render-poster${landscape ? " is-landscape" : ""}${large ? " is-large" : ""}`}
+        >
+          {!fcHasCover ? (
+            <div
+              className="wizard-view-loading"
+              style={{
+                height: "100%",
+                flexDirection: "column",
+                gap: 8,
+                padding: 16,
+                textAlign: "center",
+                background:
+                  "radial-gradient(circle at 50% 30%, #1e293b 0%, #060913 100%)",
+              }}
+            >
+              <span style={{ fontSize: 12, color: "rgba(255,255,255,0.85)" }}>
+                当前模板不包含单独封面
+              </span>
+            </div>
+          ) : !renderedCoverUrl ? (
+            <div
+              className="wizard-view-loading"
+              style={{
+                height: "100%",
+                flexDirection: "column",
+                gap: 10,
+                padding: 16,
+                textAlign: "center",
+                background:
+                  "radial-gradient(circle at 50% 30%, #1e293b 0%, #060913 100%)",
+              }}
+            >
+              <Picture size={28} color="rgba(255,255,255,0.65)" />
+              <span style={{ fontSize: 12, color: "rgba(255,255,255,0.85)" }}>
+                请先在左侧选择一张封面底图
+              </span>
+              <Button
+                size="small"
+                type="primary"
+                disabled={disabled}
+                onClick={onPickFrameCraftCover}
+              >
+                选择封面底图
+              </Button>
+            </div>
+          ) : (
+            <>
+              <img src={renderedCoverUrl} alt="新版封面渲染预览" />
+              {fcCoverPreviewQuery.isFetching && (
+                <div
+                  style={{
+                    position: "absolute",
+                    right: 10,
+                    bottom: 10,
+                    padding: "4px 10px",
+                    borderRadius: 999,
+                    background: "rgba(15, 23, 42, 0.78)",
+                    color: "#fff",
+                    fontSize: 11,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <Spin size="small" /> 正在合成封面预览…
+                </div>
+              )}
+              {showSafeZone && !landscape && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    inset: "7% 5% 25% 5%",
+                    border: "2px dashed rgba(56, 189, 248, 0.7)",
+                    borderRadius: 10,
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+            </>
+          )}
+        </div>
+      );
+    }
     const realImg =
       backdropMode === "contrast" ? undefined : coverImageQuery.data;
     return (
@@ -419,7 +580,7 @@ export function StudioConfigStep({
           >
             刷新云端模板
           </Button>
-          {library && currentMix && (
+          {!usingFrameCraft && library && currentMix && (
             <Button
               data-diag="ui.StudioConfigStep.存为我的搭配"
               size="small"
@@ -439,8 +600,226 @@ export function StudioConfigStep({
       <div className="wizard-config-layout">
         {/* 左侧：全展开配置模块 */}
         <div className="wizard-config-main">
-          {/* 模块 1：搭配方案 */}
-          {library && currentMix ? (
+          {/* 模板引擎来源切换（新版云端模板包优先，保留旧版兼容入口） */}
+          {(framecraftPackages.length > 0 || usingFrameCraft) &&
+            (library || templates.length > 0) && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  marginBottom: 12,
+                  flexWrap: "wrap",
+                }}
+              >
+                <Segmented
+                  value={templateSource}
+                  disabled={disabled}
+                  onChange={(val) =>
+                    onTemplateSourceChange(val as "framecraft" | "legacy")
+                  }
+                  options={[
+                    {
+                      label: `新版模板包 (${framecraftPackages.length})`,
+                      value: "framecraft",
+                    },
+                    {
+                      label: "旧版兼容搭配",
+                      value: "legacy",
+                    },
+                  ]}
+                />
+                <span className="muted" style={{ fontSize: 12 }}>
+                  管理员在后台上下架的模板包会实时同步到此处
+                </span>
+              </div>
+            )}
+
+          {/* 模块 1：新版云端模板包 或 旧版搭配方案 */}
+          {usingFrameCraft ? (
+            <>
+              <div className="wizard-config-card">
+                <div className="wizard-config-card-head">
+                  <h3>1. 选择云端模板包</h3>
+                  <span className="muted">
+                    {framecraftPackages.length > 0
+                      ? `已上架 ${framecraftPackages.length} 个模板包`
+                      : "暂无已上架的新版模板包"}
+                  </span>
+                </div>
+                {selectedFrameCraftUnpublished && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    style={{ marginBottom: 12 }}
+                    title="之前选中的模板包已在云端下架，请重新选择其他模板"
+                  />
+                )}
+                {framecraftPackages.length > 0 ? (
+                  <div className="wizard-bundle-grid">
+                    {framecraftPackages.map((pkg) => {
+                      const active = pkg.id === activeFrameCraft?.id;
+                      const needsIntro = frameCraftNeedsOpening(pkg);
+                      const hasCover = frameCraftHasCover(pkg);
+                      const canvas = pkg.schema?.canvas;
+                      const w = Number(canvas?.width_px ?? canvas?.width ?? 0);
+                      const h = Number(
+                        canvas?.height_px ?? canvas?.height ?? 0,
+                      );
+                      const orient =
+                        w > 0 && h > 0 && w > h ? "横屏 16:9" : "竖屏 9:16";
+                      return (
+                        <button
+                          key={pkg.id}
+                          type="button"
+                          disabled={disabled}
+                          className={`wizard-bundle-card${active ? " is-selected" : ""}`}
+                          onClick={() => onSelectFrameCraft(pkg)}
+                        >
+                          <img
+                            src={
+                              needsIntro
+                                ? "/media/agent-tour.webp"
+                                : "/media/interior-1.jpg"
+                            }
+                            alt=""
+                          />
+                          <div className="wizard-bundle-info">
+                            <strong>{pkg.name}</strong>
+                            <small>
+                              {[
+                                needsIntro ? "真人开场" : "纯口播",
+                                orient,
+                                hasCover ? "含封面" : "无封面",
+                                pkg.version ? `v${pkg.version}` : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </small>
+                            {pkg.description && (
+                              <small style={{ display: "block", marginTop: 2 }}>
+                                {pkg.description}
+                              </small>
+                            )}
+                          </div>
+                          <span className="wizard-bundle-state">
+                            {active ? (
+                              <>
+                                <Check size={14} /> 当前使用
+                              </>
+                            ) : (
+                              "使用"
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <Alert
+                    type="info"
+                    showIcon
+                    title="当前没有已上架的新版模板包"
+                    description="请通知管理员在管理后台「公共模板」上传并上架 .zip 模板包，或切换至「旧版兼容搭配」继续制作。"
+                    action={
+                      library ? (
+                        <Button
+                          size="small"
+                          onClick={() => onTemplateSourceChange("legacy")}
+                        >
+                          改用旧版兼容搭配
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                )}
+              </div>
+
+              {activeFrameCraft && fcHasCover && (
+                <div className="wizard-config-card is-highlight">
+                  <div className="wizard-config-card-head">
+                    <h3>
+                      <Picture size={16} aria-hidden="true" /> 2.
+                      选择封面底图（必选）
+                    </h3>
+                    <Space size={8}>
+                      <Button
+                        data-diag="ui.StudioConfigStep.选择封面底图"
+                        size="small"
+                        type={framecraftCoverPhoto ? "default" : "primary"}
+                        icon={<Upload size={14} />}
+                        disabled={disabled}
+                        onClick={onPickFrameCraftCover}
+                      >
+                        {framecraftCoverPhoto ? "更换封面底图" : "选择封面底图"}
+                      </Button>
+                      {framecraftCoverPhoto && (
+                        <Button
+                          size="small"
+                          disabled={disabled}
+                          onClick={onClearFrameCraftCover}
+                        >
+                          清除
+                        </Button>
+                      )}
+                    </Space>
+                  </div>
+                  <p className="muted" style={{ margin: "0 0 10px" }}>
+                    封面将基于你选定的实景照片进行排版合成（不会自动截取视频首帧），右侧可实时查看合成效果。
+                  </p>
+                  {framecraftCoverPhoto ? (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 12,
+                        padding: 10,
+                        borderRadius: 10,
+                        border: "1px solid var(--line)",
+                        background: "var(--surface-soft, rgba(15,23,42,0.03))",
+                      }}
+                    >
+                      <img
+                        src={framecraftCoverPhoto.url}
+                        alt="已选封面底图"
+                        style={{
+                          width: 56,
+                          height: 56,
+                          borderRadius: 8,
+                          objectFit: "cover",
+                          flexShrink: 0,
+                        }}
+                      />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            fontWeight: 600,
+                            fontSize: 13,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {framecraftCoverPhoto.name}
+                        </div>
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          已就绪 · 将作为本批任务的封面底图
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      title="尚未选择封面底图"
+                      description="请点击右上角「选择封面底图」，选择一张 JPG / PNG 实景照片。"
+                    />
+                  )}
+                </div>
+              )}
+            </>
+          ) : library && currentMix ? (
             <>
               <div className="wizard-config-card">
                 <div className="wizard-config-card-head">
@@ -726,7 +1105,7 @@ export function StudioConfigStep({
                 {musicSelect}
               </div>
             </div>
-            {library && additionalBundles.length > 0 && (
+            {!usingFrameCraft && library && additionalBundles.length > 0 && (
               <div
                 style={{
                   marginTop: 14,
@@ -773,18 +1152,22 @@ export function StudioConfigStep({
                 放大查看
               </Button>
             </div>
-            <div style={{ marginBottom: 10 }}>
-              <Segmented
-                block
-                size="small"
-                value={backdropMode}
-                onChange={(val) => setBackdropMode(val as "real" | "contrast")}
-                options={[
-                  { label: "实景底图", value: "real" },
-                  { label: "深色背景（方便核对文字）", value: "contrast" },
-                ]}
-              />
-            </div>
+            {!usingFrameCraft && (
+              <div style={{ marginBottom: 10 }}>
+                <Segmented
+                  block
+                  size="small"
+                  value={backdropMode}
+                  onChange={(val) =>
+                    setBackdropMode(val as "real" | "contrast")
+                  }
+                  options={[
+                    { label: "实景底图", value: "real" },
+                    { label: "深色背景（方便核对文字）", value: "contrast" },
+                  ]}
+                />
+              </div>
+            )}
             <div className="cover-stage-frame-wrap">{renderPoster(false)}</div>
             <div className="cover-stage-caption">
               <span>
