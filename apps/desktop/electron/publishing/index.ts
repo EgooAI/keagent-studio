@@ -19,7 +19,7 @@ import { desktopErrorMessage } from "./errors";
 import { DouyinBrowser } from "./browser";
 import { runChannelsChrome } from "./plugins/publish/channels";
 import { PublishingFiles } from "./files";
-import { PublishQueue, samePublisher } from "./queue";
+import { PublishQueue, PublishLimitWait, samePublisher } from "./queue";
 import type {
   ArtifactExchange,
   LocalMediaAssetResolver,
@@ -271,6 +271,18 @@ export function registerPublishing(
     execute: async (entry, _identity, assertCurrent, started, signal) => {
       await publisher.idle();
       await assertCurrent();
+      const quota = () =>
+        cloud<{ limit: number; retryAt?: number }>("records/quota", {
+          accountId: entry.accountId,
+        });
+      if (entry.errorCode === "PUBLISH_HOURLY_LIMIT") {
+        const status = await quota();
+        if (status.retryAt)
+          throw new PublishLimitWait(
+            Math.max(Date.now() + 1000, status.retryAt),
+            status.limit,
+          );
+      }
       const account = await browser.check(entry.accountId, "queue", signal);
       await assertCurrent();
       if (account.loginStatus === "verification_required")
@@ -300,12 +312,21 @@ export function registerPublishing(
         };
       }
       await assertCurrent();
-      const record = await publisher.start(
-        input,
-        assertCurrent,
-        signal,
-        entry.diagnosticOperationId || entry.id,
-      );
+      const record = await publisher
+        .start(
+          input,
+          assertCurrent,
+          signal,
+          entry.diagnosticOperationId || entry.id,
+        )
+        .catch(async (error) => {
+          if (error?.code !== "PUBLISH_HOURLY_LIMIT") throw error;
+          const status = await quota();
+          throw new PublishLimitWait(
+            Math.max(Date.now() + 1000, status.retryAt ?? 0),
+            status.limit,
+          );
+        });
       try {
         started(record);
       } catch {
@@ -874,6 +895,11 @@ export function registerPublishing(
       );
     },
     stop,
+    async publishLimitChanged(generation: number) {
+      const identity = await dependencies.identity();
+      if (identity.generation === generation)
+        queue.publishLimitChanged(identity);
+    },
     shutdown() {
       if (!closed) {
         closed = true;
@@ -891,6 +917,7 @@ export function registerPublishing(
       )
         return;
       queue.applyVideoResult(identity, record);
+      queue.publishLimitChanged(identity);
       if (publisher.active?.id === record.id) publisher.active = record;
     },
     async targetStopped(runId: string, expectedGeneration: number) {

@@ -578,6 +578,7 @@ app.whenReady().then(() => {
     (record, generation) => publishing?.reconciled(record, generation),
     releaseOrigin,
     () => Boolean(publishing?.updateBusy),
+    (generation) => publishing?.publishLimitChanged(generation),
   );
   identity.lifecycle("client_ready");
   require("electron").powerMonitor.on("resume", () => {

@@ -187,7 +187,7 @@ func (h *eventHub) receiveNotification(payload string) {
 		return
 	}
 	switch msg.Type {
-	case "session.revoked", "library.changed", "credits.changed", "announcements.changed", "catalog.changed":
+	case "session.revoked", "library.changed", "credits.changed", "announcements.changed", "catalog.changed", "publishing.limit.changed":
 		h.publishLocal(msg.realtimeEvent)
 	}
 }

@@ -64,6 +64,8 @@ export async function douyinDesktop<T>(
   );
 }
 export const douyinApi = {
+  publishQuota: (accountId: string) =>
+    cloud<{ limit: number; retryAt?: number }>("records/quota", { accountId }),
   observe: (accountId: string, url: string, screenshotOnIssue = false) =>
     douyinDesktop<CommentObservation>("observation.start", {
       accountId,

@@ -39,6 +39,18 @@ type MessageEntry = DouyinQueueRow & {
 };
 type Entry = VideoEntry | MessageEntry;
 
+export class PublishLimitWait extends PublishingError {
+  constructor(
+    readonly until: number,
+    readonly limit: number,
+  ) {
+    super(
+      "PUBLISH_HOURLY_LIMIT",
+      `每小时最多提交 ${limit} 条，正在等待发布名额`,
+    );
+  }
+}
+
 function messageSignature(
   platform: MessageInput["platform"],
   accountId: string,
@@ -67,7 +79,11 @@ function eligibleAt(data: Checkpoint, entry: Entry) {
   if (entry.state !== "queued") return 0;
   const accountTime = data.accountWaits?.[entry.accountId]?.checkAt ?? 0;
   if (entry.kind !== "message")
-    return Math.max(accountTime, entry.retryAt ?? 0);
+    return Math.max(
+      accountTime,
+      entry.retryAt ?? 0,
+      data.publishWaits?.[entry.accountId]?.checkAt ?? 0,
+    );
   const submits = data.entries.flatMap((row) =>
     row.kind === "message" &&
     row.accountId === entry.accountId &&
@@ -87,7 +103,11 @@ function latestVideos(entries: Entry[]) {
 }
 
 function publicRow(entry: Entry, data: Checkpoint): DouyinQueueRow {
-  const time = eligibleAt(data, entry);
+  const wait =
+    entry.kind !== "message" && entry.state === "queued"
+      ? data.publishWaits?.[entry.accountId]
+      : undefined;
+  const time = Math.max(eligibleAt(data, entry), wait?.until ?? 0);
   return {
     id: entry.id,
     createdAt: entry.createdAt,
@@ -109,10 +129,13 @@ function publicRow(entry: Entry, data: Checkpoint): DouyinQueueRow {
     reviewDeferred: entry.reviewDeferred,
     returnedToTodo: entry.returnedToTodo,
     errorCode:
+      (wait && "PUBLISH_HOURLY_LIMIT") ||
       (entry.state === "queued" &&
         data.accountWaits?.[entry.accountId]?.code) ||
       entry.errorCode,
-    errorMessage: entry.errorMessage,
+    errorMessage: wait
+      ? `每小时最多提交 ${wait.limit} 条，正在等待发布名额`
+      : entry.errorMessage,
     messageSteps: entry.messageSteps,
     resultSource: entry.resultSource,
   };
@@ -139,6 +162,10 @@ interface Checkpoint {
   pausedForMessage?: string;
   pauseReason?: "manual" | "storage" | "session";
   accountWaits?: Record<string, { code: string; checkAt: number }>;
+  publishWaits?: Record<
+    string,
+    { until: number; checkAt: number; limit: number }
+  >;
   batches: Record<string, string>;
   entries: Entry[];
   retiredEntries?: Entry[];
@@ -1123,6 +1150,15 @@ export class PublishQueue {
     this.kick(identity);
   }
 
+  publishLimitChanged(identity: PublishingIdentity) {
+    const data = this.data(identity);
+    if (!Object.keys(data.publishWaits ?? {}).length) return;
+    this.save(identity, data, () => {
+      delete data.publishWaits;
+    });
+    this.kick(identity);
+  }
+
   private kick(identity: PublishingIdentity) {
     this.context = identity;
     if (this.worker) return;
@@ -1263,6 +1299,7 @@ export class PublishQueue {
       }
       this.save(identity, data, () => {
         delete entry.errorMessage;
+        if (data.publishWaits) delete data.publishWaits[entry.accountId];
         Object.assign(entry, {
           recordId: record.id,
           state: record.state,
@@ -1332,7 +1369,14 @@ export class PublishQueue {
               (error instanceof Error && error.name === "TimeoutError") ||
               [408, 429, 502, 503, 504].includes(status) ||
               ["NETWORK_ERROR", "DEVICE_BUSY"].includes(code);
-            if (accountBlocked) {
+            if (error instanceof PublishLimitWait) {
+              entry.state = "queued";
+              (data.publishWaits ??= {})[entry.accountId] = {
+                until: error.until,
+                limit: error.limit,
+                checkAt: Math.min(error.until, Date.now() + 60_000),
+              };
+            } else if (accountBlocked) {
               entry.state = "queued";
               (data.accountWaits ??= {})[entry.accountId] = {
                 code,

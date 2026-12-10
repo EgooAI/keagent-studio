@@ -1,5 +1,14 @@
 import { Navigate } from "react-router-dom";
-import { Alert, App, Button, Form, Input, Skeleton, Tabs } from "antd";
+import {
+  Alert,
+  App,
+  Button,
+  Form,
+  Input,
+  InputNumber,
+  Skeleton,
+  Tabs,
+} from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { serviceRequest } from "@keagent/api-client";
 import { ThemeSettings } from "@keagent/theme";
@@ -27,6 +36,11 @@ export default function AdminSettings() {
       items={[
         { key: "mail", label: "邮件通知", children: <MailNotifications /> },
         {
+          key: "publishing",
+          label: "发布频率",
+          children: <PublishLimitSettings />,
+        },
+        {
           key: "appearance",
           label: "外观",
           children: (
@@ -40,6 +54,64 @@ export default function AdminSettings() {
         },
       ]}
     />
+  );
+}
+
+function PublishLimitSettings() {
+  const { message } = App.useApp();
+  const client = useQueryClient();
+  const key = ["admin", "publishing", "limit"];
+  const path = "/v1/admin/publishing/limit";
+  const query = useQuery({
+    queryKey: key,
+    queryFn: () => serviceRequest<{ limit: number }>(path),
+  });
+  const save = useMutation({
+    mutationFn: (values: { limit: number }) =>
+      serviceRequest<{ limit: number }>(path, values),
+    onSuccess: (values) => {
+      client.setQueryData(key, values);
+      message.success("发布上限已保存");
+    },
+  });
+  if (query.isPending) return <Skeleton active />;
+  if (!query.data)
+    return (
+      <Alert
+        type="error"
+        title="发布上限读取失败"
+        action={<Button onClick={() => void query.refetch()}>重试</Button>}
+      />
+    );
+  return (
+    <section className="admin-panel admin-settings-panel">
+      <Form
+        layout="vertical"
+        initialValues={query.data}
+        onFinish={(values) => save.mutate(values)}
+      >
+        <Form.Item
+          label="每个账号每小时最多成功提交几条"
+          name="limit"
+          extra="视频号和抖音分别按最近 60 分钟计算。立即发布和定时发布共用名额，更改后适用于排队中的作品。"
+          rules={[
+            {
+              required: true,
+              type: "integer",
+              min: 1,
+              max: 2147483647,
+              message: "请输入有效的正整数",
+            },
+          ]}
+        >
+          <InputNumber min={1} />
+        </Form.Item>
+        {save.error && <Alert type="error" title={save.error.message} />}
+        <Button type="primary" htmlType="submit" loading={save.isPending}>
+          保存发布上限
+        </Button>
+      </Form>
+    </section>
   );
 }
 

@@ -585,6 +585,26 @@ function ArtifactPublishDetail({
         scheduledAt,
       };
       try {
+        const quota = client.getQueryData<{ retryAt?: number }>([
+          "douyin",
+          "publish-quota",
+          target,
+          input.accountId,
+        ]);
+        if (
+          scheduledAt &&
+          quota?.retryAt &&
+          quota.retryAt > Date.now() &&
+          validatePublishSchedule(
+            target,
+            scheduledAt,
+            Math.ceil(quota.retryAt / 1000),
+          )
+        ) {
+          throw new Error(
+            "等待发布名额后将赶不上这个预约时间，请选择更晚的时间。",
+          );
+        }
         const issue =
           validateDouyinInput(input) ||
           (scheduledAt !== undefined &&

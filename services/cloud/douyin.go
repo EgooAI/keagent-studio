@@ -29,6 +29,15 @@ CREATE TABLE IF NOT EXISTS keagent_douyin_publish (
  created_at timestamptz NOT NULL DEFAULT now(), heartbeat_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE(owner_id,request_key));
 CREATE INDEX IF NOT EXISTS keagent_douyin_publish_owner ON keagent_douyin_publish(owner_id,created_at DESC);
+ALTER TABLE keagent_douyin_publish ADD COLUMN IF NOT EXISTS submitted_at timestamptz;
+-- Include recent receipts from before submission times were recorded separately.
+UPDATE keagent_douyin_publish SET submitted_at=heartbeat_at
+ WHERE submitted_at IS NULL AND heartbeat_at>now()-interval '1 hour'
+ AND (state IN ('submitting','accepted','unknown') OR (state='canceled' AND payload->>'errorCode'='USER_CONFIRMED_SCHEDULE_CANCELED'));
+CREATE INDEX IF NOT EXISTS keagent_publish_quota_account ON keagent_douyin_publish ((payload->>'accountId'), (COALESCE(submitted_at,created_at))) WHERE state IN ('running','submitting','accepted','unknown') OR (state='canceled' AND payload->>'errorCode'='USER_CONFIRMED_SCHEDULE_CANCELED');
+CREATE TABLE IF NOT EXISTS keagent_publish_policy (
+ id integer PRIMARY KEY CHECK(id=1), hourly_limit integer NOT NULL CHECK(hourly_limit > 0));
+INSERT INTO keagent_publish_policy VALUES(1,2) ON CONFLICT DO NOTHING;
 -- Older clients could bind multiple profiles for one platform on the same device.
 DO $migration$
 BEGIN
@@ -232,7 +241,11 @@ func writeDouyinRecord(ctx context.Context, tx *sql.Tx, v douyinRecord) error {
 		}
 	}
 	raw, _ := json.Marshal(v)
-	_, err := tx.ExecContext(ctx, `UPDATE keagent_douyin_publish SET payload=$3,state=$4,heartbeat_at=now() WHERE owner_id=$1 AND id=$2`, v.OwnerID, v.ID, raw, v.State)
+	_, err := tx.ExecContext(ctx, `UPDATE keagent_douyin_publish SET payload=$3,state=$4,heartbeat_at=now(),
+ submitted_at=CASE WHEN submitted_at IS NOT NULL THEN submitted_at
+ WHEN state='running' AND $4='submitting' THEN now()
+ WHEN $4 IN ('accepted','unknown') THEN heartbeat_at ELSE NULL END
+ WHERE owner_id=$1 AND id=$2`, v.OwnerID, v.ID, raw, v.State)
 	return err
 }
 func (s *server) douyin(ctx context.Context, a actor, operation string, body []byte) (any, error) {
@@ -321,6 +334,14 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 	defer tx.Rollback()
 	var result any
 	switch operation {
+	case "records/quota":
+		var in struct {
+			AccountID string `json:"accountId"`
+		}
+		if err = decodeExchange(body, &in); err != nil {
+			return nil, err
+		}
+		return publishQuota(ctx, tx, a, in.AccountID, false)
 	case "accounts/bind", "accounts/update", "accounts/unbind":
 		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "douyin:"+a.DeviceID); err != nil {
 			return nil, err
@@ -553,6 +574,13 @@ func (s *server) douyin(ctx context.Context, a actor, operation string, body []b
 			if !errors.Is(err, sql.ErrNoRows) {
 				return nil, err
 			}
+		}
+		quota, e := publishQuota(ctx, tx, a, in.AccountID, true)
+		if e != nil {
+			return nil, e
+		}
+		if quota.RetryAt != 0 {
+			return nil, exchangeFail(429, "PUBLISH_HOURLY_LIMIT", "已达到该平台账号的每小时发布上限，请稍后提交")
 		}
 		v := douyinRecord{douyinInput: in, ID: id(), OwnerID: a.UserID, DeviceID: a.DeviceID, ArtifactID: current.ID, State: "running", CreatedAt: now(), UpdatedAt: now(), Logs: []douyinLog{}}
 		if _, err = pricedVideoHold(ctx, tx, a, "video_publish", v.ID, in.RequestKey, object{"platform": platform, "artifactId": current.ID}); err != nil {

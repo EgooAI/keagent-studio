@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Select } from "antd";
 import {
   useQueries,
+  useQuery,
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
@@ -99,6 +100,13 @@ export function PublishAccountField({
     };
   }, []);
   const verified = verifiedAccount(check);
+  const quota = useQuery({
+    queryKey: ["douyin", "publish-quota", platform, value],
+    queryFn: () => douyinApi.publishQuota(value!),
+    enabled: !!value && verified?.id === value,
+    refetchInterval: 60_000,
+    retry: false,
+  });
   const checking = check?.isPending || check?.isFetching;
   const account = check?.data;
   const platformName = publishPlatformLabels[platform];
@@ -147,6 +155,19 @@ export function PublishAccountField({
         onChange={onChange}
         options={verified ? [{ value: verified.id, label: verified.name }] : []}
       />
+      {verified && value === verified.id && quota.data?.limit && (
+        <div className="publish-config-account-link" role="status">
+          每小时最多成功提交 {quota.data.limit} 条。
+          {quota.data.retryAt && quota.data.retryAt > Date.now()
+            ? "当前名额已满，预计 " +
+              new Date(quota.data.retryAt).toLocaleTimeString("zh-CN", {
+                hour: "2-digit",
+                minute: "2-digit",
+              }) +
+              " 可继续提交。"
+            : "超出的作品自动排队。"}
+        </div>
+      )}
       {check && !checking && !verified && (
         <div className="publish-config-account-link" role="status">
           {needsLogin ? (

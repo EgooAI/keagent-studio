@@ -271,15 +271,23 @@ const queueFailureText = (row: DouyinQueueRow) =>
   );
 const queueStatus = (row: DouyinQueueRow) =>
   row.state === "queued"
-    ? row.eligibleAt
-      ? row.kind === "message"
-        ? "等候私信间隔"
-        : ["LOGIN_REQUIRED", "VERIFICATION_REQUIRED", "ACCOUNT_BUSY"].includes(
-              row.errorCode ?? "",
-            )
-          ? "等待账号就绪"
-          : "等待重试"
-      : "排队中"
+    ? row.errorCode === "PUBLISH_HOURLY_LIMIT" && row.eligibleAt
+      ? "等待发布名额，预计 " +
+        new Date(row.eligibleAt).toLocaleTimeString("zh-CN", {
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : row.eligibleAt
+        ? row.kind === "message"
+          ? "等候私信间隔"
+          : [
+                "LOGIN_REQUIRED",
+                "VERIFICATION_REQUIRED",
+                "ACCOUNT_BUSY",
+              ].includes(row.errorCode ?? "")
+            ? "等待账号就绪"
+            : "等待重试"
+        : "排队中"
     : row.state === "interrupted"
       ? "已中断"
       : row.kind === "message"

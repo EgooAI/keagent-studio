@@ -3,6 +3,7 @@ const changeEvents = new Set([
   "library.changed",
   "credits.changed",
   "announcements.changed",
+  "publishing.limit.changed",
 ]);
 
 class DesktopEventStream {

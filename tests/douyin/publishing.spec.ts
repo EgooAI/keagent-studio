@@ -1289,6 +1289,7 @@ test("admin publishing diagnostics link to mail settings with retry and recipien
   let readFailures = 1;
   let saveFailures = 1;
   let smtpConfigured = false;
+  let hourlyLimit = 2;
   const attemptedRecipients: string[] = [];
   const record = {
     id: "e".repeat(32),
@@ -1335,7 +1336,11 @@ test("admin publishing diagnostics link to mail settings with retry and recipien
     else if (url.pathname.endsWith("/douyin/health"))
       data = { failures: 0, incident: false, pendingEmails: 2 };
     else if (url.pathname.endsWith("/publishing/detail")) data = record;
-    else if (url.pathname.endsWith("/douyin/settings")) {
+    else if (url.pathname.endsWith("/publishing/limit")) {
+      if (route.request().method() === "POST")
+        hourlyLimit = route.request().postDataJSON().limit;
+      data = { limit: hourlyLimit };
+    } else if (url.pathname.endsWith("/douyin/settings")) {
       if (route.request().method() === "POST") {
         const email = route.request().postDataJSON().operationsEmail;
         attemptedRecipients.push(email);
@@ -1430,6 +1435,16 @@ test("admin publishing diagnostics link to mail settings with retry and recipien
     "next-ops@example.test",
     "",
   ]);
+  await page.getByRole("tab", { name: "发布频率" }).click();
+  const limit = page.getByRole("spinbutton", {
+    name: "每个账号每小时最多成功提交几条",
+  });
+  await expect(limit).toHaveValue("2");
+  await limit.fill("3");
+  await page.getByRole("button", { name: "保存发布上限" }).click();
+  await expect.poll(() => hourlyLimit).toBe(3);
+  await page.reload();
+  await expect(limit).toHaveValue("3");
 });
 
 test("发布工作台可在详情旁筛选成片，并在明确确认后批量入队", async ({

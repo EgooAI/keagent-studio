@@ -29,6 +29,7 @@ function registerAuth(
   onReconciled,
   releaseOrigin,
   publishingBusy = () => false,
+  onPublishLimitChanged,
 ) {
   const { PanoramaWorkflow } = require("./panorama/workflow.cjs");
   const workflow = new PanoramaWorkflow(
@@ -283,6 +284,8 @@ function registerAuth(
     },
     onEvent(type, _payload, generation) {
       if (generation !== identityGeneration || !verifiedUserId) return;
+      if (type === "publishing.limit.changed")
+        void onPublishLimitChanged?.(generation)?.catch(() => {});
       if (type === "library.changed") {
         eventBus.emit("library");
         library.wake(verifiedUserId, true);
@@ -1431,6 +1434,7 @@ function registerAuth(
             "workspace",
             "records/list",
             "records/get",
+            "records/quota",
             "records/reconcile",
           ];
       if (!operations.includes(args[0]))

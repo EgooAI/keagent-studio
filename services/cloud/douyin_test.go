@@ -82,6 +82,105 @@ func TestDouyinScheduledPublishRecord(t *testing.T) {
 	createdDouyin(t, s, a, retry)
 }
 
+func TestPublishHourlyQuota(t *testing.T) {
+	s, a, input := douyinFixture(t)
+	quota := func() publishQuotaStatus {
+		t.Helper()
+		return mustDouyin(t, s, a, "records/quota", object{"accountId": input.AccountID}).(publishQuotaStatus)
+	}
+	if got := quota(); got.Limit != 2 || got.RetryAt != 0 {
+		t.Fatal(got)
+	}
+	first := createdDouyin(t, s, a, input)
+	first.State = "submitting"
+	mustDouyin(t, s, a, "records/report", first)
+	first.State, first.ResultSource = "accepted", "platform"
+	first.ExternalID, first.URL = "123456789", "https://www.douyin.com/video/123456789"
+	mustDouyin(t, s, a, "records/report", first)
+	input.RequestKey = id()
+	second := createdDouyin(t, s, a, input)
+	replay := mustDouyin(t, s, a, "records/create", input).(object)
+	if replay["created"] != false {
+		t.Fatal("retry created a duplicate")
+	}
+	second.State = "submitting"
+	mustDouyin(t, s, a, "records/report", second)
+	second.State = "unknown"
+	mustDouyin(t, s, a, "records/report", second)
+	input.RequestKey = id()
+	if got := quota(); got.RetryAt < time.Now().Add(59*time.Minute).UnixMilli() {
+		t.Fatal(got)
+	}
+	// An unresolved record for the same artifact has its own, more specific error.
+	confirmed := object{"id": second.ID, "published": false}
+	mustDouyin(t, s, a, "records/reconcile", confirmed)
+	if got := quota(); got.RetryAt != 0 {
+		t.Fatal("confirmed failure still counted", got)
+	}
+	set := func(limit int) error {
+		_, err := s.admin(httptest.NewRequest("POST", "/v1/admin/publishing/limit", nil), a, []byte(`{"limit":`+strconv.Itoa(limit)+`}`))
+		return err
+	}
+	if err := set(1); err != nil {
+		t.Fatal(err)
+	}
+	_, err := douyinCall(s, a, "records/create", input)
+	expectExchangeStatus(t, err, 429)
+	if err = set(0); err == nil {
+		t.Fatal("zero limit accepted")
+	}
+	if err = set(3); err != nil {
+		t.Fatal(err)
+	}
+	if got := quota(); got.RetryAt != 0 || got.Limit != 3 {
+		t.Fatal(got)
+	}
+	if err = set(1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE keagent_douyin_publish SET submitted_at=now()-interval '60 minutes' WHERE id=$1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	createdDouyin(t, s, a, input)
+}
+
+func TestPublishLimitAcrossConcurrentBindings(t *testing.T) {
+	s, first, one := douyinFixture(t)
+	second := actor{UserID: "another-owner", DeviceID: "another-device", SessionID: "another-session"}
+	src, _ := exchangeInputs(t, s, second)
+	artifact := mustExchange(t, s, second, "/v1/artifacts/create", src).(videoArtifact)
+	artifact = mustExchange(t, s, second, "/v1/artifacts/review", object{"id": artifact.ID, "expectedRevision": 1, "state": "approved"}).(videoArtifact)
+	handoff := mustExchange(t, s, second, "/v1/artifact-handoffs/create", object{"requestKey": id(), "artifactId": artifact.ID, "expectedReviewRevision": artifact.Review.Revision}).(artifactHandoff)
+	two := one
+	two.AccountID, two.HandoffID, two.RequestKey = id(), handoff.ID, id()
+	mustDouyin(t, s, second, "accounts/bind", object{"id": two.AccountID, "name": "同一平台账号", "loginStatus": "logged_in", "platformUserId": "public-platform-id"})
+	if _, err := s.admin(httptest.NewRequest("POST", "/v1/admin/publishing/limit", nil), first, []byte(`{"limit":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	submit := func(a actor, in douyinInput) { <-start; _, e := douyinCall(s, a, "records/create", in); results <- e }
+	go submit(first, one)
+	go submit(second, two)
+	close(start)
+	admitted := 0
+	for range 2 {
+		if e := <-results; e == nil {
+			admitted++
+		} else {
+			expectExchangeStatus(t, e, 429)
+		}
+	}
+	if admitted != 1 {
+		t.Fatal("expected exactly one admitted record", admitted)
+	}
+	separate := id()
+	mustDouyin(t, s, second, "accounts/bind", object{"id": separate, "name": "独立的视频号", "platform": "channels", "loginStatus": "logged_in", "platformUserId": "public-platform-id"})
+	if got := mustDouyin(t, s, second, "records/quota", object{"accountId": separate}).(publishQuotaStatus); got.RetryAt != 0 {
+		t.Fatal("another platform shared the limit", got)
+	}
+}
+
 func TestChannelsAndDouyinMayPublishSameArtifact(t *testing.T) {
 	s, a, input := douyinFixture(t)
 	// Wave 1 V3: subsequent platform attempts use the current enterprise plan.

@@ -965,6 +965,9 @@ func (s *server) command(ctx context.Context, a actor, cmd string, args []any) (
 func (s *server) admin(r *http.Request, a actor, body []byte) (any, error) {
 	ctx := r.Context()
 	if op, ok := strings.CutPrefix(r.URL.Path, "/v1/admin/publishing/"); ok {
+		if op == "limit" {
+			return s.adminPublishLimit(r, a, body)
+		}
 		return s.adminPublishReport(r, op, false)
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/admin/douyin/") {

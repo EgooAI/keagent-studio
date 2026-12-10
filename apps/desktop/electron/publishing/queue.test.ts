@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import type { DouyinPublishRecord } from "@keagent/shared-types";
 import { PublishingError } from "./core";
-import { PublishQueue, nextMessageTime } from "./queue";
+import { PublishQueue, PublishLimitWait, nextMessageTime } from "./queue";
 
 vi.mock("electron", () => ({ dialog: {}, nativeImage: {} }));
 const identity = { userId: "owner-a", deviceId: "device-a", generation: 1 };
@@ -826,6 +826,77 @@ it("defers repeat sends per account, allowing a video and another account's priv
       now,
     ),
   ).toBe(now + 16 * hour);
+});
+
+it("keeps hourly-limited videos queued across a restart and wakes them when the admin changes the limit", async () => {
+  const { input, ports, record } = setup();
+  const until = Date.now() + 3_600_000;
+  ports.execute
+    .mockRejectedValueOnce(new PublishLimitWait(until, 2))
+    .mockImplementation(async (entry) => record(entry.artifactId, "accepted"));
+  const queue = new PublishQueue(ports);
+  queue.add(identity, input);
+  await vi.waitFor(() => expect(queue.busy).toBe(false));
+  expect(
+    queue
+      .view(identity)
+      .rows.every(
+        (row) =>
+          row.state === "queued" &&
+          row.eligibleAt === until &&
+          row.errorCode === "PUBLISH_HOURLY_LIMIT",
+      ),
+  ).toBe(true);
+  queue.stop();
+  const restarted = new PublishQueue(ports);
+  expect(restarted.view(identity).rows[0].eligibleAt).toBe(until);
+  restarted.publishLimitChanged(identity);
+  await vi.waitFor(() =>
+    expect(
+      restarted.view(identity).rows.every((row) => row.state === "accepted"),
+    ).toBe(true),
+  );
+  restarted.stop();
+});
+
+it("publishes another platform while waiting and resumes automatically at the hourly boundary", async () => {
+  const { input, ports, record } = setup();
+  const batch = { ...input, entries: input.entries.slice(0, 1) };
+  vi.useFakeTimers();
+  const queue = new PublishQueue(ports);
+  try {
+    const until = Date.now() + 3_600_000;
+    ports.execute
+      .mockRejectedValueOnce(new PublishLimitWait(until, 2))
+      .mockImplementation(async (entry) => {
+        if (entry.accountId === input.accountId && Date.now() < until)
+          throw new PublishLimitWait(until, 2);
+        return record(entry.artifactId, "accepted");
+      });
+    queue.add(identity, batch);
+    await vi.advanceTimersByTimeAsync(0);
+    queue.add(identity, {
+      ...batch,
+      platform: "channels",
+      accountId: "e".repeat(32),
+      requestKey: randomUUID(),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const stateFor = (accountId: string) =>
+      queue.view(identity).rows.find((row) => row.accountId === accountId)
+        ?.state;
+    expect(stateFor("e".repeat(32))).toBe("accepted");
+    expect(stateFor(input.accountId)).toBe("queued");
+    await vi.advanceTimersByTimeAsync(3_599_999);
+    expect(stateFor(input.accountId)).toBe("queued");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(queue.view(identity).rows.every((r) => r.state === "accepted")).toBe(
+      true,
+    );
+  } finally {
+    queue.stop();
+    vi.useRealTimers();
+  }
 });
 
 it("isolates an account awaiting login and continues automatically once it is ready", async () => {
