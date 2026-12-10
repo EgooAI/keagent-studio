@@ -22,7 +22,8 @@
   --obsidian-bg: #0b101d;
   --obsidian-elevated: #131b2e;
   --obsidian-border: rgba(148, 163, 184, 0.22);
-  --shadow-card: 0 14px 36px -12px rgba(15, 23, 42, 0.07), inset 0 1px 0 #ffffff;
+  --shadow-card:
+    0 14px 36px -12px rgba(15, 23, 42, 0.07), inset 0 1px 0 #ffffff;
   --ease-out-quart: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -150,7 +151,8 @@ body {
     color-mix(in srgb, var(--accent) 14%, #f4f8ff) 100%
   );
   color: var(--ink);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, rgba(203, 213, 225, 0.85));
+  border: 1px solid
+    color-mix(in srgb, var(--accent) 22%, rgba(203, 213, 225, 0.85));
   box-shadow:
     0 8px 20px -10px color-mix(in srgb, var(--accent) 24%, transparent),
     inset 0 1px 0 #ffffff;
@@ -254,7 +256,7 @@ body {
   );
 }
 
-/* 通用流光白昼毛玻璃面板 */
+/* 通用流光白昼毛玻璃面板（浅色为通透白昼毛玻璃，深色为全暗房深色玻璃） */
 .flagship-glass,
 :root[data-theme="light"] .panel {
   background: rgba(255, 255, 255, 0.88);
@@ -263,6 +265,12 @@ body {
   border: 1px solid rgba(226, 232, 240, 0.96);
   border-radius: 16px;
   box-shadow: var(--shadow-card);
+}
+
+:root[data-theme="dark"] .flagship-glass {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: var(--shadow-card), var(--specular);
 }
 
 /* 统一主题流光高阶舱：浅色模式为通透棱镜流光白，深色模式为全暗房深色玻璃 */
@@ -278,10 +286,15 @@ body {
       rgba(99, 102, 241, 0.08),
       transparent 68%
     ),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(245, 248, 255, 0.94) 100%);
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(245, 248, 255, 0.94) 100%
+    );
   color: var(--ink);
   border-radius: 16px;
-  border: 1px solid color-mix(in srgb, var(--accent) 20%, rgba(203, 213, 225, 0.9));
+  border: 1px solid
+    color-mix(in srgb, var(--accent) 20%, rgba(203, 213, 225, 0.9));
   box-shadow:
     0 18px 40px -16px rgba(37, 99, 235, 0.12),
     0 4px 14px -4px rgba(15, 23, 42, 0.04),

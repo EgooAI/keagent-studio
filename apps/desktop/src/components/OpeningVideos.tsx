@@ -1,6 +1,15 @@
 import { useCallback, useState } from "react";
-import { Alert, Button, Empty, Popconfirm } from "antd";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Alert, Button, Empty, Popconfirm, Space } from "antd";
+import {
+  AudioLines,
+  ChevronDown,
+  ChevronRight,
+  Clapperboard,
+  Edit3,
+  Scissors,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { OpeningCaption } from "@keagent/shared-types";
 import type { FactoryOpeningClip } from "./factoryClient";
@@ -14,6 +23,7 @@ import {
   useOpeningLibraryCrud,
 } from "./OpeningLibraryShared";
 import { request } from "./panoramaClient";
+import "../pages/style-hub.css";
 
 export function OpeningVideos() {
   const queryClient = useQueryClient();
@@ -70,12 +80,16 @@ export function OpeningVideos() {
         onSubmit={(sec, files) => void crud.uploadOrCrop(sec, files)}
       />
 
-      <h2>开场视频库</h2>
-      <p className="muted">
-        开场视频可保存到个人素材库，制作视频时选用。支持 2–30 秒、50 MB 以内的
-        MP4、MOV 或 MKV
-        视频；开启云同步后会自动同步到云端，字幕识别仅提交视频原声。
-      </p>
+      <header className="style-section-head">
+        <div className="style-section-title-group">
+          <h2>开场视频库</h2>
+          <p>
+            支持 2–30 秒、50 MB 以内的 MP4 / MOV / MKV
+            视频；开启云同步后会自动同步到云端，字幕识别仅提交视频原声。
+          </p>
+        </div>
+      </header>
+
       {!window.desktop && (
         <Alert type="info" showIcon title="请在桌面客户端管理开场视频" />
       )}
@@ -95,27 +109,32 @@ export function OpeningVideos() {
           }
         />
       )}
+
       <MediaDrop
-        label="或拖入开场视频"
+        label="支持直接拖入 MP4 / MOV / MKV 开场视频"
         disabled={!window.desktop || crud.busy || dirty}
         onFiles={(files) => void crud.uploadOrCrop(undefined, files)}
       >
-        <Button
-          data-diag="ui.OpeningVideos.上传并保存视频"
-          type="primary"
-          loading={crud.busy && !crud.renaming && !crud.cropping}
-          disabled={!window.desktop || crud.busy || dirty}
-          onClick={() => void crud.uploadOrCrop()}
-        >
-          上传并保存视频
-        </Button>
-        <Button
-          data-diag="ui.OpeningVideos.从视频截取开头"
-          disabled={!window.desktop || crud.busy || dirty}
-          onClick={() => crud.setCropping(true)}
-        >
-          从视频截取开头
-        </Button>
+        <div className="media-drop-actions">
+          <Button
+            data-diag="ui.OpeningVideos.上传并保存视频"
+            type="primary"
+            icon={<Upload size={14} />}
+            loading={crud.busy && !crud.renaming && !crud.cropping}
+            disabled={!window.desktop || crud.busy || dirty}
+            onClick={() => void crud.uploadOrCrop()}
+          >
+            上传并保存视频
+          </Button>
+          <Button
+            data-diag="ui.OpeningVideos.从视频截取开头"
+            icon={<Scissors size={14} />}
+            disabled={!window.desktop || crud.busy || dirty}
+            onClick={() => crud.setCropping(true)}
+          >
+            从视频截取开头
+          </Button>
+        </div>
       </MediaDrop>
 
       {clips.length > 3 && (
@@ -129,103 +148,133 @@ export function OpeningVideos() {
       )}
 
       {videos.isSuccess && !clips.length && (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="暂无开场视频"
-        />
+        <div className="voice-empty-surface">
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="暂无开场视频"
+          />
+        </div>
       )}
       {clips.length > 0 && filtered.length === 0 && (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="没有匹配的开场视频，换个关键词或筛选条件试试"
-        />
+        <div className="voice-empty-surface">
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="没有匹配的开场视频，换个关键词或筛选条件试试"
+          />
+        </div>
       )}
       {!!filtered.length && (
         <div className="opening-library">
-          {filtered.map((clip) => (
-            <section
-              key={clip.id}
-              className="opening-library-item"
-              aria-label={clip.name}
-            >
-              <header>
-                <h3>
-                  <button
-                    type="button"
-                    className="opening-library-toggle"
-                    aria-expanded={expanded === clip.id}
-                    aria-controls={
-                      expanded === clip.id
-                        ? "opening-panel-" + clip.id
-                        : undefined
-                    }
-                    disabled={crud.busy || dirty}
-                    onClick={() =>
-                      setExpanded(expanded === clip.id ? undefined : clip.id)
-                    }
+          {filtered.map((clip) => {
+            const isExpanded = expanded === clip.id;
+            const captionsReady = Array.isArray(getCaptions(clip));
+            return (
+              <section
+                key={clip.id}
+                className={`opening-library-item${isExpanded ? " is-expanded" : ""}`}
+                aria-label={clip.name}
+              >
+                <header>
+                  <h3>
+                    <button
+                      type="button"
+                      className="opening-library-toggle"
+                      aria-expanded={isExpanded}
+                      aria-controls={
+                        isExpanded ? "opening-panel-" + clip.id : undefined
+                      }
+                      disabled={crud.busy || dirty}
+                      onClick={() =>
+                        setExpanded(isExpanded ? undefined : clip.id)
+                      }
+                    >
+                      {isExpanded ? (
+                        <ChevronDown size={16} aria-hidden />
+                      ) : (
+                        <ChevronRight size={16} aria-hidden />
+                      )}
+                      <span className="opening-clip-icon" aria-hidden="true">
+                        <Clapperboard size={15} />
+                      </span>
+                      <span title={clip.name}>{clip.name}</span>
+                    </button>
+                  </h3>
+                  <div className="opening-clip-meta">
+                    <span
+                      className={`opening-clip-status${captionsReady ? " is-ready" : ""}`}
+                    >
+                      {captionsReady ? "字幕已就绪" : "展开校对字幕"}
+                    </span>
+                    <p className="opening-clip-duration">
+                      {clip.duration.toFixed(1)} 秒
+                    </p>
+                  </div>
+                  <Space size={4}>
+                    <Button
+                      data-diag="ui.OpeningVideos.改名"
+                      size="small"
+                      icon={<Edit3 size={13} />}
+                      disabled={crud.busy || dirty}
+                      onClick={() =>
+                        crud.setRenaming({ id: clip.id, name: clip.name })
+                      }
+                    >
+                      改名
+                    </Button>
+                    <Popconfirm
+                      title="从账号视频库移除这段视频？"
+                      okText="移除"
+                      cancelText="取消"
+                      onConfirm={() => crud.removeClip(clip.id)}
+                      disabled={crud.busy || (dirty && isExpanded)}
+                    >
+                      <Button
+                        type="text"
+                        size="small"
+                        danger
+                        icon={<Trash2 size={13} />}
+                        aria-label={"移除 " + clip.name}
+                        disabled={crud.busy || (dirty && isExpanded)}
+                      >
+                        移除
+                      </Button>
+                    </Popconfirm>
+                  </Space>
+                </header>
+                {isExpanded && (
+                  <div
+                    className="opening-library-panel"
+                    id={"opening-panel-" + clip.id}
                   >
-                    {expanded === clip.id ? (
-                      <ChevronDown size={16} aria-hidden />
-                    ) : (
-                      <ChevronRight size={16} aria-hidden />
-                    )}
-                    <span title={clip.name}>{clip.name}</span>
-                  </button>
-                </h3>
-                <p>{clip.duration.toFixed(1)} 秒</p>
-                <Button
-                  data-diag="ui.OpeningVideos.改名"
-                  size="small"
-                  disabled={crud.busy || dirty}
-                  onClick={() =>
-                    crud.setRenaming({ id: clip.id, name: clip.name })
-                  }
-                >
-                  改名
-                </Button>
-                <Popconfirm
-                  title="从账号视频库移除这段视频？"
-                  okText="移除"
-                  cancelText="取消"
-                  onConfirm={() => crud.removeClip(clip.id)}
-                  disabled={crud.busy || (dirty && expanded === clip.id)}
-                >
-                  <Button
-                    type="text"
-                    size="small"
-                    aria-label={"移除 " + clip.name}
-                    disabled={crud.busy || (dirty && expanded === clip.id)}
-                  >
-                    移除
-                  </Button>
-                </Popconfirm>
-              </header>
-              {expanded === clip.id && (
-                <div
-                  className="opening-library-panel"
-                  id={"opening-panel-" + clip.id}
-                >
-                  <Button
-                    data-diag="ui.OpeningVideos.导出原声 WAV"
-                    disabled={crud.busy || dirty}
-                    onClick={() => void crud.exportOriginalWav(clip.id)}
-                  >
-                    提取原声（用于复刻声音）
-                  </Button>
-                  <OpeningCaptions
-                    clip={clip}
-                    auto={uploaded === clip.id}
-                    onRepaired={async (selected) => {
-                      await videos.refetch();
-                      setUploaded(selected.id);
-                      setExpanded(selected.id);
-                    }}
-                    onDirtyChange={setDirty}
-                  />
-                </div>
-              )}
-            </section>
-          ))}
+                    <div className="opening-panel-toolbar">
+                      <span className="muted" style={{ fontSize: 13 }}>
+                        可在下方预览画面并逐句校对开场字幕，或提取原声用于复刻专属音色。
+                      </span>
+                      <Button
+                        data-diag="ui.OpeningVideos.导出原声 WAV"
+                        size="small"
+                        icon={<AudioLines size={14} />}
+                        disabled={crud.busy || dirty}
+                        onClick={() => void crud.exportOriginalWav(clip.id)}
+                      >
+                        提取原声（用于复刻声音）
+                      </Button>
+                    </div>
+                    <OpeningCaptions
+                      clip={clip}
+                      auto={uploaded === clip.id}
+                      onRepaired={async (selected) => {
+                        await videos.refetch();
+                        setUploaded(selected.id);
+                        setExpanded(selected.id);
+                      }}
+                      onDirtyChange={setDirty}
+                    />
+                  </div>
+                )}
+              </section>
+            );
+          })}
         </div>
       )}
     </>

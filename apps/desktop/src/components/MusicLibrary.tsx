@@ -13,7 +13,17 @@ import {
   Tag,
   Space,
 } from "antd";
+import {
+  Edit3,
+  FolderPlus,
+  Music2,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { request } from "./panoramaClient";
+import "../pages/style-hub.css";
 
 type MusicTrack = {
   id: string;
@@ -144,7 +154,7 @@ export function MusicPreview({
       <audio
         key={preview.attempt}
         ref={audio}
-        style={{ width: 260, maxWidth: "100%" }}
+        style={{ width: 244, maxWidth: "100%" }}
         src={preview.url}
         autoPlay={preview.attempt > 0}
         controls
@@ -181,11 +191,13 @@ function BuiltinTracks({
   onSelect,
   onRefresh,
   refreshing,
+  heading,
 }: {
   tracks: MusicTrack[];
   onSelect?: (id: string) => void;
   onRefresh?: () => void;
   refreshing?: boolean;
+  heading?: string;
 }) {
   const [style, setStyle] = useState("");
   const [scene, setScene] = useState("");
@@ -200,72 +212,95 @@ function BuiltinTracks({
     (t) => (!style || t.style === style) && (!scene || t.scene === scene),
   );
   return (
-    <>
-      <Space wrap>
-        <Select
-          aria-label="内置音乐风格"
-          virtual={false}
-          value={style}
-          onChange={setStyle}
-          options={[
-            { value: "", label: "全部风格" },
-            ...styles.map((value) => ({ value, label: value })),
-          ]}
-        />
-        <Select
-          aria-label="内置音乐场景"
-          virtual={false}
-          value={scene}
-          onChange={setScene}
-          options={[
-            { value: "", label: "全部场景" },
-            ...scenes.map((value) => ({ value, label: value })),
-          ]}
-        />
-        {onRefresh && (
-          <Button
-            data-diag="ui.MusicLibrary.刷新曲库"
-            loading={refreshing}
-            onClick={onRefresh}
-          >
-            刷新曲库
-          </Button>
+    <section className="music-studio-section">
+      <div className="music-section-bar">
+        {heading && (
+          <h3>
+            <Sparkles size={15} aria-hidden="true" />
+            {heading}
+          </h3>
         )}
-      </Space>
+        <Space wrap size={8}>
+          <Select
+            aria-label="内置音乐风格"
+            virtual={false}
+            style={{ minWidth: 120 }}
+            value={style}
+            onChange={setStyle}
+            options={[
+              { value: "", label: "全部风格" },
+              ...styles.map((value) => ({ value, label: value })),
+            ]}
+          />
+          <Select
+            aria-label="内置音乐场景"
+            virtual={false}
+            style={{ minWidth: 120 }}
+            value={scene}
+            onChange={setScene}
+            options={[
+              { value: "", label: "全部场景" },
+              ...scenes.map((value) => ({ value, label: value })),
+            ]}
+          />
+          {onRefresh && (
+            <Button
+              data-diag="ui.MusicLibrary.刷新曲库"
+              icon={<RefreshCw size={13} />}
+              loading={refreshing}
+              onClick={onRefresh}
+            >
+              刷新曲库
+            </Button>
+          )}
+        </Space>
+      </div>
       {!visibleTracks.length && <p className="muted">当前筛选下没有曲目</p>}
-      <div className="settings-music-list">
+      <div className="music-track-list">
         {visibleTracks.map((track) => (
           <div className="settings-music-row" key={track.id}>
-            <div>
-              <strong>{track.name}</strong>
-              <small>
-                {track.style
-                  ? [
-                      track.style,
-                      track.scene,
-                      track.duration.toFixed(1) + " 秒",
-                    ].join(" · ")
-                  : track.duration.toFixed(1) + " 秒"}
-              </small>
+            <div className="music-track-info">
+              <span className="music-track-icon" aria-hidden="true">
+                <Music2 size={15} />
+              </span>
+              <div className="music-track-text">
+                <div className="music-track-title-row">
+                  <strong>{track.name}</strong>
+                </div>
+                <small>
+                  {track.style
+                    ? [
+                        track.style,
+                        track.scene,
+                        track.duration.toFixed(1) + " 秒",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : track.duration.toFixed(1) + " 秒"}
+                </small>
+              </div>
             </div>
-            <Space wrap>
+            <div className="music-track-controls">
               <MusicPreview track={track} />
               {onSelect && (
                 <Button
                   data-diag="ui.MusicLibrary.选用"
+                  type="primary"
+                  size="small"
                   autoInsertSpace={false}
                   onClick={() => onSelect(track.id)}
                 >
                   选用
                 </Button>
               )}
-            </Space>
+            </div>
           </div>
         ))}
       </div>
-    </>
+    </section>
   );
 }
+
 export function BuiltinMusicPicker({
   tracks,
   onSelect,
@@ -290,7 +325,7 @@ export function BuiltinMusicPicker({
         open={open}
         onCancel={() => setOpen(false)}
         footer={null}
-        width={720}
+        width={740}
         destroyOnHidden
       >
         <BuiltinTracks
@@ -304,12 +339,14 @@ export function BuiltinMusicPicker({
     </>
   );
 }
+
 export function MusicLibrary() {
   const { message } = App.useApp();
   const desktop = !!window.desktop;
   const tracks = useMusicTracks(desktop);
-  const queryClient = useQueryClient(),
-    [refreshing, setRefreshing] = useState(false);
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+
   async function refresh() {
     setRefreshing(true);
     try {
@@ -379,8 +416,8 @@ export function MusicLibrary() {
       } else await request(method, input);
       if (method === "music-rename") setEditing(undefined);
       if (method === "music-category-change") {
-        const change = input as { name?: string };
-        setFilter(change.name?.trim() || "全部");
+        const nextChange = input as { name?: string };
+        setFilter(nextChange.name?.trim() || "全部");
         setCollection(undefined);
       }
       await Promise.all([tracks.refetch(), categories.refetch()]);
@@ -401,36 +438,49 @@ export function MusicLibrary() {
     ]),
   ];
   const activeCategory = names.includes(filter) ? filter : undefined;
+  const visibleUserTracks = userTracks.filter(
+    (track) => filter === "全部" || (track.category || "未分类") === filter,
+  );
+
   return (
     <>
-      <h2>背景音乐库</h2>
-      <p className="muted">
-        个人音乐支持 MP3、WAV、M4A、AAC、FLAC、OGG 和 WebM 音频（50 MB
-        以内）。保存的音乐可在同一账号的个人云素材库中同步。
-      </p>
+      <header className="style-section-head">
+        <div className="style-section-title-group">
+          <h2>背景音乐库</h2>
+          <p>
+            支持 MP3、WAV、M4A、AAC、FLAC、OGG 和 WebM（50 MB
+            以内）；人声讲解时会自动柔和压低配乐，保存后可在同账号云端同步。
+          </p>
+        </div>
+      </header>
+
       {desktop ? (
         <MediaDrop
-          label="或拖入一首或多首音乐"
+          label="或拖入一首或多首音乐直接入库"
           multiple
           disabled={busy}
           onFiles={(files) =>
             void change("music-import", { category: activeCategory }, files)
           }
         >
-          <Button
-            data-diag="ui.MusicLibrary.上传音乐"
-            type="primary"
-            loading={busy}
-            onClick={() =>
-              void change("music-import", { category: activeCategory })
-            }
-          >
-            上传音乐
-          </Button>
+          <div className="media-drop-actions">
+            <Button
+              data-diag="ui.MusicLibrary.上传音乐"
+              type="primary"
+              icon={<Upload size={14} />}
+              loading={busy}
+              onClick={() =>
+                void change("music-import", { category: activeCategory })
+              }
+            >
+              上传音乐
+            </Button>
+          </div>
         </MediaDrop>
       ) : (
         <Alert type="info" showIcon title="请在桌面客户端管理背景音乐" />
       )}
+
       {tracks.isLoading && <p role="status">正在读取背景音乐库…</p>}
       {tracks.isError && (
         <Alert
@@ -447,109 +497,146 @@ export function MusicLibrary() {
           }
         />
       )}
+
       {tracks.isSuccess && (
-        <>
-          <h3 className="settings-music-heading">内置音乐</h3>
+        <div className="music-studio-sections">
           <BuiltinTracks
+            heading="内置音乐"
             tracks={tracks.data}
             refreshing={refreshing}
             onRefresh={() => void refresh()}
           />
-          <h3 className="settings-music-heading">我的音乐</h3>
-          <Space wrap>
-            <Select
-              aria-label="筛选音乐合集"
-              value={filter}
-              onChange={setFilter}
-              disabled={busy}
-              options={["全部", ...names, "未分类"].map((value) => ({ value }))}
-            />
-            <Button
-              data-diag="ui.MusicLibrary.新建合集"
-              disabled={busy}
-              onClick={() => setCollection({ name: "" })}
-            >
-              新建合集
-            </Button>
-            {activeCategory && (
-              <>
-                <Button
-                  data-diag="ui.MusicLibrary.合集改名"
+
+          <section className="music-studio-section">
+            <div className="music-section-bar">
+              <h3>
+                <Music2 size={15} aria-hidden="true" />
+                我的音乐
+              </h3>
+              <Space wrap size={8}>
+                <Select
+                  aria-label="筛选音乐合集"
+                  style={{ minWidth: 120 }}
+                  value={filter}
+                  onChange={setFilter}
                   disabled={busy}
-                  onClick={() =>
-                    setCollection({
-                      previous: activeCategory,
-                      name: activeCategory,
-                    })
-                  }
+                  options={["全部", ...names, "未分类"].map((value) => ({
+                    value,
+                  }))}
+                />
+                <Button
+                  data-diag="ui.MusicLibrary.新建合集"
+                  icon={<FolderPlus size={14} />}
+                  disabled={busy}
+                  onClick={() => setCollection({ name: "" })}
                 >
-                  合集改名
+                  新建合集
                 </Button>
-                <Popconfirm
-                  title="删除合集并将其中的曲目移到未分类？"
-                  okText="删除合集"
-                  cancelText="取消"
-                  onConfirm={() =>
-                    change("music-category-change", {
-                      action: "remove",
-                      previous: activeCategory,
-                    })
-                  }
-                >
-                  <Button disabled={busy}>删除合集</Button>
-                </Popconfirm>
-              </>
-            )}
-          </Space>
-          {userTracks.length === 0 && (
-            <p className="muted">上传自己的音乐后，即可在新建视频时选择。</p>
-          )}
-          <div className="settings-music-list">
-            {userTracks
-              .filter(
-                (track) =>
-                  filter === "全部" || (track.category || "未分类") === filter,
-              )
-              .map((track) => (
-                <div className="settings-music-row" key={track.id}>
-                  <div>
-                    <strong>{track.name}</strong>{" "}
-                    <Tag>{track.category || "未分类"}</Tag>
-                    <small>{track.duration.toFixed(1)} 秒</small>
-                  </div>
-                  <MusicPreview track={track} />
-                  <Space wrap>
+                {activeCategory && (
+                  <>
                     <Button
-                      data-diag="ui.MusicLibrary.改名 / 分类"
+                      data-diag="ui.MusicLibrary.合集改名"
                       disabled={busy}
-                      autoInsertSpace={false}
                       onClick={() =>
-                        setEditing({
-                          id: track.id,
-                          name: track.name,
-                          category: track.category || "",
+                        setCollection({
+                          previous: activeCategory,
+                          name: activeCategory,
                         })
                       }
                     >
-                      改名 / 分类
+                      合集改名
                     </Button>
                     <Popconfirm
-                      title="从音乐库移除这首音乐？"
-                      description="已创建的任务仍可使用这首音乐。"
-                      okText="移除"
+                      title="删除合集并将其中的曲目移到未分类？"
+                      okText="删除合集"
                       cancelText="取消"
-                      onConfirm={() => change("music-remove", { id: track.id })}
+                      onConfirm={() =>
+                        change("music-category-change", {
+                          action: "remove",
+                          previous: activeCategory,
+                        })
+                      }
                     >
-                      <Button disabled={busy} autoInsertSpace={false}>
-                        移除
+                      <Button danger disabled={busy}>
+                        删除合集
                       </Button>
                     </Popconfirm>
-                  </Space>
-                </div>
-              ))}
-          </div>
-        </>
+                  </>
+                )}
+              </Space>
+            </div>
+
+            {userTracks.length === 0 ? (
+              <div className="voice-empty-surface">
+                <p className="muted">
+                  上传自己的音乐后，即可在影像工坊创作时选用。
+                </p>
+              </div>
+            ) : (
+              <div className="music-track-list">
+                {visibleUserTracks.map((track) => (
+                  <div className="settings-music-row" key={track.id}>
+                    <div className="music-track-info">
+                      <span className="music-track-icon" aria-hidden="true">
+                        <Music2 size={15} />
+                      </span>
+                      <div className="music-track-text">
+                        <div className="music-track-title-row">
+                          <strong>{track.name}</strong>
+                          <Tag>{track.category || "未分类"}</Tag>
+                        </div>
+                        <small>{track.duration.toFixed(1)} 秒</small>
+                      </div>
+                    </div>
+                    <div className="music-track-controls">
+                      <MusicPreview track={track} />
+                      <Space wrap size={6}>
+                        <Button
+                          data-diag="ui.MusicLibrary.改名 / 分类"
+                          size="small"
+                          icon={<Edit3 size={13} />}
+                          disabled={busy}
+                          autoInsertSpace={false}
+                          onClick={() =>
+                            setEditing({
+                              id: track.id,
+                              name: track.name,
+                              category: track.category || "",
+                            })
+                          }
+                        >
+                          改名 / 分类
+                        </Button>
+                        <Popconfirm
+                          title="从音乐库移除这首音乐？"
+                          description="已创建的任务仍可使用这首音乐。"
+                          okText="移除"
+                          cancelText="取消"
+                          onConfirm={() =>
+                            change("music-remove", { id: track.id })
+                          }
+                        >
+                          <Button
+                            size="small"
+                            type="text"
+                            danger
+                            icon={<Trash2 size={13} />}
+                            disabled={busy}
+                            autoInsertSpace={false}
+                          >
+                            移除
+                          </Button>
+                        </Popconfirm>
+                      </Space>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
       )}
+
       <Modal
         title={collection?.previous ? "合集改名" : "新建合集"}
         open={!!collection}
@@ -592,30 +679,47 @@ export function MusicLibrary() {
         }}
         onOk={() => void change("music-rename", editing)}
       >
-        <label htmlFor="settings-music-name">曲目名称</label>
-        <Input
-          id="settings-music-name"
-          value={editing?.name ?? ""}
-          maxLength={80}
-          onChange={(event) =>
-            setEditing(
-              (current) => current && { ...current, name: event.target.value },
-            )
-          }
-        />
-        <label htmlFor="settings-music-category">所属合集</label>
-        <Select
-          id="settings-music-category"
-          style={{ width: "100%" }}
-          value={editing?.category}
-          options={[
-            { value: "", label: "未分类" },
-            ...names.map((value) => ({ value, label: value })),
-          ]}
-          onChange={(category) =>
-            editing && setEditing({ ...editing, category })
-          }
-        />
+        <div style={{ display: "grid", gap: 10 }}>
+          <div>
+            <label
+              htmlFor="settings-music-name"
+              style={{ display: "block", marginBottom: 6, fontWeight: 600 }}
+            >
+              曲目名称
+            </label>
+            <Input
+              id="settings-music-name"
+              value={editing?.name ?? ""}
+              maxLength={80}
+              onChange={(event) =>
+                setEditing(
+                  (current) =>
+                    current && { ...current, name: event.target.value },
+                )
+              }
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="settings-music-category"
+              style={{ display: "block", marginBottom: 6, fontWeight: 600 }}
+            >
+              所属合集
+            </label>
+            <Select
+              id="settings-music-category"
+              style={{ width: "100%" }}
+              value={editing?.category}
+              options={[
+                { value: "", label: "未分类" },
+                ...names.map((value) => ({ value, label: value })),
+              ]}
+              onChange={(category) =>
+                editing && setEditing({ ...editing, category })
+              }
+            />
+          </div>
+        </div>
       </Modal>
     </>
   );

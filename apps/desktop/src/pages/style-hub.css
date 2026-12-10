@@ -1,0 +1,786 @@
+/* ============================================================================
+   声音与片头 · 个人声画素材工坊 (StyleHub Studio)
+   自包含样式，不依赖 SettingsPage 懒加载的 settings.css，完整适配浅色/深色双模
+   ============================================================================ */
+
+.style-hub-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 1180px;
+}
+
+/* 顶部工坊切换栏 */
+.style-hub-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+}
+
+.style-hub-segmented.ant-segmented {
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+}
+
+.style-hub-segmented.ant-segmented .ant-segmented-item {
+  border-radius: 9px;
+  color: var(--muted);
+  font-weight: 550;
+  transition:
+    color 160ms var(--ease-out-quart, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 160ms var(--ease-out-quart, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.style-hub-segmented.ant-segmented .ant-segmented-item-selected {
+  color: var(--ink);
+  font-weight: 650;
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.12);
+}
+
+.style-hub-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 4px;
+}
+
+.style-hub-tab-count {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.ant-segmented-item-selected .style-hub-tab-count {
+  color: var(--accent);
+}
+
+/* 主内容玻璃舞台 */
+.style-hub-stage {
+  padding: 26px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.style-hub-stage p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+/* 通用模块头部 */
+.style-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px 20px;
+  flex-wrap: wrap;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.style-section-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.style-section-title-group h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.style-section-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.style-price-note {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ----------------------------------------------------------------------------
+   Tab 1: 声音与音色 (双栏工坊布局)
+   ---------------------------------------------------------------------------- */
+.voice-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(268px, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.voice-personal-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.voice-zone-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.voice-zone-head h3,
+.voice-public-card h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.voice-zone-head h3 svg,
+.voice-public-card h3 svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.voice-tts-note {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.voice-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.voice-item-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 16px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  transition:
+    border-color 160ms var(--ease-out-quart, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 160ms var(--ease-out-quart, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.voice-item-card:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-elevated);
+}
+
+.voice-item-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.voice-item-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.voice-item-icon.is-ready {
+  background: color-mix(in srgb, var(--emerald, #059669) 13%, transparent);
+  color: var(--emerald, #059669);
+}
+
+.voice-item-icon.is-failed {
+  background: color-mix(in srgb, var(--rose, #dc2626) 12%, transparent);
+  color: var(--rose, #dc2626);
+}
+
+.voice-item-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.voice-item-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.voice-item-title-row strong {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.voice-item-title-row .ant-tag {
+  margin: 0;
+}
+
+.voice-item-meta {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.voice-empty-surface {
+  padding: 28px 22px;
+  border-radius: 14px;
+  border: 1px dashed var(--line-strong);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.voice-empty-surface .ant-empty {
+  margin: 0;
+}
+
+/* 右侧：内置公共音色侧舱 */
+.voice-public-card {
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.voice-public-card .voice-public-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.voice-public-card .settings-voice-select {
+  width: 100%;
+}
+
+/* 底部停靠试听条 */
+.voice-audition-dock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding: 14px 18px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-subtle));
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+}
+
+.voice-audition-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.voice-audition-meta strong {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.voice-audition-player {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: 1 1 280px;
+  justify-content: flex-end;
+}
+
+.voice-audition-player audio {
+  height: 36px;
+  width: min(340px, 100%);
+  max-width: 100%;
+}
+
+/* ----------------------------------------------------------------------------
+   通用媒体拖放区 (开场视频 & 背景音乐共用，不依赖 settings.css)
+   ---------------------------------------------------------------------------- */
+.media-drop {
+  border: 1.5px dashed var(--line-strong);
+  padding: 15px 18px;
+  border-radius: 13px;
+  background: var(--surface-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  transition:
+    border-color 160ms var(--ease-out-quart, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 160ms var(--ease-out-quart, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.media-drop:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong));
+}
+
+.media-drop.is-over {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-subtle));
+}
+
+.media-drop-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.media-drop-hint {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* ----------------------------------------------------------------------------
+   Tab 2: 真人出镜片头库 (质感折叠片头架)
+   ---------------------------------------------------------------------------- */
+.style-hub-stage .opening-library {
+  margin: 0;
+  border-block: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.style-hub-stage .opening-library-item {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  overflow: hidden;
+  transition:
+    border-color 160ms var(--ease-out-quart, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 160ms var(--ease-out-quart, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.style-hub-stage .opening-library-item + .opening-library-item {
+  border-top: 1px solid var(--line);
+}
+
+.style-hub-stage .opening-library-item:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-elevated);
+}
+
+.style-hub-stage .opening-library-item.is-expanded {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: var(--surface-elevated);
+}
+
+.style-hub-stage .opening-library-item > header {
+  padding: 6px 14px 6px 10px;
+  gap: 10px;
+  min-height: 54px;
+}
+
+.style-hub-stage .opening-library-toggle {
+  min-height: 42px;
+  padding: 6px 8px;
+  gap: 10px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+  border-radius: 8px;
+}
+
+.opening-clip-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  color: var(--accent);
+}
+
+.opening-clip-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.opening-clip-duration {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.opening-clip-status {
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.opening-clip-status.is-ready {
+  color: var(--emerald, #059669);
+  font-weight: 550;
+}
+
+.style-hub-stage .opening-library-panel {
+  padding: 16px 18px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.opening-panel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* ----------------------------------------------------------------------------
+   Tab 3: 背景音乐库 (双区清晰曲目列表)
+   ---------------------------------------------------------------------------- */
+.music-studio-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.music-studio-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.music-studio-section + .music-studio-section {
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+
+.music-section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.music-section-bar h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.music-section-bar h3 svg {
+  color: var(--accent);
+}
+
+.music-track-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-music-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding: 11px 15px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  transition:
+    border-color 160ms var(--ease-out-quart, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 160ms var(--ease-out-quart, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.settings-music-row:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-elevated);
+}
+
+.music-track-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 170px;
+  flex: 1 1 200px;
+}
+
+.music-track-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  color: var(--accent);
+}
+
+.music-track-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.music-track-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.music-track-title-row strong {
+  font-size: 14px;
+  font-weight: 620;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.music-track-title-row .ant-tag {
+  margin: 0;
+}
+
+.settings-music-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.music-track-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+
+.music-track-controls audio {
+  height: 34px;
+  width: 244px;
+  max-width: 100%;
+}
+
+/* ----------------------------------------------------------------------------
+   上传本人声音弹窗自包含样式 (确保直接进 /style 时弹窗完整美观)
+   ---------------------------------------------------------------------------- */
+.settings-voice-guidance {
+  margin: 12px 0;
+}
+
+.settings-voice-guidance strong,
+.settings-voice-cost strong {
+  font-size: 16px;
+}
+
+.settings-voice-cost {
+  margin-top: 14px;
+  line-height: 1.6;
+}
+
+.settings-action-modal .settings-voice-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.settings-action-modal .ant-form-item {
+  margin-bottom: 16px;
+}
+
+.settings-action-modal .ant-form-item-label label {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.voice-capture {
+  display: grid;
+  gap: 8px;
+  margin-block: 10px;
+}
+
+.voice-capture audio {
+  max-width: 100%;
+}
+
+/* 深色模式细节增强 */
+:root[data-theme="dark"] .style-hub-segmented.ant-segmented {
+  background: rgba(10, 16, 30, 0.72);
+  border-color: rgba(148, 175, 226, 0.18);
+}
+
+:root[data-theme="dark"]
+  .style-hub-segmented.ant-segmented
+  .ant-segmented-item-selected {
+  background: var(--surface-elevated);
+  color: #f8fafc;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+}
+
+:root[data-theme="dark"] .voice-item-card,
+:root[data-theme="dark"] .voice-public-card,
+:root[data-theme="dark"] .media-drop,
+:root[data-theme="dark"] .style-hub-stage .opening-library-item,
+:root[data-theme="dark"] .settings-music-row {
+  background: rgba(20, 30, 52, 0.72);
+  border-color: rgba(148, 175, 226, 0.16);
+}
+
+:root[data-theme="dark"] .voice-item-card:hover,
+:root[data-theme="dark"] .style-hub-stage .opening-library-item:hover,
+:root[data-theme="dark"] .settings-music-row:hover {
+  background: var(--surface-hover);
+  border-color: rgba(148, 175, 226, 0.3);
+}
+
+:root[data-theme="dark"] .style-hub-stage .opening-library-item.is-expanded {
+  background: rgba(24, 36, 63, 0.88);
+  border-color: color-mix(
+    in srgb,
+    var(--accent) 52%,
+    rgba(148, 175, 226, 0.24)
+  );
+}
+
+:root[data-theme="dark"] .style-hub-stage .opening-library-panel {
+  background: rgba(11, 18, 34, 0.72);
+}
+
+:root[data-theme="dark"] .voice-audition-dock {
+  background: color-mix(in srgb, var(--accent) 14%, rgba(20, 30, 52, 0.88));
+  border-color: color-mix(in srgb, var(--accent) 36%, rgba(148, 175, 226, 0.2));
+}
+
+:root[data-theme="dark"] .style-hub-stage audio {
+  color-scheme: dark;
+}
+
+/* 响应式 */
+@media (max-width: 920px) {
+  .voice-studio-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .style-hub-nav {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .style-hub-segmented.ant-segmented {
+    width: 100%;
+    max-width: 100%;
+    padding: 3px;
+  }
+
+  .style-hub-segmented.ant-segmented .ant-segmented-group {
+    display: flex;
+    width: 100%;
+  }
+
+  .style-hub-segmented.ant-segmented .ant-segmented-item {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .style-hub-segmented.ant-segmented .ant-segmented-item-label {
+    padding: 0 4px;
+    min-height: 36px;
+    line-height: 1.25;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .style-hub-tab-label {
+    gap: 2px;
+    padding: 0 2px;
+    font-size: 11.5px;
+    justify-content: center;
+  }
+
+  .style-hub-tab-label svg {
+    display: none;
+  }
+
+  .style-hub-tab-count {
+    font-size: 10.5px;
+  }
+
+  .style-hub-stage {
+    padding: 18px 16px;
+  }
+
+  .music-track-controls {
+    width: 100%;
+  }
+
+  .music-track-controls audio {
+    width: 100%;
+  }
+
+  .settings-action-modal .settings-voice-fields {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .opening-clip-status {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .style-hub-segmented.ant-segmented .ant-segmented-item,
+  .voice-item-card,
+  .media-drop,
+  .style-hub-stage .opening-library-item,
+  .settings-music-row {
+    transition-duration: 0.01ms !important;
+  }
+}

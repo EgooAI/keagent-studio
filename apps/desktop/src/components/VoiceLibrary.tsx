@@ -17,8 +17,16 @@ import {
   Spin,
   Tag,
 } from "antd";
+import {
+  AudioLines,
+  Mic,
+  Play,
+  RefreshCw,
+  Trash2,
+  Volume2,
+  X,
+} from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-
 import { authRequest } from "@keagent/api-client";
 import type { PersonalVoice, VoiceUpload } from "@keagent/shared-types";
 import { creditPricingQuery } from "../lib/creditSummary";
@@ -28,6 +36,9 @@ import {
   useVoiceLibrary,
   voiceFormat,
 } from "../lib/voiceLibrary";
+import "../pages/style-hub.css";
+
+const WAVE_BARS = [6, 13, 19, 10, 18, 12, 8, 16, 11];
 
 const statusLabels = {
   submitting: "提交中 / 待核对",
@@ -36,6 +47,7 @@ const statusLabels = {
   failed: "复刻失败",
   unknown: "结果待核对",
 };
+
 export function VoiceLibraryPanel() {
   const { message } = App.useApp();
   const client = useQueryClient();
@@ -60,11 +72,13 @@ export function VoiceLibraryPanel() {
   const [busy, setBusy] = useState(false);
   const [audioURL, setAudioURL] = useState("");
   const [sampleId, setSampleId] = useState("");
+  const [sampleLabel, setSampleLabel] = useState("");
   const preview = usePreviewPlayback("voice", audioURL, sampleId);
   const requestKey = useRef(crypto.randomUUID());
   const pendingVoices = useRef<PersonalVoice[]>([]);
   pendingVoices.current =
     library.data?.voices.filter((voice) => voice.status === "processing") || [];
+
   useEffect(() => {
     let refreshing = false;
     const timer = window.setInterval(async () => {
@@ -83,12 +97,14 @@ export function VoiceLibraryPanel() {
     }, 10000);
     return () => window.clearInterval(timer);
   }, [client]);
+
   useEffect(
     () => () => {
       if (audioURL.startsWith("blob:")) URL.revokeObjectURL(audioURL);
     },
     [audioURL],
   );
+
   async function act(operation: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -101,9 +117,11 @@ export function VoiceLibraryPanel() {
       setBusy(false);
     }
   }
+
   async function listen(
     method: "voice.preview-public" | "voice.preview",
     id: string,
+    label: string,
   ) {
     const sample = await authRequest<{ audio: string; mime: string }>(method, [
       { id },
@@ -111,12 +129,14 @@ export function VoiceLibraryPanel() {
     try {
       const url = audioBlobURL(sample.audio, sample.mime);
       setSampleId(id);
+      setSampleLabel(label);
       setAudioURL(url);
     } catch {
       reportPreview("voice", "decode", id);
       throw new Error("收到的音色样音无法解码，请检查样音文件。");
     }
   }
+
   function resetUpload() {
     setName("");
     setFile(undefined);
@@ -126,6 +146,7 @@ export function VoiceLibraryPanel() {
     requestKey.current = crypto.randomUUID();
     setOpen(true);
   }
+
   async function create() {
     if (
       sampleBusy ||
@@ -160,181 +181,283 @@ export function VoiceLibraryPanel() {
       );
     });
   }
+
+  const selectedPublicName =
+    library.data?.publicVoices.find((v) => v.id === publicVoice)?.name ??
+    "公共音色";
+
   return (
     <>
-      <header className="settings-section-head">
-        <h2>声音与音色</h2>
-        <Space wrap>
-          <span className="muted">{clonePriceText}</span>
+      <header className="style-section-head">
+        <div className="style-section-title-group">
+          <h2>声音与音色</h2>
+          <p>
+            安静房间录制 10–20
+            秒自然讲房原声即可复刻专属声纹，也可免费试听公共顾问音色。
+          </p>
+        </div>
+        <div className="style-section-actions">
+          <span className="style-price-note">{clonePriceText}</span>
           <Button
             data-diag="ui.VoiceLibrary.上传本人声音"
             type="primary"
+            icon={<Mic size={15} />}
             onClick={resetUpload}
             disabled={busy}
           >
             上传本人声音
           </Button>
-        </Space>
+        </div>
       </header>
-      <p>选择管理员提供的公共音色，或上传录音创建本人的专属声音。</p>
-      <section className="settings-public-voices">
-        <h3>公共音色</h3>
-        <p>由管理员配置并上架。制作时可选择公共音色或自己的专属音色。</p>
-        <Space wrap>
-          <Select
-            aria-label="公共音色"
-            className="settings-voice-select"
-            placeholder="请选择已上架的公共音色"
-            value={publicVoice}
-            options={(library.data?.publicVoices || []).map((voice) => ({
-              value: voice.id,
-              label: voice.name,
-            }))}
-            onChange={setPublicVoice}
-          />
-          <Button
-            data-diag="ui.VoiceLibrary.试听公共音色"
-            disabled={!publicVoice || busy || !library.data?.cloudEnabled}
-            onClick={() =>
-              publicVoice &&
-              void act(() => listen("voice.preview-public", publicVoice))
-            }
-          >
-            试听公共音色
-          </Button>
-        </Space>
-        {library.data?.publicVoices?.length === 0 && (
-          <p>管理员尚未上架公共音色。</p>
-        )}
-        {library.data && !library.data.cloudEnabled && (
-          <p>云端配音服务暂未开通，请联系管理员处理。</p>
-        )}
-      </section>
-      <div className="settings-section-head">
-        <h3>我的专属音色</h3>
-        <Button
-          data-diag="ui.VoiceLibrary.刷新列表"
-          onClick={() => void library.refetch()}
-        >
-          刷新列表
-        </Button>
-      </div>
-      <p className="muted">
-        {ttsPrice === undefined
-          ? "使用专属音色配音按每次云端合成的字数计费。"
-          : `使用专属音色配音每千字 ${ttsPrice} 积分，每次云端合成按千字向上取整。`}
-        试听不消耗应用积分。
-      </p>
-      {library.isPending ? (
-        <Spin />
-      ) : library.isError ? (
-        <Alert
-          type="error"
-          title="无法加载音色"
-          description={library.error.message}
-        />
-      ) : (
-        <>
-          {!library.data?.cloneEnabled && (
-            <Alert
-              type="info"
-              showIcon
-              title="声音复刻暂未开通"
-              description="请联系管理员开通云端声音复刻服务后，即可上传本人录音。"
-              style={{ marginBottom: 16 }}
-            />
-          )}
-          {library.data?.voices.length === 0 && (
-            <Empty description="尚未创建专属音色" />
-          )}
-          {library.data?.voices.map((voice) => (
-            <div key={voice.id} className="settings-row">
-              <div>
-                <strong>{voice.name}</strong>{" "}
-                <Tag
-                  color={
-                    voice.status === "ready"
-                      ? "green"
-                      : voice.status === "failed"
-                        ? "red"
-                        : "default"
-                  }
-                >
-                  {statusLabels[voice.status]}
-                </Tag>
-                <p>
-                  {voice.language === "zh-CN" ? "中文录音" : "英文录音"}
-                  {voice.error && ` · ${voice.error}`}
-                </p>
-              </div>
-              <Space wrap>
-                <Button
-                  data-diag="ui.VoiceLibrary.刷新状态"
-                  loading={busy}
-                  onClick={() =>
-                    void act(async () => {
-                      await authRequest("voice.refresh", [{ id: voice.id }]);
-                    })
-                  }
-                >
-                  刷新状态
-                </Button>
-                <Button
-                  data-diag="ui.VoiceLibrary.试听本人音色"
-                  disabled={voice.status !== "ready" || busy}
-                  onClick={() =>
-                    void act(() => listen("voice.preview", voice.id))
-                  }
-                >
-                  试听本人音色
-                </Button>
-                <Popconfirm
-                  title="移除这个音色？"
-                  description="此音色将无法用于新的配音。已有成片仍可播放。"
-                  onConfirm={() =>
-                    act(async () => {
-                      await authRequest("voice.remove", [{ id: voice.id }]);
-                    })
-                  }
-                >
-                  <Button
-                    danger
-                    disabled={busy || voice.status === "submitting"}
-                  >
-                    移除
-                  </Button>
-                </Popconfirm>
-              </Space>
+
+      <div className="voice-studio-grid">
+        <section className="voice-personal-zone" aria-label="我的专属音色">
+          <div className="voice-zone-head">
+            <h3>
+              <AudioLines size={16} aria-hidden="true" />
+              我的专属音色
+            </h3>
+            <Button
+              data-diag="ui.VoiceLibrary.刷新列表"
+              size="small"
+              icon={<RefreshCw size={13} />}
+              onClick={() => void library.refetch()}
+              loading={library.isFetching}
+            >
+              刷新列表
+            </Button>
+          </div>
+          <p className="voice-tts-note">
+            {ttsPrice === undefined
+              ? "使用专属音色配音按每次云端合成的字数计费。"
+              : `使用专属音色配音每千字 ${ttsPrice} 积分，每次云端合成按千字向上取整。`}
+            试听不消耗应用积分。
+          </p>
+
+          {library.isPending ? (
+            <div style={{ padding: "24px 0", textAlign: "center" }}>
+              <Spin />
             </div>
-          ))}
-        </>
-      )}
-      {audioURL && (
-        <div style={{ marginTop: 20 }}>
-          <p>音色试听</p>
-          <audio
-            key={audioURL + preview.attempt}
-            src={audioURL}
-            controls
-            autoPlay
-            onError={(event) =>
-              void preview.failed(event.currentTarget.error?.code)
-            }
-          />
-          {preview.message && (
-            <small role="alert">
-              {preview.message}{" "}
-              <button
-                data-diag="ui.VoiceLibrary.重试试听"
-                type="button"
-                onClick={preview.retry}
-              >
-                重试试听
-              </button>
-            </small>
+          ) : library.isError ? (
+            <Alert
+              type="error"
+              showIcon
+              title="无法加载音色"
+              description={library.error.message}
+            />
+          ) : (
+            <>
+              {!library.data?.cloneEnabled && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="声音复刻暂未开通"
+                  description="请联系管理员开通云端声音复刻服务后，即可上传本人录音。"
+                />
+              )}
+              {library.data?.voices.length === 0 ? (
+                <div className="voice-empty-surface">
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description="尚未创建专属音色"
+                  />
+                </div>
+              ) : (
+                <div className="voice-card-list">
+                  {library.data?.voices.map((voice) => (
+                    <div key={voice.id} className="voice-item-card">
+                      <div className="voice-item-main">
+                        <span
+                          className={`voice-item-icon${
+                            voice.status === "ready"
+                              ? " is-ready"
+                              : voice.status === "failed"
+                                ? " is-failed"
+                                : ""
+                          }`}
+                          aria-hidden="true"
+                        >
+                          <Mic size={17} />
+                        </span>
+                        <div className="voice-item-info">
+                          <div className="voice-item-title-row">
+                            <strong>{voice.name}</strong>
+                            <Tag
+                              color={
+                                voice.status === "ready"
+                                  ? "green"
+                                  : voice.status === "failed"
+                                    ? "red"
+                                    : "default"
+                              }
+                            >
+                              {statusLabels[voice.status]}
+                            </Tag>
+                          </div>
+                          <span className="voice-item-meta">
+                            {voice.language === "zh-CN"
+                              ? "中文录音"
+                              : "英文录音"}
+                            {voice.error && ` · ${voice.error}`}
+                          </span>
+                        </div>
+                      </div>
+                      <Space wrap size={8}>
+                        <Button
+                          data-diag="ui.VoiceLibrary.试听本人音色"
+                          size="small"
+                          type={voice.status === "ready" ? "default" : "dashed"}
+                          icon={<Play size={13} />}
+                          disabled={voice.status !== "ready" || busy}
+                          onClick={() =>
+                            void act(() =>
+                              listen("voice.preview", voice.id, voice.name),
+                            )
+                          }
+                        >
+                          试听本人音色
+                        </Button>
+                        <Button
+                          data-diag="ui.VoiceLibrary.刷新状态"
+                          size="small"
+                          icon={<RefreshCw size={13} />}
+                          loading={busy}
+                          onClick={() =>
+                            void act(async () => {
+                              await authRequest("voice.refresh", [
+                                { id: voice.id },
+                              ]);
+                            })
+                          }
+                        >
+                          刷新状态
+                        </Button>
+                        <Popconfirm
+                          title="移除这个音色？"
+                          description="此音色将无法用于新的配音。已有成片仍可播放。"
+                          onConfirm={() =>
+                            act(async () => {
+                              await authRequest("voice.remove", [
+                                { id: voice.id },
+                              ]);
+                            })
+                          }
+                        >
+                          <Button
+                            size="small"
+                            type="text"
+                            danger
+                            icon={<Trash2 size={13} />}
+                            disabled={busy || voice.status === "submitting"}
+                          >
+                            移除
+                          </Button>
+                        </Popconfirm>
+                      </Space>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
+        </section>
+
+        <aside className="voice-public-card" aria-label="公共音色">
+          <h3>
+            <Volume2 size={16} aria-hidden="true" />
+            公共音色
+          </h3>
+          <p>由管理员配置并上架，制作视频时可直接选用或与专属音色自由切换。</p>
+          <div className="voice-public-controls">
+            <Select
+              aria-label="公共音色"
+              className="settings-voice-select"
+              placeholder="请选择已上架的公共音色"
+              value={publicVoice}
+              options={(library.data?.publicVoices || []).map((voice) => ({
+                value: voice.id,
+                label: voice.name,
+              }))}
+              onChange={setPublicVoice}
+            />
+            <Button
+              data-diag="ui.VoiceLibrary.试听公共音色"
+              icon={<Play size={14} />}
+              disabled={!publicVoice || busy || !library.data?.cloudEnabled}
+              onClick={() =>
+                publicVoice &&
+                void act(() =>
+                  listen(
+                    "voice.preview-public",
+                    publicVoice,
+                    selectedPublicName,
+                  ),
+                )
+              }
+              block
+            >
+              试听公共音色
+            </Button>
+          </div>
+          {library.data?.publicVoices?.length === 0 && (
+            <p className="voice-item-meta">管理员尚未上架公共音色。</p>
+          )}
+          {library.data && !library.data.cloudEnabled && (
+            <p className="voice-item-meta">
+              云端配音服务暂未开通，请联系管理员处理。
+            </p>
+          )}
+        </aside>
+      </div>
+
+      {audioURL && (
+        <div
+          className="voice-audition-dock"
+          role="region"
+          aria-label="音色试听"
+        >
+          <div className="voice-audition-meta">
+            <div className="voice-waveform-strip" aria-hidden="true">
+              {WAVE_BARS.map((h, idx) => (
+                <span key={idx} style={{ height: h }} />
+              ))}
+            </div>
+            <strong>音色试听{sampleLabel ? ` · ${sampleLabel}` : ""}</strong>
+          </div>
+          <div className="voice-audition-player">
+            <audio
+              key={audioURL + preview.attempt}
+              src={audioURL}
+              controls
+              autoPlay
+              onError={(event) =>
+                void preview.failed(event.currentTarget.error?.code)
+              }
+            />
+            {preview.message && (
+              <small role="alert">
+                {preview.message}{" "}
+                <Button
+                  data-diag="ui.VoiceLibrary.重试试听"
+                  size="small"
+                  type="link"
+                  onClick={preview.retry}
+                >
+                  重试试听
+                </Button>
+              </small>
+            )}
+            <Button
+              size="small"
+              type="text"
+              aria-label="关闭试听"
+              icon={<X size={14} />}
+              onClick={() => setAudioURL("")}
+            />
+          </div>
         </div>
       )}
+
       <Modal
         className="settings-action-modal"
         centered
