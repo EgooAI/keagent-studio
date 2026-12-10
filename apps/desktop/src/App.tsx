@@ -47,6 +47,7 @@ import AnnouncementInbox from "./components/AnnouncementInbox";
 import "./announcement.css";
 import { useDesktopUpdateState } from "./components/DesktopUpdates";
 import { useProductionSummary } from "./components/ProductionQueuePanel";
+import { LEAD_SUBNAV_ITEMS } from "./pages/leads/navigation";
 function routeLoader<T>(load: () => Promise<T>) {
   let pending: Promise<T> | undefined;
   return () =>
@@ -107,12 +108,7 @@ const PublishPage = lazy(loadPublish);
 const PublishDetailPage = lazy(() =>
   loadPublish().then((m) => ({ default: m.PublishDetailPage })),
 );
-const CommentObservationPage = lazy(
-  () => import("./pages/CommentObservationPage"),
-);
 const LeadsPage = lazy(loadLeads);
-const CollectionPage = lazy(() => import("./pages/CollectionPage"));
-const CommentLeadPage = lazy(() => import("./pages/CommentLeadPage"));
 const LeadWorkspace = lazy(loadLeadWorkspace);
 const StyleHubPage = lazy(loadStyleHub);
 const SettingsPage = lazy(loadSettings);
@@ -154,13 +150,17 @@ const DesktopUpdateBanner = memo(function DesktopUpdateBanner() {
 });
 
 const SidebarSettingsLink = memo(function SidebarSettingsLink() {
-  const { data: update } = useDesktopUpdateState(true);
+  const { data: update } = useDesktopUpdateState(false);
+  const location = useLocation();
   const updateBadge =
     update?.phase === "ready"
       ? "可更新"
       : update?.phase === "downloading"
         ? "下载中"
         : undefined;
+  const active =
+    location.pathname.startsWith("/settings") &&
+    location.pathname !== creditsPath;
   return (
     <NavLink
       to={updateBadge ? "/settings/about" : "/settings"}
@@ -168,7 +168,7 @@ const SidebarSettingsLink = memo(function SidebarSettingsLink() {
       onFocus={prefetchSettings}
       aria-label={updateBadge ? `偏好与账号，${updateBadge}` : "偏好与账号"}
       title={updateBadge ? "查看版本更新" : "偏好与账号"}
-      className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
+      className={() => `nav-item${active ? " active" : ""}`}
     >
       <Settings size={20} strokeWidth={1.9} aria-hidden="true" />
       <span>偏好与账号</span>
@@ -187,6 +187,7 @@ const SidebarWorksBadge = memo(function SidebarWorksBadge({
   const attention =
     publication.data?.queue?.rows.filter(
       (row) =>
+        row.kind !== "message" &&
         !row.reviewDeferred &&
         (row.state === "unknown" ||
           row.state === "interrupted" ||
@@ -414,10 +415,14 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
             type="button"
             className="theme-toggle-btn"
             aria-label={
-              themeMode === "dark" ? "切换到流光白昼模式" : "切换到全暗房深色模式"
+              themeMode === "dark"
+                ? "切换到流光白昼模式"
+                : "切换到全暗房深色模式"
             }
             title={
-              themeMode === "dark" ? "切换到流光白昼模式" : "切换到全暗房深色模式"
+              themeMode === "dark"
+                ? "切换到流光白昼模式"
+                : "切换到全暗房深色模式"
             }
             onClick={toggleMode}
           >
@@ -454,9 +459,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
             onFocus={prefetchStyleHub}
             aria-label="声音与片头"
             title="声音与片头"
-            className={({ isActive }) =>
-              `nav-item${isActive ? " active" : ""}`
-            }
+            className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
           >
             <Mic size={21} strokeWidth={1.9} aria-hidden="true" />
             <span>声音与片头</span>
@@ -478,12 +481,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
           )}
           {enableLeads && isLive && location.pathname.startsWith("/leads") && (
             <div className="lead-subnav">
-              {[
-                ["/leads", "我的待办"],
-                ["/leads/works", "作品与评论"],
-                ["/leads/review", "线索审核"],
-                ["/leads/queue", "账号队列"],
-              ].map(([path, label]) => {
+              {LEAD_SUBNAV_ITEMS.map(({ path, label }) => {
                 const search = new URLSearchParams();
                 for (const key of ["platform", "accountId"])
                   if (socialScope.get(key))
@@ -596,24 +594,32 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
                 />
                 <Route path="/studio" element={<StudioPage />} />
                 <Route path="/studio/create" element={<StudioPage />} />
-                <Route
-                  path="/studio/batches/:batchId"
-                  element={<BatchDetailPage />}
-                />
-                <Route
-                  path="/studio/tasks/:taskId"
-                  element={<ProductionTaskPage />}
-                />
-                <Route
-                  path="/studio/tasks/:taskId/review"
-                  element={<ProductionTaskPage />}
-                />
+                {!isLive && (
+                  <>
+                    <Route
+                      path="/studio/batches/:batchId"
+                      element={<BatchDetailPage />}
+                    />
+                    <Route
+                      path="/studio/tasks/:taskId"
+                      element={<ProductionTaskPage />}
+                    />
+                    <Route
+                      path="/studio/tasks/:taskId/review"
+                      element={<ProductionTaskPage />}
+                    />
+                  </>
+                )}
                 <Route path="/publish" element={<PublishPage />} />
-                <Route path="/publish/demo" element={<DemoPublishPage />} />
-                <Route
-                  path="/publish/demo/:productionTaskId"
-                  element={<DemoPublishDetailPage />}
-                />
+                {!isLive && (
+                  <>
+                    <Route path="/publish/demo" element={<DemoPublishPage />} />
+                    <Route
+                      path="/publish/demo/:productionTaskId"
+                      element={<DemoPublishDetailPage />}
+                    />
+                  </>
+                )}
                 <Route
                   path="/publish/:productionTaskId"
                   element={<PublishDetailPage />}
@@ -623,21 +629,60 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
                   path="/leads"
                   element={isLive ? <LeadWorkspace /> : <LeadsPage />}
                 />
-                {isLive && (
-                  <Route path="/leads/:area" element={<LeadWorkspace />} />
-                )}
-                <Route path="/leads/collection" element={<CollectionPage />} />
+                <Route
+                  path="/leads/todo"
+                  element={<Navigate to="/leads" replace />}
+                />
+                <Route
+                  path="/leads/collection"
+                  element={
+                    <Navigate to={isLive ? "/leads/works" : "/leads"} replace />
+                  }
+                />
                 <Route
                   path="/leads/comment-lead"
-                  element={<CommentLeadPage />}
+                  element={
+                    <Navigate to={isLive ? "/leads/works" : "/leads"} replace />
+                  }
                 />
                 <Route
                   path="/leads/comment-observation"
-                  element={<CommentObservationPage />}
+                  element={
+                    <Navigate to={isLive ? "/leads/works" : "/leads"} replace />
+                  }
                 />
+                {isLive && (
+                  <Route path="/leads/:area" element={<LeadWorkspace />} />
+                )}
                 <Route
                   path="/settings"
                   element={<SettingsPage onLogout={onLogout} />}
+                />
+                <Route
+                  path="/settings/overview"
+                  element={<Navigate to="/settings/platforms" replace />}
+                />
+                <Route
+                  path="/settings/voices"
+                  element={<Navigate to="/style?tab=voices" replace />}
+                />
+                <Route
+                  path="/settings/appearance"
+                  element={<Navigate to="/style?tab=openings" replace />}
+                />
+                <Route
+                  path="/settings/music"
+                  element={<Navigate to="/style?tab=music" replace />}
+                />
+                <Route
+                  path="/settings/framecraft"
+                  element={
+                    <Navigate to="/settings/storage?view=templates" replace />
+                  }
+                />
+                <Route
+                  path="/settings/privacy"
+                  element={<Navigate to="/settings/about" replace />}
                 />
                 <Route
                   path="/settings/profile"

@@ -53,7 +53,6 @@ import {
 } from "../components/PublishAccountField";
 import { PageHeader } from "../components/common";
 import PublishExecutionSteps from "../components/PublishExecutionSteps";
-import DouyinVerificationNotice from "../components/DouyinVerificationNotice";
 import {
   PublishWorkbench,
   reviewLabels,
@@ -1013,7 +1012,9 @@ function ArtifactPublishDetail({
                       }
                       onClick={approveAndConfigure}
                     >
-                      满意，发至微信视频号
+                      {enableDouyin
+                        ? "满意，去配置发布"
+                        : "满意，发至微信视频号"}
                     </Button>
                     <Button
                       data-diag="ui.PublishPage.验收通过"
@@ -1086,21 +1087,6 @@ function ArtifactPublishDetail({
         hidden={detailTab !== "records"}
       >
         <h2>这份成片的发布记录</h2>
-        <DouyinVerificationNotice
-          waits={desktop.data?.douyinVerificationWaits?.filter(
-            (wait) =>
-              !!surface &&
-              recordsPlatform === "douyin" &&
-              (wait.requestKey
-                ? localRecord?.artifactId === artifactId &&
-                  localRecord.requestKey === wait.requestKey
-                : queue?.rows.some(
-                    (row) =>
-                      row.artifactId === artifactId &&
-                      row.accountId === wait.accountId,
-                  )),
-          )}
-        />
         {showMultiPlatform && (
           <Segmented<PublishPlatform>
             aria-label="记录平台"
@@ -1309,16 +1295,16 @@ function ArtifactPublishDetail({
         }}
       >
         <div className="publish-dualtone-shell">
-          <aside
-            className="publish-dualtone-obsidian obsidian-pod"
-            aria-hidden="true"
-          >
-            <div className="cinema-phone-halo" />
+          <aside className="publish-dualtone-obsidian obsidian-pod">
+            <div className="cinema-phone-halo" aria-hidden="true" />
             <div className="publish-dualtone-phone">
               {previewSource?.cover ? (
-                <img src={previewSource.cover} alt="" />
+                <img
+                  src={previewSource.cover}
+                  alt={scheduled && !channels ? "预约发布封面" : "成片竖版封面"}
+                />
               ) : (
-                <div className="publish-dualtone-empty">
+                <div className="publish-dualtone-empty" aria-hidden="true">
                   <Film size={28} />
                 </div>
               )}
@@ -1353,24 +1339,14 @@ function ArtifactPublishDetail({
               </div>
             )}
             {showMultiPlatform && (
-              <>
-                <p style={{ margin: "0 0 10px", fontSize: 13 }}>
-                  成功发布将消耗{" "}
-                  {pricing.data
-                    ? pricing.data.prices.video_publish * platforms.length
-                    : "…"}{" "}
-                  积分（每平台 {pricing.data?.prices.video_publish ?? "…"}{" "}
-                  积分，按实际发布成功扣费）。
-                </p>
-                <p className="muted publish-config-notice">
-                  <Send size={17} aria-hidden="true" />
-                  <span>
-                    {channels
-                      ? "视频号将在后台提交。如需微信视频号管理员扫码验证，工作台会及时提示。"
-                      : "发布时会打开抖音浏览器，如需验证，请在窗口内完成。可见范围、下载权限和同步选项沿用页面当前设置。成片封面将上传为抖音竖封面。"}
-                  </span>
-                </p>
-              </>
+              <p className="muted publish-config-notice">
+                <Send size={17} aria-hidden="true" />
+                <span>
+                  {channels
+                    ? "视频号将在后台提交。如需微信视频号管理员扫码验证，工作台会及时提示。"
+                    : "发布时会打开抖音浏览器，如需验证，请在窗口内完成。可见范围、下载权限和同步选项沿用页面当前设置。成片封面将上传为抖音竖封面。"}
+                </span>
+              </p>
             )}
             <Form
               className="publish-config-fields"
@@ -1546,21 +1522,6 @@ function ArtifactPublishDetail({
                     )}
                   </Form.Item>
                 )}
-                {previewSource?.cover &&
-                  (channels ? (
-                    <figure className="channels-cover-preview">
-                      <img src={previewSource.cover} alt="成片竖版封面" />
-                      <figcaption>个人主页卡片 · 3:4</figcaption>
-                    </figure>
-                  ) : (
-                    scheduled && (
-                      <img
-                        className="douyin-cover-thumbnail"
-                        src={previewSource.cover}
-                        alt="预约发布封面"
-                      />
-                    )
-                  ))}
               </div>
               {invalid && invalid !== shortTitleIssue && (
                 <Alert type="warning" title={invalid} />

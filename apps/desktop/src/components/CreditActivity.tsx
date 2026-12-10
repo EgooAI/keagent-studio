@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { authRequest } from "@keagent/api-client";
+import { creditStageLabels } from "../lib/creditSummary";
 import { factoryRequest, type FactoryDetail } from "./factoryClient";
 
 interface CreditActivityItem {
@@ -32,19 +33,6 @@ interface CreditActivityResponse {
   estimate?: { credits: number; version: string };
 }
 
-const stageLabels: Record<string, string> = {
-  "script-narration": "房源资料整篇口播",
-  "script-vision": "看图写文案",
-  video_produce: "视频制作",
-  video_publish: "平台发布",
-  script: "AI 文案",
-  tts: "云端配音",
-  "opening-submit": "AI 开场视频",
-  opening: "AI 开场视频",
-  voice_clone: "声音复刻",
-  image_expand: "AI 扩图（已下线）",
-};
-
 const reasonLabels: Record<string, string> = {
   operation_failed: "操作未完成",
   provider_rejected: "智能服务暂未受理请求",
@@ -65,7 +53,7 @@ const formatNumber = (value: number) => value.toLocaleString("zh-CN");
 const formatVersion = (version: string) =>
   version === "default" ? "默认价目" : `价目 ${version}`;
 
-export function CreditActivity() {
+export function CreditActivity({ embedded = false }: { embedded?: boolean }) {
   const [params] = useSearchParams();
   const taskId = params.get("taskId") || undefined;
   const batchId = params.get("batchId") || undefined;
@@ -74,6 +62,7 @@ export function CreditActivity() {
       key={`${taskId ?? ""}|${batchId ?? ""}`}
       taskId={taskId}
       batchId={batchId}
+      embedded={embedded}
     />
   );
 }
@@ -81,9 +70,11 @@ export function CreditActivity() {
 function ActivityList({
   taskId,
   batchId,
+  embedded,
 }: {
   taskId?: string;
   batchId?: string;
+  embedded?: boolean;
 }) {
   const [page, setPage] = useState(1);
   const activity = useQuery({
@@ -112,19 +103,21 @@ function ActivityList({
     });
   return (
     <section aria-label="任务账单" className="settings-credit-usage">
-      <header className="settings-section-head">
-        <h3>
-          {taskId ? "视频任务账单" : batchId ? "视频批次账单" : "任务账单"}
-        </h3>
-        <Button
-          data-diag="ui.CreditActivity.刷新"
-          aria-label="刷新任务账单"
-          loading={activity.isFetching}
-          onClick={() => void activity.refetch()}
-        >
-          刷新
-        </Button>
-      </header>
+      {(!embedded || taskId || batchId) && (
+        <header className="settings-section-head">
+          <h3>
+            {taskId ? "视频任务账单" : batchId ? "视频批次账单" : "任务账单"}
+          </h3>
+          <Button
+            data-diag="ui.CreditActivity.刷新"
+            aria-label="刷新任务账单"
+            loading={activity.isFetching}
+            onClick={() => void activity.refetch()}
+          >
+            刷新
+          </Button>
+        </header>
+      )}
       {(taskId || batchId) && (
         <Space wrap>
           <Link to="/settings/credits">全部积分</Link>
@@ -185,7 +178,9 @@ function ActivityList({
               width: 124,
               render: (_, item) => (
                 <Space vertical size={2}>
-                  <span>{stageLabels[item.stage ?? item.op] ?? item.op}</span>
+                  <span>
+                    {creditStageLabels[item.stage ?? item.op] ?? item.op}
+                  </span>
                   {item.taskId && !taskId && (
                     <Link
                       to={`/settings/credits?${new URLSearchParams({ taskId: item.taskId })}`}

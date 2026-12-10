@@ -24,6 +24,7 @@ import type { Property } from "@keagent/shared-types";
 import { vrProgressText } from "../../lib/propertyVr";
 import { useQuickFetchPropertyVr } from "../../lib/quickFetchPropertyVr";
 import { BeikeImportModal } from "../BeikeImportModal";
+import { PropertyForm } from "../PropertyForm";
 import {
   factoryRequest,
   type FactoryProperties,
@@ -53,6 +54,7 @@ export function StudioPropertyStep({
   const [material, setMaterial] = useState<"all" | "ready">("all");
   const [page, setPage] = useState(1);
   const [importOpen, setImportOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
 
   const query = useQuery({
     queryKey: ["studio-step1-properties", search, district, material, page],
@@ -125,12 +127,16 @@ export function StudioPropertyStep({
   }
 
   return (
-    <section className="wizard-canvas-step flagship-glass" aria-label="第一步：甄选房源">
+    <section
+      className="wizard-canvas-step flagship-glass"
+      aria-label="第一步：甄选房源"
+    >
       <div className="wizard-step-header">
         <div>
           <h2>选择本次要拍摄的房源</h2>
           <p className="muted">
-            支持单套精拍或勾选多套批量成片；3D 实景已就绪的房源已为你优先排在最前。
+            支持单套精拍或勾选多套批量成片；3D
+            实景已就绪的房源已为你优先排在最前。
           </p>
         </div>
         <div className="wizard-step-header-actions">
@@ -144,10 +150,7 @@ export function StudioPropertyStep({
               清空已选 ({selectedIds.length})
             </Button>
           )}
-          <Button
-            icon={<Plus size={15} />}
-            onClick={() => setImportOpen(true)}
-          >
+          <Button icon={<Plus size={15} />} onClick={() => setImportOpen(true)}>
             原地导入贝壳房源
           </Button>
         </div>
@@ -253,7 +256,10 @@ export function StudioPropertyStep({
                           <span>暂无实景封面</span>
                         </div>
                       )}
-                      <div className="wizard-cover-gradient" aria-hidden="true" />
+                      <div
+                        className="wizard-cover-gradient"
+                        aria-hidden="true"
+                      />
                       {selected && (
                         <span className="wizard-selected-pill">
                           <Check size={13} strokeWidth={2.8} /> 已选入本批
@@ -345,8 +351,23 @@ export function StudioPropertyStep({
           setImportOpen(false);
           void query.refetch();
         }}
-        onManual={() => setImportOpen(false)}
+        onManual={() => {
+          setImportOpen(false);
+          setManualOpen(true);
+        }}
       />
+      {manualOpen && (
+        <PropertyForm
+          onClose={() => setManualOpen(false)}
+          onSaved={(property) => {
+            setManualOpen(false);
+            void query.refetch();
+            void message.success(
+              `已添加房源「${property.community || property.title}」`,
+            );
+          }}
+        />
+      )}
     </section>
   );
 }

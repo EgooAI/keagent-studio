@@ -768,7 +768,7 @@ export function ProductionQueuePanel({
               <div className="inbox-zero-state">
                 <CheckCircle2 size={32} aria-hidden="true" />
                 <strong>当前没有待核对或进行中的生产任务</strong>
-                <p>所有已完成的成片均已自动流入「02 · 成片与分发」。</p>
+                <p>所有已完成的成片均已自动流入「待发作品与片库」。</p>
                 <Space wrap>
                   <Button
                     data-diag="ui.ProductionQueuePanel.去 AI 视频工厂新建视频"
@@ -776,7 +776,7 @@ export function ProductionQueuePanel({
                     icon={<Plus size={15} />}
                     onClick={() => navigate("/studio")}
                   >
-                    去 AI 视频工厂新建视频
+                    去影像工坊新建视频
                   </Button>
                   {(counts.all || 0) > 0 && (
                     <Button onClick={() => applyFilter(() => setView("all"))}>
@@ -796,7 +796,7 @@ export function ProductionQueuePanel({
                   icon={<Plus size={15} />}
                   onClick={() => navigate("/studio")}
                 >
-                  去 AI 视频工厂新建视频
+                  去影像工坊新建视频
                 </Button>
               </Empty>
             ),

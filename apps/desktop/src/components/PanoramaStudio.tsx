@@ -15,19 +15,12 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import {
-  Alert,
-  App,
-  Button,
-  Modal,
-  Segmented,
-  Select,
-  Space,
-} from "antd";
+import { Alert, App, Button, Modal, Segmented, Select, Space } from "antd";
 import { ArrowLeft, ArrowRight, Check, Plus, Send } from "lucide-react";
 import {
   Link,
   useBlocker,
+  useLocation,
   useNavigate,
   useSearchParams,
 } from "react-router-dom";
@@ -227,12 +220,16 @@ function RemakeConfirmation({
 
 function StudioWizard({ owner }: { owner: string }) {
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const initialProperty = params.get("propertyId");
   const initialTaskId = params.get("taskId") || undefined;
+  const isFreshCreate = location.pathname === "/studio/create";
 
   const [draft] = useState(() =>
-    initialTaskId || initialProperty ? undefined : readDraft(owner),
+    initialTaskId || initialProperty || isFreshCreate
+      ? undefined
+      : readDraft(owner),
   );
   // 兼容旧链接 /studio?view=tasks（无具体 taskId）直接跳转至「作品与发布 · 生产进度」
   useEffect(() => {
@@ -1795,7 +1792,10 @@ function StudioWizard({ owner }: { owner: string }) {
       : "upbeat";
 
   const musicSelect = (
-    <div className="factory-music-controls" style={{ display: "grid", gap: 10 }}>
+    <div
+      className="factory-music-controls"
+      style={{ display: "grid", gap: 10 }}
+    >
       <Segmented
         size="small"
         value={musicQuickMode}
@@ -1961,7 +1961,9 @@ function StudioWizard({ owner }: { owner: string }) {
     {
       step: 1,
       title: "甄选房源",
-      sub: propertyIds.length ? `已选 ${propertyIds.length} 套` : "选择拍摄房源",
+      sub: propertyIds.length
+        ? `已选 ${propertyIds.length} 套`
+        : "选择拍摄房源",
       canJump: wizardStep <= 3 || (wizardStep === 4 && row?.phase === "review"),
     },
     {
@@ -2217,11 +2219,6 @@ function StudioWizard({ owner }: { owner: string }) {
                 <StudioConfigStep
                   framecraftPackages={framecraftPackages}
                   templateSource={templateSource}
-                  onTemplateSourceChange={(next) => {
-                    setTemplateSourceChoice(next);
-                    setExcluded(new Set());
-                    setIssues([]);
-                  }}
                   selectedFrameCraftId={activeFrameCraftPackage?.id}
                   selectedFrameCraftUnpublished={selectedFrameCraftUnpublished}
                   onSelectFrameCraft={selectFrameCraft}
@@ -2239,18 +2236,9 @@ function StudioWizard({ owner }: { owner: string }) {
                     setIssues([]);
                   }}
                   currentMix={currentMix && { ...currentMix, backgroundMusic }}
-                  onMixChange={applyMix}
                   onMixApply={applySavedMix}
-                  onMixSave={saveMix}
                   onRefreshCatalog={() => void catalog.refetch()}
                   refreshingCatalog={catalog.isFetching}
-                  additionalBundles={additionalBundles}
-                  selectedAdditional={selectedAdditional}
-                  onAdditionalChange={(ids) => {
-                    setAdditionalMixes(ids);
-                    setExcluded(new Set());
-                    setIssues([]);
-                  }}
                   property={firstProperty}
                   previewReason={previewReason}
                   sceneIds={
@@ -2365,7 +2353,6 @@ function StudioWizard({ owner }: { owner: string }) {
                     onBack={() => backToSetup(3)}
                     onRefreshPrice={() => void pricing.refetch()}
                     reviewing={row.phase === "review"}
-                    hideInternalSteps
                     segments={segments}
                     scenes={scenes}
                     coverTitle={coverTitle}

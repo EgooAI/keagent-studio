@@ -22,7 +22,7 @@ import {
   Send,
   Video,
 } from "lucide-react";
-import { demoApi, isLive } from "@keagent/api-client";
+import { demoApi } from "@keagent/api-client";
 import {
   platformLabels,
   type Platform,
@@ -103,7 +103,7 @@ export default function PublishPage() {
             >
               <Link
                 className="publish-cover"
-                to={`${isLive ? "/publish/demo" : "/publish"}/${task.id}?revision=${task.productionRevision}`}
+                to={`/publish/${task.id}?revision=${task.productionRevision}`}
               >
                 <img
                   src={task.coverUrl ?? task.propertySnapshot.image}
@@ -129,7 +129,7 @@ export default function PublishPage() {
               <div className="publish-card-content">
                 <h2>
                   <Link
-                    to={`${isLive ? "/publish/demo" : "/publish"}/${task.id}?revision=${task.productionRevision}`}
+                    to={`/publish/${task.id}?revision=${task.productionRevision}`}
                   >
                     {task.propertySnapshot.community}
                   </Link>
@@ -163,7 +163,7 @@ export default function PublishPage() {
                   )}
                 </div>
                 <Link
-                  to={`${isLive ? "/publish/demo" : "/publish"}/${task.id}?revision=${task.productionRevision}`}
+                  to={`/publish/${task.id}?revision=${task.productionRevision}`}
                   className="text-link"
                 >
                   查看成果与发布 <ArrowUpRight size={15} />

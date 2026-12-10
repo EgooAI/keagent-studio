@@ -1,10 +1,14 @@
-import { App, Alert, Button, Input, Table } from "antd";
+import { App, Alert, Button, Input, Table, Tabs } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Coins, Gift, RefreshCw } from "lucide-react";
 import { authRequest, ServiceRequestError } from "@keagent/api-client";
-import { creditSummaryQuery, type CreditSummary } from "../lib/creditSummary";
+import {
+  creditOpLabels,
+  creditSummaryQuery,
+  type CreditSummary,
+} from "../lib/creditSummary";
 import CreditUsage from "./CreditUsage";
 import { CreditActivity } from "./CreditActivity";
 import CreditPackOffers from "./CreditPackOffers";
@@ -24,15 +28,6 @@ const sourceLabels: Record<string, string> = {
   referral_grant: "转介绍奖励",
   topup_order: "账号充值",
 };
-const opLabels: Record<string, string> = {
-  opening: "AI 开场视频",
-  voice_clone: "声音复刻",
-  video_produce: "视频制作",
-  video_publish: "平台发布",
-  script: "AI 文案",
-  tts: "云端配音",
-  image_expand: "AI 扩图（已下线）",
-};
 
 export function CreditsPanel() {
   const [params] = useSearchParams();
@@ -45,7 +40,23 @@ function CreditWallet() {
   const queryClient = useQueryClient();
   const [code, setCode] = useState("");
   const [redeeming, setRedeeming] = useState(false);
+  const [refreshingAll, setRefreshingAll] = useState(false);
+  const [detailTab, setDetailTab] = useState<"activity" | "ledger">("activity");
   const summary = useQuery(creditSummaryQuery);
+
+  async function refreshAll() {
+    setRefreshingAll(true);
+    try {
+      await Promise.all([
+        summary.refetch(),
+        queryClient.invalidateQueries({ queryKey: ["credits-usage"] }),
+        queryClient.invalidateQueries({ queryKey: ["credit-activity"] }),
+      ]);
+    } finally {
+      setRefreshingAll(false);
+    }
+  }
+
   async function redeem() {
     const trimmed = code.trim();
     if (!trimmed) {
@@ -70,8 +81,77 @@ function CreditWallet() {
       setRedeeming(false);
     }
   }
+
   const purchased = summary.data?.purchased;
   const granted = summary.data?.granted;
+
+  const ledgerTable = (
+    <div>
+      <p className="muted" style={{ marginTop: 0 }}>
+        开始制作时会先预扣积分，制作完成后正式扣除；失败或取消会自动退回。
+      </p>
+      <Table
+        size="small"
+        rowKey="ledgerKey"
+        tableLayout="fixed"
+        dataSource={(summary.data?.ledger ?? []).map((entry, index) => ({
+          ...entry,
+          ledgerKey: `${entry.kind}-${entry.createdAt}-${index}`,
+        }))}
+        pagination={{ pageSize: 8, hideOnSinglePage: true }}
+        scroll={{ x: 560 }}
+        columns={[
+          {
+            title: "类型",
+            dataIndex: "kind",
+            width: 78,
+            render: (kind: string) => ledgerLabels[kind] ?? kind,
+          },
+          {
+            title: "余额变动",
+            dataIndex: "amount",
+            width: 82,
+            render: (amount: number) => (
+              <span style={{ color: amount >= 0 ? "#12b76a" : "#f04438" }}>
+                {amount >= 0 ? `+${amount}` : amount}
+              </span>
+            ),
+          },
+          {
+            title: "实际消耗",
+            width: 82,
+            render: (record: NonNullable<CreditSummary["ledger"]>[number]) =>
+              record.kind === "capture" ? (record.metadata?.spent ?? "—") : "—",
+          },
+          {
+            title: "说明",
+            ellipsis: true,
+            render: (record: NonNullable<CreditSummary["ledger"]>[number]) =>
+              sourceLabels[record.metadata?.source || ""] ||
+              record.metadata?.note ||
+              creditOpLabels[record.op] ||
+              record.op ||
+              "—",
+          },
+          {
+            title: "时间",
+            dataIndex: "createdAt",
+            width: 146,
+            render: (createdAt: string) =>
+              new Date(createdAt).toLocaleString("zh-CN", {
+                timeZone: "Asia/Shanghai",
+              }),
+          },
+        ]}
+      />
+      {summary.data && (summary.data.ledger?.length ?? 0) === 0 && (
+        <p className="muted">
+          暂无流水。积分不足时请联系管理员充值，或在上方输入兑换码兑换。
+        </p>
+      )}
+    </div>
+  );
+
   return (
     <>
       <header className="settings-section-head">
@@ -80,8 +160,8 @@ function CreditWallet() {
           data-diag="ui.CreditsPanel.刷新"
           aria-label="刷新积分余额"
           icon={<RefreshCw size={16} />}
-          onClick={() => void summary.refetch()}
-          loading={summary.isFetching}
+          onClick={() => void refreshAll()}
+          loading={summary.isFetching || refreshingAll}
         >
           刷新
         </Button>
@@ -157,71 +237,24 @@ function CreditWallet() {
           兑换
         </Button>
       </div>
-      <CreditUsage opLabels={opLabels} />
-      <CreditActivity />
-      <h3>最近流水</h3>
-      <p className="muted">
-        开始制作时会先预扣积分，制作完成后正式扣除；失败或取消会自动退回。
-      </p>
-      <Table
-        size="small"
-        rowKey="ledgerKey"
-        tableLayout="fixed"
-        dataSource={(summary.data?.ledger ?? []).map((entry, index) => ({
-          ...entry,
-          ledgerKey: `${entry.kind}-${entry.createdAt}-${index}`,
-        }))}
-        pagination={{ pageSize: 8, hideOnSinglePage: true }}
-        scroll={{ x: 560 }}
-        columns={[
+      <CreditUsage opLabels={creditOpLabels} />
+      <Tabs
+        style={{ marginTop: 12 }}
+        activeKey={detailTab}
+        onChange={(key) => setDetailTab(key as "activity" | "ledger")}
+        items={[
           {
-            title: "类型",
-            dataIndex: "kind",
-            width: 78,
-            render: (kind: string) => ledgerLabels[kind] ?? kind,
+            key: "activity",
+            label: "任务账单",
+            children: <CreditActivity embedded />,
           },
           {
-            title: "余额变动",
-            dataIndex: "amount",
-            width: 82,
-            render: (amount: number) => (
-              <span style={{ color: amount >= 0 ? "#12b76a" : "#f04438" }}>
-                {amount >= 0 ? `+${amount}` : amount}
-              </span>
-            ),
-          },
-          {
-            title: "实际消耗",
-            width: 82,
-            render: (record: NonNullable<CreditSummary["ledger"]>[number]) =>
-              record.kind === "capture" ? (record.metadata?.spent ?? "—") : "—",
-          },
-          {
-            title: "说明",
-            ellipsis: true,
-            render: (record: NonNullable<CreditSummary["ledger"]>[number]) =>
-              sourceLabels[record.metadata?.source || ""] ||
-              record.metadata?.note ||
-              opLabels[record.op] ||
-              record.op ||
-              "—",
-          },
-          {
-            title: "时间",
-            dataIndex: "createdAt",
-            width: 146,
-            render: (createdAt: string) =>
-              new Date(createdAt).toLocaleString("zh-CN", {
-                timeZone: "Asia/Shanghai",
-              }),
+            key: "ledger",
+            label: "原始积分流水",
+            children: ledgerTable,
           },
         ]}
       />
-      {summary.data && (summary.data.ledger?.length ?? 0) === 0 && (
-        <p className="muted">
-          暂无流水。积分不足时请联系管理员充值，或在上方输入兑换码兑换。
-        </p>
-      )}
     </>
   );
 }

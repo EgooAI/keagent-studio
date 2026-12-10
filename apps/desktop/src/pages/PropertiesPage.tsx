@@ -365,8 +365,8 @@ export default function PropertiesPage() {
                 </Button>
               </Tooltip>
             ) : (
-              <Link to={`/studio/create?propertyId=${p.id}`}>
-                创建视频 <ArrowUpRight size={14} aria-hidden="true" />
+              <Link to={`/studio?propertyId=${p.id}`}>
+                去拍短片 <ArrowUpRight size={14} aria-hidden="true" />
               </Link>
             )}
           </div>
@@ -809,14 +809,19 @@ export default function PropertiesPage() {
               property.importStatus === "importing" ||
               fetchingId === property.id;
             return (
-              <article className="property-card flagship-glass" key={property.id}>
+              <article
+                className="property-card flagship-glass"
+                key={property.id}
+              >
                 <div className="card-cover-wrap">
                   <Link
                     to={`/properties/${property.id}`}
                     state={detailLinkState}
                     className="card-cover"
                   >
-                    <span className="sr-only">{property.community}房源详情</span>
+                    <span className="sr-only">
+                      {property.community}房源详情
+                    </span>
                     <span className="card-cover-placeholder" aria-hidden="true">
                       <Building2 size={28} strokeWidth={1.5} />
                       暂无房源封面
@@ -922,7 +927,7 @@ export default function PropertiesPage() {
                     </button>
                   ) : (
                     <Link
-                      to={`/studio/create?propertyId=${property.id}`}
+                      to={`/studio?propertyId=${property.id}`}
                       className="card-action-pill is-primary"
                     >
                       去拍短片 <ArrowUpRight size={14} aria-hidden="true" />
@@ -1438,22 +1443,6 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
         >
           添加户型图／参考图
         </Button>
-        <Tooltip
-          title={
-            vrBusy
-              ? "这套房源的 VR 全景图正在后台下载，完成后即可制作视频"
-              : undefined
-          }
-        >
-          <Button
-            data-diag="ui.PropertiesPage.制作视频"
-            type="primary"
-            disabled={vrBusy}
-            onClick={() => navigate(`/studio?propertyId=${property.id}`)}
-          >
-            {vrBusy ? vrProgressText(job) : "制作视频"}
-          </Button>
-        </Tooltip>
       </>
     );
   } else if (isLive) {
@@ -1513,9 +1502,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
                 data-diag="ui.PropertiesPage.创建视频任务"
                 type="primary"
                 disabled={vrBusy}
-                onClick={() =>
-                  navigate(`/studio/create?propertyId=${property.id}`)
-                }
+                onClick={() => navigate(`/studio?propertyId=${property.id}`)}
               >
                 {vrBusy ? (
                   vrProgressText(job)
@@ -1572,7 +1559,9 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
           {
             key: "tasks",
             label: "关联任务",
-            children: <PropertyRelatedTasks tasks={tasks} />,
+            children: (
+              <PropertyRelatedTasks propertyId={property.id} tasks={tasks} />
+            ),
           },
         ]}
       />

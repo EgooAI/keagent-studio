@@ -80,7 +80,6 @@ function bundleThumb(library: FactoryLibrary, bundle: FactoryBundle) {
 export interface StudioConfigStepProps {
   framecraftPackages: FactoryFrameCraftPackage[];
   templateSource: "framecraft" | "legacy";
-  onTemplateSourceChange: (source: "framecraft" | "legacy") => void;
   selectedFrameCraftId?: string;
   selectedFrameCraftUnpublished?: boolean;
   onSelectFrameCraft: (pkg: FactoryFrameCraftPackage) => void;
@@ -92,14 +91,9 @@ export interface StudioConfigStepProps {
   selectedTemplateIds: string[];
   onLegacyTemplatesChange: (ids: string[]) => void;
   currentMix?: FactoryBundle;
-  onMixChange: (bundle: FactoryBundle) => void;
   onMixApply: (bundle: FactoryBundle) => void;
-  onMixSave: (bundle: FactoryBundle, name: string) => Promise<void>;
   onRefreshCatalog: () => void;
   refreshingCatalog: boolean;
-  additionalBundles: FactoryBundle[];
-  selectedAdditional: FactoryBundle[];
-  onAdditionalChange: (keys: string[]) => void;
   property?: Property;
   previewReason: string;
   sceneIds?: string[];
@@ -1047,10 +1041,7 @@ export function StudioConfigStep({
               {openingClip && selectedClipMeta && !showInlineCaptionEditor && (
                 <div className="selected-opening-summary-bar">
                   <div className="selected-opening-summary-main">
-                    <span
-                      className="selected-opening-check"
-                      aria-hidden="true"
-                    >
+                    <span className="selected-opening-check" aria-hidden="true">
                       <Check size={13} />
                     </span>
                     <div className="selected-opening-copy">

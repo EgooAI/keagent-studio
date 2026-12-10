@@ -29,12 +29,12 @@ export default function DouyinAccounts() {
   const desktop = useDouyinDesktop();
   const client = useQueryClient();
   const { message } = App.useApp();
-  const { enableDouyin } = useExperimentalFeatures();
+  const { enableDouyin, enableLeads } = useExperimentalFeatures();
   const hasBoundDouyin =
     query.data?.items.some(
       (a) => (a.platform ?? "douyin") === "douyin" && !a.unboundAt,
     ) ?? false;
-  const showDouyin = enableDouyin || hasBoundDouyin;
+  const showDouyin = enableDouyin || enableLeads || hasBoundDouyin;
   const visiblePlatforms: SocialPlatform[] = showDouyin
     ? accountPlatforms
     : ["channels"];
@@ -89,7 +89,9 @@ export default function DouyinAccounts() {
           <p className="muted">
             {enableDouyin
               ? "每个平台在本机可绑定一个账号。换号请先解绑，再添加新账号。"
-              : "拿出手机微信扫一扫即可绑定视频号；成片合成后支持一键发布或整点定时排期。"}
+              : enableLeads
+                ? "已开启 AI 获客，支持绑定微信视频号与抖音账号；每个平台在本机可绑定一个账号。"
+                : "拿出手机微信扫一扫即可绑定视频号；成片合成后支持一键发布或整点定时排期。"}
           </p>
         </div>
         <Space wrap>

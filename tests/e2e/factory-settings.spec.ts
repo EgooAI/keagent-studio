@@ -1351,15 +1351,16 @@ test("声画定调支持多模板分类抽屉检索、多片头台词检索、�
     bridge.request = async (method: string, args: any) => {
       if (method === "panorama.opening-videos") return mockOpenings;
       if (method === "panorama.opening-clip-health") return null;
-      if (method === "panorama.opening-clip-layout") return { landscape: false };
+      if (method === "panorama.opening-clip-layout")
+        return { landscape: false };
       return original(method, args);
     };
   });
 
   // 主画布默认最多展示 4 张成片风格卡，且无真人开场时序号为 1 -> 2
-  await expect(page.locator(".wizard-config-main .wizard-bundle-card")).toHaveCount(
-    4,
-  );
+  await expect(
+    page.locator(".wizard-config-main .wizard-bundle-card"),
+  ).toHaveCount(4);
   await expect(
     page.getByRole("heading", { name: "2. 声音与背景音乐" }),
   ).toBeVisible();
@@ -1389,9 +1390,7 @@ test("声画定调支持多模板分类抽屉检索、多片头台词检索、�
     page.locator(".wizard-opening-grid .opening-visual-card"),
   ).toHaveCount(4);
   await page.getByRole("button", { name: "全部片头库 (6)" }).click();
-  await page
-    .getByPlaceholder(/按台词或名称搜索/)
-    .fill("崇文门南北通透");
+  await page.getByPlaceholder(/按台词或名称搜索/).fill("崇文门南北通透");
   await page
     .locator(".ant-drawer .opening-visual-card")
     .filter({ hasText: "今天带大家看崇文门南北通透好房" })
@@ -1407,9 +1406,7 @@ test("声画定调支持多模板分类抽屉检索、多片头台词检索、�
 
   // 点击「微调字幕」可按需展开纯净字幕校对框，并支持随时收起
   await page.getByRole("button", { name: "微调字幕" }).click();
-  await expect(
-    page.getByRole("textbox", { name: "第 1 句字幕" }),
-  ).toHaveValue(
+  await expect(page.getByRole("textbox", { name: "第 1 句字幕" })).toHaveValue(
     "今天带大家看崇文门南北通透好房，月薪3000真的能在二环边上拥有一个自己的108平的大三房，无论学校商业地铁通通给你配齐",
   );
   await page.getByRole("button", { name: "收起字幕" }).click();
@@ -1773,7 +1770,7 @@ for (const price of [0, undefined]) {
         prices: free ? { voice_clone: 0 } : {},
       };
     }, price === 0);
-    await page.getByRole("tab", { name: "声音与音色" }).click();
+    await page.getByRole("link", { name: "声音与片头" }).click();
     await page.getByRole("button", { name: "上传本人声音" }).click();
     const dialog = page.getByRole("dialog", { name: "上传本人声音" });
     await expect(
@@ -1799,7 +1796,7 @@ test("声音设置展示当前声音复刻及配音价目", async ({ page }) => 
       prices: { voice_clone: 240, tts_per_kilo_char: 12 },
     };
   });
-  await page.getByRole("tab", { name: "声音与音色", exact: true }).click();
+  await page.getByRole("link", { name: "声音与片头" }).click();
   await expect(
     page.getByText("复刻 240 积分／次", { exact: true }),
   ).toBeVisible();
@@ -2276,8 +2273,8 @@ test("开场视频转码后保存失败时显示故障弹窗，关闭后能切�
   ).toBeVisible();
   await dialog.getByRole("button", { name: /确\s*定|知\s*道\s*了/ }).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole("tab", { name: "背景音乐库" }).click();
-  await page.getByRole("tab", { name: "开场视频库" }).click();
+  await page.getByText("背景配乐库", { exact: true }).click();
+  await page.getByText(/^真人出镜片头/).click();
   await upload.click();
   await expect(
     page.getByRole("heading", { name: "保存的开场1.mp4" }),
@@ -4074,7 +4071,7 @@ test("诊断与日志独立页支持日志列表查看、详情抽屉、上传�
   await expect(
     aboutPanel.getByRole("heading", { name: "上传诊断日志" }),
   ).toHaveCount(0);
-  await aboutPanel.getByRole("button", { name: "前往诊断与日志" }).click();
+  await page.getByRole("tab", { name: "诊断与日志" }).click();
   await expect(page).toHaveURL(/#\/settings\/diagnostics$/);
 
   const panel = page.getByRole("tabpanel", { name: "诊断与日志" });

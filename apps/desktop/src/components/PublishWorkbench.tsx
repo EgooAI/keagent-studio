@@ -597,7 +597,8 @@ export function PublishWorkbench({
     (sum, n) => sum + (n || 0),
     0,
   );
-  const pendingCount = queue.rows.filter(pending).length;
+  const videoQueueRows = queue.rows.filter((row) => row.kind !== "message");
+  const pendingCount = videoQueueRows.filter(pending).length;
   useEffect(() => {
     if (userPickedTab.current) return;
     if (
@@ -778,19 +779,18 @@ export function PublishWorkbench({
   }
   const inlineDetail = mode !== "production" && wide && !!selectedId;
   const layout = `publish-bench-split${inlineDetail ? " with-detail" : ""}`;
-  const reviewRows = queue.rows.filter(needsResultReview);
-  const videoReviewRows = reviewRows.filter((row) => row.kind !== "message");
+  const reviewRows = videoQueueRows.filter(needsResultReview);
+  const videoReviewRows = reviewRows;
   const messageHold =
     queue.paused &&
     !queue.pauseReason &&
-    reviewRows.some((row) => row.kind === "message");
-  const queueAttentionCount = reviewRows.length;
+    queue.rows.some((row) => row.kind === "message" && needsResultReview(row));
+  const queueAttentionCount = videoReviewRows.length;
   const blockedAccounts = [
     ...new Set(
-      queue.rows
+      videoQueueRows
         .filter(
           (row) =>
-            row.kind !== "message" &&
             row.state === "queued" &&
             [
               "LOGIN_REQUIRED",
@@ -803,16 +803,19 @@ export function PublishWorkbench({
   ];
   const queueNeedsAttention =
     queueAttentionCount > 0 || blockedAccounts.length > 0;
-  const activeQueueRows = queue.rows.filter(pending);
+  const activeQueueRows = videoQueueRows.filter(pending);
+  const videoHistoryRows = history.data?.rows?.filter(
+    (row) => row.kind !== "message",
+  );
   const displayedQueueRows =
     queueView === "active"
       ? activeQueueRows
       : queueView === "review"
-        ? reviewRows
-        : (history.data?.rows ??
+        ? videoReviewRows
+        : (videoHistoryRows ??
           (queueView === "failed"
-            ? queue.rows.filter((r) => r.state === "failed")
-            : queue.rows));
+            ? videoQueueRows.filter((r) => r.state === "failed")
+            : videoQueueRows));
   const counts = baseCounts;
   const artifactIssueCount = counts.failed || 0;
   const pendingReviewArtifactCount = pendingReviewSummary.data?.total ?? 0;
@@ -879,24 +882,6 @@ export function PublishWorkbench({
       tone: "warning",
       onClick: () => switchMode("queue"),
     });
-  if (readyPublishArtifactCount > 0) {
-    urgentActions.push({
-      key: "artifact-ready",
-      label: `${readyPublishArtifactCount} 条已验收可立即发布`,
-      tone: "success",
-      onClick: () =>
-        switchMode("artifacts", { artifactSubView: "ready_publish" }),
-    });
-  }
-  if (pendingReviewArtifactCount > 0) {
-    urgentActions.push({
-      key: "artifact-pending",
-      label: `${pendingReviewArtifactCount} 条成片待验收`,
-      tone: "accent",
-      onClick: () =>
-        switchMode("artifacts", { artifactSubView: "pending_review" }),
-    });
-  }
 
   return (
     <div className="publish-bench">
@@ -1142,7 +1127,7 @@ export function PublishWorkbench({
                           modal.confirm({
                             title: `将这 ${returnable.length} 条失败成片放回待处理？`,
                             content:
-                              "放回后可在「02 · 成片与分发」重新编辑并提交发布。",
+                              "放回后可在「待发作品与片库」重新编辑并提交发布。",
                             okText: "全部放回",
                             cancelText: "返回",
                             onOk: () => returnAllFailedToTodo(returnable),
@@ -1157,6 +1142,19 @@ export function PublishWorkbench({
             )}
           </Space>
         </section>
+      )}
+      {mode === "queue" && messageHold && (
+        <Alert
+          type="info"
+          showIcon
+          title="本机执行队列因 AI 获客私信待核对而暂停"
+          description="私信任务已统一收口至「AI 获客 → 账号队列」处理，核对后视频发布将自动继续。"
+          action={
+            <Button size="small" onClick={() => navigate("/leads/queue")}>
+              前往账号队列
+            </Button>
+          }
+        />
       )}
       {mode !== "production" &&
         ((queue.paused &&
@@ -1286,23 +1284,6 @@ export function PublishWorkbench({
                       maxLength={120}
                       onChange={(event) => setSearchInput(event.target.value)}
                     />
-                    {artifactView !== "pending_review" &&
-                      artifactView !== "ready_publish" && (
-                        <Select
-                          aria-label="验收状态"
-                          placeholder="全部验收状态"
-                          allowClear
-                          className="publish-review-filter"
-                          value={review}
-                          onChange={(value) => {
-                            setReview(value);
-                            resetPage();
-                          }}
-                          options={Object.entries(reviewLabels).map(
-                            ([value, label]) => ({ value, label }),
-                          )}
-                        />
-                      )}
                     <label className="publish-local-toggle">
                       <Switch
                         size="small"
@@ -1419,7 +1400,7 @@ export function PublishWorkbench({
                           <p>
                             {onlyLocalReady && hiddenRemoteCount > 0
                               ? `另有 ${hiddenRemoteCount} 条成片可能在其他电脑制作或本机文件已移动，关闭「仅看本机可发」即可查看。`
-                              : "可以去 AI 视频工厂创作新视频，或切到右侧「已发布 / 全部历史」查阅过往作品。"}
+                              : "可以去影像工坊创作新视频，或切到右侧「已发布 / 全部历史」查阅过往作品。"}
                           </p>
                           <Space wrap>
                             {onlyLocalReady && hiddenRemoteCount > 0 ? (
@@ -1624,7 +1605,7 @@ export function PublishWorkbench({
                             >
                               去挑成片发布
                             </Button>
-                            {queue.rows.length > 0 && (
+                            {videoQueueRows.length > 0 && (
                               <Button
                                 onClick={() => {
                                   setHistoryPage(1);
@@ -1632,7 +1613,9 @@ export function PublishWorkbench({
                                 }}
                               >
                                 查看历史记录 (
-                                {queue.historyCount ?? queue.rows.length})
+                                {videoHistoryRows?.length ??
+                                  videoQueueRows.length}
+                                )
                               </Button>
                             )}
                           </Space>
@@ -1814,39 +1797,6 @@ export function PublishWorkbench({
                                     ? "登录账号"
                                     : "查看账号"}
                               </Button>
-                            )}
-                          {row.kind === "message" &&
-                            ["interrupted", "unknown"].includes(row.state) && (
-                              <Space size={0}>
-                                {(["sent", "failed"] as const).map((result) => (
-                                  <Button
-                                    key={result}
-                                    type="link"
-                                    size="small"
-                                    onClick={() =>
-                                      modal.confirm({
-                                        className:
-                                          "publish-dialog publish-confirm-dialog",
-                                        title:
-                                          result === "sent"
-                                            ? "确认在平台会话看到了这条私信？"
-                                            : "确认平台未发出这条私信？",
-                                        okText: "保存核对结果",
-                                        cancelText: "返回",
-                                        onOk: () =>
-                                          queueAction(
-                                            result === "sent"
-                                              ? "confirm-sent"
-                                              : "confirm-failed",
-                                            row.id,
-                                          ),
-                                      })
-                                    }
-                                  >
-                                    {result === "sent" ? "已发出" : "未发出"}
-                                  </Button>
-                                ))}
-                              </Space>
                             )}
                           {row.state === "queued" && (
                             <Button

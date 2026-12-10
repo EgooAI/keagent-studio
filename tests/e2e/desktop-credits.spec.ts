@@ -153,6 +153,7 @@ test("侧栏账号卡片展示可用积分和兑换入口，积分与兑换可�
   await page.setViewportSize({ width: 1440, height: 900 });
   await creditLink.click();
   await expect(page).toHaveURL(/#\/settings\/credits$/);
+  await page.getByRole("tab", { name: "原始积分流水", exact: true }).click();
   await expect(
     page.getByRole("row").filter({ hasText: "版本更新补偿" }),
   ).toContainText("+50");
@@ -240,6 +241,7 @@ test("侧栏账号卡片展示可用积分和兑换入口，积分与兑换可�
     false,
   );
 
+  await page.getByRole("tab", { name: "任务账单", exact: true }).click();
   const activity = page.getByRole("region", { name: "任务账单" });
   await activity.getByRole("link", { name: "查看对应视频任务" }).click();
   await expect(page).toHaveURL(/#\/settings\/credits\?taskId=video-1$/);

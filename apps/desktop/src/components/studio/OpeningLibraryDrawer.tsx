@@ -1,22 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { App, Button, Drawer, Empty, Popconfirm, Space } from "antd";
 import {
-  App,
-  Button,
-  Drawer,
-  Empty,
-  Input,
-  InputNumber,
-  Modal,
-  Popconfirm,
-  Segmented,
-  Space,
-} from "antd";
-import {
+  AudioLines,
   Check,
   Edit3,
   Film,
   Scissors,
-  Search,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -24,10 +13,16 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { OpeningCaption } from "@keagent/shared-types";
 import type { FactoryOpeningClip } from "../factoryClient";
 import { MediaDrop } from "../MediaDrop";
-import { useOpeningImport } from "../OpeningImport";
-import { request } from "../panoramaClient";
+import {
+  OpeningCropModal,
+  OpeningFilterBar,
+  OpeningRenameModal,
+  useOpeningClipFilter,
+  useOpeningLibraryCrud,
+  type OpeningDurationFilter,
+} from "../OpeningLibraryShared";
 
-export type OpeningDurationFilter = "all" | "ready" | "short" | "long";
+export type { OpeningDurationFilter };
 
 const HASH_PREFIX_RE =
   /^(?:[0-9a-f]{14,}|mmexport\d+|wx_camera_\d+|vid_\d+|img_\d+|dji_\d+)/i;
@@ -59,7 +54,6 @@ export function getOpeningClipDisplayMeta(
 
   let displayTitle = stem || rawFilename;
   if (isNoisyFilename) {
-    // 剥离前导哈希/相机前缀（如 d829225482..._前11.6秒 -> 前11.6秒）
     const tail = stem
       .replace(
         /^(?:[0-9a-f]{14,}|mmexport\d+|wx_camera_\d+|vid_\d+|img_\d+|dji_\d+)[-_.\s]*/i,
@@ -165,6 +159,7 @@ export function OpeningVideoCard({
   cachedCaptions,
   onSelect,
   onRename,
+  onExportWav,
   onRemove,
 }: {
   clip: FactoryOpeningClip;
@@ -173,6 +168,7 @@ export function OpeningVideoCard({
   cachedCaptions?: OpeningCaption[];
   onSelect: () => void;
   onRename?: () => void;
+  onExportWav?: () => void;
   onRemove?: () => void;
 }) {
   const meta = getOpeningClipDisplayMeta(clip, cachedCaptions);
@@ -219,7 +215,7 @@ export function OpeningVideoCard({
         </div>
       </button>
 
-      {(onRename || onRemove) && (
+      {(onRename || onExportWav || onRemove) && (
         <div className="opening-visual-card-tools">
           {onRename && (
             <button
@@ -233,6 +229,20 @@ export function OpeningVideoCard({
               }}
             >
               <Edit3 size={13} /> 改名
+            </button>
+          )}
+          {onExportWav && (
+            <button
+              type="button"
+              className="opening-tool-icon-btn"
+              title="提取原声 WAV（可用于声音复刻）"
+              disabled={disabled}
+              onClick={(e) => {
+                e.stopPropagation();
+                onExportWav();
+              }}
+            >
+              <AudioLines size={13} /> 提取原声
             </button>
           )}
           {onRemove && (
@@ -279,106 +289,35 @@ export function OpeningLibraryDrawer({
 }) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
-  const { importClip } = useOpeningImport();
 
-  const [keyword, setKeyword] = useState("");
-  const [filter, setFilter] = useState<OpeningDurationFilter>("all");
-  const [busy, setBusy] = useState(false);
-  const [renaming, setRenaming] = useState<{ id: string; name: string }>();
-  const [cropping, setCropping] = useState(false);
-  const [cropSeconds, setCropSeconds] = useState<number | null>(10);
-
-  const orderedClips = useMemo(() => clips.slice().reverse(), [clips]);
-
-  const getCachedCaptions = (clip: FactoryOpeningClip) =>
-    queryClient.getQueryData<OpeningCaption[]>(["opening-captions", clip.id]) ??
-    clip.captions;
-
-  const counts = useMemo(() => {
-    let ready = 0;
-    let short = 0;
-    let long = 0;
-    for (const clip of orderedClips) {
-      if (Array.isArray(getCachedCaptions(clip))) ready += 1;
-      if (clip.duration <= 6) short += 1;
-      else long += 1;
-    }
-    return { all: orderedClips.length, ready, short, long };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orderedClips, open]);
-
-  const filtered = useMemo(() => {
-    const q = keyword.trim().toLowerCase();
-    return orderedClips.filter((clip) => {
-      const cues = getCachedCaptions(clip);
-      if (filter === "ready" && !Array.isArray(cues)) return false;
-      if (filter === "short" && clip.duration > 6) return false;
-      if (filter === "long" && clip.duration <= 6) return false;
-
-      if (!q) return true;
-      const meta = getOpeningClipDisplayMeta(clip, cues);
-      const hay =
-        `${clip.name} ${meta.displayTitle} ${meta.quoteText}`.toLowerCase();
-      return hay.includes(q);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orderedClips, keyword, filter, open]);
-
-  async function handleUploadToLibrary(cropSec?: number, files?: File[]) {
-    setBusy(true);
-    try {
-      const saved = await importClip(files, {
-        saveToLibrary: true,
-        seconds: cropSec,
-      });
-      if (!saved) return;
-      setCropping(false);
-      await queryClient.invalidateQueries({ queryKey: ["opening-videos"] });
-      onRefetchClips();
+  const crud = useOpeningLibraryCrud({
+    onChanged: onRefetchClips,
+    onImported: (saved) => {
       onSelectClip(saved.id);
       void message.success("已存入片头库并选为本次开场视频");
       onClose();
-    } catch (error) {
-      void message.error(
-        error instanceof Error ? error.message : "上传开场视频失败",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
+    },
+  });
 
-  async function handleSaveRename() {
-    if (!renaming || !renaming.name.trim()) return;
-    setBusy(true);
-    try {
-      await request("opening-video-rename", {
-        id: renaming.id,
-        name: renaming.name.trim(),
-      });
-      setRenaming(undefined);
-      await queryClient.invalidateQueries({ queryKey: ["opening-videos"] });
-      onRefetchClips();
-      void message.success("已更新片头名称");
-    } catch (error) {
-      void message.error(error instanceof Error ? error.message : "改名失败");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const getCachedCaptions = useCallback(
+    (clip: FactoryOpeningClip) =>
+      queryClient.getQueryData<OpeningCaption[]>([
+        "opening-captions",
+        clip.id,
+      ]) ?? clip.captions,
+    [queryClient],
+  );
 
-  async function handleRemove(id: string) {
-    setBusy(true);
-    try {
-      await request("opening-video-remove", { id });
-      await queryClient.invalidateQueries({ queryKey: ["opening-videos"] });
-      onRefetchClips();
-      void message.success("已从片头库移除");
-    } catch (error) {
-      void message.error(error instanceof Error ? error.message : "移除失败");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const getSearchText = useCallback(
+    (clip: FactoryOpeningClip, cues?: OpeningCaption[]) => {
+      const meta = getOpeningClipDisplayMeta(clip, cues);
+      return `${clip.name} ${meta.displayTitle} ${meta.quoteText}`;
+    },
+    [],
+  );
+
+  const { keyword, setKeyword, filter, setFilter, counts, filtered } =
+    useOpeningClipFilter(clips, getCachedCaptions, getSearchText);
 
   return (
     <>
@@ -400,27 +339,25 @@ export function OpeningLibraryDrawer({
             </div>
             <MediaDrop
               label="或直接拖入视频"
-              disabled={disabled || busy}
-              onFiles={(files) =>
-                void handleUploadToLibrary(undefined, files)
-              }
+              disabled={disabled || crud.busy}
+              onFiles={(files) => void crud.uploadOrCrop(undefined, files)}
             >
               <Space size={8} wrap>
                 <Button
                   type="primary"
                   size="small"
                   icon={<Upload size={14} />}
-                  loading={busy && !renaming && !cropping}
-                  disabled={disabled || busy}
-                  onClick={() => void handleUploadToLibrary()}
+                  loading={crud.busy && !crud.renaming && !crud.cropping}
+                  disabled={disabled || crud.busy}
+                  onClick={() => void crud.uploadOrCrop()}
                 >
                   上传并存入片头库
                 </Button>
                 <Button
                   size="small"
                   icon={<Scissors size={14} />}
-                  disabled={disabled || busy}
-                  onClick={() => setCropping(true)}
+                  disabled={disabled || crud.busy}
+                  onClick={() => crud.setCropping(true)}
                 >
                   从长视频截取开头
                 </Button>
@@ -428,26 +365,13 @@ export function OpeningLibraryDrawer({
             </MediaDrop>
           </div>
 
-          <div className="studio-drawer-toolbar">
-            <Input
-              allowClear
-              prefix={<Search size={15} />}
-              placeholder="按台词或名称搜索，如：南北通透、学区、急售、西装…"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              style={{ flex: 1, minWidth: 220 }}
-            />
-            <Segmented
-              value={filter}
-              onChange={(val) => setFilter(val as OpeningDurationFilter)}
-              options={[
-                { label: `全部 (${counts.all})`, value: "all" },
-                { label: `字幕就绪 (${counts.ready})`, value: "ready" },
-                { label: `短开场 ≤6s (${counts.short})`, value: "short" },
-                { label: `详讲 >6s (${counts.long})`, value: "long" },
-              ]}
-            />
-          </div>
+          <OpeningFilterBar
+            keyword={keyword}
+            onKeywordChange={setKeyword}
+            filter={filter}
+            onFilterChange={setFilter}
+            counts={counts}
+          />
 
           {filtered.length > 0 ? (
             <div className="studio-drawer-poster-grid">
@@ -456,16 +380,17 @@ export function OpeningLibraryDrawer({
                   key={clip.id}
                   clip={clip}
                   selected={clip.id === selectedId}
-                  disabled={disabled || busy}
+                  disabled={disabled || crud.busy}
                   cachedCaptions={getCachedCaptions(clip)}
                   onSelect={() => {
                     onSelectClip(clip.id);
                     onClose();
                   }}
                   onRename={() =>
-                    setRenaming({ id: clip.id, name: clip.name })
+                    crud.setRenaming({ id: clip.id, name: clip.name })
                   }
-                  onRemove={() => void handleRemove(clip.id)}
+                  onExportWav={() => void crud.exportOriginalWav(clip.id)}
+                  onRemove={() => void crud.removeClip(clip.id)}
                 />
               ))}
             </div>
@@ -482,68 +407,22 @@ export function OpeningLibraryDrawer({
         </div>
       </Drawer>
 
-      <Modal
-        title="修改开场视频备注名称"
-        open={!!renaming}
-        confirmLoading={busy}
-        okText="保存名称"
-        cancelText="取消"
-        okButtonProps={{ disabled: !renaming?.name.trim() }}
-        onCancel={() => setRenaming(undefined)}
-        onOk={() => void handleSaveRename()}
-      >
-        <p className="muted" style={{ marginTop: 0 }}>
-          建议改成「穿搭 + 适用房源」方便快速查找，例如：西装-通用好房开场.mp4
-        </p>
-        <Input
-          maxLength={80}
-          value={renaming?.name}
-          onChange={(e) =>
-            renaming && setRenaming({ ...renaming, name: e.target.value })
-          }
-          onPressEnter={() => void handleSaveRename()}
-        />
-      </Modal>
+      <OpeningRenameModal
+        renaming={crud.renaming}
+        busy={crud.busy}
+        onChange={crud.setRenaming}
+        onCancel={() => crud.setRenaming(undefined)}
+        onSave={() => void crud.saveRename()}
+      />
 
-      <Modal
-        title="从长视频截取前段作为开场"
-        open={cropping}
-        confirmLoading={busy}
-        okText="选择视频并截取"
-        cancelText="取消"
-        okButtonProps={{
-          disabled:
-            cropSeconds === null || cropSeconds < 2 || cropSeconds > 30,
-        }}
-        onCancel={() => setCropping(false)}
-        onOk={() =>
-          cropSeconds !== null && void handleUploadToLibrary(cropSeconds)
-        }
-      >
-        <MediaDrop
-          label="或拖入要截取的视频"
-          disabled={
-            busy ||
-            cropSeconds === null ||
-            cropSeconds < 2 ||
-            cropSeconds > 30
-          }
-          onFiles={(files) =>
-            void handleUploadToLibrary(cropSeconds ?? undefined, files)
-          }
-        >
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <span>从视频起点保留秒数（2–30 秒）：</span>
-            <InputNumber
-              min={2}
-              max={30}
-              step={0.5}
-              value={cropSeconds}
-              onChange={setCropSeconds}
-            />
-          </label>
-        </MediaDrop>
-      </Modal>
+      <OpeningCropModal
+        open={crud.cropping}
+        busy={crud.busy}
+        seconds={crud.cropSeconds}
+        onSecondsChange={crud.setCropSeconds}
+        onCancel={() => crud.setCropping(false)}
+        onSubmit={(sec, files) => void crud.uploadOrCrop(sec, files)}
+      />
     </>
   );
 }

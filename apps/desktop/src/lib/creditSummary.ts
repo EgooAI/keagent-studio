@@ -15,6 +15,22 @@ export interface CreditSummary {
   }[];
 }
 
+export const creditOpLabels: Record<string, string> = {
+  opening: "AI 开场视频",
+  voice_clone: "声音复刻",
+  video_produce: "视频制作",
+  video_publish: "平台发布",
+  script: "AI 文案",
+  tts: "云端配音",
+};
+
+export const creditStageLabels: Record<string, string> = {
+  ...creditOpLabels,
+  "script-narration": "房源资料整篇口播",
+  "script-vision": "看图写文案",
+  "opening-submit": "AI 开场视频",
+};
+
 export const creditSummaryQuery = queryOptions({
   queryKey: ["credits-summary"],
   queryFn: () => authRequest<CreditSummary>("credits.summary"),

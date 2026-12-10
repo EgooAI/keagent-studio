@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { create } from "zustand";
 import { demoApi } from "@keagent/api-client";
 
 export function useWorkspace() {
@@ -18,11 +17,3 @@ export function useWorkspace() {
     staleTime: 15000,
   });
 }
-
-export const useUiStore = create<{
-  tasksOpen: boolean;
-  setTasksOpen: (open: boolean) => void;
-}>((set) => ({
-  tasksOpen: false,
-  setTasksOpen: (tasksOpen) => set({ tasksOpen }),
-}));

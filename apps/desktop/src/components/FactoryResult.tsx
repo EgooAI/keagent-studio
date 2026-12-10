@@ -29,7 +29,6 @@ import {
   RefreshCw,
   Send,
   Type,
-  X,
 } from "lucide-react";
 import type {
   BackgroundMusicSelection,
@@ -37,11 +36,7 @@ import type {
   PanoramaSegment,
 } from "@keagent/shared-types";
 import { formatDate } from "./common";
-import {
-  BuiltinMusicPicker,
-  musicGroup,
-  useMusicTracks,
-} from "./MusicLibrary";
+import { BuiltinMusicPicker, musicGroup, useMusicTracks } from "./MusicLibrary";
 import {
   phaseLabel,
   type FactoryAction,
@@ -202,8 +197,7 @@ function ReviewMusicMixer({
   hasOpening?: boolean;
   music: BackgroundMusicSelection | null;
   tracks: ReturnType<typeof useMusicTracks>["data"] extends
-    | (infer T)[]
-    | undefined
+    (infer T)[] | undefined
     ? T[]
     : never;
   loading?: boolean;
@@ -303,12 +297,14 @@ function ReviewMusicMixer({
               ...(musicId && !matchedTrack
                 ? [{ value: musicId, label: "所选曲目不可用", disabled: true }]
                 : []),
-              ...[...new Set(tracks.map((t) => musicGroup(t)))].map((group) => ({
-                label: group,
-                options: tracks
-                  .filter((t) => musicGroup(t) === group)
-                  .map((t) => ({ value: t.id, label: t.name })),
-              })),
+              ...[...new Set(tracks.map((t) => musicGroup(t)))].map(
+                (group) => ({
+                  label: group,
+                  options: tracks
+                    .filter((t) => musicGroup(t) === group)
+                    .map((t) => ({ value: t.id, label: t.name })),
+                }),
+              ),
             ]}
             onChange={selectTrack}
           />
@@ -441,9 +437,7 @@ export function FactoryTaskDetail({
   regenerating,
   batchRows,
   hasNextReview,
-  hideInternalSteps,
   onSelectTask,
-  onClose,
   billingPath,
   onEdit,
   onCamera,
@@ -475,9 +469,7 @@ export function FactoryTaskDetail({
   regenerating?: boolean;
   batchRows?: FactoryRow[];
   hasNextReview?: boolean;
-  hideInternalSteps?: boolean;
   onSelectTask?: (id: string) => void;
-  onClose?: () => void;
   billingPath?: string;
   onEdit: (id: string, text: string) => void;
   onCamera: (
@@ -508,7 +500,10 @@ export function FactoryTaskDetail({
   const { draft, job, config } = row;
   const musicTracks = useMusicTracks(!!window.desktop && reviewing);
   const activeVoiceVolume =
-    reviewVoiceVolume ?? draft?.config.voiceVolume ?? config?.voiceVolume ?? 100;
+    reviewVoiceVolume ??
+    draft?.config.voiceVolume ??
+    config?.voiceVolume ??
+    100;
   const activeMusic =
     reviewBackgroundMusic !== undefined
       ? reviewBackgroundMusic
@@ -690,15 +685,6 @@ export function FactoryTaskDetail({
             任务账单
           </Link>
         )}
-        {onClose && (
-          <Button
-            type="text"
-            size="small"
-            aria-label="关闭任务详情"
-            icon={<X size={17} />}
-            onClick={onClose}
-          />
-        )}
       </div>
     </div>
   );
@@ -734,43 +720,6 @@ export function FactoryTaskDetail({
             title={row.error}
             action={<IncidentUpload key={row.id} taskId={row.id} />}
           />
-        )}
-
-        {!hideInternalSteps && (
-          <div className="factory-wizard-steps" aria-label="制作流程阶段">
-            <div className="wizard-step-item is-done">
-              <span className="wizard-step-num">
-                <Check size={14} />
-              </span>
-              <span className="wizard-step-text">
-                <strong>房源与模板</strong>
-                <small>已锁定搭配</small>
-              </span>
-            </div>
-            <div className="wizard-step-item is-done">
-              <span className="wizard-step-num">
-                <Check size={14} />
-              </span>
-              <span className="wizard-step-text">
-                <strong>实景镜头</strong>
-                <small>已选 {scenes.length} 个镜头</small>
-              </span>
-            </div>
-            <div className="wizard-step-item is-active">
-              <span className="wizard-step-num">3</span>
-              <span className="wizard-step-text">
-                <strong>生成前统一核对</strong>
-                <small>封面样式与字数</small>
-              </span>
-            </div>
-            <div className="wizard-step-item">
-              <span className="wizard-step-num">4</span>
-              <span className="wizard-step-text">
-                <strong>开始渲染出片</strong>
-                <small>确认无误后执行</small>
-              </span>
-            </div>
-          </div>
         )}
 
         <div className="precheck-layout">
@@ -1589,7 +1538,7 @@ export function FactoryTaskDetail({
               <p className="muted" style={{ margin: 0, fontSize: 12 }}>
                 {row.phase === "preparing" || row.phase === "pending"
                   ? "文案就绪后将自动展开「生成前统一核对与封面渲染预览」"
-                  : "可随时关闭此弹窗继续其它操作，后台将持续渲染"}
+                  : "可随时切换至其他页面继续操作，后台将持续渲染"}
               </p>
             </div>
             <div style={{ width: "100%", maxWidth: 280 }}>

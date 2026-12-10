@@ -1,12 +1,25 @@
 import type { SocialPlatform } from "@keagent/shared-types";
 
+export type LeadArea = "todo" | "works" | "review" | "queue";
+
+export const LEAD_SUBNAV_ITEMS: readonly {
+  area: LeadArea;
+  path: string;
+  label: string;
+}[] = [
+  { area: "todo", path: "/leads", label: "我的待办" },
+  { area: "works", path: "/leads/works", label: "作品与评论" },
+  { area: "review", path: "/leads/review", label: "线索审核" },
+  { area: "queue", path: "/leads/queue", label: "账号队列" },
+];
+
 export interface LeadScope {
   accountId: string;
   platform: SocialPlatform;
 }
 
 export function leadUrl(
-  area: "works" | "review" | "queue" | "todo",
+  area: LeadArea,
   scope: LeadScope,
   filters: Record<string, string> = {},
 ) {

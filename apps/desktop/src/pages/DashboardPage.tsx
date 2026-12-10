@@ -161,8 +161,7 @@ export default function DashboardPage() {
   const realProperties = data.properties.filter((p) => !p.sample);
   const sampleProperty = data.properties.find((p) => p.sample);
   const showcaseProperty =
-    realProperties.find((p) => p.image) ||
-    data.properties.find((p) => p.image);
+    realProperties.find((p) => p.image) || data.properties.find((p) => p.image);
   const showcaseImage = showcaseProperty?.image || "./media/interior-1.jpg";
   const showcaseCommunity =
     showcaseProperty?.community || showcaseProperty?.title || "阳光宽厅样板房";
@@ -198,6 +197,10 @@ export default function DashboardPage() {
         row.phase === "archived",
     )
     .slice(0, 5);
+  const desktopTodoIds = new Set(desktopTodos.map((row) => row.id));
+  const recentDesktopRows = factoryRows
+    .filter((row) => !desktopTodoIds.has(row.id))
+    .slice(0, 5);
   const demoPending = data.tasks.filter(
     (task) => task.status === "awaiting_review",
   );
@@ -208,7 +211,9 @@ export default function DashboardPage() {
         !data.publishTasks.some((item) => item.productionTaskId === task.id),
     );
   const demoTodos = [...demoPending, ...demoUnpublished].slice(0, 4);
+  const demoTodoIds = new Set(demoTodos.map((task) => task.id));
   const demoRecent = [...data.tasks]
+    .filter((task) => !demoTodoIds.has(task.id))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 5);
   const propertyImages = new Map(
@@ -398,7 +403,8 @@ export default function DashboardPage() {
                   ? draftShotCount >= 6
                     ? ` 已选 ${draftShotCount} 幕`
                     : ` ${draftShotCount}/6 幕`
-                  : ""}）→
+                  : ""}
+                ）→
               </Button>
             )}
           </div>
@@ -442,7 +448,8 @@ export default function DashboardPage() {
             <div>
               <h2 id="launchpad-title">首次启航 · 三步就绪清单</h2>
               <p className="muted">
-                大约只需 2 分钟，连接一次后每天导房拉取实景与发微信视频号都会自动完成。
+                大约只需 2
+                分钟，连接一次后每天导房拉取实景与发微信视频号都会自动完成。
               </p>
             </div>
             <span className="flagship-launchpad-progress">
@@ -469,7 +476,8 @@ export default function DashboardPage() {
                 </div>
                 <h3>1. 连接贝壳找房</h3>
                 <p className="muted">
-                  用于按商圈小区或房源号导入资料，并在后台自动下载全屋 3D 实景画面。
+                  用于按商圈小区或房源号导入资料，并在后台自动下载全屋 3D
+                  实景画面。
                 </p>
               </div>
               <Button
@@ -625,7 +633,9 @@ export default function DashboardPage() {
             ) : (
               <div className="dashboard-empty">
                 <h3>当前没有待审阅或待发的任务</h3>
-                <p>可以直接开始创作下一条房源短片，或先到房源画册导入新房源。</p>
+                <p>
+                  可以直接开始创作下一条房源短片，或先到房源画册导入新房源。
+                </p>
               </div>
             )
           ) : demoTodos.length ? (
@@ -702,10 +712,7 @@ export default function DashboardPage() {
                         )}
                       </div>
                       <div className="flagship-prop-mini-meta">
-                        {[
-                          p.layout,
-                          p.areaSqm > 0 ? `${p.areaSqm}㎡` : "",
-                        ]
+                        {[p.layout, p.areaSqm > 0 ? `${p.areaSqm}㎡` : ""]
                           .filter(Boolean)
                           .join(" · ")}
                         {(p.layout || p.areaSqm > 0) && " · "}
@@ -770,8 +777,8 @@ export default function DashboardPage() {
         </aside>
       </div>
 
-      {/* 最近创作记录（仅在已有任务时安静呈现，方便追溯历史进度） */}
-      {(isDesktop ? factoryRows.length > 0 : demoRecent.length > 0) && (
+      {/* 最近创作记录（自动排除上方待办区已有条目，避免同屏重复显示） */}
+      {(isDesktop ? recentDesktopRows.length > 0 : demoRecent.length > 0) && (
         <section
           className="panel flagship-glass dashboard-card dashboard-recent"
           aria-labelledby="dashboard-recent-title"
@@ -803,61 +810,58 @@ export default function DashboardPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {factoryRows.slice(0, 5).map((row) => (
-                    <tr key={row.id}>
-                      <td>
-                        <Link
-                          className="dashboard-property-link"
-                          title={row.propertyTitle}
-                          to={
-                            row.artifactId && row.phase === "archived"
-                              ? `/publish/${row.artifactId}`
-                              : `/studio?taskId=${encodeURIComponent(row.id)}&from=publish${row.phase === "review" ? "&review=1" : ""}`
-                          }
-                        >
-                          <TaskCover
-                            image={propertyImages.get(row.propertyId) || ""}
-                          />
-                          <span className="dashboard-task-copy">
-                            <strong>{row.propertyTitle}</strong>
-                            <span>
-                              {row.propertyNumber
-                                ? `房源号 ${row.propertyNumber}`
-                                : row.templateVersion || "标准短片"}
+                  {recentDesktopRows.map((row) => {
+                    const rowTarget =
+                      row.artifactId &&
+                      (row.phase === "done" || row.phase === "archived")
+                        ? `/publish/${row.artifactId}`
+                        : `/studio?taskId=${encodeURIComponent(row.id)}&from=publish${row.phase === "review" ? "&review=1" : ""}`;
+                    return (
+                      <tr key={row.id}>
+                        <td>
+                          <Link
+                            className="dashboard-property-link"
+                            title={row.propertyTitle}
+                            to={rowTarget}
+                          >
+                            <TaskCover
+                              image={propertyImages.get(row.propertyId) || ""}
+                            />
+                            <span className="dashboard-task-copy">
+                              <strong>{row.propertyTitle}</strong>
+                              <span>
+                                {row.propertyNumber
+                                  ? `房源号 ${row.propertyNumber}`
+                                  : row.templateVersion || "标准短片"}
+                              </span>
                             </span>
-                          </span>
-                        </Link>
-                      </td>
-                      <td title={row.templateName}>{row.templateName}</td>
-                      <td>
-                        {row.phase === "running"
-                          ? `正在合成 ${theaterProgress(row)}%`
-                          : phaseLabel[row.phase]}
-                      </td>
-                      <td>
-                        <FactoryPhaseTag phase={row.phase} />
-                      </td>
-                      <td>
-                        <Link
-                          className="dashboard-action"
-                          to={
-                            row.artifactId && row.phase === "archived"
-                              ? `/publish/${row.artifactId}`
-                              : `/studio?taskId=${encodeURIComponent(row.id)}&from=publish${row.phase === "review" ? "&review=1" : ""}`
-                          }
-                        >
-                          {row.phase === "review"
-                            ? "去审阅文稿"
-                            : row.phase === "running"
-                              ? "查看进度"
-                              : row.phase === "done" || row.phase === "archived"
-                                ? "查看成片"
-                                : "查看详情"}
-                          <ArrowUpRight aria-hidden="true" size={15} />
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
+                          </Link>
+                        </td>
+                        <td title={row.templateName}>{row.templateName}</td>
+                        <td>
+                          {row.phase === "running"
+                            ? `正在合成 ${theaterProgress(row)}%`
+                            : phaseLabel[row.phase]}
+                        </td>
+                        <td>
+                          <FactoryPhaseTag phase={row.phase} />
+                        </td>
+                        <td>
+                          <Link className="dashboard-action" to={rowTarget}>
+                            {row.phase === "review"
+                              ? "去审阅文稿"
+                              : row.phase === "running"
+                                ? "查看进度"
+                                : row.phase === "done" ||
+                                    row.phase === "archived"
+                                  ? "查看成片"
+                                  : "查看详情"}
+                            <ArrowUpRight aria-hidden="true" size={15} />
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

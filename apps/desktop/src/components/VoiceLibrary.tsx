@@ -155,7 +155,7 @@ export function VoiceLibraryPanel() {
       setFile(undefined);
       void message.info(
         created.status === "ready"
-          ? "音色已创建，可以试听并在「AI 视频工厂」中使用"
+          ? "音色已创建，可以试听并在「影像工坊」中使用"
           : "已提交创建，请稍后刷新列表查看状态，无需重复上传",
       );
     });

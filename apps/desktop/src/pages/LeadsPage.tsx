@@ -25,7 +25,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { demoApi, isLive } from "@keagent/api-client";
+import { demoApi } from "@keagent/api-client";
 import type { Lead, Platform } from "@keagent/shared-types";
 import { platformLabels } from "@keagent/shared-types";
 import { PageHeader } from "../components/common";
@@ -112,19 +112,9 @@ export default function LeadsPage() {
     <div className="lead-utility-page lead-demo-page">
       <PageHeader
         title="AI 获客"
-        description={
-          isLive
-            ? "查看获客任务或使用本机账号观察指定作品。"
-            : "Mock 演示 · 以下分析任务和线索使用示例数据。"
-        }
+        description="Mock 演示 · 以下分析任务和线索使用示例数据。"
         actions={
           <Space wrap>
-            <Button onClick={() => navigate("/leads/collection")}>
-              目标管理
-            </Button>
-            <Button onClick={() => navigate("/leads/comment-observation")}>
-              评论观察
-            </Button>
             <Button
               type="primary"
               icon={<Plus size={16} />}

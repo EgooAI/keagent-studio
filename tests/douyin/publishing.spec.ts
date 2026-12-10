@@ -30,25 +30,6 @@ const session = {
   email: "test@example.test",
   role: "admin",
 };
-test("AI 获客 opens the observation form and renders a controlled desktop result", async ({
-  page,
-}) => {
-  await desktopFixture(page);
-  await page.goto("/#/leads/comment-observation");
-  await page.getByRole("combobox", { name: "本机抖音账号" }).click();
-  await page.getByText(account.name, { exact: true }).last().click();
-  await page
-    .getByLabel("标准视频链接")
-    .fill("https://www.douyin.com/video/12345");
-  await page.getByRole("button", { name: "打开并核验作品" }).click();
-  await expect(
-    page.getByText("暂无评论", { exact: true }).first(),
-  ).toBeVisible();
-  await expect(
-    page.getByText("夹具作者", { exact: false }).first(),
-  ).toBeVisible();
-  await expect(page.getByRole("checkbox")).not.toBeChecked();
-});
 async function desktopFixture(
   page: Page,
   resolverAvailable = true,
@@ -1770,7 +1751,7 @@ test("发布失败只进历史，本机提交前失败也从待处理移出", as
       exact: true,
     }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: /03 · 发布执行队列/ }).click();
+  await page.getByRole("button", { name: /投递队列与记录/ }).click();
   await expect(page.getByText("当前发布执行队列空闲")).toBeVisible();
   await page.getByRole("button", { name: "发布失败", exact: true }).click();
   await expect(
@@ -1778,7 +1759,7 @@ test("发布失败只进历史，本机提交前失败也从待处理移出", as
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "重新发布" })).toBeVisible();
   await page.getByRole("button", { name: "放回待处理" }).click();
-  await page.getByRole("button", { name: /02 · 成片与分发/ }).click();
+  await page.getByRole("button", { name: /待发作品与片库/ }).click();
   await expect(
     works.getByRole("button", {
       name: fixture.artifact.content.title,

@@ -450,10 +450,8 @@ export function DiagnosticUpload() {
             保留 7 天
           </span>
         </div>
-        <button
-          type="button"
+        <div
           className={`diagnostics-stat-card${incidentCount > 0 ? " is-attention" : ""}`}
-          onClick={() => setActiveTab("incidents")}
         >
           <span className="diagnostics-stat-label">
             <AlertTriangle size={15} aria-hidden="true" />
@@ -462,24 +460,22 @@ export function DiagnosticUpload() {
           <span className="diagnostics-stat-value">{incidentCount} 份</span>
           <span className="diagnostics-stat-hint">
             {incidentCount > 0
-              ? "点击查看并上传给技术支持"
+              ? "可在下方「故障现场」页签查看并上传"
               : "最多保留 12 份 · 30 天"}
           </span>
-        </button>
-        <button
-          type="button"
-          className="diagnostics-stat-card"
-          onClick={() => setActiveTab("uploads")}
-        >
+        </div>
+        <div className="diagnostics-stat-card">
           <span className="diagnostics-stat-label">
             <History size={15} aria-hidden="true" />
             近期上传记录
           </span>
           <span className="diagnostics-stat-value">{uploadCount} 条</span>
           <span className="diagnostics-stat-hint">
-            {uploadCount > 0 ? "可随时复制反馈编号" : "云端保留 30 天"}
+            {uploadCount > 0
+              ? "可在下方「上传记录」页签复制编号"
+              : "云端保留 30 天"}
           </span>
-        </button>
+        </div>
       </div>
 
       {hasPending && (

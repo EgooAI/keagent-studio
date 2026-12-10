@@ -4,7 +4,7 @@ import { UserRound } from "lucide-react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { creatorHubApi } from "@keagent/api-client";
 import { desktopPublishingAvailable } from "../../lib/douyin";
-import { leadUrl } from "./navigation";
+import { LEAD_SUBNAV_ITEMS, leadUrl } from "./navigation";
 import type { SocialPlatform } from "@keagent/shared-types";
 import Works from "./Works";
 import Review from "./Review";
@@ -63,13 +63,7 @@ function AccountWorkspace() {
   const canOperate = !!account && !logged.isError;
   const scope = { platform, accountId: account?.id ?? "" };
   const title =
-    area === "works"
-      ? "作品与评论"
-      : area === "review"
-        ? "线索审核"
-        : area === "queue"
-          ? "账号队列"
-          : "我的待办";
+    LEAD_SUBNAV_ITEMS.find((item) => item.area === area)?.label ?? "我的待办";
   return (
     <section className="lead-workspace">
       <header className="lead-context">
@@ -88,13 +82,13 @@ function AccountWorkspace() {
       </header>
 
       <nav className="lead-mobile-nav" aria-label="AI 获客子页面">
-        {(["todo", "works", "review", "queue"] as const).map((a, i) => (
+        {LEAD_SUBNAV_ITEMS.map(({ area: itemArea, label }) => (
           <Link
-            key={a}
-            aria-current={a === area ? "page" : undefined}
-            to={leadUrl(a, scope)}
+            key={itemArea}
+            aria-current={itemArea === area ? "page" : undefined}
+            to={leadUrl(itemArea, scope)}
           >
-            {["我的待办", "作品与评论", "线索审核", "账号队列"][i]}
+            {label}
           </Link>
         ))}
       </nav>
