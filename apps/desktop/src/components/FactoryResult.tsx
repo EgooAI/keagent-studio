@@ -24,14 +24,24 @@ import {
   Download,
   FileText,
   Film,
+  Music2,
   Play,
   RefreshCw,
   Send,
   Type,
   X,
 } from "lucide-react";
-import type { PanoramaScene, PanoramaSegment } from "@keagent/shared-types";
+import type {
+  BackgroundMusicSelection,
+  PanoramaScene,
+  PanoramaSegment,
+} from "@keagent/shared-types";
 import { formatDate } from "./common";
+import {
+  BuiltinMusicPicker,
+  musicGroup,
+  useMusicTracks,
+} from "./MusicLibrary";
 import {
   phaseLabel,
   type FactoryAction,
@@ -177,6 +187,187 @@ function NarrationRateSlider({
   );
 }
 
+function ReviewMusicMixer({
+  voiceVolume = 100,
+  onVoiceVolumeChange,
+  hasOpening = false,
+  music,
+  tracks,
+  loading,
+  disabled,
+  onChange,
+}: {
+  voiceVolume?: number;
+  onVoiceVolumeChange?: (next: number) => void;
+  hasOpening?: boolean;
+  music: BackgroundMusicSelection | null;
+  tracks: ReturnType<typeof useMusicTracks>["data"] extends
+    | (infer T)[]
+    | undefined
+    ? T[]
+    : never;
+  loading?: boolean;
+  disabled?: boolean;
+  onChange: (next: BackgroundMusicSelection | null) => void;
+}) {
+  const musicId = music?.id ?? "";
+  const volume = music?.volume ?? 15;
+  const ducking = music?.ducking ?? true;
+  const matchedTrack = tracks.find((t) => t.id === musicId);
+
+  const selectTrack = (nextId: string) => {
+    if (!nextId) {
+      onChange(null);
+      return;
+    }
+    onChange({
+      id: nextId,
+      volume: music ? music.volume : 15,
+      ducking,
+    });
+  };
+
+  return (
+    <div className="review-music-mixer">
+      {onVoiceVolumeChange && (
+        <div className="review-voice-volume-block">
+          <div className="review-music-mixer-head">
+            <strong>AI 配音音量</strong>
+            {hasOpening && (
+              <span className="muted" style={{ fontSize: 12 }}>
+                仅调节后段 AI 配音，方便与开场真人原声对齐
+              </span>
+            )}
+          </div>
+          <label className="review-music-slider-label">
+            <span>人声响度</span>
+            <output>{voiceVolume}%</output>
+            <input
+              data-diag-change="edit.FactoryResult.AI配音音量"
+              type="range"
+              aria-label="AI 配音音量"
+              min={20}
+              max={300}
+              step={5}
+              value={voiceVolume}
+              disabled={disabled}
+              onChange={(e) =>
+                onVoiceVolumeChange(Number(e.currentTarget.value))
+              }
+            />
+          </label>
+          <div className="review-music-presets">
+            {(
+              [
+                ["柔和 60%", 60],
+                ["标准 100%", 100],
+                ["增强 140%", 140],
+                ["洪亮 180%", 180],
+                ["强力放大 250%", 250],
+              ] as const
+            ).map(([label, preset]) => (
+              <button
+                key={preset}
+                type="button"
+                disabled={disabled}
+                className={`review-music-preset-btn${voiceVolume === preset ? " is-active" : ""}`}
+                onClick={() => onVoiceVolumeChange(preset)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div
+        className="review-music-mixer-head"
+        style={
+          onVoiceVolumeChange
+            ? { paddingTop: 10, borderTop: "1px dashed var(--line)" }
+            : undefined
+        }
+      >
+        <strong>背景配乐与音量</strong>
+        <div className="review-music-picker-row">
+          <Select
+            size="small"
+            aria-label="审阅页选择背景音乐"
+            showSearch={{ optionFilterProp: "label" }}
+            value={musicId}
+            loading={loading}
+            disabled={disabled}
+            style={{ minWidth: 180, flex: 1 }}
+            options={[
+              { value: "", label: "不使用背景音乐" },
+              ...(musicId && !matchedTrack
+                ? [{ value: musicId, label: "所选曲目不可用", disabled: true }]
+                : []),
+              ...[...new Set(tracks.map((t) => musicGroup(t)))].map((group) => ({
+                label: group,
+                options: tracks
+                  .filter((t) => musicGroup(t) === group)
+                  .map((t) => ({ value: t.id, label: t.name })),
+              })),
+            ]}
+            onChange={selectTrack}
+          />
+          <BuiltinMusicPicker
+            tracks={tracks}
+            disabled={Boolean(disabled)}
+            onSelect={selectTrack}
+          />
+        </div>
+      </div>
+
+      {music && (
+        <div className="review-music-volume-row">
+          <label className="review-music-slider-label">
+            <span>配乐音量</span>
+            <output>{volume}%</output>
+            <input
+              data-diag-change="edit.FactoryResult.背景音乐音量"
+              type="range"
+              aria-label="背景音乐音量"
+              min={0}
+              max={200}
+              value={volume}
+              disabled={disabled}
+              onChange={(e) =>
+                onChange({
+                  ...music,
+                  volume: Number(e.currentTarget.value),
+                })
+              }
+            />
+          </label>
+          <div className="review-music-presets">
+            {(
+              [
+                ["轻柔衬托 15%", 15],
+                ["适中 25%", 25],
+                ["明显 60%", 60],
+                ["强配乐 100%", 100],
+                ["放大 160%", 160],
+              ] as const
+            ).map(([label, preset]) => (
+              <button
+                key={preset}
+                type="button"
+                disabled={disabled}
+                className={`review-music-preset-btn${volume === preset ? " is-active" : ""}`}
+                onClick={() => onChange({ ...music, volume: preset })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function renderTimelineState(row: FactoryDetail) {
   const phase = row.phase;
   const stage = row.stage;
@@ -202,7 +393,7 @@ function renderTimelineState(row: FactoryDetail) {
       title: "房源素材与文案核对",
       desc: isPrep
         ? "正在读取 VR 实景并生成文案与封面"
-        : "已完成 6 镜实景与文案定稿",
+        : `已完成 ${row.draft?.scenes?.length || row.setup?.sceneIds?.length || 6} 镜实景与文案定稿`,
     },
     {
       title: "AI 语音配音与节奏对齐",
@@ -259,6 +450,10 @@ export function FactoryTaskDetail({
   onEditCover,
   reviewRate,
   onReviewRate,
+  reviewVoiceVolume,
+  onReviewVoiceVolume,
+  reviewBackgroundMusic,
+  onReviewBackgroundMusic,
   onRegenerateScript,
   onSave,
   onConfirm,
@@ -294,6 +489,10 @@ export function FactoryTaskDetail({
   onEditCover: (changes: { coverTitle?: string; coverReason?: string }) => void;
   reviewRate?: number | "auto";
   onReviewRate: (rate: number | "auto") => void;
+  reviewVoiceVolume?: number;
+  onReviewVoiceVolume?: (volume: number) => void;
+  reviewBackgroundMusic?: BackgroundMusicSelection | null;
+  onReviewBackgroundMusic?: (music: BackgroundMusicSelection | null) => void;
   onRegenerateScript?: () => void;
   onSave: () => void;
   onConfirm: () => void;
@@ -307,6 +506,16 @@ export function FactoryTaskDetail({
   const [screenTab, setScreenTab] = useState<"video" | "cover">("video");
   const [shot, setShot] = useState<{ draftId: string; sceneId: string }>();
   const { draft, job, config } = row;
+  const musicTracks = useMusicTracks(!!window.desktop && reviewing);
+  const activeVoiceVolume =
+    reviewVoiceVolume ?? draft?.config.voiceVolume ?? config?.voiceVolume ?? 100;
+  const activeMusic =
+    reviewBackgroundMusic !== undefined
+      ? reviewBackgroundMusic
+      : (draft?.config.backgroundMusic ?? config?.backgroundMusic ?? null);
+  const selectedMusicTrack = activeMusic
+    ? musicTracks.data?.find((t) => t.id === activeMusic.id)
+    : undefined;
   const shotIndex =
     shot?.draftId === draft?.id
       ? scenes.findIndex((s) => s.id === shot?.sceneId)
@@ -1032,6 +1241,20 @@ export function FactoryTaskDetail({
                         先听完整真人开场，再听当前文案的前两句。1.00×
                         是所选音色的默认语速，调节会应用到本条视频的全部后段配音。
                       </p>
+
+                      {onReviewBackgroundMusic && (
+                        <ReviewMusicMixer
+                          voiceVolume={activeVoiceVolume}
+                          onVoiceVolumeChange={onReviewVoiceVolume}
+                          hasOpening
+                          music={activeMusic}
+                          tracks={musicTracks.data ?? []}
+                          loading={musicTracks.isLoading}
+                          disabled={busy || !!regenerating}
+                          onChange={onReviewBackgroundMusic}
+                        />
+                      )}
+
                       <Space wrap align="start">
                         <TransitionPreview
                           key={JSON.stringify([
@@ -1044,6 +1267,12 @@ export function FactoryTaskDetail({
                           revision={draft.revision}
                           text={transitionText}
                           reviewRate={reviewRate}
+                          hasOpening
+                          voiceVolume={activeVoiceVolume}
+                          musicTrackUrl={selectedMusicTrack?.url}
+                          musicTrackId={selectedMusicTrack?.id}
+                          musicVolume={activeMusic?.volume ?? 0}
+                          musicDucking={activeMusic?.ducking ?? true}
                           disabled={busy || !!regenerating || !transitionText}
                         />
                         <Button
@@ -1065,6 +1294,50 @@ export function FactoryTaskDetail({
                   )}
               </div>
             )}
+
+            {/* 纯实景口播任务（无真人开场）：同样提供前两句真实配音 + 背景音乐实时混音试听与音量微调 */}
+            {!row.openingVideoUrl &&
+              editable &&
+              segments.length > 0 &&
+              onReviewBackgroundMusic && (
+                <div className="precheck-card">
+                  <div className="precheck-card-head">
+                    <h3>
+                      <Music2 size={16} aria-hidden="true" />
+                      配音与背景音乐混音试听
+                    </h3>
+                  </div>
+                  <div className="review-narration-pace">
+                    <ReviewMusicMixer
+                      voiceVolume={activeVoiceVolume}
+                      onVoiceVolumeChange={onReviewVoiceVolume}
+                      hasOpening={false}
+                      music={activeMusic}
+                      tracks={musicTracks.data ?? []}
+                      loading={musicTracks.isLoading}
+                      disabled={busy || !!regenerating}
+                      onChange={onReviewBackgroundMusic}
+                    />
+                    <TransitionPreview
+                      key={JSON.stringify([
+                        draft.id,
+                        draft.revision,
+                        transitionText,
+                      ])}
+                      draftId={draft.id}
+                      revision={draft.revision}
+                      text={transitionText}
+                      hasOpening={false}
+                      voiceVolume={activeVoiceVolume}
+                      musicTrackUrl={selectedMusicTrack?.url}
+                      musicTrackId={selectedMusicTrack?.id}
+                      musicVolume={activeMusic?.volume ?? 0}
+                      musicDucking={activeMusic?.ducking ?? true}
+                      disabled={busy || !!regenerating || !transitionText}
+                    />
+                  </div>
+                </div>
+              )}
           </div>
 
           {/* 右侧固定：独立封面准备渲染样式 + 6 镜胶片 + 规格总览 */}
@@ -1159,6 +1432,25 @@ export function FactoryTaskDetail({
               <div className="precheck-checklist-row">
                 <span>预计口播时长</span>
                 <strong>约 {totalEstSeconds} 秒</strong>
+              </div>
+              <div className="precheck-checklist-row">
+                <span>AI 配音音量</span>
+                <strong>
+                  {activeVoiceVolume}%
+                  {activeVoiceVolume === 100
+                    ? "（标准）"
+                    : activeVoiceVolume > 100
+                      ? "（已增强）"
+                      : "（已调柔）"}
+                </strong>
+              </div>
+              <div className="precheck-checklist-row">
+                <span>背景配乐</span>
+                <strong>
+                  {activeMusic
+                    ? `${selectedMusicTrack?.name || "已选配乐"}（${activeMusic.volume}%）`
+                    : "无背景音乐"}
+                </strong>
               </div>
             </div>
           </aside>

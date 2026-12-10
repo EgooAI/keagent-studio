@@ -3,6 +3,10 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { renderShotFrame, previewShot } = require("./station-projection.cjs");
 const stationViews = require("./station-views.cjs");
+const {
+  HARD_MAX_SHOTS,
+  resolveTemplateShotLimits,
+} = require("./shot-framing.mjs");
 const { taskContext, failureKind } = require("../observability.cjs");
 const { formatUserError } = require("../user-errors.cjs");
 const { randomUUID } = require("node:crypto");
@@ -628,8 +632,8 @@ class ProductionQueue {
           batch = method === "download-shots";
         const ids = batch ? input.shotIds : [input.shotId];
         ensure(
-          Array.isArray(ids) && ids.length > 0 && ids.length <= 6,
-          "请选择一至六个镜头",
+          Array.isArray(ids) && ids.length > 0 && ids.length <= HARD_MAX_SHOTS,
+          `请选择 1 至 ${HARD_MAX_SHOTS} 个镜头`,
         );
         const ratio = preview ? "thumb" : input.ratio;
         ensure(
@@ -658,7 +662,9 @@ class ProductionQueue {
           );
         }
         const index =
-          Number.isInteger(input.index) && input.index >= 1 && input.index <= 6
+          Number.isInteger(input.index) &&
+          input.index >= 1 &&
+          input.index <= HARD_MAX_SHOTS
             ? input.index
             : 1;
         const output = preview
@@ -1442,9 +1448,26 @@ class ProductionQueue {
         },
         [template],
       );
+      const shotLimits = resolveTemplateShotLimits({
+        ...template,
+        cameraMode: resolved.cameraMode,
+      });
+      const rawIds = input.sceneIdsByProperty?.[property.id];
+      const effectiveIds =
+        Array.isArray(rawIds) &&
+        rawIds.length > shotLimits.maxShots &&
+        rawIds.length <= HARD_MAX_SHOTS &&
+        new Set(rawIds).size === rawIds.length
+          ? rawIds.slice(0, shotLimits.maxShots)
+          : rawIds;
+      const materialKey = JSON.stringify([
+        property.id,
+        shotLimits.minShots,
+        shotLimits.maxShots,
+      ]);
       let scenes;
       try {
-        if (!selectedMaterials.has(property.id)) {
+        if (!selectedMaterials.has(materialKey)) {
           const available = await factory.load(
             this.workflow,
             owner,
@@ -1453,20 +1476,23 @@ class ProductionQueue {
           );
           assertCurrent();
           selectedMaterials.set(
-            property.id,
-            this.workflow.scenes(
+            materialKey,
+            stationViews.normalizeSelectedScenes(
+              this.workflow,
               owner,
               await stationViews.selectViews(
                 this.workflow,
                 owner,
                 available,
-                input.sceneIdsByProperty?.[property.id],
+                effectiveIds,
                 assertCurrent,
+                undefined,
+                shotLimits,
               ),
             ),
           );
         }
-        scenes = selectedMaterials.get(property.id);
+        scenes = selectedMaterials.get(materialKey);
         ensure(
           resolved.cameraMode !== "spatial" ||
             scenes.every((scene) => scene.spatial),
@@ -1500,7 +1526,7 @@ class ProductionQueue {
         templateSnapshot: { ...template, production },
         setup: {
           ...(coverPath && { framecraftCoverImage: coverPath }),
-          sceneIds: input.sceneIdsByProperty?.[property.id],
+          sceneIds: rawIds,
           mix: mixes?.find(
             (mix) => mix.id === pair.templateId && mix.version === pair.version,
           ),
@@ -1677,6 +1703,9 @@ class ProductionQueue {
         ttsProvider: item.config.ttsProvider,
         scriptProvider: item.config.scriptProvider,
         backgroundMusic: item.config.backgroundMusic,
+        ...(item.config.voiceVolume !== undefined
+          ? { voiceVolume: item.config.voiceVolume }
+          : {}),
         openingVideo:
           recipe.videoMode === "avatar" ? item.config.openingVideo : undefined,
         openingFit: item.config.openingFit,

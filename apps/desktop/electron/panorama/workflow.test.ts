@@ -2215,7 +2215,9 @@ describe("production queue", () => {
   });
 
   it("keeps music private and preserves the selected track when it is removed from the library", async () => {
-    const { workflow, owner, call, pairs } = batchFixture();
+    const { workflow, owner, call, pairs, templates, releaseScripts } =
+      batchFixture();
+    Object.assign(templates[0].production.config, { voiceVolume: 160 });
     await call("pause");
     const builtIns = await workflow.handle("user-a", "music-tracks");
     expect(builtIns.map((track: { name: string }) => track.name)).toEqual([
@@ -2308,14 +2310,14 @@ describe("production queue", () => {
     ).toThrow("引用无效");
 
     await call("create", { requestId: "silent", pairs: [pairs[0]] });
-    const backgroundMusic = { id: local.id, volume: 15 };
+    const backgroundMusic = { id: local.id, volume: 180 };
     const input = { requestId: "music", pairs: [pairs[0]], backgroundMusic };
     await call("create", input);
     await expect(
       call("create", {
         ...input,
         requestId: "invalid-volume",
-        backgroundMusic: { ...backgroundMusic, volume: 101 },
+        backgroundMusic: { ...backgroundMusic, volume: 201 },
       }),
     ).rejects.toThrow("音量无效");
     await expect(
@@ -2324,6 +2326,35 @@ describe("production queue", () => {
         backgroundMusic: { ...backgroundMusic, volume: 20 },
       }),
     ).rejects.toThrow("提交标识");
+    releaseScripts();
+    await call("resume");
+    const state = workflow.store(owner);
+    const item = state.production.items.find(
+      (row: any) => row.batchId === "music",
+    );
+    await vi.waitFor(() => expect(item.phase).toBe("review"));
+    await call("pause");
+    const draft = state.drafts.find((row: any) => row.id === item.draftId);
+    const save = (config: typeof draft.config) =>
+      workflow.handle("user-a", "save", {
+        id: draft.id,
+        revision: draft.revision,
+        config,
+        segments: draft.segments,
+      });
+    expect(draft.config.voiceVolume).toBe(160);
+    const key = domain.audioKey(draft.segments[0], draft.config);
+    await expect(save({ ...draft.config, voiceVolume: 301 })).rejects.toThrow(
+      "配音音量无效",
+    );
+    const louder = await save({ ...draft.config, voiceVolume: 260 });
+    expect(louder.config.voiceVolume).toBe(260);
+    expect(item.config.voiceVolume).toBe(260);
+    expect(domain.audioKey(draft.segments[0], louder.config)).toBe(key);
+    const reset = { ...louder.config };
+    delete reset.voiceVolume;
+    expect((await save(reset)).config).not.toHaveProperty("voiceVolume");
+    expect(item.config).not.toHaveProperty("voiceVolume");
     await workflow.handle("user-a", "music-remove", { id: local.id });
     expect(await workflow.handle("user-a", "music-tracks")).toHaveLength(13);
     expect(await call("create", input)).toMatchObject({ batchId: "music" });

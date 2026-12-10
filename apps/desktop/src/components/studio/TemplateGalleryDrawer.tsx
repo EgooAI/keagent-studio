@@ -86,15 +86,6 @@ export function TemplatePosterCard({
           <p className="wizard-bundle-desc">{pkg.description}</p>
         )}
       </div>
-      <span className="wizard-bundle-state">
-        {active ? (
-          <>
-            <Check size={13} /> 当前使用
-          </>
-        ) : (
-          "选用此风格"
-        )}
-      </span>
     </button>
   );
 }

@@ -1105,8 +1105,8 @@ class PanoramaWorkflow {
   }
   scenes(owner, input) {
     domain.ensure(
-      Array.isArray(input) && input.length >= 2 && input.length <= 7,
-      "每条视频请选择 2–7 张 VR 全景图",
+      Array.isArray(input) && input.length >= 2 && input.length <= 64,
+      "每条视频请选择 2–64 张 VR 全景图",
     );
     const seen = new Set();
     return input.map((s) => {
@@ -1604,13 +1604,22 @@ class PanoramaWorkflow {
           : this.draft(owner, input.draftId, input.revision);
       if (draft) this.queue.assertEditable(owner, draft.id);
       const openingId = draft ? draft.config.openingVideo : input.id;
-      const clip =
-        state.openingAssets?.[openingId] ??
-        state.openingVideos?.find((v) => v.id === openingId);
-      domain.ensure(
-        (draft || clip) && /^[a-f0-9]{64}$/.test(openingId),
-        "请重新选择开场视频",
-      );
+      const pureNarrationPreview = Boolean(draft && !openingId);
+      const clip = openingId
+        ? (state.openingAssets?.[openingId] ??
+          state.openingVideos?.find((v) => v.id === openingId))
+        : undefined;
+      if (pureNarrationPreview) {
+        domain.ensure(
+          draft.segments.length > 0,
+          "当前任务没有可试听的口播文案",
+        );
+      } else {
+        domain.ensure(
+          (draft || clip) && /^[a-f0-9]{64}$/.test(openingId),
+          "请重新选择开场视频",
+        );
+      }
       domain.ensure(
         input.manualRate === undefined ||
           (Number.isFinite(input.manualRate) &&
@@ -1627,10 +1636,12 @@ class PanoramaWorkflow {
       try {
         let config, segment;
         if (draft) {
-          config = {
-            ...draft.config,
-            ...this.reviewPacing(owner, draft, input.reviewRate),
-          };
+          config = pureNarrationPreview
+            ? { ...draft.config }
+            : {
+                ...draft.config,
+                ...this.reviewPacing(owner, draft, input.reviewRate),
+              };
           const text = domain.text(input.text, "衔接试听文案", 4001);
           segment = {
             kind: draft.segments[0].kind,
@@ -1674,21 +1685,31 @@ class PanoramaWorkflow {
         await fsp.mkdir(cache, { recursive: true });
         const name =
           "segment-" +
-          domain.hash([
-            "transition-full-opening-two-sentences-v1",
-            openingId,
-            domain.audioKey(segment, config),
-          ]) +
+          domain.hash(
+            pureNarrationPreview
+              ? [
+                  "narration-preview-two-sentences-v1",
+                  domain.audioKey(segment, config),
+                ]
+              : [
+                  "transition-full-opening-two-sentences-v1",
+                  openingId,
+                  domain.audioKey(segment, config),
+                ],
+          ) +
           ".wav";
         const file = path.join(preview, name);
         const makePreview = async () => {
-          if (await media.exists(file)) return;
-          const opening = await media.openingAudio(
-            await this.readyOpeningFile(owner, openingId),
-            openingId,
-            cache,
-            signal,
-          );
+          const opening = pureNarrationPreview
+            ? undefined
+            : await media.openingAudio(
+                await this.readyOpeningFile(owner, openingId),
+                openingId,
+                cache,
+                signal,
+              );
+          const openingDuration = Number(opening?.duration) || 0;
+          if (await media.exists(file)) return openingDuration;
           const narration = await media.synthesize(
             segment,
             config,
@@ -1699,11 +1720,16 @@ class PanoramaWorkflow {
           );
           const tmp = path.join(preview, crypto.randomUUID() + ".wav");
           try {
-            await media.joinTransition(opening, narration, tmp, cache, signal);
+            if (pureNarrationPreview) {
+              await fsp.copyFile(path.resolve(cache, narration.audio), tmp);
+            } else {
+              await media.joinTransition(opening, narration, tmp, cache, signal);
+            }
             await fsp.rename(tmp, file);
           } finally {
             await fsp.rm(tmp, { force: true });
           }
+          return openingDuration;
         };
         let pending = this.transitionFlights.get(file);
         if (!pending) {
@@ -1712,9 +1738,13 @@ class PanoramaWorkflow {
           );
           this.transitionFlights.set(file, pending);
         }
-        await pending;
+        const openingDuration = await pending;
         assertCurrent();
-        return { url: this.url(owner, "preview/" + name), rate: config.rate };
+        return {
+          url: this.url(owner, "preview/" + name),
+          rate: config.rate,
+          openingDuration,
+        };
       } finally {
         this.previews.delete(controller);
       }
@@ -1895,18 +1925,22 @@ class PanoramaWorkflow {
         domain.ensure(
           Object.entries(recipe).every(
             ([key, value]) =>
-              domain.renderOverrideKeys.includes(key) || c[key] === value,
+              key === "voiceVolume" ||
+              domain.renderOverrideKeys.includes(key) ||
+              c[key] === value,
           ) &&
             (c.cameraMode ?? "panorama") === (recipe.cameraMode ?? "panorama"),
           "已确认模板的制作规则不可修改，请重新选择模板",
         );
         if (recipe.cameraMode === undefined) delete c.cameraMode;
       }
-      domain.ensure(
-        domain.hash(c.backgroundMusic ?? null) ===
-          domain.hash(draft.config.backgroundMusic ?? null),
-        "背景音乐已随任务保存，请创建新任务更换",
-      );
+      if (
+        c.backgroundMusic &&
+        c.backgroundMusic.id !== draft.config.backgroundMusic?.id
+      ) {
+        await this.batchMusic(owner, c.backgroundMusic.id);
+        assertCurrent();
+      }
       domain.ensure(
         c.leadSceneId === (draft.config.leadSceneId || ""),
         "开场镜头改变后，请重新生成文案",
@@ -2506,7 +2540,9 @@ class PanoramaWorkflow {
       };
       if (previousReview) {
         const cover = reviewCover(previousReview, draft, {});
-        draft.config.coverTitle = cover.title;
+        if (!isFrameCraft || cover.title) {
+          draft.config.coverTitle = cover.title;
+        }
         draft.coverReason = cover.reason;
       }
       state.drafts.unshift(draft);

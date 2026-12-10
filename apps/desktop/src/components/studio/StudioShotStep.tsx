@@ -56,6 +56,11 @@ function readShot(id: string) {
   }
 }
 
+import {
+  DEFAULT_MAX_SHOTS,
+  DEFAULT_MIN_SHOTS,
+} from "../../lib/templateShotLimits";
+
 export interface StudioShotStepProps {
   properties: {
     id: string;
@@ -68,6 +73,8 @@ export interface StudioShotStepProps {
     }[];
   }[];
   value: Record<string, string[]>;
+  minShots?: number;
+  maxShots?: number;
   disabled?: boolean;
   onChange: (value: Record<string, string[]>) => void;
 }
@@ -75,6 +82,8 @@ export interface StudioShotStepProps {
 export function StudioShotStep({
   properties,
   value,
+  minShots = DEFAULT_MIN_SHOTS,
+  maxShots = DEFAULT_MAX_SHOTS,
   disabled,
   onChange,
 }: StudioShotStepProps) {
@@ -199,10 +208,14 @@ export function StudioShotStep({
     );
   }
 
+  const isElastic = maxShots > minShots;
+
   function addShot(id: string, slot?: number) {
-    if (slot === undefined && selected.length >= 6) {
+    if (slot === undefined && selected.length >= maxShots) {
       recordAction("blocked_shot_limit");
-      return "已选满 6 幕画面，如需替换请先移除一幕";
+      return isElastic
+        ? `最多可选 ${maxShots} 幕画面，如需替换请先移除一幕`
+        : `已选满 ${maxShots} 幕画面，如需替换请先移除一幕`;
     }
     const shot = parseShotId(id);
     if (
@@ -279,9 +292,15 @@ export function StudioShotStep({
     >
       <div className="optical-pod-header">
         <div>
-          <h2>360° 空间光学取景 · 挑选 6 幕画面（{property.title}）</h2>
+          <h2>
+            360° 空间光学取景 · 挑选{" "}
+            {isElastic ? `${minShots}~${maxShots}` : minShots} 幕画面（
+            {property.title}）
+          </h2>
           <p className="obsidian-muted">
-            先点选房间，再点击任意满意的角度画面落入下方 6 个空槽；第 1 幕将兼作视频封面主视觉。
+            {isElastic
+              ? `先点选房间，再点击满意的角度落入下方分镜槽（选满 ${minShots} 幕即可下一步，继续点选最多可扩充至 ${maxShots} 幕全屋顺播）；第 1 幕将兼作视频封面主视觉。`
+              : `先点选房间，再点击任意满意的角度画面落入下方 ${minShots} 个空槽；第 1 幕将兼作视频封面主视觉。`}
           </p>
         </div>
         <div className="optical-pod-actions">
@@ -297,7 +316,20 @@ export function StudioShotStep({
             </Button>
           )}
           <span className="optical-shot-counter">
-            已选 <strong>{selected.length} / 6</strong> 幕
+            {selected.length >= minShots && isElastic ? (
+              <>
+                已选 <strong>{selected.length}</strong> 幕 ✓{" "}
+                <small style={{ opacity: 0.78 }}>（最多 {maxShots}）</small>
+              </>
+            ) : (
+              <>
+                已选{" "}
+                <strong>
+                  {selected.length} / {minShots}
+                </strong>{" "}
+                幕
+              </>
+            )}
           </span>
         </div>
       </div>
@@ -314,12 +346,16 @@ export function StudioShotStep({
                 onClick={() => setPropIndex(i)}
               >
                 <span
-                  className={`precheck-batch-dot${count === 6 ? " is-done" : " is-review"}`}
+                  className={`precheck-batch-dot${count >= minShots ? " is-done" : " is-review"}`}
                 />
                 <span>
                   #{i + 1} {p.title}
                 </span>
-                <small>({count}/6)</small>
+                <small>
+                  {count > minShots && isElastic
+                    ? `(${count}幕)`
+                    : `(${count}/${minShots})`}
+                </small>
               </button>
             );
           })}
@@ -517,7 +553,9 @@ export function StudioShotStep({
                   电影分镜轨道
                 </strong>
                 <span style={{ color: "var(--accent)", marginLeft: 8, fontWeight: 600 }}>
-                  （当前已选 {selected.length} / 6 幕）
+                  {selected.length >= minShots && isElastic
+                    ? `（已选 ${selected.length} 幕 ✓ · 可继续加选至 ${maxShots} 幕）`
+                    : `（当前已选 ${selected.length} / ${minShots} 幕）`}
                 </span>
                 <span className="obsidian-muted" style={{ marginLeft: 10 }}>
                   建议将采光最敞亮的客厅放入第 1 幕作为视频封面主视觉
@@ -549,7 +587,9 @@ export function StudioShotStep({
             </div>
 
             <div className="optical-slots-grid">
-              {Array.from({ length: 6 }).map((_, slotIdx) => {
+              {Array.from({
+                length: Math.max(minShots, selected.length),
+              }).map((_, slotIdx) => {
                 const shotId = selected[slotIdx];
                 const isCoverSlot = slotIdx === 0;
                 if (!shotId) {
@@ -649,6 +689,17 @@ export function StudioShotStep({
                   </div>
                 );
               })}
+              {isElastic &&
+                selected.length >= minShots &&
+                selected.length < maxShots && (
+                  <div
+                    className="optical-empty-slot is-expand-hint wizard-film-slot is-empty"
+                    aria-label="可继续加选更多镜头"
+                  >
+                    <strong>+ 第 {selected.length + 1} 幕（可选）</strong>
+                    <small>继续点选上方画面可扩充至 {maxShots} 幕</small>
+                  </div>
+                )}
             </div>
           </div>
         </>

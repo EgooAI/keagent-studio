@@ -53,12 +53,16 @@ export function FactoryImagePicker({
   onConfirm,
   onClose,
   videoAspectRatio = "mixed",
+  minShots = 6,
+  maxShots = 16,
 }: {
   properties: { id: string; title: string }[];
   value: Record<string, string[]>;
   onConfirm: (value: Record<string, string[]>) => void;
   onClose: () => void;
   videoAspectRatio?: "9:16" | "16:9" | "mixed";
+  minShots?: number;
+  maxShots?: number;
 }) {
   const client = useQueryClient();
   const [index, setIndex] = useState(0),
@@ -146,10 +150,14 @@ export function FactoryImagePicker({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [framing, scenes.length]);
-  const ready = properties.filter((p) => selection[p.id]?.length === 6).length;
+  const ready = properties.filter(
+    (p) => (selection[p.id]?.length ?? 0) >= minShots,
+  ).length;
   function addShot(id: string, slot?: number) {
-    if (slot === undefined && selected.length >= 6)
-      return "已选满六镜，请先移除一个镜头";
+    if (slot === undefined && selected.length >= maxShots)
+      return maxShots > minShots
+        ? `最多可选 ${maxShots} 镜，请先移除一个镜头`
+        : "已选满六镜，请先移除一个镜头";
     const shot = parseShotId(id);
     if (
       selected.some(
@@ -394,7 +402,7 @@ export function FactoryImagePicker({
                       <Checkbox
                         aria-label={v.label}
                         checked={checked}
-                        disabled={!checked && selected.length >= 6}
+                        disabled={!checked && selected.length >= maxShots}
                         onChange={() => {
                           if (checked)
                             update(selected.filter((s) => s !== v.id));
@@ -414,7 +422,7 @@ export function FactoryImagePicker({
                       <Button
                         data-diag="ui.FactoryImagePicker.自主取景"
                         size="small"
-                        disabled={selected.length >= 6}
+                        disabled={selected.length >= maxShots}
                         onClick={() => setFraming({ shot, room: station.room })}
                       >
                         自主取景
@@ -451,7 +459,11 @@ export function FactoryImagePicker({
         </>
       )}
       <div className="factory-image-toolbar factory-selected-title">
-        <strong>已选画面 {selected.length}/6 · 按成片顺序排列</strong>
+        <strong>
+          已选画面 {selected.length}/
+          {maxShots > minShots ? `${minShots}~${maxShots}` : minShots} ·
+          按成片顺序排列
+        </strong>
         <Space>
           <Button
             loading={downloading}

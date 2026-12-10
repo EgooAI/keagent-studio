@@ -24,6 +24,7 @@ export interface PanoramaConfig {
   ttsProvider: "system" | "bailian" | "personal";
   voice: string;
   rate: number;
+  voiceVolume?: number;
   backgroundMusic?: BackgroundMusicSelection;
   openingVideo?: string;
   openingFit?: "contain" | "cover";

@@ -1,7 +1,8 @@
 const fs = require("node:fs/promises");
+const { existsSync } = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
-const { ensure, hash } = require("../panorama/domain.cjs");
+const { ensure, hash, text, optionalText } = require("../panorama/domain.cjs");
 const media = require("../panorama/media.cjs");
 
 const { faces, renderShotFrame } = require("./station-projection.cjs");
@@ -187,6 +188,73 @@ function restoreShotIds(stations, selected) {
   });
 }
 
+// Snapshot selected station views after the template has validated the count.
+function normalizeSelectedScenes(workflow, owner, selected) {
+  const dir = workflow.directory(owner);
+  const metadata = workflow.store(owner).assetMetadata;
+  const isAsset = (name) =>
+    assetName.test(name) && existsSync(path.join(dir, "assets", name));
+  const seen = new Set();
+  return selected.map((scene) => {
+    ensure(
+      /^[a-f0-9-]{36}$/.test(scene.id) && !seen.has(scene.id),
+      "空间 ID 无效或重复",
+    );
+    seen.add(scene.id);
+    const kind = scene.kind || "panorama";
+    const source = metadata[scene.asset];
+    ensure(
+      kind !== "panorama" || !source?.kinds.includes("expanded"),
+      "AI扩图结果不能作为真实全景图使用",
+    );
+    ensure(
+      kind === "panorama" &&
+        (!source || source.kinds.includes("panorama") || scene.spatial),
+      "视频制作仅支持原始 VR 全景图，请到房源详情补充素材后重新生成文案",
+    );
+    ensure(isAsset(scene.asset), "全景原图不存在，请重新导入");
+    ensure(
+      Number.isFinite(scene.yaw) && Math.abs(scene.yaw) <= 180,
+      "初始视角应为 -180° 到 180°",
+    );
+    if (scene.pitch !== undefined)
+      ensure(
+        Number.isFinite(scene.pitch) && Math.abs(scene.pitch) <= 18,
+        "取景俯仰角无效",
+      );
+    if (scene.cubeFaces)
+      ensure(
+        faces.every((face) => isAsset(scene.cubeFaces[face])),
+        "机位六面图已失效",
+      );
+    if (scene.viewAsset)
+      ensure(isAsset(scene.viewAsset), "所选方向图不存在，请重新选图");
+    if (scene.direction !== undefined)
+      ensure([1, -1].includes(scene.direction), "空间镜头方向无效");
+    return {
+      kind,
+      id: scene.id,
+      asset: scene.asset,
+      room: text(scene.room, "空间名称", 80),
+      description: optionalText(scene.description, "空间说明", 1500),
+      yaw: scene.yaw,
+      direction: scene.direction,
+      ...(scene.pitch !== undefined || scene.framing
+        ? { pitch: scene.pitch ?? 0 }
+        : {}),
+      ...(scene.framing && { framing: scene.framing }),
+      ...(scene.cubeFaces && { cubeFaces: scene.cubeFaces }),
+      ...(scene.viewAsset && { viewAsset: scene.viewAsset }),
+      ...(scene.spatial && {
+        spatial: require("./spatial-source.cjs").validateSpatialScene(
+          dir,
+          scene,
+        ),
+      }),
+    };
+  });
+}
+
 async function selectViews(
   workflow,
   owner,
@@ -194,10 +262,18 @@ async function selectViews(
   ids,
   assertCurrent,
   signal,
+  limits,
 ) {
+  const minShots = Number.isInteger(limits?.minShots) ? limits.minShots : 6;
+  const maxShots = Number.isInteger(limits?.maxShots) ? limits.maxShots : 6;
   ensure(
-    Array.isArray(ids) && ids.length === 6 && new Set(ids).size === 6,
-    "每套房源必须选满 6 张不同的方向图",
+    Array.isArray(ids) &&
+      ids.length >= minShots &&
+      ids.length <= maxShots &&
+      new Set(ids).size === ids.length,
+    minShots === maxShots
+      ? `每套房源必须选满 ${minShots} 张不同的方向图`
+      : `每套房源请选择 ${minShots} 至 ${maxShots} 张不同的方向图`,
   );
   const byId = new Map(scenes.map((s) => [s.id, s]));
   const selected = [];
@@ -249,6 +325,7 @@ async function selectViews(
   return selected;
 }
 module.exports = {
+  normalizeSelectedScenes,
   readCubeFaces,
   parseShotId,
   formatCustomShotId,

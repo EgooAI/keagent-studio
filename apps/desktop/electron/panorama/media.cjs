@@ -365,6 +365,9 @@ async function writeAudioAtomically(file, signal, write) {
     await fs.rm(temp, { force: true });
   }
 }
+function voiceGainFilter(gain) {
+  return `volume=${gain}${gain > 1 ? ",alimiter=limit=0.98:level=0:latency=1" : ""}`;
+}
 async function concatAudio(files, output, cwd, signal) {
   ensure(
     files.every((f) => /^[a-z0-9-]+\.wav$/.test(f)),
@@ -2016,11 +2019,17 @@ async function render(
   }
   const { clips, timeline, elapsed } = rendered;
   const narrationFile = path.join(jobDir, "narration.wav");
-  if (shortTour) {
-    const filters = audio.map(
-      (segment, i) =>
-        `[${i}:a]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=24000,apad,atrim=duration=${segment.duration}[a${i}]`,
-    );
+  const voiceGain = (c.voiceVolume ?? 100) / 100;
+  if (shortTour || voiceGain !== 1) {
+    const filters = audio.map((segment, i) => {
+      const chain = [];
+      if (shortTour)
+        chain.push("loudnorm=I=-16:TP=-1.5:LRA=11", "aresample=24000");
+      if (voiceGain !== 1 && segment.kind !== "opening")
+        chain.push(voiceGainFilter(voiceGain));
+      if (shortTour) chain.push("apad", `atrim=duration=${segment.duration}`);
+      return `[${i}:a]${chain.join(",") || "anull"}[a${i}]`;
+    });
     filters.push(
       audio.map((_, i) => `[a${i}]`).join("") +
         `concat=n=${audio.length}:v=0:a=1${roomTail ? ",apad=pad_dur=" + roomTail : ""}[voice]`,
@@ -2304,6 +2313,8 @@ module.exports = {
   exportVideo,
   previewCoverImage,
   run,
+  ffmpeg,
+  voiceGainFilter,
   scriptImage,
   probe,
   writePcmWav,

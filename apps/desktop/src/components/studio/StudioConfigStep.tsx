@@ -106,7 +106,6 @@ export interface StudioConfigStepProps {
   disabled?: boolean;
   voiceSelect: ReactNode;
   musicSelect: ReactNode;
-  rateControl?: ReactNode;
   needsOpening: boolean;
   openingVideos?: FactoryOpeningClip[];
   openingVideosLoading: boolean;
@@ -153,7 +152,6 @@ export function StudioConfigStep({
   disabled,
   voiceSelect,
   musicSelect,
-  rateControl,
   needsOpening,
   openingVideos,
   openingVideosLoading,
@@ -663,15 +661,6 @@ export function StudioConfigStep({
           <strong>
             开场与字幕预演（{openingClip.duration.toFixed(1)} 秒）
           </strong>
-          {!showInlineCaptionEditor && (
-            <Button
-              size="small"
-              className="optical-glass-btn"
-              onClick={() => setExpandedCaptionClipId(openingClip.id)}
-            >
-              微调字幕
-            </Button>
-          )}
         </div>
         <div className="cover-stage-frame-wrap is-opening-stage">
           <div className="cinema-phone-halo" aria-hidden="true" />
@@ -773,11 +762,7 @@ export function StudioConfigStep({
                 )}
 
                 {framecraftPackages.length > 0 ? (
-                  <div
-                    className={`wizard-bundle-grid is-poster-grid${
-                      featuredFrameCraft.length <= 2 ? " is-compact-pair" : ""
-                    }`}
-                  >
+                  <div className="wizard-bundle-grid is-poster-grid">
                     {featuredFrameCraft.map((pkg) => (
                       <TemplatePosterCard
                         key={pkg.id}
@@ -1100,29 +1085,28 @@ export function StudioConfigStep({
                       icon={<ChevronDown size={14} />}
                       onClick={() => setExpandedCaptionClipId(openingClip.id)}
                     >
-                      微调字幕与语速
+                      微调字幕
                     </Button>
                   </div>
                 </div>
               )}
 
-              {/* 需要核对或用户主动展开时：显示完整字幕与语速面板 */}
+              {/* 需要核对或用户主动展开时：仅纯净展示开场原声字幕校对面板 */}
               {openingClip && showInlineCaptionEditor && (
                 <div className="selected-opening-editor-box">
                   {!mustShowInlineCaptionEditor && (
                     <div className="selected-opening-editor-head">
-                      <span>开场原声字幕与衔接语速微调</span>
+                      <span>开场原声字幕校对</span>
                       <Button
                         size="small"
                         type="text"
                         icon={<ChevronUp size={14} />}
                         onClick={() => setExpandedCaptionClipId(undefined)}
                       >
-                        收起面板
+                        收起字幕
                       </Button>
                     </div>
                   )}
-                  {rateControl}
                   {framingRequired && (
                     <fieldset className="opening-framing">
                       <legend>横屏开场在竖屏成片中的显示方式</legend>
@@ -1182,7 +1166,7 @@ export function StudioConfigStep({
               </div>
               <div className="wizard-audio-field">
                 <label className="wizard-field-label">
-                  <Music2 size={14} aria-hidden="true" /> 背景音乐与音量
+                  <Music2 size={14} aria-hidden="true" /> 背景配乐曲风
                 </label>
                 {musicSelect}
               </div>

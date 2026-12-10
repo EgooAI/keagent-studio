@@ -55,6 +55,69 @@ export function releaseAudio(element: HTMLAudioElement | null) {
   }
 }
 
+export function QuickMusicListenButton({
+  track,
+  disabled,
+}: {
+  track: MusicTrack;
+  disabled?: boolean;
+}) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const preview = usePreviewPlayback("audio", track.url, track.id);
+
+  useEffect(() => {
+    const el = audio.current;
+    setIsPlaying(false);
+    return () => {
+      releaseAudio(el);
+    };
+  }, [track.id, track.url, preview.attempt]);
+
+  const toggle = () => {
+    const el = audio.current;
+    if (!el) return;
+    if (isPlaying && !el.paused) {
+      el.pause();
+      releaseAudio(el);
+      setIsPlaying(false);
+      return;
+    }
+    el.volume = 0.35;
+    el.currentTime = 0;
+    playExclusiveAudio(el);
+    void el.play().catch(() => {
+      setIsPlaying(false);
+    });
+  };
+
+  return (
+    <>
+      <Button size="small" disabled={disabled} onClick={toggle}>
+        {isPlaying ? "停止试听" : "试听曲风"}
+      </Button>
+      <audio
+        key={preview.attempt}
+        ref={audio}
+        src={preview.url}
+        preload="none"
+        aria-label={`试听 ${track.name}`}
+        style={{ display: "none" }}
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onEnded={() => {
+          setIsPlaying(false);
+          releaseAudio(audio.current);
+        }}
+        onError={(event) => {
+          setIsPlaying(false);
+          void preview.failed(event.currentTarget.error?.code);
+        }}
+      />
+    </>
+  );
+}
+
 export function MusicPreview({
   track,
   volume = 100,

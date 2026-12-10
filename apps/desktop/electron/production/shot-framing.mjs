@@ -1,3 +1,49 @@
+export const DEFAULT_MIN_SHOTS = 6;
+export const DEFAULT_MAX_SHOTS = 16;
+export const HARD_MAX_SHOTS = 64;
+
+export function resolveTemplateShotLimits(templateOrSchema) {
+  const cameraMode =
+    templateOrSchema?.cameraMode ||
+    templateOrSchema?.production?.config?.cameraMode;
+  if (
+    cameraMode === "spatial" ||
+    (templateOrSchema?.engine && templateOrSchema.engine !== "framecraft")
+  )
+    return {
+      minShots: DEFAULT_MIN_SHOTS,
+      maxShots: DEFAULT_MIN_SHOTS,
+      fixed: true,
+    };
+
+  const schema =
+    templateOrSchema?.schema ??
+    (templateOrSchema?.inputs ? templateOrSchema : null);
+  const specs = Object.values(
+    (typeof schema === "object" && schema?.inputs) || {},
+  );
+  const spec =
+    specs.find(
+      (s) =>
+        s?.semantic === "realestate.vr_shots" ||
+        s?.semantic === "media.body_clips",
+    ) ??
+    specs.find((s) => s?.type === "panorama_list" || s?.type === "media_list");
+  const maxShots =
+    Number.isInteger(spec?.max_items) && spec.max_items >= 1
+      ? Math.min(HARD_MAX_SHOTS, spec.max_items)
+      : DEFAULT_MAX_SHOTS;
+  const rawMin =
+    Number.isInteger(spec?.min_items) && spec.min_items >= 1
+      ? Math.min(maxShots, spec.min_items)
+      : undefined;
+  const minShots =
+    rawMin !== undefined && (rawMin > 1 || maxShots < DEFAULT_MIN_SHOTS)
+      ? rawMin
+      : Math.min(DEFAULT_MIN_SHOTS, maxShots);
+  return { minShots, maxShots, fixed: minShots === maxShots };
+}
+
 export const lenses = {
   "3:4": { width: 1440, height: 1920, hFov: 78, sweep: 0 },
   "9:16": { width: 1080, height: 1920, hFov: 64, sweep: 38 },

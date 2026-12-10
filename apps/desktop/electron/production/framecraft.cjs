@@ -592,10 +592,45 @@ function buildCoverSubtitle(property = {}) {
     .join(" · ");
 }
 
+function computeAdaptiveShotDurationMs({
+  shotCount,
+  narrationDurationSec,
+  videoMode,
+  minMs = 1800,
+  maxMs = 4000,
+}) {
+  if (
+    !(Number.isInteger(shotCount) && shotCount > 6) ||
+    !(narrationDurationSec > 0)
+  )
+    return undefined;
+  const bodyRate = videoMode === "avatar" ? 1.4 : 1.1;
+  const effectiveSec = narrationDurationSec / bodyRate;
+  const rawMs = Math.round((effectiveSec * 1000) / shotCount / 100) * 100;
+  return Math.max(minMs, Math.min(maxMs, rawMs));
+}
+
+function buildPanoramaShots(scenes, ownerDir) {
+  return scenes
+    .filter((scene) => scene && (!scene.kind || scene.kind === "panorama"))
+    .map((scene, idx) => ({
+      id: scene.id || `shot-${idx + 1}`,
+      name: scene.room || `镜头 ${idx + 1}`,
+      panorama: scene.asset
+        ? path.join(ownerDir, "assets", scene.asset)
+        : scene.panorama,
+      yaw_deg: Number.isFinite(scene.yaw) ? scene.yaw : 0,
+      pitch_deg: Number.isFinite(scene.pitch) ? scene.pitch : 0,
+    }))
+    .filter((shot) => Boolean(shot.panorama));
+}
+
 function buildFrameCraftPayload({
   property = {},
   scenes = [],
   ownerDir,
+  shots = buildPanoramaShots(scenes, ownerDir),
+  shotDurationMs,
   coverImagePath,
   openingVideoPath,
   openingCaptions = [],
@@ -608,19 +643,6 @@ function buildFrameCraftPayload({
   coverFields,
   voiceName = "云端配音",
 }) {
-  const shots = scenes
-    .filter((scene) => scene && (!scene.kind || scene.kind === "panorama"))
-    .map((scene, idx) => ({
-      id: scene.id || `shot-${idx + 1}`,
-      name: scene.room || `镜头 ${idx + 1}`,
-      panorama: scene.asset
-        ? path.join(ownerDir, "assets", scene.asset)
-        : scene.panorama,
-      yaw_deg: Number.isFinite(scene.yaw) ? scene.yaw : 0,
-      pitch_deg: Number.isFinite(scene.pitch) ? scene.pitch : 0,
-    }))
-    .filter((shot) => Boolean(shot.panorama));
-
   const mediaItems =
     Array.isArray(spatialClips) && spatialClips.length
       ? spatialClips
@@ -655,7 +677,10 @@ function buildFrameCraftPayload({
       verified_facts: buildVerifiedFacts(property),
     },
     voice: voiceName,
-    shots,
+    shots:
+      shotDurationMs === undefined
+        ? shots
+        : shots.map((shot) => ({ ...shot, duration_ms: shotDurationMs })),
     ...(coverImagePath ? { cover_image: path.resolve(coverImagePath) } : {}),
     ...(coverFields && Object.keys(coverFields).length
       ? { cover_fields: coverFields }
@@ -694,14 +719,36 @@ function buildFrameCraftPayload({
   const payload = {
     input,
     copy: mergedCopy,
-    ...(voiceTrack ? { voice: voiceTrack } : {}),
+    ...(voiceTrack && {
+      voice: {
+        file: voiceTrack.file,
+        text: voiceTrack.text,
+        rate: voiceTrack.rate,
+        cues: voiceTrack.cues,
+      },
+    }),
     ...(inputs && Object.keys(inputs).length ? { inputs } : {}),
     ...(params && Object.keys(params).length ? { params } : {}),
   };
   return payload;
 }
 
-async function resolveNarrationVoice(audio, ownerDir, jobDir, signal) {
+function scaleJobAudio(input, output, filter, jobDir, signal) {
+  return media.run(
+    resolveMediaTools().ffmpeg || media.ffmpeg(),
+    ["-v", "error", "-y", "-i", input, "-vn", "-af", filter, output],
+    jobDir,
+    signal,
+  );
+}
+
+async function resolveNarrationVoice(
+  audio,
+  ownerDir,
+  jobDir,
+  signal,
+  voiceVolume,
+) {
   const narrationSegments = (audio || []).filter(
     (seg) => seg && seg.kind !== "opening",
   );
@@ -739,6 +786,22 @@ async function resolveNarrationVoice(audio, ownerDir, jobDir, signal) {
     }
   }
 
+  if (Number.isInteger(voiceVolume) && voiceVolume !== 100) {
+    const scaled = path.join(jobDir, "narration-scaled.wav");
+    try {
+      await scaleJobAudio(
+        narrationWav,
+        scaled,
+        media.voiceGainFilter(voiceVolume / 100),
+        jobDir,
+        signal,
+      );
+      await fsp.rename(scaled, narrationWav);
+    } finally {
+      await fsp.rm(scaled, { force: true });
+    }
+  }
+
   let offset = 0;
   const cues = [];
   const texts = [];
@@ -765,6 +828,7 @@ async function resolveNarrationVoice(audio, ownerDir, jobDir, signal) {
     text: texts.join(""),
     rate: 1,
     cues,
+    durationSec: offset,
   };
 }
 
@@ -852,6 +916,7 @@ async function renderJobWithFrameCraft({
     ownerDir,
     jobDir,
     signal,
+    job.config?.voiceVolume,
   );
   const coverImagePath = await resolveExplicitCoverImage(
     job,
@@ -873,15 +938,51 @@ async function renderJobWithFrameCraft({
     job.property?.title ||
     "";
 
+  const musicVolume = job.config?.backgroundMusic?.volume;
+  const scaledMusic =
+    musicFile &&
+    musicVolume !== undefined &&
+    musicVolume !== 0 &&
+    musicVolume !== 15
+      ? path.join(jobDir, "bgm-scaled.wav")
+      : undefined;
+  const shots = buildPanoramaShots(job.scenes || [], ownerDir);
+  const adaptiveMs = computeAdaptiveShotDurationMs({
+    shotCount: shots.length,
+    narrationDurationSec: voiceTrack?.durationSec,
+    videoMode: job.config?.videoMode,
+  });
+  let params = job.config?.framecraftParams;
+  let shotDurationMs;
+  if (adaptiveMs !== undefined) {
+    const schema = job.templateSnapshot?.schema;
+    const durationParam = Object.entries(schema?.params || {}).find(
+      ([, spec]) => spec?.semantic === "video.render.item_duration_ms",
+    );
+    if (durationParam) {
+      const [key, spec] = durationParam;
+      if (params?.[key] === undefined) {
+        params = {
+          ...params,
+          [key]: Math.max(
+            spec.min ?? 1500,
+            Math.min(spec.max ?? 6000, adaptiveMs),
+          ),
+        };
+      }
+    } else if (schema?.copy_plan?.body?.mode !== "per_shot") {
+      shotDurationMs = adaptiveMs;
+    }
+  }
   const payload = buildFrameCraftPayload({
     property: job.property,
-    scenes: job.scenes || [],
-    ownerDir,
+    shots,
+    shotDurationMs,
     coverImagePath,
     openingVideoPath,
     openingCaptions: job.config?.openingCaptions || [],
     voiceTrack,
-    musicFile,
+    musicFile: musicVolume === 0 ? undefined : scaledMusic ?? musicFile,
     spatialClips,
     copy: {
       ...(job.config?.framecraftCopy || {}),
@@ -892,7 +993,7 @@ async function renderJobWithFrameCraft({
       body: bodyText || job.config?.framecraftCopy?.body || "",
     },
     inputs: job.config?.framecraftInputs,
-    params: job.config?.framecraftParams,
+    params,
     coverFields: job.config?.framecraftCoverFields,
   });
 
@@ -900,17 +1001,30 @@ async function renderJobWithFrameCraft({
   const outCover = path.join(jobDir, "cover.jpg");
   const outManifest = path.join(jobDir, "timeline.json");
 
-  const result = await renderPackage(packagePath, payload, {
-    key,
-    parts,
-    outVideo,
-    outCover,
-    outManifest,
-    workDir: jobDir,
-    signal,
-    encoderMode,
-    onProgress: (fraction) => onProgress?.(0, fraction, 1),
-  });
+  let result;
+  try {
+    if (scaledMusic)
+      await scaleJobAudio(
+        musicFile,
+        scaledMusic,
+        `volume=${(musicVolume / 15).toFixed(4)},alimiter=limit=0.98:level=0:latency=1`,
+        jobDir,
+        signal,
+      );
+    result = await renderPackage(packagePath, payload, {
+      key,
+      parts,
+      outVideo,
+      outCover,
+      outManifest,
+      workDir: jobDir,
+      signal,
+      encoderMode,
+      onProgress: (fraction) => onProgress?.(0, fraction, 1),
+    });
+  } finally {
+    if (scaledMusic) await fsp.rm(scaledMusic, { force: true });
+  }
 
   const video =
     result.video_path &&
@@ -945,6 +1059,7 @@ module.exports = {
   extractPackagePreviews,
   renderPackage,
   buildFrameCraftPayload,
+  computeAdaptiveShotDurationMs,
   buildVerifiedFacts,
   buildCoverSubtitle,
   ownedCoverFile,

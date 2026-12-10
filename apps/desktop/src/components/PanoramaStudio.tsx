@@ -1,6 +1,5 @@
 import { recordAction } from "../lib/operationLog";
 import { openingHealthQuery, useOpeningImport } from "./OpeningImport";
-import { TransitionPreview } from "./studio/TransitionPreview";
 import { OwnerContext } from "../lib/owner";
 import { readDraft, saveDraft } from "../lib/studioDraft";
 import {
@@ -20,7 +19,6 @@ import {
   Alert,
   App,
   Button,
-  InputNumber,
   Modal,
   Segmented,
   Select,
@@ -34,6 +32,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import type {
+  BackgroundMusicSelection,
   PanoramaDraft,
   PanoramaScene,
   PanoramaSegment,
@@ -49,7 +48,7 @@ import { openingCaptionQuery } from "./OpeningCaptions";
 import { coverHooks } from "../../electron/production/cover-hooks.mjs";
 import { portraitPanSpeed } from "../../electron/production/shot-framing.mjs";
 import {
-  MusicPreview,
+  QuickMusicListenButton,
   useMusicTracks,
   musicGroup,
   BuiltinMusicPicker,
@@ -57,6 +56,11 @@ import {
 import { FactoryTaskDetail } from "./FactoryResult";
 import { StudioPropertyStep } from "./studio/StudioPropertyStep";
 import { StudioShotStep } from "./studio/StudioShotStep";
+import {
+  DEFAULT_MAX_SHOTS,
+  DEFAULT_MIN_SHOTS,
+  resolveTemplateShotLimits,
+} from "../lib/templateShotLimits";
 import { StudioConfigStep } from "./studio/StudioConfigStep";
 import {
   factoryRequest,
@@ -364,6 +368,8 @@ function StudioWizard({ owner }: { owner: string }) {
     segments: PanoramaSegment[];
     scenes: PanoramaScene[];
     reviewRate?: number | "auto";
+    voiceVolume?: number;
+    backgroundMusic?: BackgroundMusicSelection | null;
     coverTitle?: string;
     coverReason?: string;
   }>();
@@ -374,6 +380,13 @@ function StudioWizard({ owner }: { owner: string }) {
   const coverTitleChanged =
     edits?.coverTitle !== undefined &&
     edits.coverTitle !== reviewCoverTitle(edits.draft);
+  const voiceVolumeChanged =
+    edits?.voiceVolume !== undefined &&
+    edits.voiceVolume !== (edits.draft.config.voiceVolume ?? 100);
+  const backgroundMusicChanged =
+    edits?.backgroundMusic !== undefined &&
+    JSON.stringify(edits.backgroundMusic ?? null) !==
+      JSON.stringify(edits.draft.config.backgroundMusic ?? null);
   const dirty =
     !!edits &&
     (edits.segments.some((s, i) => s.text !== edits.draft.segments[i].text) ||
@@ -386,6 +399,8 @@ function StudioWizard({ owner }: { owner: string }) {
             edits.draft.scenes[i].spatial?.targetPanoIndex,
       ) ||
       edits.reviewRate !== undefined ||
+      voiceVolumeChanged ||
+      backgroundMusicChanged ||
       coverTitleChanged ||
       (edits.coverReason !== undefined &&
         edits.coverReason !== edits.draft.coverReason));
@@ -849,9 +864,50 @@ function StudioWizard({ owner }: { owner: string }) {
       previews,
     };
   });
+  const activeShotLimits = useMemo(() => {
+    if (usingFrameCraft) {
+      if (activeFrameCraftPackage) {
+        return resolveTemplateShotLimits(activeFrameCraftPackage);
+      }
+      const maxAcross = framecraftPackages.reduce(
+        (acc, pkg) => Math.max(acc, resolveTemplateShotLimits(pkg).maxShots),
+        DEFAULT_MAX_SHOTS,
+      );
+      return {
+        minShots: DEFAULT_MIN_SHOTS,
+        maxShots: maxAcross,
+        fixed: DEFAULT_MIN_SHOTS === maxAcross,
+      };
+    }
+    return {
+      minShots: DEFAULT_MIN_SHOTS,
+      maxShots: DEFAULT_MIN_SHOTS,
+      fixed: true,
+    };
+  }, [usingFrameCraft, activeFrameCraftPackage, framecraftPackages]);
+
+  const step2MinShots =
+    wizardStep === 3 || editingSetup
+      ? activeShotLimits.minShots
+      : Math.min(DEFAULT_MIN_SHOTS, activeShotLimits.minShots);
+  const step2MaxShots = usingFrameCraft
+    ? framecraftPackages.reduce(
+        (acc, pkg) => Math.max(acc, resolveTemplateShotLimits(pkg).maxShots),
+        activeShotLimits.maxShots,
+      )
+    : DEFAULT_MIN_SHOTS;
+
   const selectedPropertyCount = shotProperties.filter(
-    ({ id }) => sceneIdsByProperty[id]?.length === 6,
+    ({ id }) => (sceneIdsByProperty[id]?.length ?? 0) >= step2MinShots,
   ).length;
+  const step3ReadyPropertyCount = shotProperties.filter(
+    ({ id }) =>
+      (sceneIdsByProperty[id]?.length ?? 0) >= activeShotLimits.minShots,
+  ).length;
+  const hasTrimmedShotsForActiveTemplate = shotProperties.some(
+    ({ id }) =>
+      (sceneIdsByProperty[id]?.length ?? 0) > activeShotLimits.maxShots,
+  );
 
   const needsOpeningForBatch = selectedTemplates.some(
     (template) => template.config.videoMode === "avatar",
@@ -903,18 +959,6 @@ function StudioWizard({ owner }: { owner: string }) {
     chooseOpeningFit && openingFraming?.id === openingClip?.id
       ? openingFraming?.fit
       : undefined;
-  const openingCues = useQuery({
-    queryKey: ["opening-captions", openingClip?.id],
-    enabled: false,
-    queryFn: () =>
-      request<NonNullable<FactoryOpeningClip["captions"]>>("opening-captions", {
-        id: openingClip!.id,
-      }),
-  });
-  const transitionVoice =
-    voiceId ||
-    preferredVoice ||
-    voices.data?.publicVoices.find((v) => v.language === "zh-CN")?.id;
   const musicTracks = useMusicTracks(desktop);
   useEffect(() => {
     if (!workspace || !propertyIds.length || wizardStep > 3) return;
@@ -947,7 +991,21 @@ function StudioWizard({ owner }: { owner: string }) {
       !openingVideos.data.some((t) => t.id === savedOpeningId)
     )
       setSavedOpeningId(undefined);
-  }, [musicTracks.data, musicId, openingVideos.data, savedOpeningId]);
+    if (
+      openingVideos.data &&
+      temporaryOpeningId &&
+      openingVideos.data.some((t) => t.id === temporaryOpeningId)
+    ) {
+      setSavedOpeningId(temporaryOpeningId);
+      setTemporaryOpeningId(undefined);
+    }
+  }, [
+    musicTracks.data,
+    musicId,
+    openingVideos.data,
+    savedOpeningId,
+    temporaryOpeningId,
+  ]);
   useEffect(() => {
     if (wizardStep === 4 || wizardStep === 5 || initialTaskId || editingSetup)
       return;
@@ -1246,20 +1304,25 @@ function StudioWizard({ owner }: { owner: string }) {
     setExcluded(new Set());
     setIssues([]);
     setVoiceId(config.voice || undefined);
-    setMusicId(config.backgroundMusic?.id ?? "");
-    setMusicVolume(config.backgroundMusic?.volume ?? 15);
-    setMusicDucking(config.backgroundMusic?.ducking ?? true);
+    const effectiveMusic =
+      edits?.backgroundMusic === null
+        ? undefined
+        : (edits?.backgroundMusic ?? config.backgroundMusic);
+    setMusicId(effectiveMusic?.id ?? "");
+    setMusicVolume(effectiveMusic?.volume ?? 15);
+    setMusicDucking(effectiveMusic?.ducking ?? true);
     setManualRate(setup?.manualRate);
     setPacePreset(setup?.pacePreset ?? "match");
-    const savedClip = openingVideos.data?.find(
-      (clip) => clip.id === config.openingVideo,
-    );
+    const activeOpeningId = config.openingVideo || undefined;
+    const savedClip = activeOpeningId
+      ? openingVideos.data?.find((clip) => clip.id === activeOpeningId)
+      : undefined;
     setSavedOpeningId(savedClip?.id);
-    setTemporaryOpeningId(savedClip ? undefined : config.openingVideo);
+    setTemporaryOpeningId(savedClip ? undefined : activeOpeningId);
     setOpeningFraming(
-      config.openingVideo
+      activeOpeningId
         ? {
-            id: config.openingVideo,
+            id: activeOpeningId,
             fit:
               config.openingFit ??
               (config.design === "short-tour" ? "cover" : "contain"),
@@ -1358,7 +1421,7 @@ function StudioWizard({ owner }: { owner: string }) {
             ),
             coverTitle: edits.coverTitle,
             coverReason: edits.coverReason,
-            reviewRate: edits.reviewRate,
+            reviewRate: needsOpeningForBatch ? edits.reviewRate : undefined,
           }
         : undefined;
     const signature = JSON.stringify([
@@ -1477,13 +1540,20 @@ function StudioWizard({ owner }: { owner: string }) {
         const hasLocalCover =
           current?.coverTitle !== undefined ||
           current?.coverReason !== undefined;
-        if (!hasLocalCover && current?.reviewRate === undefined)
+        if (
+          !hasLocalCover &&
+          current?.reviewRate === undefined &&
+          current?.voiceVolume === undefined &&
+          current?.backgroundMusic === undefined
+        )
           return undefined;
         return {
           draft: updated.draft,
           segments: updated.draft.segments,
           scenes: updated.draft.scenes,
           reviewRate: current?.reviewRate,
+          voiceVolume: current?.voiceVolume,
+          backgroundMusic: current?.backgroundMusic,
           coverTitle: current?.coverTitle,
           coverReason: current?.coverReason,
         };
@@ -1506,15 +1576,31 @@ function StudioWizard({ owner }: { owner: string }) {
   async function save() {
     const draft = edits?.draft || row?.draft;
     if (!draft || !dirty) return draft;
+    const nextConfig = {
+      ...draft.config,
+      ...(coverTitleChanged ? { coverTitle } : {}),
+    };
+    if (voiceVolumeChanged) {
+      const nextVoiceVol = edits?.voiceVolume ?? 100;
+      if (nextVoiceVol === 100) {
+        delete nextConfig.voiceVolume;
+      } else {
+        nextConfig.voiceVolume = nextVoiceVol;
+      }
+    }
+    if (backgroundMusicChanged) {
+      if (edits?.backgroundMusic) {
+        nextConfig.backgroundMusic = edits.backgroundMusic;
+      } else {
+        delete nextConfig.backgroundMusic;
+      }
+    }
     const saved = await request<PanoramaDraft>("save", {
       id: draft.id,
       revision: draft.revision,
       reviewRate: edits?.reviewRate,
       ...(edits?.coverReason !== undefined ? { coverReason } : {}),
-      config: {
-        ...draft.config,
-        ...(coverTitleChanged ? { coverTitle } : {}),
-      },
+      config: nextConfig,
       segments,
       scenes,
     });
@@ -1785,50 +1871,24 @@ function StudioWizard({ owner }: { owner: string }) {
         </Link>
       </div>
       {selectedMusic && (
-        <div className="factory-music-preview">
-          <MusicPreview
-            key={selectedMusic.id}
-            track={selectedMusic}
-            volume={musicVolume}
-          />
-          <label>
-            音量 {musicVolume}%
-            <input
-              data-diag-change="edit.PanoramaStudio.音乐音量"
-              type="range"
-              min={0}
-              max={100}
-              value={musicVolume}
-              disabled={busy}
-              aria-label="音乐音量"
-              onChange={(event) => setMusicVolume(Number(event.target.value))}
-            />
-          </label>
-          <Space wrap>
-            {[
-              ["轻柔", 15],
-              ["适中", 30],
-              ["动感", 50],
-            ].map(([label, value]) => (
-              <Button
-                key={label}
-                size="small"
-                disabled={busy}
-                onClick={() => setMusicVolume(Number(value))}
-              >
-                {label} {value}%
-              </Button>
-            ))}
-          </Space>
-          <label>
-            <input
-              type="checkbox"
-              checked={musicDucking}
-              disabled={busy}
-              onChange={(event) => setMusicDucking(event.target.checked)}
-            />{" "}
-            说话时自动压低音乐
-          </label>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 8,
+            padding: "7px 11px",
+            borderRadius: 10,
+            background: "var(--surface-elevated)",
+            border: "1px solid var(--line)",
+            fontSize: 13,
+          }}
+        >
+          <span className="muted">
+            配乐混音音量可在下一步审阅时边听人声边实时微调
+          </span>
+          <QuickMusicListenButton track={selectedMusic} disabled={busy} />
         </div>
       )}
     </div>
@@ -1858,10 +1918,10 @@ function StudioWizard({ owner }: { owner: string }) {
     block("blocked_factory_template", "所选搭配或模板没有上架版本，请重新选择");
   if (!pairs.length) block("blocked_factory_pairs", "请先选择房源与视频模板");
   if (pairs.length > 200) block("blocked_factory_batch", "单批最多 200 条视频");
-  if (selectedPropertyCount !== shotProperties.length)
+  if (step3ReadyPropertyCount !== shotProperties.length)
     block(
       "blocked_factory_shots",
-      `请先在第 2 步为每套房源选满 6 个镜头（当前 ${selectedPropertyCount}/${shotProperties.length} 套）`,
+      `请先在第 2 步为每套房源选满至少 ${activeShotLimits.minShots} 个镜头（当前 ${step3ReadyPropertyCount}/${shotProperties.length} 套）`,
     );
   if (musicId && !selectedMusic)
     block("blocked_factory_music", "所选背景音乐不可用");
@@ -1907,9 +1967,20 @@ function StudioWizard({ owner }: { owner: string }) {
     {
       step: 2,
       title: "实景取景",
-      sub: shotProperties.length
-        ? `${selectedPropertyCount}/${shotProperties.length} 套已满 6 幕`
-        : "点选 6 幕空间",
+      sub:
+        shotProperties.length === 1
+          ? (() => {
+              const count =
+                sceneIdsByProperty[shotProperties[0].id]?.length ?? 0;
+              return count >= step2MinShots
+                ? `已选 ${count} 幕`
+                : `${count}/${step2MinShots} 幕待选`;
+            })()
+          : shotProperties.length > 1
+            ? `${selectedPropertyCount}/${shotProperties.length} 套已达 ${step2MinShots} 幕`
+            : step2MaxShots > step2MinShots
+              ? `点选 ${step2MinShots}~${step2MaxShots} 幕空间`
+              : `点选 ${step2MinShots} 幕空间`,
       canJump:
         (propertyIds.length > 0 && wizardStep <= 3) ||
         (wizardStep === 4 && row?.phase === "review"),
@@ -2097,11 +2168,13 @@ function StudioWizard({ owner }: { owner: string }) {
               />
             )}
 
-            {/* Step 2：导播台 6 镜选景 */}
+            {/* Step 2：导播台弹性多镜选景 */}
             {wizardStep === 2 && (
               <StudioShotStep
                 properties={shotProperties}
                 value={sceneIdsByProperty}
+                minShots={step2MinShots}
+                maxShots={step2MaxShots}
                 disabled={busy}
                 onChange={(next) => {
                   setSceneIdsByProperty(next);
@@ -2194,75 +2267,6 @@ function StudioWizard({ owner }: { owner: string }) {
                   savedOpeningId={savedOpeningId}
                   temporaryOpening={temporaryOpening}
                   openingClip={openingClip}
-                  rateControl={
-                    openingClip &&
-                    avatarTemplate?.config.language === "zh-CN" &&
-                    catalog.data?.managedVoices && (
-                      <div>
-                        <p>后段配音 · 自动适配当前音色节奏</p>
-                        <Segmented
-                          aria-label="后段语速档位"
-                          value={pacePreset}
-                          disabled={busy}
-                          options={[
-                            { value: "calm", label: "稳重" },
-                            { value: "match", label: "贴合开场" },
-                            { value: "brisk", label: "紧凑快节奏" },
-                          ]}
-                          onChange={(value) => {
-                            setPacePreset(value as typeof pacePreset);
-                            setManualRate(undefined);
-                          }}
-                        />
-                        <details>
-                          <summary>高级语速微调</summary>
-                          <label>
-                            配音语速微调{" "}
-                            <InputNumber
-                              aria-label="后段配音语速"
-                              min={0.85}
-                              max={1.5}
-                              step={0.01}
-                              placeholder="自动"
-                              disabled={busy}
-                              value={manualRate ?? null}
-                              onChange={(n) =>
-                                setManualRate(
-                                  n == null
-                                    ? undefined
-                                    : Math.max(0.85, Math.min(1.5, Number(n))),
-                                )
-                              }
-                            />
-                          </label>
-                          <Button
-                            data-diag="ui.PanoramaStudio.恢复自动匹配"
-                            size="small"
-                            disabled={busy || manualRate === undefined}
-                            onClick={() => setManualRate(undefined)}
-                          >
-                            恢复自动匹配
-                          </Button>
-                        </details>
-                        {transitionVoice && (
-                          <TransitionPreview
-                            key={JSON.stringify([
-                              openingClip.id,
-                              transitionVoice,
-                              pacePreset,
-                              manualRate,
-                              openingCues.data,
-                            ])}
-                            id={openingClip.id}
-                            voiceId={transitionVoice}
-                            preset={pacePreset}
-                            manualRate={manualRate}
-                            disabled={busy || openingDirty}
-                          />
-                        )}
-                      </div>
-                    )
-                  }
                   openingDirty={openingDirty}
                   onOpeningDirtyChange={setOpeningDirty}
                   onOpeningRepaired={selectRepairedOpening}
@@ -2380,6 +2384,43 @@ function StudioWizard({ owner }: { owner: string }) {
                         segments: current?.segments || draft.segments,
                         scenes: current?.scenes || draft.scenes,
                         reviewRate: unchanged ? undefined : rate,
+                      }));
+                    }}
+                    reviewVoiceVolume={
+                      edits?.voiceVolume ?? row.draft?.config.voiceVolume ?? 100
+                    }
+                    onReviewVoiceVolume={(nextVol) => {
+                      const draft = row.draft;
+                      if (!draft) return;
+                      const orig = draft.config.voiceVolume ?? 100;
+                      setEdits((current) => ({
+                        ...current,
+                        draft: current?.draft || draft,
+                        segments: current?.segments || draft.segments,
+                        scenes: current?.scenes || draft.scenes,
+                        voiceVolume: nextVol === orig ? undefined : nextVol,
+                      }));
+                    }}
+                    reviewBackgroundMusic={
+                      edits?.backgroundMusic === null
+                        ? null
+                        : (edits?.backgroundMusic ??
+                          row.draft?.config.backgroundMusic ??
+                          null)
+                    }
+                    onReviewBackgroundMusic={(nextMusic) => {
+                      const draft = row.draft;
+                      if (!draft) return;
+                      const orig = draft.config.backgroundMusic ?? null;
+                      const same =
+                        JSON.stringify(nextMusic ?? null) ===
+                        JSON.stringify(orig);
+                      setEdits((current) => ({
+                        ...current,
+                        draft: current?.draft || draft,
+                        segments: current?.segments || draft.segments,
+                        scenes: current?.scenes || draft.scenes,
+                        backgroundMusic: same ? undefined : nextMusic,
                       }));
                     }}
                     dirty={dirty}
@@ -2502,7 +2543,10 @@ function StudioWizard({ owner }: { owner: string }) {
                       <strong>
                         {selectedPropertyCount} / {shotProperties.length}
                       </strong>{" "}
-                      套已选满 6 幕
+                      套已达 {step2MinShots} 幕
+                      {step2MaxShots > step2MinShots &&
+                        selectedPropertyCount === shotProperties.length &&
+                        `（可下一步，或继续加选至 ${step2MaxShots} 幕）`}
                     </span>
                   )}
                   {wizardStep === 3 && (
@@ -2516,6 +2560,9 @@ function StudioWizard({ owner }: { owner: string }) {
                         </span>
                       ) : (
                         <span className="wizard-footer-free-note">
+                          {hasTrimmedShotsForActiveTemplate
+                            ? `当前风格固定采用前 ${activeShotLimits.maxShots} 幕画面合成（草稿保留全部已选） · `
+                            : ""}
                           此步仅免费生成文字初稿，下一步确认无误后才预扣积分
                         </span>
                       )}

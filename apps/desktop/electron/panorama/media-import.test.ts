@@ -346,6 +346,7 @@ it("joins the full opening to two complete edited sentences and saves the same r
     preview(excerpt + "换个第三句。", 1.8),
   ]);
   expect(a).toEqual(b);
+  expect(a.openingDuration).toBeGreaterThan(4);
   expect(tts).toHaveBeenCalledTimes(2);
   expect(tts).toHaveBeenNthCalledWith(
     2,
@@ -377,7 +378,11 @@ it("joins the full opening to two complete edited sentences and saves the same r
     root,
     signal,
   );
-  expect(Number(joined.format.duration)).toBeCloseTo(5 + narration.duration, 1);
+  expect(a.openingDuration).toBeCloseTo(5, 1);
+  expect(Number(joined.format.duration)).toBeCloseTo(
+    a.openingDuration + narration.duration,
+    1,
+  );
   expect(await preview(excerpt, 1.8)).toEqual(a);
   expect(tts).toHaveBeenCalledTimes(2);
   const single = await preview(first, 1.8);
@@ -448,6 +453,73 @@ it("joins the full opening to two complete edited sentences and saves the same r
     signal,
   );
   expect(Number(directorInfo.format.duration)).toBeGreaterThan(13);
+
+  // 纯实景口播草稿（无开场视频）同样支持审阅页前两句配音试听与直接更换/调整背景配乐音量
+  const voiceOnlyConfig = domain.config({
+    ...domain.defaultConfig,
+    videoMode: "voiceover",
+    ttsProvider: "bailian",
+    voice: "local-voice",
+    rate: 1.0,
+    backgroundMusic: { id: "warm-v1", volume: 15, ducking: true },
+  });
+  const voiceOnlyDraft = {
+    id: "voiceover-bgm-draft",
+    revision: 1,
+    scenes: [],
+    config: voiceOnlyConfig,
+    property: { id: "fixture", title: "本机纯口播房源" },
+    segments: [
+      {
+        id: "seg-1",
+        sceneId: "scene",
+        kind: "scene",
+        text: "推门进来先看阳光客厅。右手边就是主卧套间。第三句不参与试听。",
+      },
+    ],
+  };
+  state.drafts.push(voiceOnlyDraft);
+  const voiceOnlyPreview = await workflow.handle(
+    "pace-review",
+    "preview-opening-transition",
+    {
+      draftId: voiceOnlyDraft.id,
+      revision: voiceOnlyDraft.revision,
+      text: voiceOnlyDraft.segments[0].text,
+    },
+  );
+  const voiceOnlyInfo = await media.probe(
+    workflow.mediaFile("pace-review", new URL(voiceOnlyPreview.url)),
+    root,
+    signal,
+  );
+  expect(voiceOnlyPreview.openingDuration).toBe(0);
+  expect(Number(voiceOnlyInfo.format.duration)).toBeGreaterThan(4);
+
+  const updatedBgmDraft = await workflow.handle("pace-review", "save", {
+    id: voiceOnlyDraft.id,
+    revision: voiceOnlyDraft.revision,
+    config: {
+      ...voiceOnlyDraft.config,
+      backgroundMusic: { id: "bright-v1", volume: 28, ducking: true },
+    },
+    segments: voiceOnlyDraft.segments,
+  });
+  expect(updatedBgmDraft.config.backgroundMusic).toEqual({
+    id: "bright-v1",
+    volume: 28,
+    ducking: true,
+  });
+
+  const clearedConfig = { ...updatedBgmDraft.config };
+  delete clearedConfig.backgroundMusic;
+  const clearedBgmDraft = await workflow.handle("pace-review", "save", {
+    id: voiceOnlyDraft.id,
+    revision: updatedBgmDraft.revision,
+    config: clearedConfig,
+    segments: voiceOnlyDraft.segments,
+  });
+  expect(clearedBgmDraft.config.backgroundMusic).toBeUndefined();
 }, 30000);
 
 it("converts 10-bit HLG and PQ openings into tagged 8-bit BT.709 previews", async () => {

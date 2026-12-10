@@ -394,7 +394,11 @@ export default function DashboardPage() {
               >
                 继续草稿（
                 {draftFirstProp.community || draftFirstProp.title}
-                {draftShotCount > 0 ? ` ${draftShotCount}/6 幕` : ""}）→
+                {draftShotCount > 0
+                  ? draftShotCount >= 6
+                    ? ` 已选 ${draftShotCount} 幕`
+                    : ` ${draftShotCount}/6 幕`
+                  : ""}）→
               </Button>
             )}
           </div>

@@ -467,6 +467,7 @@ async function fixture(
                   typeof input.reviewRate === "number"
                     ? input.reviewRate
                     : 1.35,
+                openingDuration: input.openingId ? 3 : 0,
               };
             if (method === "panorama.opening-captions")
               return JSON.parse(
@@ -825,6 +826,20 @@ async function fixture(
                 )
                   return { requiresRegeneration: true, issues: [] };
                 row.draft.config.templateId = input.pairs[0].templateId;
+                if (input.pairs[0].templateId.startsWith("fc-")) {
+                  row.draft.config.framecraftPackageId =
+                    input.pairs[0].templateId;
+                }
+                row.draft.config.openingVideo = input.openingVideo;
+                if (input.backgroundMusic) {
+                  row.draft.config.backgroundMusic = input.backgroundMusic;
+                } else {
+                  delete row.draft.config.backgroundMusic;
+                }
+                row.config = row.draft.config;
+                row.openingVideoUrl = input.openingVideo
+                  ? "/media/test-opening.mp4"
+                  : undefined;
                 const edits = input.editReview.edits;
                 if (edits?.texts)
                   row.draft.segments.forEach(
@@ -869,6 +884,9 @@ async function fixture(
                     input.voiceId || state.workspace.profile.defaults.voiceId,
                   openingVideo: input.openingVideo,
                   openingFit: input.openingFit,
+                  ...(input.backgroundMusic
+                    ? { backgroundMusic: input.backgroundMusic }
+                    : {}),
                 };
                 const draft = {
                   id,
@@ -883,7 +901,7 @@ async function fixture(
                   config,
                   templateSnapshot: {
                     ...structuredClone(t),
-                    ...(withBundles
+                    ...(withBundles && input.mixes
                       ? {
                           cover: mixParts.find(
                             (part) =>
@@ -1325,7 +1343,7 @@ test("声画定调支持多模板分类抽屉检索、多片头台词检索、�
           end: 2.8,
           text:
             i === 0
-              ? "今天带大家看崇文门南北通透好房"
+              ? "今天带大家看崇文门南北通透好房，月薪3000真的能在二环边上拥有一个自己的108平的大三房，无论学校商业地铁通通给你配齐"
               : `这是第 ${i + 1} 条标准开场台词`,
         },
       ],
@@ -1387,13 +1405,277 @@ test("声画定调支持多模板分类抽屉检索、多片头台词检索、�
     page.locator(".wizard-config-preview").getByText(/开场与字幕预演/),
   ).toBeVisible();
 
-  // 点击「微调字幕与语速」可按需展开内嵌字幕框，并支持随时收起
-  await page.getByRole("button", { name: "微调字幕与语速" }).click();
+  // 点击「微调字幕」可按需展开纯净字幕校对框，并支持随时收起
+  await page.getByRole("button", { name: "微调字幕" }).click();
   await expect(
     page.getByRole("textbox", { name: "第 1 句字幕" }),
-  ).toHaveValue("今天带大家看崇文门南北通透好房");
-  await page.getByRole("button", { name: "收起面板" }).click();
+  ).toHaveValue(
+    "今天带大家看崇文门南北通透好房，月薪3000真的能在二环边上拥有一个自己的108平的大三房，无论学校商业地铁通通给你配齐",
+  );
+  await page.getByRole("button", { name: "收起字幕" }).click();
   await expect(page.locator(".selected-opening-summary-bar")).toBeVisible();
+
+  // 回归校验：在 1280×800 笔记本窗口与超长台词下，4 列卡片保持紧凑高度且左侧绝不溢出重叠到右侧预演舱
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const mainBox = await page.locator(".wizard-config-main").boundingBox();
+  const previewBox = await page.locator(".wizard-config-preview").boundingBox();
+  expect(mainBox!.x + mainBox!.width).toBeLessThanOrEqual(previewBox!.x + 1);
+
+  const tplCardBox = await page
+    .locator(".wizard-config-main .wizard-bundle-card")
+    .first()
+    .boundingBox();
+  const clipCardBox = await page
+    .locator(".wizard-opening-grid .opening-visual-card")
+    .first()
+    .boundingBox();
+  expect(tplCardBox!.height).toBeLessThanOrEqual(165);
+  expect(tplCardBox!.width).toBeLessThanOrEqual(210);
+  expect(clipCardBox!.height).toBeLessThanOrEqual(165);
+  expect(clipCardBox!.width).toBeLessThanOrEqual(210);
+});
+
+test("第三步仅选背景乐曲风，第四步审阅页支持人声与背景乐双轨混音试听、实时调音量并保存", async ({
+  page,
+}) => {
+  await fixture(page, false, false, true);
+  await page.route("**/media/*.mp3", (route) =>
+    route.fulfill({
+      path: "apps/desktop/electron/panorama/music/warm-v1.mp3",
+      contentType: "audio/mpeg",
+    }),
+  );
+  await page.addInitScript(() => {
+    sessionStorage.setItem(
+      "fixture-framecraft-packages",
+      JSON.stringify([
+        {
+          id: "fc-voice-bgm",
+          name: "沉浸实景 · 纯口播",
+          version: "1.0.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+          },
+        },
+      ]),
+    );
+  });
+
+  await openConfig(page);
+  // 第 3 步已移除盲调音量滑块，仅选配乐氛围/曲目
+  await expect(page.getByRole("slider", { name: "音乐音量" })).toHaveCount(0);
+  await page.getByText("轻柔伴奏（推荐）", { exact: true }).click();
+  await expect(
+    page.getByText("配乐混音音量可在下一步审阅时边听人声边实时微调"),
+  ).toBeVisible();
+
+  // 进入第 4 步审阅页（纯实景口播任务同样具备配音 + 背景音乐双轨混音试听与音量滑块）
+  await submitReview(page);
+  await expect(
+    page.getByRole("heading", { name: "配音与背景音乐混音试听" }),
+  ).toBeVisible();
+  const voiceSlider = page.getByRole("slider", { name: "AI 配音音量" });
+  await expect(voiceSlider).toHaveValue("100");
+  await expect(voiceSlider).toHaveAttribute("min", "20");
+  await expect(voiceSlider).toHaveAttribute("max", "300");
+
+  const bgmSlider = page.getByRole("slider", { name: "背景音乐音量" });
+  await expect(bgmSlider).toHaveValue("15");
+  await expect(bgmSlider).toHaveAttribute("max", "200");
+
+  await page.getByRole("button", { name: "试听配音与配乐" }).click();
+  await expect(page.getByLabel("口播与配乐试听")).toBeVisible();
+  await expect(page.getByText(/人声 100% \+ 背景乐 15%/)).toBeVisible();
+
+  // 点击快捷档位或拖动大范围滑块（AI 配音至 180%、背景乐至 160%）实时生效并可保存至草稿
+  await page.getByRole("button", { name: "洪亮 180%" }).click();
+  await expect(voiceSlider).toHaveValue("180");
+  await expect(page.getByText(/人声 180% \+ 背景乐 15%/)).toBeVisible();
+
+  await page.getByRole("button", { name: "放大 160%" }).click();
+  await expect(bgmSlider).toHaveValue("160");
+  await expect(page.getByText(/人声 180% \+ 背景乐 160%/)).toBeVisible();
+
+  await page.getByRole("button", { name: "保存草稿" }).click();
+  await expect(page.getByRole("button", { name: "保存草稿" })).toBeDisabled();
+  const savedConfig = await page.evaluate(
+    () => (window as any).factorySettingsTest.rows[0].draft.config,
+  );
+  expect(savedConfig.voiceVolume).toBe(180);
+  expect(savedConfig.backgroundMusic).toMatchObject({
+    volume: 160,
+    ducking: true,
+  });
+});
+
+test("第四步返回第三步切换真人开场与纯口播模板后再回第四步，可重写文案并正常试听", async ({
+  page,
+}) => {
+  await fixture(page, false, false, true);
+  await page.route("**/media/*.mp3", (route) =>
+    route.fulfill({
+      path: "apps/desktop/electron/panorama/music/warm-v1.mp3",
+      contentType: "audio/mpeg",
+    }),
+  );
+  await page.addInitScript(() => {
+    sessionStorage.setItem(
+      "fixture-framecraft-packages",
+      JSON.stringify([
+        {
+          id: "fc-avatar-tpl",
+          name: "短视频带看 · 经纪人开场",
+          version: "1.0.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml", opening: "opening.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+          },
+        },
+        {
+          id: "fc-voice-tpl",
+          name: "短视频带看 · 经纪人随口聊",
+          version: "1.0.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+          },
+        },
+      ]),
+    );
+  });
+
+  await openConfig(page);
+  // 1. 先选不用经纪人开场的纯口播模板进入第 4 步并能正常试听
+  await bundle(page, "短视频带看 · 经纪人随口聊").click();
+  await submitReview(page);
+  await expect(
+    page.getByRole("button", { name: "试听配音与配乐" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "试听配音与配乐" }).click();
+  await expect(page.getByLabel("口播与配乐试听")).toBeVisible();
+
+  // 2. 从第 4 步点顶部导轨返回第 3 步，切换为真人开场模板并上传开场视频进入第 4 步
+  await page.getByRole("button", { name: /声画定调/ }).click();
+  await bundle(page, "短视频带看 · 经纪人开场").click();
+  await page.getByRole("button", { name: "临时上传视频" }).click();
+  await page.getByRole("button", { name: "应用配置并返回审阅" }).click();
+  const dialog1 = page.getByRole("dialog", { name: "按新文案模板重写口播？" });
+  await dialog1.getByRole("button", { name: "重写口播", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "试听衔接", exact: true }),
+  ).toBeVisible();
+
+  // 3. 再次返回第 3 步切回「不用经纪人开场」模板，返回第 4 步后开场视频被干净清理且纯口播试听正常
+  await page.getByRole("button", { name: /声画定调/ }).click();
+  await bundle(page, "短视频带看 · 经纪人随口聊").click();
+  await page.getByRole("button", { name: "应用配置并返回审阅" }).click();
+  const dialog2 = page.getByRole("dialog", { name: "按新文案模板重写口播？" });
+  await dialog2.getByRole("button", { name: "重写口播", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "试听配音与配乐" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "试听配音与配乐" }).click();
+  await expect(page.getByLabel("口播与配乐试听")).toBeVisible();
+  await expect(page.getByText("请重新选择开场视频")).toHaveCount(0);
+});
+
+test("第二步支持弹性选满 6 幕后继续扩充至 8+ 幕，并在第三步对固定 6 幕模板自动兼容裁剪提示", async ({
+  page,
+}) => {
+  await fixture(page, false, false, true);
+  await page.addInitScript(() => {
+    sessionStorage.setItem(
+      "fixture-framecraft-packages",
+      JSON.stringify([
+        {
+          id: "fc-elastic-16",
+          name: "短视频带看 · 弹性多幕",
+          version: "1.1.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+            inputs: {
+              vr_shots: {
+                type: "panorama_list",
+                label: "全景镜头",
+                semantic: "realestate.vr_shots",
+                min_items: 1,
+                max_items: 16,
+              },
+            },
+          },
+        },
+        {
+          id: "fc-fixed-6",
+          name: "固定六幕 · 严谨分镜",
+          version: "1.0.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+            inputs: {
+              vr_shots: {
+                type: "panorama_list",
+                label: "全景镜头",
+                semantic: "realestate.vr_shots",
+                min_items: 6,
+                max_items: 6,
+              },
+            },
+          },
+        },
+      ]),
+    );
+  });
+
+  await page.goto("/#/studio/create");
+  await page.getByRole("button", { name: /房源号 101140860601/ }).click();
+  await page.getByRole("button", { name: "下一步：实景取景" }).click();
+
+  const nextBtn = page.getByRole("button", { name: "下一步：声画定调" });
+  await expect(nextBtn).toBeDisabled();
+
+  // 空间 1 选 4 幕
+  const pickButtons = page.locator(".wizard-view-image-btn");
+  for (let i = 0; i < 4; i++) {
+    await pickButtons.nth(i).click();
+  }
+  await expect(nextBtn).toBeDisabled();
+
+  // 切换到空间 2，先选 2 幕凑满 6 幕，下一步立刻解锁，且出现可继续扩充引导槽
+  await page.getByRole("button", { name: /空间 2/ }).click();
+  await pickButtons.nth(0).click();
+  await pickButtons.nth(1).click();
+  await expect(nextBtn).toBeEnabled();
+  await expect(page.getByLabel("可继续加选更多镜头")).toContainText(
+    "+ 第 7 幕（可选）",
+  );
+
+  // 继续加选第 7、8 幕
+  await pickButtons.nth(2).click();
+  await pickButtons.nth(3).click();
+  await expect(page.locator(".wizard-film-slot.is-filled")).toHaveCount(8);
+  await expect(page.locator(".optical-shot-counter")).toContainText(
+    "已选 8 幕",
+  );
+
+  // 进入第 3 步：若切换到固定 6 幕模板，底部自动提示将采用前 6 幕合成且不阻塞也不丢草稿
+  await nextBtn.click();
+  await bundle(page, "固定六幕 · 严谨分镜").click();
+  await expect(
+    page.getByText(/当前风格固定采用前 6 幕画面合成（草稿保留全部已选）/),
+  ).toBeVisible();
+
+  // 切回弹性多幕模板并提交，确认全部 8 幕完整提交入队
+  await bundle(page, "短视频带看 · 弹性多幕").click();
+  await submitReview(page);
+  const created = await submission(page);
+  expect(created.sceneIdsByProperty["user-property"]).toHaveLength(8);
 });
 
 test("云端下架后阻止提交旧搭配，重新选择可用搭配后恢复", async ({ page }) => {

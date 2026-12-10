@@ -1,7 +1,30 @@
 const { isDeepStrictEqual } = require("node:util");
 const { ensure } = require("../panorama/domain.cjs");
 
+function isFrameCraftItem(item) {
+  return (
+    item?.templateSnapshot?.engine === "framecraft" ||
+    Boolean(
+      item?.config?.framecraftPackageId ||
+        item?.templateSnapshot?.framecraftPackageId,
+    )
+  );
+}
+
 function scriptIdentity(item) {
+  if (isFrameCraftItem(item)) {
+    const c = item.config || {};
+    const schema = item.templateSnapshot?.schema || {};
+    const copyPart = schema.parts?.copy ?? schema.templates?.copy ?? null;
+    return [
+      "framecraft",
+      c.language,
+      c.videoMode,
+      c.openingVideo || "",
+      copyPart,
+      schema.copy_plan ?? null,
+    ];
+  }
   const ref = item.templateSnapshot?.parts?.script;
   if (ref) return [ref.id, ref.version];
   // Older published templates store the script inline alongside the edit recipe.
@@ -69,6 +92,8 @@ function reviewCover(draft, next, edits) {
 
 function reuseReview(workflow, owner, draft, source, next, edits) {
   const config = { ...next.config };
+  if (draft.config?.voiceVolume !== undefined && config.voiceVolume === undefined)
+    config.voiceVolume = draft.config.voiceVolume;
   const cover = reviewCover(draft, next, edits);
   config.coverTitle = cover.title;
   const oldScenes = draft.scenes;
@@ -145,6 +170,20 @@ function reuseReview(workflow, owner, draft, source, next, edits) {
       text: texts?.[i] ?? segment.text,
     };
   });
+  if (
+    isFrameCraftItem(next) &&
+    !config.framecraftCopy &&
+    draft.config?.framecraftCopy
+  ) {
+    const nextBody = segments[0]?.text;
+    config.framecraftCopy = {
+      ...draft.config.framecraftCopy,
+      ...(config.coverTitle ? { cover_title: config.coverTitle } : {}),
+      ...(typeof nextBody === "string" && nextBody.trim()
+        ? { body: nextBody.trim() }
+        : {}),
+    };
+  }
   return {
     config,
     coverReason: cover.reason,

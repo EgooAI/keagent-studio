@@ -135,6 +135,7 @@ export function FrameCraftTemplateSamples({
     <div className="template-sample-gallery">
       <Segmented
         block
+        size="small"
         aria-label="模板样板"
         value={tab}
         options={tabs}

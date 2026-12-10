@@ -146,7 +146,7 @@ function backgroundMusic(input) {
       ) &&
       Number.isInteger(input.volume) &&
       input.volume >= 0 &&
-      input.volume <= 100 &&
+      input.volume <= 200 &&
       (input.ducking === undefined || typeof input.ducking === "boolean"),
     "背景音乐或音量无效",
   );
@@ -189,6 +189,15 @@ function config(input, personalTemplates = []) {
   );
   if (input.backgroundMusic !== undefined)
     c.backgroundMusic = backgroundMusic(input.backgroundMusic);
+  if (input.voiceVolume !== undefined) {
+    ensure(
+      Number.isInteger(input.voiceVolume) &&
+        input.voiceVolume >= 0 &&
+        input.voiceVolume <= 300,
+      "配音音量无效",
+    );
+    c.voiceVolume = input.voiceVolume;
+  }
   if (input.cameraMode !== undefined) {
     ensure(["panorama", "spatial"].includes(input.cameraMode), "镜头模式无效");
     c.cameraMode = input.cameraMode;

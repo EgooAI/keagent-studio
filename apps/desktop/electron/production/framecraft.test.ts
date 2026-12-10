@@ -7,6 +7,7 @@ import path from "node:path";
 
 const require = createRequire(import.meta.url);
 const framecraft = require("./framecraft.cjs");
+const { resolveTemplateShotLimits } = require("./shot-framing.mjs");
 const framecraftPackages = require("./framecraft-packages.cjs");
 const { PanoramaWorkflow } = require("../panorama/workflow.cjs");
 const { FrameCraftCloud } = require("./framecraft-cloud.cjs");
@@ -161,6 +162,250 @@ function writeSilentWav(filePath: string, durationSec = 0.6) {
 }
 
 describe("FrameCraft desktop integration", () => {
+  it("resolves legacy, spatial and schema-defined shot counts", () => {
+    const vrList = (min_items: number, max_items: number) => ({
+      inputs: {
+        other: { type: "media_list", max_items: 2 },
+        vr: { semantic: "realestate.vr_shots", min_items, max_items },
+      },
+    });
+    const flexible = { minShots: 6, maxShots: 16, fixed: false };
+    const six = { minShots: 6, maxShots: 6, fixed: true };
+    expect(resolveTemplateShotLimits(null)).toEqual(flexible);
+    expect(resolveTemplateShotLimits({ engine: "framecraft" })).toEqual(
+      flexible,
+    );
+    expect(
+      resolveTemplateShotLimits({ engine: "legacy", schema: vrList(1, 16) }),
+    ).toEqual(six);
+    expect(
+      resolveTemplateShotLimits({
+        production: { config: { cameraMode: "spatial" } },
+        schema: vrList(1, 16),
+      }),
+    ).toEqual(six);
+    expect(
+      resolveTemplateShotLimits({
+        engine: "framecraft",
+        schema: vrList(1, 16),
+      }),
+    ).toEqual(flexible);
+    expect(resolveTemplateShotLimits(vrList(4, 4))).toEqual({
+      minShots: 4,
+      maxShots: 4,
+      fixed: true,
+    });
+    expect(resolveTemplateShotLimits(vrList(8, 20))).toEqual({
+      minShots: 8,
+      maxShots: 20,
+      fixed: false,
+    });
+    expect(
+      resolveTemplateShotLimits({
+        inputs: { clips: { type: "media_list", max_items: 128 } },
+      }),
+    ).toEqual({ minShots: 6, maxShots: 64, fixed: false });
+  });
+
+  it("keeps ten chosen views when the same property is queued with flexible and fixed templates", async () => {
+    const { call, input, workflow, state, published, row } = cloudQueueFixture(
+      false,
+      true,
+    );
+    const pair = input.pairs[0];
+    const stations = state.imports[pair.propertyId].scenes;
+    const ids = input.sceneIdsByProperty[pair.propertyId];
+    for (const room of ["厨房", "书房"]) {
+      const scene = { ...stations[0], id: randomUUID(), room };
+      stations.push(scene);
+      ids.push(scene.id + ":front", scene.id + ":right");
+    }
+    const fixedId = "fc-" + "b".repeat(64) + ".zip";
+    published.push({ ...row, id: fixedId });
+    const owner = workflow.owner("user-queue");
+    const pkg = await workflow.resolveFrameCraftPackage(owner, row.id);
+    vi.spyOn(workflow, "resolveFrameCraftPackage").mockImplementation(
+      async (_owner, id) =>
+        id === fixedId
+          ? {
+              ...pkg,
+              id,
+              schema: {
+                ...pkg.schema,
+                inputs: { vr: { type: "panorama_list", max_items: 6 } },
+              },
+            }
+          : pkg,
+    );
+    input.pairs.push({ ...pair, templateId: fixedId });
+    const fixedOnly = await call("factory-create", {
+      ...input,
+      requestId: randomUUID(),
+      pairs: [input.pairs[1]],
+    });
+    expect(fixedOnly.issues).toEqual([]);
+    expect(state.production.items[0].scenes).toHaveLength(6);
+    expect(state.production.items[0].setup.sceneIds).toEqual(ids);
+    const result = await call("factory-create", input);
+    expect(result.issues).toEqual([]);
+    const [flexible, fixed] = state.production.items;
+    expect(flexible.scenes).toHaveLength(10);
+    expect(fixed.scenes).toEqual(flexible.scenes.slice(0, 6));
+    expect(fixed.setup.sceneIds).toEqual(ids);
+    expect(flexible.setup.sceneIds).toEqual(ids);
+
+    for (const invalid of [
+      [...ids, ids[0]],
+      ids.slice(0, 5),
+      Array.from({ length: 65 }, (_, i) => String(i)),
+    ]) {
+      const rejected = await call("factory-create", {
+        ...input,
+        requestId: randomUUID(),
+        sceneIdsByProperty: { [pair.propertyId]: invalid },
+      });
+      expect(
+        rejected.issues.map((issue: { error: string }) => issue.error),
+      ).toEqual([
+        "每套房源请选择 6 至 16 张不同的方向图",
+        "每套房源必须选满 6 张不同的方向图",
+      ]);
+    }
+  }, 30_000);
+
+  it("accepts batch downloads and single-shot filenames up to shot 64", async () => {
+    const { input, workflow, call } = cloudQueueFixture();
+    const propertyId = input.pairs[0].propertyId;
+    const stationId = input.sceneIdsByProperty[propertyId][0].split(":")[0];
+    const shots = Array.from(
+      { length: 64 },
+      (_, index) => `${stationId}:custom:${index}:0`,
+    );
+    workflow.dialogs.openDirectory = vi.fn().mockResolvedValue(null);
+    workflow.dialogs.saveImage = vi.fn().mockResolvedValue(null);
+    const batch = (shotIds: string[]) =>
+      call("factory-download-shots", { propertyId, shotIds, ratio: "3:4" });
+    await expect(batch(shots)).resolves.toEqual({ saved: false });
+    await expect(batch([...shots, shots[0]])).rejects.toThrow(
+      "请选择 1 至 64 个镜头",
+    );
+    await call("factory-download-shot", {
+      propertyId,
+      ratio: "3:4",
+      shotId: shots[63],
+      index: 64,
+    });
+    expect(workflow.dialogs.saveImage).toHaveBeenCalledWith(
+      expect.stringMatching(/^64_/),
+    );
+  });
+
+  it("rounds narration time per shot at the body's playback rate and clamps both ends", () => {
+    const duration = (
+      shotCount: number,
+      narrationDurationSec: number,
+      videoMode = "voiceover",
+    ) =>
+      framecraft.computeAdaptiveShotDurationMs({
+        shotCount,
+        narrationDurationSec,
+        videoMode,
+      });
+    expect(duration(6, 24)).toBeUndefined();
+    expect(duration(6.5, 24)).toBeUndefined();
+    expect(duration(10, 0)).toBeUndefined();
+    expect(duration(10, 24)).toBe(2200);
+    expect(duration(10, 28, "avatar")).toBe(2000);
+    expect(duration(16, 20)).toBe(1800);
+    expect(duration(8, 60)).toBe(4000);
+  });
+
+  it.each([
+    { count: 10, declared: true, expectedParam: 2300 },
+    { count: 10, declared: true, explicit: 3500, expectedParam: 3500 },
+    { count: 10, declared: false, expectedShotMs: 2200 },
+    { count: 10, declared: false, mode: "per_shot" },
+    { count: 6, declared: true },
+    { count: 6, declared: false },
+  ])(
+    "sets render payload timings for $count panoramas ($declared, $mode, $explicit)",
+    async ({
+      count,
+      declared,
+      explicit,
+      mode,
+      expectedParam,
+      expectedShotMs,
+    }) => {
+      const root = makeRoot();
+      const file = path.join(root, "audio.wav");
+      writeSilentWav(file);
+      // Capture the serialized engine input without encoding a video for every schema variant.
+      const stop = new Error("captured payload");
+      const writes = vi
+        .spyOn(fs.promises, "writeFile")
+        .mockRejectedValueOnce(stop);
+      await expect(
+        framecraft.renderJobWithFrameCraft({
+          ownerDir: root,
+          jobDir: root,
+          packagePath: path.resolve(
+            "output/framecraft-templates/wendujia-short-tour.zip",
+          ),
+          audio: [
+            { kind: "opening", duration: 10 },
+            { file, duration: 24, text: "看客厅" },
+          ],
+          job: {
+            config: {
+              framecraftParams:
+                explicit === undefined ? {} : { shot_duration_ms: explicit },
+            },
+            templateSnapshot: {
+              schema: {
+                cover_source: { mode: "timeline_frame" },
+                copy_plan: { body: { mode } },
+                params: declared
+                  ? {
+                      shot_duration_ms: {
+                        semantic: "video.render.item_duration_ms",
+                        min: 2300,
+                        max: 6000,
+                      },
+                    }
+                  : {},
+              },
+            },
+            scenes: [
+              ...Array.from({ length: count }, () => ({
+                panorama: "image.jpg",
+              })),
+              { kind: "photo", panorama: "photo.jpg" },
+              {},
+            ],
+          },
+        }),
+      ).rejects.toBe(stop);
+      const [payloadFile, serialized] = writes.mock.calls[0];
+      expect(path.basename(String(payloadFile))).toBe("payload.json");
+      const payload = JSON.parse(String(serialized));
+      expect(payload.voice).toEqual({
+        file: path.join(root, "narration.wav"),
+        text: "看客厅",
+        rate: 1,
+        cues: [{ start: 0, end: 24, text: "看客厅" }],
+      });
+      expect(payload.params).toEqual(
+        expectedParam === undefined
+          ? undefined
+          : { shot_duration_ms: expectedParam },
+      );
+      expect(payload.input.shots).toHaveLength(count);
+      for (const shot of payload.input.shots)
+        expect(shot.duration_ms).toBe(expectedShotMs);
+    },
+  );
+
   it.each(["cover", "opening", "body", "ending", "copy"])(
     "hides a cloud %s fragment and rejects it at factory creation",
     async (kind) => {
@@ -510,24 +755,41 @@ describe("FrameCraft desktop integration", () => {
     }
   }, 120_000);
 
-  it("resolves sidecar runtime and inspects default Wendujia package", async () => {
-    const info = framecraft.runtimeInfo();
-    expect(info.available).toBe(true);
-    expect(info.command).toBeTruthy();
+  it.each(["wendujia-short-tour", "wendujia-agent-opening"])(
+    "resolves sidecar runtime and inspects %s",
+    async (name) => {
+      const info = framecraft.runtimeInfo();
+      expect(info.available).toBe(true);
+      expect(info.command).toBeTruthy();
 
-    const pkgPath = path.resolve(
-      "output/framecraft-templates/wendujia-short-tour.zip",
-    );
-    expect(fs.existsSync(pkgPath)).toBe(true);
+      const pkgPath = path.resolve(`output/framecraft-templates/${name}.zip`);
+      expect(fs.existsSync(pkgPath)).toBe(true);
 
-    const schema = await framecraft.inspectPackage(pkgPath);
-    expect(schema.key).toBe("wendujia-short-tour@1.1.0");
-    expect(schema.cover_source).toEqual({ mode: "timeline_frame", at_ms: 0 });
-    expect(schema.kind).toBe("pack");
-    expect(schema.parts.cover).toBe("wendujia-listing-cover@1.1.0");
-    expect(schema.copy_plan.cover.bound_copy_keys).toContain("cover_title");
-    expect(schema.copy_plan.cover.bound_copy_keys).toContain("cover_subtitle");
-  }, 30_000);
+      const schema = await framecraft.inspectPackage(pkgPath);
+      expect(schema.key).toBe(`${name}@1.1.0`);
+      expect(schema.inputs.vr_shots).toMatchObject({
+        type: "panorama_list",
+        min_items: 1,
+        max_items: 16,
+      });
+      expect(schema.params.shot_duration_ms).toMatchObject({
+        type: "number",
+        semantic: "video.render.item_duration_ms",
+        default: 4000,
+        min: 1500,
+        max: 6000,
+        step: 100,
+      });
+      expect(schema.cover_source).toEqual({ mode: "timeline_frame", at_ms: 0 });
+      expect(schema.kind).toBe("pack");
+      expect(schema.parts.cover).toBe("wendujia-listing-cover@1.1.0");
+      expect(schema.copy_plan.cover.bound_copy_keys).toContain("cover_title");
+      expect(schema.copy_plan.cover.bound_copy_keys).toContain(
+        "cover_subtitle",
+      );
+    },
+    30_000,
+  );
 
   it.each([1, 2])(
     "renders an agent opening with %i synthesized narration segments from the desktop cache",

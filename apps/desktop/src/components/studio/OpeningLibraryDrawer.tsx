@@ -193,7 +193,7 @@ export function OpeningVideoCard({
           <span
             className={`opening-ready-pill${meta.captionsReady ? " is-ready" : " is-pending"}`}
           >
-            {meta.captionsReady ? "✓ 字幕就绪" : "待确认字幕"}
+            {meta.captionsReady ? "✓ 已就绪" : "待确认"}
           </span>
           {selected && (
             <span className="opening-selected-dot" aria-hidden="true">
@@ -209,12 +209,13 @@ export function OpeningVideoCard({
           <strong className="opening-visual-title" title={meta.displayTitle}>
             {meta.displayTitle}
           </strong>
-          <span className="opening-visual-quote" title={meta.quoteText}>
+          <span
+            className="opening-visual-quote"
+            title={`${meta.quoteText}（${meta.rawFilename}）`}
+          >
             {meta.quoteText}
           </span>
-          <small className="opening-visual-file" title={meta.rawFilename}>
-            {meta.rawFilename}
-          </small>
+          <span className="opening-sr-filename">{meta.rawFilename}</span>
         </div>
       </button>
 
