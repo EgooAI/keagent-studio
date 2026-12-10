@@ -25,6 +25,7 @@ import {
   ChevronRight,
   Coins,
   House,
+  Mic,
   Moon,
   Send,
   Settings,
@@ -36,6 +37,7 @@ import { demoApi, insufficientCreditsEvent, isLive } from "@keagent/api-client";
 import { useThemeMode } from "@keagent/theme";
 import { creditSummaryQuery } from "./lib/creditSummary";
 import { useDesktopEventBridge, useSseHealthy } from "./lib/desktopEvents";
+import { useExperimentalFeatures } from "./lib/experimentalFeatures";
 import { useWorkspace } from "./lib/workspace";
 import DouyinBrowserWorkspace from "./components/DouyinBrowserWorkspace";
 import ChannelsVerification from "./components/ChannelsVerification";
@@ -70,9 +72,11 @@ const loadLeads = routeLoader(() => import("./pages/LeadsPage"));
 const loadLeadWorkspace = routeLoader(
   () => import("./pages/leads/LeadWorkspace"),
 );
+const loadStyleHub = routeLoader(() => import("./pages/StyleHubPage"));
 const loadSettings = routeLoader(() => import("./pages/SettingsPage"));
 const prefetchDashboard = prefetch(loadDashboard);
 const prefetchLeads = prefetch(isLive ? loadLeadWorkspace : loadLeads);
+const prefetchStyleHub = prefetch(loadStyleHub);
 const prefetchSettings = prefetch(loadSettings);
 
 const DashboardPage = lazy(loadDashboard);
@@ -110,10 +114,11 @@ const LeadsPage = lazy(loadLeads);
 const CollectionPage = lazy(() => import("./pages/CollectionPage"));
 const CommentLeadPage = lazy(() => import("./pages/CommentLeadPage"));
 const LeadWorkspace = lazy(loadLeadWorkspace);
+const StyleHubPage = lazy(loadStyleHub);
 const SettingsPage = lazy(loadSettings);
 const creditsPath = "/settings/credits";
 
-const navigation = [
+const coreNavigation = [
   {
     path: "/dashboard",
     label: "工作台",
@@ -122,13 +127,13 @@ const navigation = [
   },
   {
     path: "/properties",
-    label: "房源中心",
+    label: "房源画册",
     icon: Building2,
     preload: prefetch(loadProperties),
   },
   {
     path: "/studio",
-    label: "AI 视频工厂",
+    label: "影像工坊",
     icon: SquarePlay,
     preload: prefetch(loadStudio),
   },
@@ -137,12 +142,6 @@ const navigation = [
     label: "作品与发布",
     icon: Send,
     preload: prefetch(loadPublish),
-  },
-  {
-    path: "/leads",
-    label: "AI 获客",
-    icon: UsersRound,
-    preload: prefetchLeads,
   },
 ];
 
@@ -167,12 +166,12 @@ const SidebarSettingsLink = memo(function SidebarSettingsLink() {
       to={updateBadge ? "/settings/about" : "/settings"}
       onMouseEnter={prefetchSettings}
       onFocus={prefetchSettings}
-      aria-label={updateBadge ? `设置，${updateBadge}` : "设置"}
-      title={updateBadge ? "查看版本更新" : "设置"}
+      aria-label={updateBadge ? `偏好与账号，${updateBadge}` : "偏好与账号"}
+      title={updateBadge ? "查看版本更新" : "偏好与账号"}
       className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
     >
-      <Settings size={21} strokeWidth={1.9} aria-hidden="true" />
-      <span>设置</span>
+      <Settings size={20} strokeWidth={1.9} aria-hidden="true" />
+      <span>偏好与账号</span>
       {updateBadge && <span className="nav-count">{updateBadge}</span>}
     </NavLink>
   );
@@ -264,36 +263,33 @@ const SidebarCreditsRow = memo(function SidebarCreditsRow() {
       : "—";
   const lowCredits = balance !== undefined && availableCredits < 200;
   return (
-    <>
-      <NavLink
-        to={creditsPath}
-        onMouseEnter={prefetchSettings}
-        onFocus={prefetchSettings}
-        end
-        aria-label={
-          balance ? `可用积分 ${formattedCredits}，积分兑换` : "积分兑换"
-        }
-        title={
-          balance
-            ? `可用积分 ${formattedCredits}，点击前往积分与兑换`
-            : "查看积分与兑换"
-        }
-        className={({ isActive }) =>
-          `sidebar-credit-row${isActive ? " active" : ""}${lowCredits ? " is-low" : ""}`
-        }
-      >
-        <span id="sidebar-credit-balance" className="sidebar-credit-amount">
-          <Coins size={14} strokeWidth={2} aria-hidden="true" />
-          <strong>{formattedCredits}</strong>
-          {balance && <span className="sidebar-credit-unit">积分</span>}
-        </span>
-        <span className="sidebar-credit-action">
-          兑换
-          <ChevronRight size={13} strokeWidth={2.1} aria-hidden="true" />
-        </span>
-      </NavLink>
-      <div className="sidebar-credit-divider" aria-hidden="true" />
-    </>
+    <NavLink
+      to={creditsPath}
+      onMouseEnter={prefetchSettings}
+      onFocus={prefetchSettings}
+      end
+      aria-label={
+        balance ? `可用积分 ${formattedCredits}，积分兑换` : "积分兑换"
+      }
+      title={
+        balance
+          ? `可用积分 ${formattedCredits}，点击前往积分与兑换`
+          : "查看积分与兑换"
+      }
+      className={({ isActive }) =>
+        `flagship-credit-pod${isActive ? " active" : ""}${lowCredits ? " is-low" : ""}`
+      }
+    >
+      <span id="sidebar-credit-balance" className="sidebar-credit-amount">
+        <Coins size={14} strokeWidth={2} aria-hidden="true" />
+        <span className="sidebar-credit-unit">积分</span>
+        <strong>{formattedCredits}</strong>
+      </span>
+      <span className="credit-pod-cta">
+        兑换
+        <ChevronRight size={13} strokeWidth={2.1} aria-hidden="true" />
+      </span>
+    </NavLink>
   );
 });
 
@@ -331,6 +327,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
   const navigate = useNavigate();
   const { message } = AntApp.useApp();
   const { mode: themeMode, toggleMode } = useThemeMode();
+  const { enableLeads } = useExperimentalFeatures();
   useEffect(
     () =>
       demoApi.subscribe(() => {
@@ -386,48 +383,41 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
       <DesktopEventBridge />
       <PublishingQueueWatcher />
       <aside className="sidebar">
-        <Link
-          to="/dashboard"
-          className="brand"
-          aria-label="温度家 工作台"
-          onMouseEnter={prefetchDashboard}
-          onFocus={prefetchDashboard}
-        >
-          <span className="brand-logo-wrap">
-            <img src="./keagent-icon.png" width="40" height="40" alt="" />
-          </span>
-          <span>
-            <strong className="brand-wordmark-slot">
-              <img
-                className="brand-wordmark"
-                src={
-                  themeMode === "dark"
-                    ? "./brand-wordmark-light.png"
-                    : "./brand-wordmark.png"
-                }
-                alt="温度家"
-                height="22"
-              />
-            </strong>
-            <small>AI 房产创作引擎</small>
-          </span>
-        </Link>
-        <div className="sidebar-engine-pill">
-          <span className="engine-beacon">
-            <span
-              className={`engine-dot${window.desktop ? "" : " is-web"}`}
-              aria-hidden="true"
-            />
-            {window.desktop ? "本机引擎就绪" : "云端预览模式"}
-          </span>
+        <div className="sidebar-brand-row">
+          <Link
+            to="/dashboard"
+            className="brand"
+            aria-label="温度家 工作台"
+            onMouseEnter={prefetchDashboard}
+            onFocus={prefetchDashboard}
+          >
+            <span className="brand-logo-jewel">
+              <img src="./keagent-icon.png" width="36" height="36" alt="" />
+            </span>
+            <span>
+              <strong className="brand-wordmark-slot">
+                <img
+                  className="brand-wordmark"
+                  src={
+                    themeMode === "dark"
+                      ? "./brand-wordmark-light.png"
+                      : "./brand-wordmark.png"
+                  }
+                  alt="温度家"
+                  height="22"
+                />
+              </strong>
+              <small style={{ whiteSpace: "nowrap" }}>实景 · 温暖讲房</small>
+            </span>
+          </Link>
           <button
             type="button"
             className="theme-toggle-btn"
             aria-label={
-              themeMode === "dark" ? "切换到明净浅色模式" : "切换到极夜影棚模式"
+              themeMode === "dark" ? "切换到流光白昼模式" : "切换到全暗房深色模式"
             }
             title={
-              themeMode === "dark" ? "切换到明净浅色模式" : "切换到极夜影棚模式"
+              themeMode === "dark" ? "切换到流光白昼模式" : "切换到全暗房深色模式"
             }
             onClick={toggleMode}
           >
@@ -435,7 +425,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
           </button>
         </div>
         <nav aria-label="主要导航">
-          {navigation.map(({ path, label, icon: Icon, preload }) => (
+          {coreNavigation.map(({ path, label, icon: Icon, preload }) => (
             <NavLink
               to={path}
               key={path}
@@ -447,14 +437,46 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
                 `nav-item${isActive ? " active" : ""}`
               }
             >
-              <Icon size={23} strokeWidth={1.9} aria-hidden="true" />
+              <Icon size={21} strokeWidth={1.9} aria-hidden="true" />
               <span>{label}</span>
+              {path === "/properties" && (data?.properties.length ?? 0) > 0 && (
+                <span className="nav-count">{data!.properties.length}</span>
+              )}
               {path === "/publish" && (
                 <SidebarWorksBadge demoActiveTasks={demoActiveTasks} />
               )}
             </NavLink>
           ))}
-          {isLive && location.pathname.startsWith("/leads") && (
+          <div className="nav-section-divider" aria-hidden="true" />
+          <NavLink
+            to="/style"
+            onMouseEnter={prefetchStyleHub}
+            onFocus={prefetchStyleHub}
+            aria-label="声音与片头"
+            title="声音与片头"
+            className={({ isActive }) =>
+              `nav-item${isActive ? " active" : ""}`
+            }
+          >
+            <Mic size={21} strokeWidth={1.9} aria-hidden="true" />
+            <span>声音与片头</span>
+          </NavLink>
+          {enableLeads && (
+            <NavLink
+              to="/leads"
+              onMouseEnter={prefetchLeads}
+              onFocus={prefetchLeads}
+              aria-label="AI 获客"
+              title="AI 获客（内测）"
+              className={({ isActive }) =>
+                `nav-item${isActive ? " active" : ""}`
+              }
+            >
+              <UsersRound size={21} strokeWidth={1.9} aria-hidden="true" />
+              <span>AI 获客</span>
+            </NavLink>
+          )}
+          {enableLeads && isLive && location.pathname.startsWith("/leads") && (
             <div className="lead-subnav">
               {[
                 ["/leads", "我的待办"],
@@ -485,9 +507,9 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
         <div className="sidebar-bottom">
           <div className="sidebar-account-group">
             {isLive && <AnnouncementInbox />}
+            {isLive && <SidebarCreditsRow />}
             <SidebarSettingsLink />
             <div className="sidebar-credit-card personal-summary">
-              {isLive && <SidebarCreditsRow />}
               <button
                 className="sidebar-profile"
                 onMouseEnter={prefetchSettings}
@@ -496,7 +518,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
                 aria-label="个人面板"
                 onClick={() => navigate("/settings/account")}
               >
-                <Avatar size={32} src={data?.profile.avatar} alt="个人头像">
+                <Avatar size={30} src={data?.profile.avatar} alt="个人头像">
                   {Array.from(profileName)[0]}
                 </Avatar>
                 <span>
@@ -596,6 +618,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
                   path="/publish/:productionTaskId"
                   element={<PublishDetailPage />}
                 />
+                <Route path="/style" element={<StyleHubPage />} />
                 <Route
                   path="/leads"
                   element={isLive ? <LeadWorkspace /> : <LeadsPage />}

@@ -79,26 +79,17 @@ export function FactoryPhaseTag({ phase }: { phase: FactoryPhase }) {
 }
 
 function CharMeter({ check, extra }: { check: CharCheck; extra?: string }) {
-  const ratio = Math.min(100, Math.round((check.count / check.max) * 100));
   const warn = check.valid && check.count > check.max * 0.9;
   const stateClass = !check.valid ? "is-invalid" : warn ? "is-warn" : "";
   return (
-    <div>
-      <div className="precheck-field-meta" style={{ marginTop: 4 }}>
-        <span style={{ color: !check.valid ? "var(--rose)" : undefined }}>
-          {check.message}
-          {extra ? ` · ${extra}` : ""}
-        </span>
-        <span className={`char-counter-pill ${stateClass}`}>
-          {check.count} / {check.min}–{check.max} 字
-        </span>
-      </div>
-      <div className="char-meter-track" aria-hidden="true">
-        <div
-          className={`char-meter-fill ${stateClass}`}
-          style={{ width: `${ratio}%` }}
-        />
-      </div>
+    <div className="precheck-field-meta" style={{ marginTop: 6 }}>
+      <span style={{ color: !check.valid ? "var(--rose)" : undefined }}>
+        {check.message}
+        {extra ? ` · ${extra}` : ""}
+      </span>
+      <span className={`char-counter-pill ${stateClass}`}>
+        {check.count} / {check.min}–{check.max} 字
+      </span>
     </div>
   );
 }
@@ -1456,7 +1447,7 @@ export function FactoryTaskDetail({
           />
         )}
 
-        <div className="screening-room">
+        <div className="screening-room obsidian-pod">
           <div className="screening-player-wrap">
             {job.coverUrl && (
               <Segmented
@@ -1495,9 +1486,11 @@ export function FactoryTaskDetail({
                 <CheckCircle2 size={22} />
               </span>
               <div>
-                <h3 style={{ margin: 0, fontSize: 18 }}>视频已渲染完成</h3>
-                <p className="muted" style={{ margin: "2px 0 0" }}>
-                  可直接验收画面、下载成片或一键前往作品与发布分发
+                <h3 style={{ margin: 0, fontSize: 18, color: "var(--ink)" }}>
+                  房源讲房短片已合成就绪
+                </h3>
+                <p className="obsidian-muted" style={{ margin: "2px 0 0" }}>
+                  可直接试映画面、保存高清 MP4 到电脑，或一键发至微信视频号
                 </p>
               </div>
             </div>
@@ -1534,14 +1527,14 @@ export function FactoryTaskDetail({
 
             <div style={{ display: "grid", gap: 10 }}>
               {row.artifactId ? (
-                <Link to={"/publish/" + row.artifactId}>
+                <Link to={"/publish/" + row.artifactId + "?quickPublish=1"}>
                   <Button
                     type="primary"
                     size="large"
                     block
                     icon={<Send size={16} />}
                   >
-                    前往作品与发布分发成片
+                    满意，直接发至微信视频号 →
                   </Button>
                 </Link>
               ) : row.legacy && !job.sample && row.phase === "done" ? (
@@ -1560,6 +1553,7 @@ export function FactoryTaskDetail({
               <Space wrap>
                 <Button
                   data-diag="ui.FactoryResult.下载成片 MP4"
+                  className="optical-glass-btn"
                   icon={<Download size={15} />}
                   disabled={busy}
                   onClick={() =>
@@ -1570,6 +1564,7 @@ export function FactoryTaskDetail({
                 </Button>
                 <Button
                   data-diag="ui.FactoryResult.二次编辑 / 复制重做"
+                  className="optical-glass-btn"
                   disabled={busy}
                   onClick={() => onAct("copy")}
                 >

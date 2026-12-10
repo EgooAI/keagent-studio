@@ -1,25 +1,20 @@
 import { useContext, useState } from "react";
-import { Button, Empty } from "antd";
-import { useQuery } from "@tanstack/react-query";
+import { App, Button, Empty } from "antd";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isLive } from "@keagent/api-client";
 import {
   ArrowRight,
   ArrowUpRight,
-  Building2,
-  CheckCircle2,
-  Clapperboard,
-  FileCheck2,
+  Check,
   House,
-  Layers,
   Megaphone,
-  Send,
   Sparkles,
   Upload,
   X,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { stageLabels } from "@keagent/shared-types";
-import { StatusTag } from "../components/common";
+import { StatusTag, formatPrice } from "../components/common";
 import {
   factoryRequest,
   phaseLabel,
@@ -32,16 +27,34 @@ import {
   isActiveUnread,
   openAnnouncementsCenter,
 } from "../lib/announcements";
+import { douyinApi, douyinDesktop } from "../lib/douyin";
 import { OwnerContext } from "../lib/owner";
 import { hasDesktopPush } from "../lib/desktopEvents";
 import { theaterProgress } from "../lib/productionResults";
+import { useQuickFetchPropertyVr } from "../lib/quickFetchPropertyVr";
+import { readDraft } from "../lib/studioDraft";
 import { useWorkspace } from "../lib/workspace";
 import "./DashboardPage.css";
+
+type BeikeAccountRecord = {
+  loggedIn: boolean | null;
+  accountName?: string | null;
+  checkedAt: string;
+  verificationRequired?: boolean;
+};
+
+function getTimeGreeting() {
+  const hour = new Date().getHours();
+  if (hour < 11) return "早安";
+  if (hour < 14) return "午安";
+  if (hour < 18) return "下午好";
+  return "晚上好";
+}
 
 function TaskCover({ image }: { image: string }) {
   return (
     <span className="dashboard-cover" aria-hidden="true">
-      <House size={22} />
+      <House size={20} />
       {image && (
         <img
           key={image}
@@ -60,8 +73,15 @@ export default function DashboardPage() {
   const { data } = useWorkspace();
   const owner = useContext(OwnerContext);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { message } = App.useApp();
   const isDesktop = !!window.desktop;
+  const { fetchingId, fetchVrForProperty } = useQuickFetchPropertyVr();
   const [dismissedNoticeId, setDismissedNoticeId] = useState("");
+  const [connectingPlatform, setConnectingPlatform] = useState<
+    "beike" | "channels" | null
+  >(null);
+
   const notices = useQuery({
     queryKey: announcementsQueryKey(owner),
     queryFn: fetchNotices,
@@ -69,6 +89,26 @@ export default function DashboardPage() {
     staleTime: 30_000,
     retry: false,
   });
+
+  const socialAccounts = useQuery({
+    queryKey: ["douyin", "accounts"],
+    queryFn: douyinApi.accounts,
+    enabled: isLive,
+    staleTime: 20_000,
+    retry: false,
+  });
+
+  const beikeRecord = useQuery({
+    queryKey: ["beike-account-record"],
+    queryFn: () =>
+      window.desktop!.request(
+        "beikeBrowser.record",
+      ) as Promise<BeikeAccountRecord | null>,
+    enabled: isLive && isDesktop,
+    staleTime: 30_000,
+    retry: false,
+  });
+
   const factoryList = useQuery({
     queryKey: ["dashboard-factory-summary"],
     queryFn: () => factoryRequest<FactoryList>("list", { page: 1 }),
@@ -84,6 +124,7 @@ export default function DashboardPage() {
     },
     retry: false,
   });
+
   if (!data) return null;
 
   const activeUnreadNotices = (notices.data ?? []).filter((n) =>
@@ -108,11 +149,54 @@ export default function DashboardPage() {
         (task) => task.status === "running" || task.status === "queued",
       ).length;
   const finishedCount = isDesktop
-    ? (factoryCounts?.done ?? 0)
+    ? (factoryCounts?.done ?? 0) + (factoryCounts?.archived ?? 0)
     : data.tasks.filter((task) => task.status === "succeeded").length;
 
+  const channelsAccount = socialAccounts.data?.items.find(
+    (a) => a.platform === "channels" && !a.unboundAt,
+  );
+  const channelsReady = channelsAccount?.loginStatus === "logged_in";
+  const beikeReady = beikeRecord.data?.loggedIn === true;
+
+  const realProperties = data.properties.filter((p) => !p.sample);
+  const sampleProperty = data.properties.find((p) => p.sample);
+  const showcaseProperty =
+    realProperties.find((p) => p.image) ||
+    data.properties.find((p) => p.image);
+  const showcaseImage = showcaseProperty?.image || "./media/interior-1.jpg";
+  const showcaseCommunity =
+    showcaseProperty?.community || showcaseProperty?.title || "阳光宽厅样板房";
+  const showcaseSelling =
+    showcaseProperty?.sellingPoints?.[0] ||
+    showcaseProperty?.layout ||
+    "实景自动运镜";
+
+  const savedDraft = isDesktop ? readDraft(owner) : undefined;
+  const draftPropertyIds = savedDraft?.propertyIds ?? [];
+  const draftFirstProp = draftPropertyIds.length
+    ? data.properties.find((p) => p.id === draftPropertyIds[0])
+    : undefined;
+  const draftShotCount =
+    draftFirstProp && savedDraft?.sceneIdsByProperty
+      ? (savedDraft.sceneIdsByProperty[draftFirstProp.id]?.length ?? 0)
+      : 0;
+
+  const showNewbieLaunchpad =
+    isLive &&
+    isDesktop &&
+    (!channelsReady || !beikeReady || realProperties.length === 0);
+  const completedSetupSteps =
+    (beikeReady ? 1 : 0) +
+    (channelsReady ? 1 : 0) +
+    (realProperties.length > 0 ? 1 : 0);
+
   const desktopTodos = factoryRows
-    .filter((row) => row.phase === "review" || row.phase === "done")
+    .filter(
+      (row) =>
+        row.phase === "review" ||
+        row.phase === "done" ||
+        row.phase === "archived",
+    )
     .slice(0, 5);
   const demoPending = data.tasks.filter(
     (task) => task.status === "awaiting_review",
@@ -126,13 +210,70 @@ export default function DashboardPage() {
   const demoTodos = [...demoPending, ...demoUnpublished].slice(0, 4);
   const demoRecent = [...data.tasks]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, 6);
+    .slice(0, 5);
   const propertyImages = new Map(
     data.properties.map((property) => [property.id, property.image]),
   );
 
+  async function quickConnectBeike() {
+    if (!window.desktop || connectingPlatform) return;
+    setConnectingPlatform("beike");
+    try {
+      await window.desktop.request("beikeBrowser.login", [
+        { operationId: crypto.randomUUID() },
+      ]);
+      await queryClient.invalidateQueries({
+        queryKey: ["beike-account-record"],
+      });
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "贝壳登录未完成";
+      if (!/关闭|已结束|AbortError/.test(text)) void message.warning(text);
+    } finally {
+      setConnectingPlatform(null);
+    }
+  }
+
+  async function quickConnectChannels() {
+    if (!window.desktop || connectingPlatform) {
+      navigate("/settings/platforms");
+      return;
+    }
+    setConnectingPlatform("channels");
+    try {
+      if (channelsAccount) {
+        await douyinDesktop("account.open", {
+          accountId: channelsAccount.id,
+          platform: "channels",
+        });
+      } else {
+        await douyinDesktop("account.add", {
+          accountId: "",
+          platform: "channels",
+        });
+      }
+      await queryClient.invalidateQueries({ queryKey: ["douyin"] });
+    } catch {
+      navigate("/settings/platforms");
+    } finally {
+      setConnectingPlatform(null);
+    }
+  }
+
+  const connectionLine = !isLive
+    ? `${data.profile.name}的创作空间 · 把 3D 实景一键化作带本人嗓音的竖屏带看短片`
+    : [
+        channelsReady
+          ? `微信视频号「${channelsAccount?.name || "已绑定"}」在线`
+          : "微信视频号待扫码连接",
+        isDesktop
+          ? beikeReady
+            ? "贝壳找房已连接"
+            : "贝壳找房待登录"
+          : "桌面端支持 3D 实景合成",
+      ].join(" · ");
+
   return (
-    <div className="studio-index-page creator-dashboard">
+    <div className="studio-index-page creator-dashboard flagship-dashboard">
       {showNoticeBanner && latestUnreadNotice && (
         <div
           className="dashboard-notice-banner"
@@ -178,265 +319,466 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
-      <section className="command-hero" aria-labelledby="command-hero-title">
-        <div className="command-hero-top">
+
+      {/* 旗舰顶部：左流光白昼主控台 × 右曜石 3D 空间双层悬浮展台 */}
+      <section
+        className="flagship-hero-stage flagship-glass"
+        aria-labelledby="command-hero-title"
+      >
+        <div className="flagship-hero-copy">
           <div>
-            <span className="command-hero-eyebrow">
-              <Sparkles size={13} aria-hidden="true" />
-              温度家 · 极速创作总控台
-            </span>
-            <h1 id="command-hero-title">{data.profile.name}的创作空间</h1>
-            <p className="command-hero-desc">
-              从 VR
-              选镜、封面样式预演、口播限字核对，到本机合成与多平台分发，全链路一站贯通。
-            </p>
+            <h1 id="command-hero-title">
+              {getTimeGreeting()}，{data.profile.name}
+            </h1>
+            <p className="flagship-hero-sub">{connectionLine}</p>
           </div>
-          <div className="command-hero-actions">
+
+          <div className="flagship-hero-metrics" aria-label="创作概览">
+            <Link to="/properties" className="flagship-metric-item">
+              <strong>{data.properties.length}</strong>
+              <span>套房源画册</span>
+            </Link>
+            <span className="flagship-metric-sep" aria-hidden="true" />
+            <Link
+              to="/publish?tab=production&status=review"
+              className="flagship-metric-item is-accent"
+            >
+              <strong>{pendingReviewCount}</strong>
+              <span>条待审阅文稿</span>
+            </Link>
+            <span className="flagship-metric-sep" aria-hidden="true" />
+            <Link
+              to="/publish?tab=artifacts"
+              className="flagship-metric-item is-emerald"
+            >
+              <strong>{finishedCount}</strong>
+              <span>部已合成成片</span>
+            </Link>
+            {activeCount > 0 && (
+              <>
+                <span className="flagship-metric-sep" aria-hidden="true" />
+                <Link
+                  to="/publish?tab=production&status=running"
+                  className="flagship-metric-item"
+                >
+                  <strong>{activeCount}</strong>
+                  <span>条正在合成</span>
+                </Link>
+              </>
+            )}
+          </div>
+
+          <div className="flagship-hero-actions">
             <Button
               data-diag="ui.DashboardPage.启动视频创作"
               type="primary"
-              className="command-hero-cta"
-              icon={<Clapperboard size={18} />}
+              size="large"
+              icon={<Sparkles size={16} />}
               onClick={() => navigate("/studio/create")}
             >
-              启动视频创作
+              开始创作房源短片
             </Button>
             <Button
               data-diag="ui.DashboardPage.导入房源"
-              className="command-hero-secondary"
-              icon={<Upload size={16} />}
+              size="large"
+              icon={<Upload size={15} />}
               onClick={() => navigate("/properties?import=1")}
             >
               导入房源
             </Button>
-            <Button
-              data-diag="ui.DashboardPage.作品与发布"
-              className="command-hero-secondary"
-              icon={<Send size={16} />}
-              onClick={() => navigate("/publish")}
-            >
-              作品与发布
-            </Button>
+            {draftFirstProp && (
+              <Button
+                size="large"
+                className="flagship-draft-resume-btn"
+                onClick={() => navigate("/studio")}
+              >
+                继续草稿（
+                {draftFirstProp.community || draftFirstProp.title}
+                {draftShotCount > 0 ? ` ${draftShotCount}/6 幕` : ""}）→
+              </Button>
+            )}
           </div>
         </div>
-        <div className="command-kpi-grid">
-          <Link to="/properties" className="command-kpi-card">
-            <span className="command-kpi-icon is-cyan" aria-hidden="true">
-              <Building2 size={20} />
-            </span>
-            <div>
-              <small>房源资产库</small>
-              <strong>{data.properties.length} 套</strong>
+
+        {/* 右侧：曜石黑 3D 空间双层悬浮展台 */}
+        <div className="obsidian-pod flagship-showcase-pod" aria-hidden="true">
+          <div className="showcase-3d-stage">
+            <div className="showcase-vr-card">
+              <img src={showcaseImage} alt="" />
+              <div className="showcase-vr-shade" />
+              <span className="showcase-vr-tag">360° 全屋实景自动运镜</span>
+              <span className="showcase-vr-room">
+                {showcaseCommunity} · 实景空间
+              </span>
             </div>
-          </Link>
-          <Link
-            to="/publish?tab=production&status=review"
-            className="command-kpi-card"
-          >
-            <span className="command-kpi-icon is-amber" aria-hidden="true">
-              <FileCheck2 size={20} />
-            </span>
-            <div>
-              <small>待核对封面与文案</small>
-              <strong>{pendingReviewCount} 条</strong>
+
+            <div className="showcase-phone-card">
+              <img src={showcaseImage} alt="" />
+              <div className="showcase-phone-shade" />
+              <div className="showcase-phone-titles">
+                <div className="showcase-pt-1">{showcaseCommunity}</div>
+                <div className="showcase-pt-2">{showcaseSelling}</div>
+              </div>
+              <div className="showcase-phone-foot">
+                <span>▶ 00:24</span>
+                <span>9:16</span>
+              </div>
             </div>
-          </Link>
-          <Link
-            to="/publish?tab=production&status=running"
-            className="command-kpi-card"
-          >
-            <span className="command-kpi-icon" aria-hidden="true">
-              <Layers size={20} />
-            </span>
-            <div>
-              <small>正在生成与渲染</small>
-              <strong>{activeCount} 条</strong>
-            </div>
-          </Link>
-          <Link to="/publish?tab=artifacts" className="command-kpi-card">
-            <span className="command-kpi-icon is-emerald" aria-hidden="true">
-              <CheckCircle2 size={20} />
-            </span>
-            <div>
-              <small>已完成成片</small>
-              <strong>{finishedCount} 条</strong>
-            </div>
-          </Link>
+          </div>
         </div>
       </section>
 
-      <section className="command-quick-strip" aria-label="核心工作流快捷入口">
-        <Link to="/properties?import=1" className="command-flow-card">
-          <div>
-            <span className="command-flow-step">第 1 步 · 素材</span>
-            <strong>导入房源与 VR 全景</strong>
-            <p>支持贝壳链接导入、本机 VR 全景导入与素材整理</p>
-          </div>
-          <ArrowRight size={18} aria-hidden="true" />
-        </Link>
-        <Link to="/studio/create" className="command-flow-card">
-          <div>
-            <span className="command-flow-step">第 2 步 · 核对与制作</span>
-            <strong>选景 · 封面预览 · 统一核对</strong>
-            <p>制作前预览封面效果并核对标题与口播字数，确认后再制作</p>
-          </div>
-          <ArrowRight size={18} aria-hidden="true" />
-        </Link>
-        <Link to="/publish" className="command-flow-card">
-          <div>
-            <span className="command-flow-step">第 3 步 · 发布与获客</span>
-            <strong>成片验收与平台发布</strong>
-            <p>一键发布到抖音、视频号，联动 AI 获客追踪意向评论</p>
-          </div>
-          <ArrowRight size={18} aria-hidden="true" />
-        </Link>
-      </section>
-
-      <div className="dashboard-columns">
+      {/* 纯新手首次启航：三步就绪清单（未连接贝壳/视频号或零真实房源时自动置顶呈现） */}
+      {showNewbieLaunchpad && (
         <section
-          className="panel dashboard-card"
+          className="panel flagship-glass flagship-launchpad"
+          aria-labelledby="launchpad-title"
+        >
+          <div className="flagship-launchpad-head">
+            <div>
+              <h2 id="launchpad-title">首次启航 · 三步就绪清单</h2>
+              <p className="muted">
+                大约只需 2 分钟，连接一次后每天导房拉取实景与发微信视频号都会自动完成。
+              </p>
+            </div>
+            <span className="flagship-launchpad-progress">
+              当前进度 {completedSetupSteps} / 3
+            </span>
+          </div>
+
+          <div className="flagship-launchpad-grid">
+            <div
+              className={`launchpad-step-card${!beikeReady ? " is-current" : " is-done"}`}
+            >
+              <div>
+                <div className="launchpad-step-top">
+                  <span className="launchpad-step-num">
+                    {beikeReady ? <Check size={15} /> : "1"}
+                  </span>
+                  <span
+                    className={
+                      beikeReady ? "launchpad-state-ok" : "launchpad-state-wait"
+                    }
+                  >
+                    {beikeReady ? "贝壳找房已登录" : "待登录"}
+                  </span>
+                </div>
+                <h3>1. 连接贝壳找房</h3>
+                <p className="muted">
+                  用于按商圈小区或房源号导入资料，并在后台自动下载全屋 3D 实景画面。
+                </p>
+              </div>
+              <Button
+                type={beikeReady ? "default" : "primary"}
+                loading={connectingPlatform === "beike"}
+                block
+                onClick={() =>
+                  beikeReady
+                    ? navigate("/settings/platforms")
+                    : void quickConnectBeike()
+                }
+              >
+                {beikeReady ? "查看连接状态" : "登录贝壳找房账号"}
+              </Button>
+            </div>
+
+            <div
+              className={`launchpad-step-card${beikeReady && !channelsReady ? " is-current" : channelsReady ? " is-done" : ""}`}
+            >
+              <div>
+                <div className="launchpad-step-top">
+                  <span className="launchpad-step-num">
+                    {channelsReady ? <Check size={15} /> : "2"}
+                  </span>
+                  <span
+                    className={
+                      channelsReady
+                        ? "launchpad-state-ok"
+                        : "launchpad-state-wait"
+                    }
+                  >
+                    {channelsReady
+                      ? `已连接：${channelsAccount?.name || "视频号"}`
+                      : "待扫码绑定"}
+                  </span>
+                </div>
+                <h3>2. 扫码连接微信视频号</h3>
+                <p className="muted">
+                  拿出手机微信扫一扫即可完成绑定，成片做好后可一键直发或整点定时排期。
+                </p>
+              </div>
+              <Button
+                type={!channelsReady ? "primary" : "default"}
+                loading={connectingPlatform === "channels"}
+                block
+                onClick={() => void quickConnectChannels()}
+              >
+                {channelsReady ? "管理视频号连接" : "用手机微信扫码连接"}
+              </Button>
+            </div>
+
+            <div
+              className={`launchpad-step-card${beikeReady && channelsReady && realProperties.length === 0 ? " is-current" : realProperties.length > 0 ? " is-done" : ""}`}
+            >
+              <div>
+                <div className="launchpad-step-top">
+                  <span className="launchpad-step-num">
+                    {realProperties.length > 0 ? <Check size={15} /> : "3"}
+                  </span>
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    {realProperties.length > 0
+                      ? `已入库 ${realProperties.length} 套`
+                      : "支持 0 积分试拍"}
+                  </span>
+                </div>
+                <h3>3. 导入首套好房出片</h3>
+                <p className="muted">
+                  从贝壳导入在售房源；若想先熟悉手感，也可先用内置样板房免费试拍一条。
+                </p>
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <Button
+                  type={
+                    beikeReady && channelsReady && realProperties.length === 0
+                      ? "primary"
+                      : "default"
+                  }
+                  style={{ flex: 1 }}
+                  onClick={() => navigate("/properties?import=1")}
+                >
+                  导入贝壳房源
+                </Button>
+                {sampleProperty && (
+                  <Button
+                    style={{ flex: 1 }}
+                    onClick={() =>
+                      navigate(
+                        `/studio?propertyId=${encodeURIComponent(sampleProperty.id)}`,
+                      )
+                    }
+                  >
+                    免费试拍样板房
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 下方左右双栏真实工作区：左「待你审阅与发布」 × 右「房源画册近况」 */}
+      <div className="flagship-dashboard-split">
+        <section
+          className="panel flagship-glass dashboard-card"
           aria-labelledby="dashboard-todos-title"
         >
-          <h2 id="dashboard-todos-title">待你核对与处理</h2>
-          <p className="dashboard-counts">
-            {pendingReviewCount} 条待制作前核对 · {activeCount} 条正在处理中
-          </p>
+          <div className="flagship-panel-head">
+            <h2 id="dashboard-todos-title">待你审阅与发布</h2>
+            <span className="muted">
+              {pendingReviewCount} 条待审阅文稿 · {activeCount} 条合成中
+            </span>
+          </div>
+
           {isDesktop ? (
             desktopTodos.length ? (
-              <ul className="dashboard-inbox">
+              <ul className="flagship-todo-list">
                 {desktopTodos.map((row) => {
                   const review = row.phase === "review";
+                  const target = review
+                    ? `/studio?taskId=${encodeURIComponent(row.id)}&from=publish&review=1`
+                    : row.artifactId
+                      ? `/publish/${row.artifactId}`
+                      : `/studio?taskId=${encodeURIComponent(row.id)}&from=publish`;
                   return (
-                    <li key={row.id}>
-                      <Link
-                        className="dashboard-inbox-link"
-                        to={
-                          review
-                            ? `/studio?taskId=${encodeURIComponent(row.id)}&from=publish&review=1`
-                            : row.artifactId
-                              ? `/publish/${row.artifactId}`
-                              : `/studio?taskId=${encodeURIComponent(row.id)}&from=publish`
-                        }
-                      >
+                    <li
+                      key={row.id}
+                      className={`flagship-todo-item${review ? " is-review" : ""}`}
+                    >
+                      <div className="flagship-todo-left">
                         <TaskCover
                           image={propertyImages.get(row.propertyId) || ""}
                         />
-                        <span className="dashboard-task-copy">
+                        <div className="flagship-todo-copy">
                           <strong>{row.propertyTitle}</strong>
-                          <span>
+                          <span className={review ? "is-amber" : "is-emerald"}>
                             {review
-                              ? `${row.templateName} · 封面与文案已就绪，核对无误即可开始制作`
-                              : `${row.templateName} · 成片已完成，可验收并发布`}
+                              ? `${row.templateName} · 封面题字与讲房解说词已就绪，核对无误即可合成短片`
+                              : `${row.templateName} · 高清成片已就绪，可预览并发往微信视频号`}
                           </span>
-                        </span>
-                        <span className="dashboard-action">
-                          {review ? "核对并开始制作" : "验收成片"}{" "}
-                          <ArrowUpRight aria-hidden="true" size={16} />
-                        </span>
-                      </Link>
+                        </div>
+                      </div>
+                      <Button
+                        type={review ? "primary" : "default"}
+                        size="small"
+                        onClick={() => navigate(target)}
+                      >
+                        {review ? "去审阅文稿 →" : "预览并发视频号 →"}
+                      </Button>
                     </li>
                   );
                 })}
               </ul>
             ) : (
               <div className="dashboard-empty">
-                <h3>暂时没有待处理的视频任务</h3>
-                <p>可以直接开始创作新视频，或先前往房源库导入新房源。</p>
+                <h3>当前没有待审阅或待发的任务</h3>
+                <p>可以直接开始创作下一条房源短片，或先到房源画册导入新房源。</p>
               </div>
             )
           ) : demoTodos.length ? (
-            <ul className="dashboard-inbox">
+            <ul className="flagship-todo-list">
               {demoTodos.map((task) => {
                 const review = task.status === "awaiting_review";
+                const target = review
+                  ? `/studio/tasks/${task.id}/review`
+                  : `/publish/${task.id}`;
                 return (
-                  <li key={task.id}>
-                    <Link
-                      className="dashboard-inbox-link"
-                      to={
-                        review
-                          ? `/studio/tasks/${task.id}/review`
-                          : `/publish/${task.id}`
-                      }
-                    >
+                  <li
+                    key={task.id}
+                    className={`flagship-todo-item${review ? " is-review" : ""}`}
+                  >
+                    <div className="flagship-todo-left">
                       <TaskCover image={task.propertySnapshot.image} />
-                      <span className="dashboard-task-copy">
+                      <div className="flagship-todo-copy">
                         <strong>{task.propertySnapshot.community}</strong>
-                        <span>
+                        <span className={review ? "is-amber" : "is-emerald"}>
                           {review
-                            ? "文案待确认，核对后继续制作"
-                            : "成片已完成，可以安排发布"}
+                            ? "封面与讲房文稿待确认，核对无误后继续合成"
+                            : "成片已就绪，可以预览并安排发布"}
                         </span>
-                      </span>
-                      <span className="dashboard-action">
-                        {review ? "审核文案" : "查看成片"}{" "}
-                        <ArrowUpRight aria-hidden="true" size={16} />
-                      </span>
-                    </Link>
+                      </div>
+                    </div>
+                    <Button
+                      type={review ? "primary" : "default"}
+                      size="small"
+                      onClick={() => navigate(target)}
+                    >
+                      {review ? "去审阅文稿 →" : "查看成片 →"}
+                    </Button>
                   </li>
                 );
               })}
             </ul>
           ) : (
             <div className="dashboard-empty">
-              <h3>当前没有待办</h3>
-              <p>可以添加房源，或开始制作下一批视频。</p>
+              <h3>当前没有待处理事项</h3>
+              <p>可以导入新房源，或开始创作下一批房源短片。</p>
             </div>
           )}
         </section>
 
         <aside
-          className="panel dashboard-card"
-          aria-labelledby="dashboard-summary-title"
+          className="panel flagship-glass dashboard-card"
+          aria-labelledby="dashboard-album-title"
         >
-          <h2 id="dashboard-summary-title">工作流状态</h2>
-          <dl className="dashboard-stats">
-            <div>
-              <dt>本地房源</dt>
-              <dd>
-                <strong>{data.properties.length}</strong> 套
-              </dd>
-            </div>
-            <div>
-              <dt>渲染中 / 排队</dt>
-              <dd>
-                <strong>{activeCount}</strong> 条
-              </dd>
-            </div>
-            <div>
-              <dt>累计成片</dt>
-              <dd>
-                <strong>{finishedCount}</strong> 条
-              </dd>
-            </div>
-          </dl>
-          <div className="dashboard-library-actions">
-            <Button
-              data-diag="ui.DashboardPage.新建一批 AI 视频"
-              type="primary"
-              onClick={() => navigate("/studio/create")}
-              block
-            >
-              新建一批 AI 视频
-            </Button>
+          <div className="flagship-panel-head">
+            <h2 id="dashboard-album-title">房源画册近况</h2>
             <Link className="dashboard-action" to="/properties">
-              管理房源与 VR 素材 <ArrowUpRight size={15} aria-hidden="true" />
+              查看全部 {data.properties.length} 套{" "}
+              <ArrowUpRight size={15} aria-hidden="true" />
             </Link>
           </div>
+
+          {data.properties.length ? (
+            <ul className="flagship-property-mini-list">
+              {data.properties.slice(0, 4).map((p) => {
+                const ready = p.importStatus === "ready" || p.sample;
+                const importing =
+                  p.importStatus === "importing" || fetchingId === p.id;
+                return (
+                  <li key={p.id} className="flagship-property-mini-item">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="flagship-prop-mini-title">
+                        <Link to={`/properties/${p.id}`}>
+                          <strong>{p.community || p.title}</strong>
+                        </Link>
+                        {p.priceCents > 0 && (
+                          <span className="flagship-prop-mini-price">
+                            {formatPrice(p.priceCents)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flagship-prop-mini-meta">
+                        {[
+                          p.layout,
+                          p.areaSqm > 0 ? `${p.areaSqm}㎡` : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        {(p.layout || p.areaSqm > 0) && " · "}
+                        <span
+                          className={
+                            ready
+                              ? "is-emerald"
+                              : importing
+                                ? "is-accent"
+                                : "is-amber"
+                          }
+                        >
+                          {p.sample
+                            ? "内置样板实景就绪"
+                            : ready
+                              ? "3D 实景已就绪"
+                              : importing
+                                ? "正在后台拉取实景…"
+                                : "缺少 3D 实景"}
+                        </span>
+                      </div>
+                    </div>
+
+                    {ready ? (
+                      <Button
+                        size="small"
+                        onClick={() =>
+                          navigate(
+                            `/studio?propertyId=${encodeURIComponent(p.id)}`,
+                          )
+                        }
+                      >
+                        去拍短片
+                      </Button>
+                    ) : (
+                      <Button
+                        size="small"
+                        type="primary"
+                        ghost
+                        loading={importing}
+                        onClick={() => void fetchVrForProperty(p)}
+                      >
+                        {importing ? "获取中" : "一键获取实景"}
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="dashboard-empty">
+              <h3>房源画册还是空的</h3>
+              <p>从贝壳导入一套房源即可自动准备全屋 3D 实景画面。</p>
+              <Button
+                type="primary"
+                onClick={() => navigate("/properties?import=1")}
+              >
+                从贝壳导入房源
+              </Button>
+            </div>
+          )}
         </aside>
       </div>
 
-      <section
-        className="panel dashboard-card dashboard-recent"
-        aria-labelledby="dashboard-recent-title"
-      >
-        <header>
-          <h2 id="dashboard-recent-title">最近生产记录</h2>
-          <Link className="dashboard-action" to="/publish?tab=production">
-            全部制作任务 <ArrowUpRight aria-hidden="true" size={16} />
-          </Link>
-        </header>
-        {isDesktop ? (
-          factoryRows.length ? (
+      {/* 最近创作记录（仅在已有任务时安静呈现，方便追溯历史进度） */}
+      {(isDesktop ? factoryRows.length > 0 : demoRecent.length > 0) && (
+        <section
+          className="panel flagship-glass dashboard-card dashboard-recent"
+          aria-labelledby="dashboard-recent-title"
+        >
+          <header>
+            <h2 id="dashboard-recent-title">最近创作动态</h2>
+            <Link className="dashboard-action" to="/publish?tab=production">
+              查看全部制作进度 <ArrowUpRight aria-hidden="true" size={16} />
+            </Link>
+          </header>
+          {isDesktop ? (
             <div
               className="dashboard-table-scroll"
               tabIndex={0}
@@ -450,14 +792,14 @@ export default function DashboardPage() {
                 <thead>
                   <tr>
                     <th scope="col">房源</th>
-                    <th scope="col">视频搭配</th>
-                    <th scope="col">当前阶段</th>
+                    <th scope="col">成片风格</th>
+                    <th scope="col">当前进度</th>
                     <th scope="col">状态</th>
                     <th scope="col">操作</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {factoryRows.slice(0, 6).map((row) => (
+                  {factoryRows.slice(0, 5).map((row) => (
                     <tr key={row.id}>
                       <td>
                         <Link
@@ -477,7 +819,7 @@ export default function DashboardPage() {
                             <span>
                               {row.propertyNumber
                                 ? `房源号 ${row.propertyNumber}`
-                                : row.templateVersion || "标准任务"}
+                                : row.templateVersion || "标准短片"}
                             </span>
                           </span>
                         </Link>
@@ -485,7 +827,7 @@ export default function DashboardPage() {
                       <td title={row.templateName}>{row.templateName}</td>
                       <td>
                         {row.phase === "running"
-                          ? `渲染进度 ${theaterProgress(row)}%`
+                          ? `正在合成 ${theaterProgress(row)}%`
                           : phaseLabel[row.phase]}
                       </td>
                       <td>
@@ -501,9 +843,9 @@ export default function DashboardPage() {
                           }
                         >
                           {row.phase === "review"
-                            ? "核对封面与文案"
+                            ? "去审阅文稿"
                             : row.phase === "running"
-                              ? "查看渲染剧场"
+                              ? "查看进度"
                               : row.phase === "done" || row.phase === "archived"
                                 ? "查看成片"
                                 : "查看详情"}
@@ -516,81 +858,77 @@ export default function DashboardPage() {
               </table>
             </div>
           ) : (
-            <Empty description="还没有制作任务，点击右上角「启动视频创作」开启第一条视频" />
-          )
-        ) : demoRecent.length ? (
-          <div
-            className="dashboard-table-scroll"
-            tabIndex={0}
-            role="region"
-            aria-labelledby="dashboard-recent-title"
-          >
-            <table
-              className="dashboard-table"
+            <div
+              className="dashboard-table-scroll"
+              tabIndex={0}
+              role="region"
               aria-labelledby="dashboard-recent-title"
             >
-              <thead>
-                <tr>
-                  <th scope="col">房源</th>
-                  <th scope="col">视频模式</th>
-                  <th scope="col">当前阶段</th>
-                  <th scope="col">状态</th>
-                  <th scope="col">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {demoRecent.map((task) => (
-                  <tr key={task.id}>
-                    <td>
-                      <Link
-                        className="dashboard-property-link"
-                        to={`/studio/tasks/${task.id}`}
-                      >
-                        <TaskCover image={task.propertySnapshot.image} />
-                        <span className="dashboard-task-copy">
-                          <strong>{task.propertySnapshot.community}</strong>
-                          <span>
-                            {task.propertySnapshot.layout} ·{" "}
-                            {task.propertySnapshot.areaSqm} ㎡
-                          </span>
-                        </span>
-                      </Link>
-                    </td>
-                    <td>
-                      {task.configSnapshot.videoMode === "avatar"
-                        ? "经纪人露脸"
-                        : "纯口播"}
-                    </td>
-                    <td>{stageLabels[task.stage]}</td>
-                    <td>
-                      <StatusTag status={task.status} />
-                    </td>
-                    <td>
-                      <Link
-                        className="dashboard-action"
-                        to={
-                          task.status === "succeeded"
-                            ? `/publish/${task.id}`
-                            : `/studio/tasks/${task.id}`
-                        }
-                      >
-                        {task.status === "awaiting_review"
-                          ? "审核文案"
-                          : task.status === "succeeded"
-                            ? "查看成片"
-                            : "查看任务"}
-                        <ArrowUpRight aria-hidden="true" size={15} />
-                      </Link>
-                    </td>
+              <table
+                className="dashboard-table"
+                aria-labelledby="dashboard-recent-title"
+              >
+                <thead>
+                  <tr>
+                    <th scope="col">房源</th>
+                    <th scope="col">成片风格</th>
+                    <th scope="col">当前阶段</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">操作</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <Empty description="还没有制作任务，先创建一条视频吧" />
-        )}
-      </section>
+                </thead>
+                <tbody>
+                  {demoRecent.map((task) => (
+                    <tr key={task.id}>
+                      <td>
+                        <Link
+                          className="dashboard-property-link"
+                          to={`/studio/tasks/${task.id}`}
+                        >
+                          <TaskCover image={task.propertySnapshot.image} />
+                          <span className="dashboard-task-copy">
+                            <strong>{task.propertySnapshot.community}</strong>
+                            <span>
+                              {task.propertySnapshot.layout} ·{" "}
+                              {task.propertySnapshot.areaSqm} ㎡
+                            </span>
+                          </span>
+                        </Link>
+                      </td>
+                      <td>
+                        {task.configSnapshot.videoMode === "avatar"
+                          ? "真人片头 + 实景"
+                          : "实景漫游讲房"}
+                      </td>
+                      <td>{stageLabels[task.stage]}</td>
+                      <td>
+                        <StatusTag status={task.status} />
+                      </td>
+                      <td>
+                        <Link
+                          className="dashboard-action"
+                          to={
+                            task.status === "succeeded"
+                              ? `/publish/${task.id}`
+                              : `/studio/tasks/${task.id}`
+                          }
+                        >
+                          {task.status === "awaiting_review"
+                            ? "去审阅文稿"
+                            : task.status === "succeeded"
+                              ? "查看成片"
+                              : "查看任务"}
+                          <ArrowUpRight aria-hidden="true" size={15} />
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

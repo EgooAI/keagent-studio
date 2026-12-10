@@ -10,6 +10,7 @@ import {
   useDouyinDesktop,
 } from "../lib/douyin";
 import type { DouyinAccount, SocialPlatform } from "@keagent/shared-types";
+import { useExperimentalFeatures } from "../lib/experimentalFeatures";
 const labels: Record<string, string> = {
   logged_in: "已登录",
   logged_out: "未登录",
@@ -28,6 +29,10 @@ export default function DouyinAccounts() {
   const desktop = useDouyinDesktop();
   const client = useQueryClient();
   const { message } = App.useApp();
+  const { enableDouyin } = useExperimentalFeatures();
+  const visiblePlatforms: SocialPlatform[] = enableDouyin
+    ? accountPlatforms
+    : ["channels"];
   const [busy, setBusy] = useState("");
   const [removing, setRemoving] = useState<DouyinAccount>();
   const channelsIds = desktop.data?.channelsLoginAccountIds ?? [];
@@ -75,13 +80,15 @@ export default function DouyinAccounts() {
     <section className="douyin-accounts">
       <div className="section-heading">
         <div>
-          <h2>平台账号</h2>
+          <h2>微信视频号与发布连接</h2>
           <p className="muted">
-            每个平台在本机可绑定一个账号。换号请先解绑，再添加新账号。
+            {enableDouyin
+              ? "每个平台在本机可绑定一个账号。换号请先解绑，再添加新账号。"
+              : "拿出手机微信扫一扫即可绑定视频号；成片合成后支持一键发布或整点定时排期。"}
           </p>
         </div>
         <Space wrap>
-          {accountPlatforms.map((platform) => (
+          {visiblePlatforms.map((platform) => (
             <Button
               data-diag="ui.DouyinAccounts.添加 账号"
               key={platform}
@@ -124,9 +131,11 @@ export default function DouyinAccounts() {
           }
         />
       )}
-      <p className="muted" style={{ marginBottom: 12 }}>
-        说明：抖音发视频需要登录创作者中心（发视频用），读取评论与发私信需要登录抖音网页版（获客用），两者互不影响。
-      </p>
+      {enableDouyin && (
+        <p className="muted" style={{ marginBottom: 12 }}>
+          说明：抖音发视频需要登录创作者中心（发视频用），读取评论与发私信需要登录抖音网页版（获客用），两者互不影响。
+        </p>
+      )}
       {loginIds.map((accountId) => (
         <Alert
           key={accountId}
@@ -170,10 +179,19 @@ export default function DouyinAccounts() {
           description={loginError.message}
         />
       )}
-      {!loginIds.length && !query.isPending && !query.data?.items.length && (
-        <Empty description="尚未保存平台账号" />
-      )}
+      {!loginIds.length &&
+        !query.isPending &&
+        !query.data?.items.some((a) =>
+          visiblePlatforms.includes(a.platform ?? "douyin"),
+        ) && (
+          <Empty
+            description={
+              enableDouyin ? "尚未保存平台账号" : "尚未绑定微信视频号账号"
+            }
+          />
+        )}
       {query.data?.items
+        .filter((a) => visiblePlatforms.includes(a.platform ?? "douyin"))
         .slice()
         .sort(
           (a, b) =>

@@ -1,0 +1,428 @@
+/* ============================================================================
+   温度家 · 流光白昼 × 曜石光学舱 (Flagship Spatial Daylight Cinema)
+   80% 明净流光白昼毛玻璃工作面 + 20% 高反差曜石黑光学取景/试映/声纹/能量舱
+   严格遵循 gemini-frontend-design 排版、色彩对比度、无装饰噪音与显式过渡规范
+   ============================================================================ */
+
+:root,
+:root[data-theme="light"] {
+  --ink: #0f172a;
+  --muted: #526075;
+  --canvas: #f3f6fc;
+  --surface: rgba(255, 255, 255, 0.9);
+  --surface-elevated: #ffffff;
+  --surface-glass: rgba(255, 255, 255, 0.84);
+  --surface-subtle: #f8fafc;
+  --surface-hover: #eef2f9;
+  --line: rgba(148, 163, 184, 0.24);
+  --line-strong: rgba(148, 163, 184, 0.42);
+  --sidebar-bg: rgba(255, 255, 255, 0.78);
+  --sidebar-border: rgba(203, 213, 225, 0.7);
+  --price-ink: #c2410c;
+  --obsidian-bg: #0b101d;
+  --obsidian-elevated: #131b2e;
+  --obsidian-border: rgba(148, 163, 184, 0.22);
+  --shadow-card: 0 14px 36px -12px rgba(15, 23, 42, 0.07), inset 0 1px 0 #ffffff;
+  --ease-out-quart: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body {
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 流光白昼棱镜画布 + 建筑微点阵 */
+:root[data-theme="light"] .app-workspace {
+  background:
+    radial-gradient(
+      880px 420px at 22% -6%,
+      color-mix(in srgb, var(--accent) 13%, transparent),
+      transparent 64%
+    ),
+    radial-gradient(
+      740px 380px at 88% -4%,
+      rgba(99, 102, 241, 0.1),
+      transparent 60%
+    ),
+    radial-gradient(
+      620px 360px at 65% 102%,
+      rgba(251, 191, 36, 0.07),
+      transparent 65%
+    ),
+    linear-gradient(180deg, #f8faff 0%, #f1f5fb 100%);
+}
+
+:root[data-theme="light"] .app-workspace::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 0 var(--sidebar-width);
+  pointer-events: none;
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--accent) 11%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 28px 28px;
+  mask-image: radial-gradient(
+    ellipse 82% 55% at 54% 8%,
+    #000 15%,
+    transparent 90%
+  );
+  z-index: 0;
+}
+
+:root[data-window-chrome][data-theme="light"]:has(.sidebar) {
+  background: linear-gradient(
+    to right,
+    #f8faff calc(var(--sidebar-width) - 1px),
+    rgba(203, 213, 225, 0.7) 0 var(--sidebar-width),
+    #f6f9ff 0
+  );
+}
+
+/* 磨砂玻璃旗舰侧边栏 */
+.sidebar {
+  background: var(--sidebar-bg);
+  backdrop-filter: blur(26px);
+  -webkit-backdrop-filter: blur(26px);
+  border-right: 1px solid var(--sidebar-border);
+  box-shadow: 4px 0 24px rgba(15, 23, 42, 0.03);
+}
+
+.sidebar-brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 2px 4px 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sidebar-brand-row .brand {
+  margin: 0;
+  padding: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.brand-logo-jewel {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  padding: 2px;
+  background: linear-gradient(
+    135deg,
+    var(--accent) 0%,
+    color-mix(in srgb, var(--accent) 65%, #4f46e5) 100%
+  );
+  box-shadow: 0 8px 18px -4px color-mix(in srgb, var(--accent) 38%, transparent);
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.brand-logo-jewel img {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  object-fit: cover;
+  display: block;
+}
+
+.nav-section-divider {
+  height: 1px;
+  background: var(--line);
+  margin: 8px 8px;
+}
+
+/* 侧栏底部流光积分胶囊（浅色模式通透流光白，深色模式统一暗房玻璃，不截断数字） */
+.flagship-credit-pod {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 11px;
+  margin: 0 2px 6px;
+  border-radius: 11px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 7%, #ffffff) 0%,
+    color-mix(in srgb, var(--accent) 14%, #f4f8ff) 100%
+  );
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, rgba(203, 213, 225, 0.85));
+  box-shadow:
+    0 8px 20px -10px color-mix(in srgb, var(--accent) 24%, transparent),
+    inset 0 1px 0 #ffffff;
+  text-decoration: none;
+  font-size: 13px;
+  transition:
+    transform 180ms var(--ease-out-quart),
+    border-color 180ms var(--ease-out-quart),
+    box-shadow 180ms var(--ease-out-quart);
+}
+.flagship-credit-pod:hover {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  transform: translateY(-1px);
+}
+.flagship-credit-pod.is-low {
+  background: linear-gradient(135deg, #fffdf7 0%, #fef3c7 100%);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+.flagship-credit-pod .sidebar-credit-amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+}
+.flagship-credit-pod .sidebar-credit-amount svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.flagship-credit-pod .sidebar-credit-unit {
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+.flagship-credit-pod strong {
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 760;
+  margin: 0 1px;
+  flex-shrink: 0;
+  overflow: visible;
+  text-overflow: clip;
+}
+.flagship-credit-pod.is-low strong,
+.flagship-credit-pod.is-low .sidebar-credit-amount svg {
+  color: #d97706;
+}
+.flagship-credit-pod .credit-pod-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 12%, #ffffff);
+  color: var(--accent);
+  font-weight: 650;
+  font-size: 12.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+:root[data-theme="dark"] .flagship-credit-pod {
+  background: linear-gradient(135deg, #11182b 0%, #18233d 100%);
+  color: #f8fafc;
+  border-color: rgba(148, 163, 184, 0.22);
+  box-shadow: 0 10px 22px -8px rgba(0, 0, 0, 0.45);
+}
+:root[data-theme="dark"] .flagship-credit-pod:hover {
+  color: #ffffff;
+  border-color: rgba(96, 165, 250, 0.55);
+}
+:root[data-theme="dark"] .flagship-credit-pod.is-low {
+  background: linear-gradient(135deg, #1c1917 0%, #292018 100%);
+  border-color: rgba(251, 191, 36, 0.5);
+}
+:root[data-theme="dark"] .flagship-credit-pod strong {
+  color: #fde047;
+}
+:root[data-theme="dark"] .flagship-credit-pod .credit-pod-cta {
+  background: rgba(255, 255, 255, 0.12);
+  color: #93c5fd;
+}
+
+/* 宝石感主按钮升级 */
+:root[data-theme="light"] .ant-btn-primary:not(:disabled) {
+  background: linear-gradient(
+    135deg,
+    var(--accent) 0%,
+    color-mix(in srgb, var(--accent) 72%, #3730a3) 100%
+  );
+  border-color: color-mix(in srgb, var(--accent) 85%, #1e3a8a);
+  box-shadow:
+    0 10px 22px -6px color-mix(in srgb, var(--accent) 44%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+:root[data-theme="light"] .ant-btn-primary:not(:disabled):hover {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 88%, #ffffff) 0%,
+    var(--accent) 100%
+  );
+}
+
+/* 通用流光白昼毛玻璃面板 */
+.flagship-glass,
+:root[data-theme="light"] .panel {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(226, 232, 240, 0.96);
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+}
+
+/* 统一主题流光高阶舱：浅色模式为通透棱镜流光白，深色模式为全暗房深色玻璃 */
+.obsidian-pod {
+  background:
+    radial-gradient(
+      560px 240px at 14% 0%,
+      color-mix(in srgb, var(--accent) 10%, transparent),
+      transparent 68%
+    ),
+    radial-gradient(
+      460px 220px at 90% 100%,
+      rgba(99, 102, 241, 0.08),
+      transparent 68%
+    ),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(245, 248, 255, 0.94) 100%);
+  color: var(--ink);
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, rgba(203, 213, 225, 0.9));
+  box-shadow:
+    0 18px 40px -16px rgba(37, 99, 235, 0.12),
+    0 4px 14px -4px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 #ffffff;
+  position: relative;
+  overflow: hidden;
+}
+.obsidian-pod h1,
+.obsidian-pod h2,
+.obsidian-pod h3 {
+  color: var(--ink);
+}
+.obsidian-pod .obsidian-muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+:root[data-theme="dark"] .obsidian-pod {
+  background:
+    radial-gradient(
+      520px 260px at 50% 0%,
+      rgba(56, 189, 248, 0.14),
+      transparent 70%
+    ),
+    linear-gradient(180deg, #10172a 0%, #0a0f1d 100%);
+  color: #f8fafc;
+  border-color: rgba(148, 163, 184, 0.22);
+  box-shadow:
+    0 20px 44px -14px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+:root[data-theme="dark"] .obsidian-pod h1,
+:root[data-theme="dark"] .obsidian-pod h2,
+:root[data-theme="dark"] .obsidian-pod h3 {
+  color: #ffffff;
+}
+:root[data-theme="dark"] .obsidian-pod .obsidian-muted {
+  color: #94a3b8;
+}
+
+/* 钛金属窄边真机预演框 + 环境背光光晕 + 四角冰蓝光学准星安全框 */
+.cinema-phone-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.cinema-phone-halo {
+  position: absolute;
+  width: 220px;
+  height: 340px;
+  border-radius: 999px;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--accent) 22%, transparent) 0%,
+    rgba(99, 102, 241, 0.12) 60%,
+    transparent 80%
+  );
+  filter: blur(26px);
+  pointer-events: none;
+  z-index: 0;
+}
+.cinema-phone-bezel {
+  position: relative;
+  z-index: 1;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 2.5px solid rgba(255, 255, 255, 0.26);
+  box-shadow:
+    0 24px 48px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(0, 0, 0, 0.55);
+  background: #0b0f19;
+}
+
+.optical-reticle-safezone {
+  position: absolute;
+  inset: 7% 6% 24% 6%;
+  border: 1px dashed rgba(125, 211, 252, 0.5);
+  border-radius: 8px;
+  pointer-events: none;
+  z-index: 5;
+}
+.optical-reticle-safezone::before,
+.optical-reticle-safezone::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-color: #38bdf8;
+  border-style: solid;
+}
+.optical-reticle-safezone::before {
+  top: -1px;
+  left: -1px;
+  border-width: 2.5px 0 0 2.5px;
+  border-top-left-radius: 4px;
+}
+.optical-reticle-safezone::after {
+  bottom: -1px;
+  right: -1px;
+  border-width: 0 2.5px 2.5px 0;
+  border-bottom-right-radius: 4px;
+}
+
+/* 声纹波形律动条 */
+.voice-waveform-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+}
+.voice-waveform-strip span {
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.78;
+}
+.obsidian-pod .voice-waveform-strip span {
+  background: var(--accent);
+}
+:root[data-theme="dark"] .obsidian-pod .voice-waveform-strip span {
+  background: #60a5fa;
+}
+
+/* 尊重减少动态效果设置 */
+@media (prefers-reduced-motion: reduce) {
+  .flagship-credit-pod,
+  .theme-toggle-btn,
+  .nav-item {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (max-width: 760px) {
+  .sidebar-brand-row {
+    flex-direction: column;
+    padding-bottom: 10px;
+  }
+  .flagship-credit-pod .credit-pod-cta,
+  .flagship-credit-pod .sidebar-credit-unit {
+    display: none;
+  }
+}

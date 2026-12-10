@@ -95,7 +95,7 @@ test("全局更新提醒支持后台下载、任务结束提醒和按版本稍�
   const notice = page.getByRole("complementary", { name: "版本更新提醒" });
   await page.goto("/#/dashboard");
   await expect(
-    page.getByRole("link", { name: "设置", exact: true }),
+    page.getByRole("link", { name: "偏好与账号", exact: true }),
   ).toBeVisible();
   await publish("downloading", "9.1.0");
   await expect(notice).toContainText("发现新版本 v9.1.0");
@@ -107,7 +107,7 @@ test("全局更新提醒支持后台下载、任务结束提醒和按版本稍�
   await page.getByRole("link", { name: "工作台", exact: true }).click();
   await expect(notice).toHaveCount(0);
   await publish("ready", "9.1.0", true);
-  const badge = page.getByRole("link", { name: "设置，可更新" });
+  const badge = page.getByRole("link", { name: "偏好与账号，可更新" });
   await expect(badge).toBeVisible();
   await expect(notice).toHaveCount(0);
   await publish("ready", "9.1.0", false, false);
@@ -116,7 +116,7 @@ test("全局更新提醒支持后台下载、任务结束提醒和按版本稍�
   await expect(notice).toHaveCount(0);
   await page.reload();
   await expect(
-    page.getByRole("link", { name: "设置", exact: true }),
+    page.getByRole("link", { name: "偏好与账号", exact: true }),
   ).toBeVisible();
   await publish("ready", "9.1.0");
   await expect(badge).toBeVisible();

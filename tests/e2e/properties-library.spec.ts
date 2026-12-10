@@ -4,7 +4,7 @@ test("房源中心支持搜索、多条件筛选、排序、表格联动与返�
   page,
 }) => {
   await page.goto("/#/properties");
-  await expect(page.getByRole("heading", { name: "房源中心" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "房源画册" })).toBeVisible();
   await expect(page.getByText("共 8 套房源")).toBeVisible();
 
   // 1. 关键词搜索（小区 / 房源号 / 卖点多词）

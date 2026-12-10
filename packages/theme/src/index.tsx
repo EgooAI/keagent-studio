@@ -17,6 +17,8 @@ import {
 } from "./palettes";
 import "./theme.css";
 
+export { palettes };
+
 const ThemeDefault = createContext<{
   palette: ThemePalette;
   mode: ThemeMode;
@@ -173,8 +175,8 @@ export function ThemeSettings({
   const { message } = App.useApp();
   return (
     <section className="theme-settings" aria-labelledby="theme-settings-title">
-      <h2 id="theme-settings-title">主题与视觉风格</h2>
-      <p>切换极夜影棚深色模式与明净浅色模式，并自定义主强调色。</p>
+      <h2 id="theme-settings-title">流光界面外观</h2>
+      <p>默认启用「流光白昼（纯白）」，兼顾日间清晰度与专业影像质感；也可按习惯切换深色与主强调色。</p>
       <fieldset>
         <legend>视觉模式</legend>
         <Radio.Group
@@ -189,8 +191,8 @@ export function ThemeSettings({
             }
           }}
         >
-          <Radio.Button value="dark">极夜影棚（深色）</Radio.Button>
-          <Radio.Button value="light">明净工作台（浅色）</Radio.Button>
+          <Radio.Button value="light">流光白昼（默认纯白）</Radio.Button>
+          <Radio.Button value="dark">全暗房深色</Radio.Button>
         </Radio.Group>
       </fieldset>
       <fieldset>

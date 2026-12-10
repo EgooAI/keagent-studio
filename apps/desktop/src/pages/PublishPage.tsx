@@ -4,8 +4,9 @@ import { rememberHashtags } from "../lib/hashtagHistory";
 import { OwnerContext } from "../lib/owner";
 import { useContext } from "react";
 import { creditPricingQuery } from "../lib/creditSummary";
+import { useExperimentalFeatures } from "../lib/experimentalFeatures";
 import { useEffect, useRef, useState } from "react";
-import { Link, useBlocker, useParams } from "react-router-dom";
+import { Link, useBlocker, useParams, useSearchParams } from "react-router-dom";
 import {
   Alert,
   App,
@@ -180,6 +181,9 @@ function ArtifactPublishDetail({
   surface?: PublishDetailSurface;
 }) {
   const pricing = useQuery(creditPricingQuery);
+  const { enableDouyin } = useExperimentalFeatures();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const quickPublishRequested = searchParams.get("quickPublish") === "1";
   const embedded = !!surface;
   const client = useQueryClient();
   const { message, modal } = App.useApp();
@@ -237,6 +241,12 @@ function ArtifactPublishDetail({
     new Map<PublishPlatform, { signature: string; key: string }>(),
   );
   const [submitted, setSubmitted] = useState<PublishPlatform[]>([]);
+  const [autoOpenAfterApprove, setAutoOpenAfterApprove] = useState(false);
+  useEffect(() => {
+    if (!enableDouyin && recordsPlatform !== "channels") {
+      setRecordsPlatform("channels");
+    }
+  }, [enableDouyin, recordsPlatform]);
   useEffect(() => {
     if (blocker.state !== "blocked") return;
     const dialog = modal.confirm({
@@ -466,6 +476,43 @@ function ArtifactPublishDetail({
       setBusy(false);
     }
   }
+  function openPublishConfiguration(targetRevision: number) {
+    if (!current) return;
+    const targetPlat: PublishPlatform = !enableDouyin
+      ? "channels"
+      : defaultPlatform;
+    const loggedInTarget = publishingAccounts(targetPlat).filter(
+      (acc) => acc.loginStatus === "logged_in",
+    );
+    attempts.current.clear();
+    setSubmitted([]);
+    form.resetFields();
+    form.setFieldsValue({
+      platforms: [targetPlat],
+      title: current.content.title,
+      description: current.content.script,
+      hashtags: [],
+      ...(loggedInTarget.length === 1
+        ? { accountIds: { [targetPlat]: loggedInTarget[0].id } }
+        : {}),
+    });
+    setError(undefined);
+    setConfigurationRevision(targetRevision);
+  }
+
+  function approveAndConfigure() {
+    if (!current) return;
+    void act(async () => {
+      const updated = await artifactExchange.reviewArtifact({
+        id: current.id,
+        expectedRevision: current.review.revision,
+        state: "approved",
+      });
+      client.setQueryData(artifactKey, updated);
+      setAutoOpenAfterApprove(true);
+    });
+  }
+
   function review(state: ArtifactReviewState) {
     modal.confirm({
       className: "publish-dialog publish-confirm-dialog",
@@ -614,6 +661,56 @@ function ArtifactPublishDetail({
   // A configuration that was opened for a different review must be closed and reopened.
   const canSubmit =
     canConfigure && !alreadyInQueue && configurationRevision === reviewRevision;
+
+  useEffect(() => {
+    if (
+      autoOpenAfterApprove &&
+      canConfigure &&
+      current?.review.revision !== undefined
+    ) {
+      setAutoOpenAfterApprove(false);
+      openPublishConfiguration(current.review.revision);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpenAfterApprove, canConfigure, current?.review.revision]);
+
+  useEffect(() => {
+    if (
+      !quickPublishRequested ||
+      !current ||
+      !previewSource ||
+      !assetsReadyForPublish ||
+      playbackFailed ||
+      busy ||
+      artifactInUse
+    )
+      return;
+    if (approved && !canConfigure) return;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("quickPublish");
+        return next;
+      },
+      { replace: true },
+    );
+    if (approved && canConfigure) {
+      openPublishConfiguration(current.review.revision);
+    } else if (!approved) {
+      approveAndConfigure();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    quickPublishRequested,
+    current?.id,
+    approved,
+    canConfigure,
+    previewSource,
+    assetsReadyForPublish,
+    playbackFailed,
+    busy,
+    artifactInUse,
+  ]);
   let previewStatus = "正在加载视频预览…";
   if (previewError) previewStatus = previewError;
   else if (
@@ -745,7 +842,7 @@ function ArtifactPublishDetail({
           className="panel publish-preview-card"
           hidden={detailTab !== "preview"}
         >
-          <div className="douyin-video-preview">
+          <div className="douyin-video-preview obsidian-pod">
             {previewSource ? (
               <PreviewVideo
                 key={preview.dataUpdatedAt}
@@ -816,21 +913,11 @@ function ArtifactPublishDetail({
                     aria-busy={handoffQuery.isFetching}
                     loading={handoffQuery.isFetching}
                     disabled={!canConfigure || busy}
-                    onClick={() => {
-                      attempts.current.clear();
-                      setSubmitted([]);
-                      form.resetFields();
-                      form.setFieldsValue({
-                        platforms: [defaultPlatform],
-                        title: current.content.title,
-                        description: current.content.script,
-                        hashtags: [],
-                      });
-                      setError(undefined);
-                      setConfigurationRevision(current.review.revision);
-                    }}
+                    onClick={() =>
+                      openPublishConfiguration(current.review.revision)
+                    }
                   >
-                    配置发布
+                    {enableDouyin ? "配置发布" : "发至微信视频号"}
                   </Button>
                 </Tooltip>
               ) : (
@@ -845,25 +932,44 @@ function ArtifactPublishDetail({
                         ? "该成片正在发布或处理中，请稍候"
                         : playbackFailed
                           ? "视频暂时无法播放，请先恢复视频文件"
-                          : "请等待视频预览加载完成后再验收"
+                          : "请等待视频预览加载完成后再审阅发布"
                       : undefined
                   }
                 >
-                  <Button
-                    data-diag="ui.PublishPage.验收通过"
-                    key="approve"
-                    type="primary"
-                    disabled={
-                      !previewSource ||
-                      !assetsReadyForPublish ||
-                      playbackFailed ||
-                      busy ||
-                      artifactInUse
-                    }
-                    onClick={() => review("approved")}
-                  >
-                    验收通过
-                  </Button>
+                  <Space size={8} wrap>
+                    <Button
+                      data-diag="ui.PublishPage.一键审阅并发视频号"
+                      key="approve-and-publish"
+                      type="primary"
+                      loading={
+                        busy || autoOpenAfterApprove || handoffQuery.isFetching
+                      }
+                      disabled={
+                        !previewSource ||
+                        !assetsReadyForPublish ||
+                        playbackFailed ||
+                        busy ||
+                        artifactInUse
+                      }
+                      onClick={approveAndConfigure}
+                    >
+                      满意，发至微信视频号
+                    </Button>
+                    <Button
+                      data-diag="ui.PublishPage.验收通过"
+                      key="approve"
+                      disabled={
+                        !previewSource ||
+                        !assetsReadyForPublish ||
+                        playbackFailed ||
+                        busy ||
+                        artifactInUse
+                      }
+                      onClick={() => review("approved")}
+                    >
+                      验收通过
+                    </Button>
+                  </Space>
                 </Tooltip>
               )}
               {!!moreItems.length && (
@@ -935,15 +1041,17 @@ function ArtifactPublishDetail({
                   )),
           )}
         />
-        <Segmented<PublishPlatform>
-          aria-label="记录平台"
-          value={recordsPlatform}
-          options={publishPlatformOptions}
-          onChange={(value) => {
-            setRecordsPlatform(value);
-            setRecordOffset(0);
-          }}
-        />
+        {enableDouyin && (
+          <Segmented<PublishPlatform>
+            aria-label="记录平台"
+            value={recordsPlatform}
+            options={publishPlatformOptions}
+            onChange={(value) => {
+              setRecordsPlatform(value);
+              setRecordOffset(0);
+            }}
+          />
+        )}
         {queue?.rows.some(
           (row) =>
             row.artifactId === artifactId &&
@@ -1108,9 +1216,9 @@ function ArtifactPublishDetail({
       <Modal
         centered
         forceRender
-        width={880}
+        width={1060}
         classNames={{ body: "workbench-form-body" }}
-        className="publish-dialog"
+        className="publish-dialog publish-dualtone-dialog"
         title="配置发布"
         open={configuring && !browserOpen}
         closable={!busy}
@@ -1140,70 +1248,118 @@ function ArtifactPublishDetail({
           }
         }}
       >
-        <p>
-          成功发布将消耗{" "}
-          {pricing.data
-            ? pricing.data.prices.video_publish * platforms.length
-            : "…"}{" "}
-          积分（每平台 {pricing.data?.prices.video_publish ?? "…"}{" "}
-          积分，按实际发布成功扣费）。
-        </p>
-        <p className="muted publish-config-notice">
-          <Send size={17} aria-hidden="true" />
-          <span>
-            {channels
-              ? "视频号将在后台提交。如需微信视频号管理员扫码验证，工作台会及时提示。"
-              : "发布时会打开抖音浏览器，如需验证，请在窗口内完成。可见范围、下载权限和同步选项沿用页面当前设置。成片封面将上传为抖音竖封面。"}
-          </span>
-        </p>
-        <Form
-          className="publish-config-fields"
-          form={form}
-          layout="vertical"
-          disabled={busy}
-          onFinish={(edit) => {
-            if (
-              canSubmit &&
-              accountReady &&
-              !invalid &&
-              (!scheduled || (scheduledAt && !scheduleIssue))
-            )
-              void act(() => start(edit));
-          }}
-          initialValues={{
-            platforms: [defaultPlatform],
-            hashtags: [],
-            description: "",
-            timing: "immediate",
-          }}
-          onValuesChange={(changed) => {
-            if (changed.platforms) {
-              const time = form.getFieldValue("scheduleTime");
-              if (
-                time &&
-                changed.platforms.includes("channels") &&
-                !time.endsWith(":00")
-              )
-                form.setFieldValue("scheduleTime", time.slice(0, 10));
-              else if (
-                time &&
-                !changed.platforms.includes("channels") &&
-                !time.includes("T")
-              )
-                form.setFieldValue("scheduleTime", undefined);
-              setError(undefined);
-            }
-            setDirty(true);
-          }}
-        >
-          <Form.Item
-            name="platforms"
-            normalize={(next, previous) => (next.length ? next : previous)}
-            label="发布平台"
-            className="channels-config-platform"
+        <div className="publish-dualtone-shell">
+          <aside
+            className="publish-dualtone-obsidian obsidian-pod"
+            aria-hidden="true"
           >
-            <Checkbox.Group options={publishPlatformOptions} />
-          </Form.Item>
+            <div className="cinema-phone-halo" />
+            <div className="publish-dualtone-phone">
+              {previewSource?.cover ? (
+                <img src={previewSource.cover} alt="" />
+              ) : (
+                <div className="publish-dualtone-empty">
+                  <Film size={28} />
+                </div>
+              )}
+              <div className="publish-dualtone-phone-overlay">
+                <span>@{channels ? "微信视频号主页预览" : "主页作品预览"}</span>
+                <strong>
+                  {shortTitle?.trim() ||
+                    values?.title?.trim() ||
+                    current.content.title}
+                </strong>
+              </div>
+            </div>
+            <div className="publish-dualtone-credit">
+              成功发布消耗{" "}
+              <strong>
+                {pricing.data
+                  ? pricing.data.prices.video_publish * platforms.length
+                  : "…"}
+              </strong>{" "}
+              积分（失败不扣费）
+            </div>
+          </aside>
+
+          <div className="publish-dualtone-form">
+            {!enableDouyin && (
+              <div className="channels-focus-banner">
+                <Send size={15} aria-hidden="true" />
+                <span>
+                  发布至 <strong>微信视频号</strong> · 后台静默投递，如需扫码验证将及时提示
+                </span>
+              </div>
+            )}
+            {enableDouyin && (
+              <>
+                <p style={{ margin: "0 0 10px", fontSize: 13 }}>
+                  成功发布将消耗{" "}
+                  {pricing.data
+                    ? pricing.data.prices.video_publish * platforms.length
+                    : "…"}{" "}
+                  积分（每平台 {pricing.data?.prices.video_publish ?? "…"}{" "}
+                  积分，按实际发布成功扣费）。
+                </p>
+                <p className="muted publish-config-notice">
+                  <Send size={17} aria-hidden="true" />
+                  <span>
+                    {channels
+                      ? "视频号将在后台提交。如需微信视频号管理员扫码验证，工作台会及时提示。"
+                      : "发布时会打开抖音浏览器，如需验证，请在窗口内完成。可见范围、下载权限和同步选项沿用页面当前设置。成片封面将上传为抖音竖封面。"}
+                  </span>
+                </p>
+              </>
+            )}
+            <Form
+              className="publish-config-fields"
+              form={form}
+              layout="vertical"
+              disabled={busy}
+              onFinish={(edit) => {
+                if (
+                  canSubmit &&
+                  accountReady &&
+                  !invalid &&
+                  (!scheduled || (scheduledAt && !scheduleIssue))
+                )
+                  void act(() => start(edit));
+              }}
+              initialValues={{
+                platforms: [!enableDouyin ? "channels" : defaultPlatform],
+                hashtags: [],
+                description: "",
+                timing: "immediate",
+              }}
+              onValuesChange={(changed) => {
+                if (changed.platforms) {
+                  const time = form.getFieldValue("scheduleTime");
+                  if (
+                    time &&
+                    changed.platforms.includes("channels") &&
+                    !time.endsWith(":00")
+                  )
+                    form.setFieldValue("scheduleTime", time.slice(0, 10));
+                  else if (
+                    time &&
+                    !changed.platforms.includes("channels") &&
+                    !time.includes("T")
+                  )
+                    form.setFieldValue("scheduleTime", undefined);
+                  setError(undefined);
+                }
+                setDirty(true);
+              }}
+            >
+              <Form.Item
+                name="platforms"
+                hidden={!enableDouyin}
+                normalize={(next, previous) => (next.length ? next : previous)}
+                label="发布平台"
+                className="channels-config-platform"
+              >
+                <Checkbox.Group options={publishPlatformOptions} />
+              </Form.Item>
           <div>
             <Form.Item
               name="title"
@@ -1405,7 +1561,9 @@ function ArtifactPublishDetail({
               }
             />
           )}
-        </Form>
+            </Form>
+          </div>
+        </div>
       </Modal>
       <Modal
         className="publish-dialog publish-reconcile-dialog"

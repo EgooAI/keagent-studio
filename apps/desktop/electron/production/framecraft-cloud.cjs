@@ -161,6 +161,36 @@ class FrameCraftCloud {
     return this.downloads.get(target);
   }
 
+  async downloadResponse(owner, id, signal) {
+    const route = `/v1/framecraft/file/${id}?delivery=direct`;
+    for (let attempt = 0; ; attempt++) {
+      const response = await this.api(route, true, signal);
+      signal.throwIfAborted();
+      this.assertOwner(owner);
+      // Database-backed packages and older servers return the bytes directly.
+      if (
+        response?.headers?.get("content-type")?.split(";")[0] !==
+        "application/json"
+      )
+        return response;
+      const ticket = await response.json();
+      const url = typeof ticket?.url === "string" && URL.parse(ticket.url);
+      if (!url || url.protocol !== "https:" || url.username || url.password)
+        throw Error("模板下载地址无效");
+      const download = await fetch(url, {
+        method: "GET",
+        credentials: "omit",
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(240_000)]),
+      });
+      if (download.ok) return download;
+      await download.body?.cancel();
+      if (download.status !== 403 || attempt !== 0)
+        throw Error(`模板文件下载失败（HTTP ${download.status}），请重试`);
+      // The URL may have expired. Reauthorize once without caching the URL.
+    }
+  }
+
   async obtain(owner, id, target, signal) {
     const expectedDigest = CLOUD_PKG_ID.exec(id)[1];
     try {
@@ -181,7 +211,7 @@ class FrameCraftCloud {
     }
 
     await fsp.mkdir(path.dirname(target), { recursive: true });
-    const response = await this.api(`/v1/framecraft/file/${id}`, true, signal);
+    const response = await this.downloadResponse(owner, id, signal);
     signal.throwIfAborted();
     this.assertOwner(owner);
     const stream = response?.body === undefined ? response : response.body;

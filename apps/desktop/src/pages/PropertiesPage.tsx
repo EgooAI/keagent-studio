@@ -1,6 +1,7 @@
 import { recordAction } from "../lib/operationLog";
 import { thumbnailURL } from "../components/MediaPreview";
 import { useBeikeListing } from "../lib/useBeikeListing";
+import { useQuickFetchPropertyVr } from "../lib/quickFetchPropertyVr";
 import {
   isVrImporting,
   vrProgressText,
@@ -131,6 +132,7 @@ export default function PropertiesPage() {
   const { message } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
+  const { fetchingId, fetchVrForProperty } = useQuickFetchPropertyVr();
   const inventory = data?.properties ?? emptyInventory;
   const hasImportingVr = useMemo(
     () => inventory.some((p) => p.importStatus === "importing"),
@@ -463,8 +465,8 @@ export default function PropertiesPage() {
   return (
     <div className="studio-index-page property-library">
       <PageHeader
-        title="房源中心"
-        description="查找房源、补充素材，再选择房源制作视频。"
+        title="房源画册"
+        description="从贝壳导入房源时自动在后台拉取全屋 3D 实景；实景就绪后点击卡片即可进入影像工坊开拍。"
         actions={
           <>
             <Button
@@ -801,123 +803,135 @@ export default function PropertiesPage() {
         </div>
       ) : query.view === "grid" ? (
         <div className="property-grid">
-          {pageRows.map((property) => (
-            <article className="property-card" key={property.id}>
-              <Link
-                to={`/properties/${property.id}`}
-                state={detailLinkState}
-                className="card-cover"
-              >
-                <span className="sr-only">{property.community}房源详情</span>
-                <span className="card-cover-placeholder" aria-hidden="true">
-                  <Building2 size={28} strokeWidth={1.5} />
-                  暂无房源封面
-                </span>
-                {property.image && (
-                  <img
-                    key={property.image}
-                    src={thumbnailURL(property.image)}
-                    alt=""
-                    loading="lazy"
-                    onError={(event) => {
-                      event.currentTarget.hidden = true;
-                    }}
-                  />
-                )}
-                <span className="card-cover-state">
-                  {statusLabel(property.id)}
-                </span>
-                <span className="card-cover-videos">
-                  <Play size={12} fill="currentColor" aria-hidden="true" />
-                  {videoLabel(property.id)}
-                </span>
-              </Link>
-              <div className="card-property-info">
-                <div className="card-property-title">
-                  <h2>
-                    <Link
-                      to={`/properties/${property.id}`}
-                      state={detailLinkState}
-                    >
-                      {property.community}
-                    </Link>
-                  </h2>
-                  <strong>
-                    {property.sample
-                      ? "测试样例"
-                      : formatPrice(property.priceCents)}
-                  </strong>
+          {pageRows.map((property) => {
+            const ready = property.importStatus === "ready" || property.sample;
+            const importing =
+              property.importStatus === "importing" ||
+              fetchingId === property.id;
+            return (
+              <article className="property-card flagship-glass" key={property.id}>
+                <div className="card-cover-wrap">
+                  <Link
+                    to={`/properties/${property.id}`}
+                    state={detailLinkState}
+                    className="card-cover"
+                  >
+                    <span className="sr-only">{property.community}房源详情</span>
+                    <span className="card-cover-placeholder" aria-hidden="true">
+                      <Building2 size={28} strokeWidth={1.5} />
+                      暂无房源封面
+                    </span>
+                    {property.image && (
+                      <img
+                        key={property.image}
+                        src={thumbnailURL(property.image)}
+                        alt=""
+                        loading="lazy"
+                        onError={(event) => {
+                          event.currentTarget.hidden = true;
+                        }}
+                      />
+                    )}
+                    <div className="card-cover-gradient" aria-hidden="true" />
+                    <span className="card-cover-state">
+                      {statusLabel(property.id)}
+                    </span>
+                    <span className="card-cover-videos">
+                      <Play size={11} fill="currentColor" aria-hidden="true" />
+                      {videoLabel(property.id)}
+                    </span>
+                  </Link>
+                  <div className="card-cover-headline">
+                    <h2>
+                      <Link
+                        to={`/properties/${property.id}`}
+                        state={detailLinkState}
+                      >
+                        {property.community}
+                      </Link>
+                    </h2>
+                    <strong>
+                      {property.sample
+                        ? "内置样板"
+                        : formatPrice(property.priceCents)}
+                    </strong>
+                  </div>
                 </div>
-                <p className="card-property-summary">
-                  {[
-                    property.layout,
-                    property.sample ? "两张原全景图" : `${property.areaSqm} m²`,
-                    property.district,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-                <p className="card-property-description">{property.title}</p>
-                <p className="card-property-number">
-                  房源号 {property.propertyNumber}
-                </p>
-                {property.sellingPoints.length > 0 && (
-                  <ul className="card-property-tags" aria-label="房源卖点">
-                    {property.sellingPoints.slice(0, 3).map((point, index) => (
-                      <li key={index}>{point}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <footer className="card-property-footer">
-                <span
-                  className="card-material-state"
-                  data-status={property.importStatus}
-                >
-                  {property.importStatus === "importing" ? (
-                    vrProgressText(property.vrImport)
-                  ) : property.importStatus === "import_failed" ? (
-                    "VR 获取失败"
-                  ) : property.details?.browserVr ? (
-                    <BrowserVrStatus property={property} />
-                  ) : property.importStatus === "ready" ? (
-                    "素材已就绪"
-                  ) : (
-                    "待补充素材"
-                  )}
-                </span>
-                <DeletePropertyButton property={property} compact iconOnly />
-                {property.importStatus === "importing" ? (
-                  <Tooltip title="这套房源的 VR 全景图正在后台下载，完成后会自动可制作">
+                <div className="card-property-info">
+                  <p className="card-property-summary">
+                    {[
+                      property.layout,
+                      property.sample
+                        ? "内置全屋全景"
+                        : `${property.areaSqm} m²`,
+                      property.district,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                  <p className="card-property-description">
+                    {property.sellingPoints[0] || property.title}
+                  </p>
+                  <p className="card-property-number">
+                    房源号 {property.propertyNumber}
+                  </p>
+                </div>
+                <footer className="card-property-footer">
+                  <span
+                    className="card-material-state"
+                    data-status={ready ? "ready" : property.importStatus}
+                  >
+                    {importing ? (
+                      property.importStatus === "importing" ? (
+                        vrProgressText(property.vrImport)
+                      ) : (
+                        "正在获取实景…"
+                      )
+                    ) : property.importStatus === "import_failed" ? (
+                      "实景获取失败"
+                    ) : property.details?.browserVr && !ready ? (
+                      <BrowserVrStatus property={property} />
+                    ) : ready ? (
+                      "3D 实景已就绪"
+                    ) : (
+                      "缺少 3D 实景"
+                    )}
+                  </span>
+                  <DeletePropertyButton property={property} compact iconOnly />
+                  {importing ? (
+                    <Tooltip title="这套房源的 3D 实景正在后台下载，完成后会自动变为可拍">
+                      <button
+                        type="button"
+                        className="card-action-pill is-busy"
+                        onClick={() =>
+                          void message.info(
+                            "这套房源的 3D 实景正在后台下载，完成后即可拍摄短片，请稍候",
+                          )
+                        }
+                      >
+                        准备实景中…
+                      </button>
+                    </Tooltip>
+                  ) : !ready && window.desktop ? (
                     <button
                       type="button"
-                      className="card-create-link"
-                      style={{
-                        border: "none",
-                        background: "transparent",
-                        cursor: "not-allowed",
-                        opacity: 0.65,
-                      }}
-                      onClick={() =>
-                        void message.info(
-                          "这套房源的 VR 全景图正在后台下载，完成后会自动可制作，请稍候",
-                        )
-                      }
+                      className="card-action-pill is-fetch"
+                      onClick={() => void fetchVrForProperty(property)}
                     >
-                      {vrProgressText(property.vrImport)}
+                      一键获取实景
                     </button>
-                  </Tooltip>
-                ) : (
-                  <Link
-                    to={`/studio/create?propertyId=${property.id}`}
-                    className="card-create-link"
-                  >
-                    创建视频 <ArrowUpRight size={15} aria-hidden="true" />
-                  </Link>
-                )}
-              </footer>
-            </article>
-          ))}
+                  ) : (
+                    <Link
+                      to={`/studio/create?propertyId=${property.id}`}
+                      className="card-action-pill is-primary"
+                    >
+                      去拍短片 <ArrowUpRight size={14} aria-hidden="true" />
+                    </Link>
+                  )}
+                </footer>
+              </article>
+            );
+          })}
         </div>
       ) : (
         <div className="panel library-table">
@@ -1470,7 +1484,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
   return (
     <div className="studio-index-page property-detail-page">
       <Link className="back-link" to={listHref}>
-        <ArrowLeft size={18} aria-hidden="true" /> 房源中心
+        <ArrowLeft size={18} aria-hidden="true" /> 房源画册
       </Link>
       <PageHeader
         title={property.community}

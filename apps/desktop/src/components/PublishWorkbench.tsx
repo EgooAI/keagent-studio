@@ -25,7 +25,6 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
-  ChevronRight,
   Clapperboard,
   Film,
   ListChecks,
@@ -38,6 +37,7 @@ import {
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { creditPricingQuery } from "../lib/creditSummary";
+import { useExperimentalFeatures } from "../lib/experimentalFeatures";
 import { artifactExchange } from "@keagent/api-client";
 import {
   douyinStateLabels,
@@ -322,7 +322,13 @@ export function PublishWorkbench({
   const tabParam = searchParams.get("tab");
   const batchParam = searchParams.get("batchId") || undefined;
   const prodStatusParam = searchParams.get("status") || undefined;
+  const { enableDouyin } = useExperimentalFeatures();
   const [platform, setPlatform] = useState<PublishPlatform>("channels");
+  useEffect(() => {
+    if (!enableDouyin && platform !== "channels") {
+      setPlatform("channels");
+    }
+  }, [enableDouyin, platform]);
   const [mode, setMode] = useState<"production" | "artifacts" | "queue">(() => {
     if (
       tabParam === "production" ||
@@ -661,7 +667,9 @@ export function PublishWorkbench({
 
   function openDetail(id: string, trigger?: HTMLElement, row?: DouyinQueueRow) {
     if (row && row.kind !== "message")
-      setPlatform(row.platform === "channels" ? "channels" : "douyin");
+      setPlatform(
+        !enableDouyin || row.platform === "channels" ? "channels" : "douyin",
+      );
     if (trigger) detailTrigger.current = trigger;
     setSelectedId(id);
     if (!id)
@@ -863,7 +871,7 @@ export function PublishWorkbench({
     <div className="publish-bench">
       <PageHeader
         title="作品与发布"
-        description="优先聚焦此刻待处理的任务与成片，历史记录按需随时查阅。"
+        description="审阅合成好的讲房短片并一键发至微信视频号；制作进度与历史投递记录可随时切换查看。"
         actions={
           <Space>
             <Button
@@ -872,10 +880,10 @@ export function PublishWorkbench({
               icon={<Plus size={15} />}
               onClick={() => navigate("/studio")}
             >
-              新建 AI 视频
+              拍新房源短片
             </Button>
-            <Link className="publish-account-link" to="/settings/platforms">
-              <Users size={16} aria-hidden="true" /> 管理平台账号
+            <Link className="publish-account-link" to="/settings/overview">
+              <Users size={16} aria-hidden="true" /> 平台账号连接
             </Link>
             <Button
               data-diag="ui.PublishWorkbench.刷新"
@@ -895,132 +903,74 @@ export function PublishWorkbench({
         }
       />
 
-      {/* 三段式全链路流水线切换卡：01 生产进度 ➜ 02 成片与分发 ➜ 03 发布执行队列 */}
-      <nav className="publish-pipeline-strip" aria-label="作品与发布全链路流程">
+      {/* 精简旗舰三视图切换栏（去除原 01/02/03 工业大盒子，默认聚焦待发作品） */}
+      <nav
+        className="publish-stage-switcher flagship-glass"
+        aria-label="作品与发布视图切换"
+      >
         <button
           type="button"
-          className={`pipeline-stage-card${mode === "production" ? " is-active" : ""}${production.reviewCount > 0 || production.failedCount > 0 || production.interrupted > 0 ? " has-attention" : ""}`}
-          aria-pressed={mode === "production"}
-          onClick={() => switchMode("production")}
-        >
-          <div className="pipeline-stage-top">
-            <span className="pipeline-stage-step">
-              <Clapperboard size={15} aria-hidden="true" />
-              01 · 生产进度
-            </span>
-            {production.failedCount > 0 ? (
-              <span className="pipeline-live-pill is-warn">
-                失败 {production.failedCount}
-              </span>
-            ) : production.runningCount > 0 ? (
-              <span className="pipeline-live-pill is-running">
-                <span className="pipeline-pulse-dot" aria-hidden="true" />
-                渲染中 {production.runningCount}
-              </span>
-            ) : production.reviewCount > 0 ? (
-              <span className="pipeline-live-pill is-review">
-                待核对 {production.reviewCount}
-              </span>
-            ) : production.paused ? (
-              <span className="pipeline-live-pill is-warn">引擎已暂停</span>
-            ) : (
-              <span className="pipeline-live-pill is-neutral">无积压</span>
-            )}
-          </div>
-          <div className="pipeline-stage-body">
-            <strong>
-              {production.desktop
-                ? production.actionableCount > 0
-                  ? `${production.actionableCount} 条待处理`
-                  : "当前无积压任务"
-                : "桌面客户端可用"}
-            </strong>
-            <small>
-              {production.desktop
-                ? `待核对 ${production.reviewCount} · 制作中 ${production.runningCount}${production.failedCount ? ` · 失败 ${production.failedCount}` : ""} · 历史 ${production.totalCount}`
-                : "管理文案核对与本地渲染任务"}
-            </small>
-          </div>
-        </button>
-
-        <span className="pipeline-stage-arrow" aria-hidden="true">
-          <ChevronRight size={18} />
-        </span>
-
-        <button
-          type="button"
-          className={`pipeline-stage-card${mode === "artifacts" ? " is-active" : ""}`}
+          className={`publish-stage-tab${mode === "artifacts" ? " is-active" : ""}`}
           aria-pressed={mode === "artifacts"}
           onClick={() => switchMode("artifacts")}
         >
-          <div className="pipeline-stage-top">
-            <span className="pipeline-stage-step">
-              <Film size={15} aria-hidden="true" />
-              02 · 成片与分发
-            </span>
-            <span className="pipeline-live-pill is-neutral">
-              {publishPlatformLabels[platform]}
-            </span>
-          </div>
-          <div className="pipeline-stage-body">
-            <strong>
-              {artifactTodoCount > 0
-                ? `${artifactTodoCount} 条待处理`
-                : "待发成片已清空"}
-            </strong>
-            <small>
-              可发布 {readyPublishArtifactCount} · 待验收{" "}
-              {pendingReviewArtifactCount} · 已提交 {counts.accepted || 0}
-            </small>
-          </div>
+          <Film size={16} aria-hidden="true" />
+          <span>待发作品与片库</span>
+          <em className={artifactTodoCount > 0 ? "is-accent" : ""}>
+            {artifactTodoCount > 0 ? `${artifactTodoCount} 待发` : `共 ${statusTotal}`}
+          </em>
         </button>
-
-        <span className="pipeline-stage-arrow" aria-hidden="true">
-          <ChevronRight size={18} />
-        </span>
 
         <button
           type="button"
-          className={`pipeline-stage-card${mode === "queue" ? " is-active" : ""}${queueNeedsAttention ? " has-attention" : ""}`}
+          className={`publish-stage-tab${mode === "production" ? " is-active" : ""}${production.reviewCount > 0 || production.failedCount > 0 ? " has-warn" : ""}`}
+          aria-pressed={mode === "production"}
+          onClick={() => switchMode("production")}
+        >
+          <Clapperboard size={16} aria-hidden="true" />
+          <span>制作与合成进度</span>
+          <em
+            className={
+              production.failedCount > 0
+                ? "is-warn"
+                : production.runningCount > 0 || production.reviewCount > 0
+                  ? "is-accent"
+                  : ""
+            }
+          >
+            {production.failedCount > 0
+              ? `失败 ${production.failedCount}`
+              : production.runningCount > 0
+                ? `合成中 ${production.runningCount}`
+                : production.reviewCount > 0
+                  ? `待审稿 ${production.reviewCount}`
+                  : `历史 ${production.totalCount}`}
+          </em>
+        </button>
+
+        <button
+          type="button"
+          className={`publish-stage-tab${mode === "queue" ? " is-active" : ""}${queueNeedsAttention ? " has-warn" : ""}`}
           aria-pressed={mode === "queue"}
           onClick={() => switchMode("queue")}
         >
-          <div className="pipeline-stage-top">
-            <span className="pipeline-stage-step">
-              <Send size={15} aria-hidden="true" />
-              03 · 发布执行队列
-            </span>
-            {queueNeedsAttention ? (
-              <span className="pipeline-live-pill is-warn">
-                需处理 {queueAttentionCount + blockedAccounts.length}
-              </span>
-            ) : queue.paused && !messageHold && pendingCount > 0 ? (
-              <span className="pipeline-live-pill is-warn">等待处理</span>
-            ) : pendingCount > 0 ? (
-              <span className="pipeline-live-pill is-running">
-                <span className="pipeline-pulse-dot" aria-hidden="true" />
-                执行中 {pendingCount}
-              </span>
-            ) : (
-              <span className="pipeline-live-pill is-neutral">队列空闲</span>
-            )}
-          </div>
-          <div className="pipeline-stage-body">
-            <strong>
-              {activeQueueRows.length > 0
-                ? `${activeQueueRows.length} 条活跃任务`
-                : "发布队列空闲"}
-            </strong>
-            <small>
-              {queueNeedsAttention
-                ? blockedAccounts.length
-                  ? `${blockedAccounts.length} 个账号等待处理`
-                  : `${queueAttentionCount} 条结果待核对`
+          <Send size={16} aria-hidden="true" />
+          <span>投递队列与记录</span>
+          <em
+            className={
+              queueNeedsAttention
+                ? "is-warn"
                 : pendingCount > 0
-                  ? "本机正在按序自动投稿到平台"
-                  : `共 ${queue.historyCount ?? queue.rows.length} 条历史执行记录`}
-            </small>
-          </div>
+                  ? "is-accent"
+                  : ""
+            }
+          >
+            {queueNeedsAttention
+              ? `需处理 ${queueAttentionCount + blockedAccounts.length}`
+              : pendingCount > 0
+                ? `发送中 ${pendingCount}`
+                : `记录 ${queue.historyCount ?? queue.rows.length}`}
+          </em>
         </button>
       </nav>
 
@@ -1057,18 +1007,23 @@ export function PublishWorkbench({
       {mode !== "production" && (
         <section className="publish-bench-controls" aria-label="发布工作区控制">
           <Space wrap>
-            {mode === "artifacts" && (
-              <Segmented<PublishPlatform>
-                aria-label="发布平台"
-                value={platform}
-                options={publishPlatformOptions}
-                onChange={(value) => {
-                  setPlatform(value);
-                  resetPage();
-                  setSelectedId("");
-                }}
-              />
-            )}
+            {mode === "artifacts" &&
+              (enableDouyin ? (
+                <Segmented<PublishPlatform>
+                  aria-label="发布平台"
+                  value={platform}
+                  options={publishPlatformOptions}
+                  onChange={(value) => {
+                    setPlatform(value);
+                    resetPage();
+                    setSelectedId("");
+                  }}
+                />
+              ) : (
+                <span className="channels-focus-pill">
+                  默认发布通道：微信视频号
+                </span>
+              ))}
             {mode === "queue" && (
               <>
                 <div
@@ -1549,7 +1504,7 @@ export function PublishWorkbench({
                     },
                     {
                       title: "操作",
-                      width: inlineDetail ? 76 : 84,
+                      width: inlineDetail ? 108 : 122,
                       fixed: compact ? undefined : "right",
                       render: (_, row) => (
                         <Button
@@ -1561,12 +1516,13 @@ export function PublishWorkbench({
                         >
                           {row.status === "unknown" || row.status === "failed"
                             ? "去核对"
-                            : row.review.state === "pending"
-                              ? "去验收"
-                              : row.review.state === "approved" &&
-                                  row.status === "unpublished"
-                                ? "去发布"
-                                : "详情"}
+                            : row.review.state === "pending" ||
+                                (row.review.state === "approved" &&
+                                  row.status === "unpublished")
+                              ? platform === "channels"
+                                ? "试映并发视频号"
+                                : "配置发布"
+                              : "详情"}
                         </Button>
                       ),
                     },

@@ -5,14 +5,14 @@ test.beforeEach(async ({ page }) => {
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await expect(
-    page.getByRole("heading", { name: "林悦的创作空间" }),
+    page.getByRole("heading", { name: /(早安|午安|下午好|晚上好)，林悦/ }),
   ).toBeVisible();
 });
 
 test("网页提示使用桌面客户端，并保留房源入口", async ({ page }) => {
   await page.goto("/#/studio");
   await expect(
-    page.getByRole("heading", { name: "AI 视频工厂", exact: true }),
+    page.getByRole("heading", { name: "影像工坊", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("请在本地桌面客户端制作视频", { exact: true }),
@@ -220,7 +220,7 @@ test("用户端各页面在桌面与窄窗口保留可见导航且不横向溢�
         ).toBeVisible();
       }
       await expect(
-        page.getByRole("link", { name: "房源中心", exact: true }).first(),
+        page.getByRole("link", { name: /^房源画册/ }).first(),
       ).toBeVisible();
       await page.screenshot({
         path: `.impeccable/review/${route.replaceAll("/", "-")}-${width}.png`,

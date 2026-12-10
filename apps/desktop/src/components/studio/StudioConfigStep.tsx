@@ -1,6 +1,6 @@
 import { MediaDrop } from "../MediaDrop";
-import { useState, type CSSProperties, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -15,23 +15,25 @@ import {
 import {
   AudioLines,
   Check,
+  ChevronDown,
+  ChevronUp,
   Expand,
   Film,
   Image as Picture,
+  LayoutGrid,
   Music2,
+  Play,
   RefreshCw,
   Sliders,
   Upload,
 } from "lucide-react";
-import { Link } from "react-router-dom";
 import { ListingCoverPreview } from "@keagent/theme/listing-cover";
-import type { Property } from "@keagent/shared-types";
+import type { OpeningCaption, Property } from "@keagent/shared-types";
 import {
   factoryRequest,
   frameCraftCanvas,
   frameCraftHasCover,
   frameCraftNeedsCoverImage,
-  frameCraftHasEnding,
   frameCraftNeedsOpening,
   matchesMix,
   partFor,
@@ -44,12 +46,30 @@ import {
   type FrameCraftCoverPhoto,
 } from "../factoryClient";
 import { request } from "../panoramaClient";
-import { OpeningCaptions } from "../OpeningCaptions";
+import { OpeningCaptions, OpeningPreview } from "../OpeningCaptions";
+import { openingHealthQuery } from "../OpeningImport";
 import {
   FrameCraftTemplateSamples,
   useTemplateAttachments,
 } from "../FrameCraftTemplateSamples";
 import { isVrImporting, vrStatusQuery } from "../../lib/propertyVr";
+import {
+  prioritizeFeaturedItems,
+  useRecentStudioChoices,
+} from "../../lib/studioRecentChoices";
+import {
+  TemplateGalleryDrawer,
+  TemplatePosterCard,
+  type TemplateModeFilter,
+} from "./TemplateGalleryDrawer";
+import {
+  getOpeningClipDisplayMeta,
+  OpeningLibraryDrawer,
+  OpeningVideoCard,
+} from "./OpeningLibraryDrawer";
+
+const MAX_INLINE_TEMPLATES = 4;
+const MAX_INLINE_OPENINGS = 4;
 
 function bundleThumb(library: FactoryLibrary, bundle: FactoryBundle) {
   return partFor(library.parts, bundle, "edit")?.config?.videoMode === "avatar"
@@ -156,9 +176,24 @@ export function StudioConfigStep({
   onRetryLayout,
   equationText,
 }: StudioConfigStepProps) {
-  const [showSafeZone, setShowSafeZone] = useState(false);
+  const queryClient = useQueryClient();
+  const [showSafeZone, setShowSafeZone] = useState(true);
   const [backdropMode, setBackdropMode] = useState<"real" | "contrast">("real");
   const [zoomCover, setZoomCover] = useState(false);
+
+  // 多模板 / 多片头扩展交互状态
+  const [tplModeFilter, setTplModeFilter] = useState<TemplateModeFilter>("all");
+  const [tplDrawerOpen, setTplDrawerOpen] = useState(false);
+  const [openingDrawerOpen, setOpeningDrawerOpen] = useState(false);
+  const [expandedCaptionClipId, setExpandedCaptionClipId] = useState<string>();
+  const [stageTab, setStageTab] = useState<string>("cover");
+
+  const {
+    recentTemplateIds,
+    markTemplateUsed,
+    recentOpeningIds,
+    markOpeningUsed,
+  } = useRecentStudioChoices();
 
   const usingFrameCraft = templateSource === "framecraft";
   const activeFrameCraft = framecraftPackages.find(
@@ -167,6 +202,96 @@ export function StudioConfigStep({
   const fcHasCover = frameCraftHasCover(activeFrameCraft);
   const needsCoverImage = frameCraftNeedsCoverImage(activeFrameCraft);
   const fcCanvas = frameCraftCanvas(activeFrameCraft);
+
+  // 动态连续步骤序号（彻底消除 1 -> 无序号 -> 3 断层）
+  let nextStepIndex = 2;
+  const coverSectionNo =
+    usingFrameCraft && activeFrameCraft && needsCoverImage
+      ? nextStepIndex++
+      : null;
+  const openingSectionNo = needsOpening ? nextStepIndex++ : null;
+  const audioSectionNo = nextStepIndex;
+
+  // 模板分类计数与主画布精选 4 张置顶
+  const tplCounts = useMemo(() => {
+    let avatar = 0;
+    let voiceover = 0;
+    for (const pkg of framecraftPackages) {
+      if (frameCraftNeedsOpening(pkg)) avatar += 1;
+      else voiceover += 1;
+    }
+    return { all: framecraftPackages.length, avatar, voiceover };
+  }, [framecraftPackages]);
+
+  const hasBothTplModes = tplCounts.avatar > 0 && tplCounts.voiceover > 0;
+
+  const filteredFrameCraft = useMemo(() => {
+    if (tplModeFilter === "all") return framecraftPackages;
+    return framecraftPackages.filter((pkg) => {
+      const isAvatar = frameCraftNeedsOpening(pkg);
+      return tplModeFilter === "avatar" ? isAvatar : !isAvatar;
+    });
+  }, [framecraftPackages, tplModeFilter]);
+
+  const featuredFrameCraft = useMemo(
+    () =>
+      prioritizeFeaturedItems(
+        filteredFrameCraft,
+        activeFrameCraft?.id,
+        recentTemplateIds,
+        MAX_INLINE_TEMPLATES,
+      ),
+    [filteredFrameCraft, activeFrameCraft?.id, recentTemplateIds],
+  );
+
+  // 开场视频：最新上传优先 + 最近使用/当前已选置顶，主画布最多展示 4 张视觉卡
+  const orderedOpenings = useMemo(
+    () => (openingVideos ?? []).slice().reverse(),
+    [openingVideos],
+  );
+
+  const featuredOpenings = useMemo(
+    () =>
+      prioritizeFeaturedItems(
+        orderedOpenings,
+        !temporaryOpening ? savedOpeningId : undefined,
+        recentOpeningIds,
+        MAX_INLINE_OPENINGS,
+      ),
+    [orderedOpenings, temporaryOpening, savedOpeningId, recentOpeningIds],
+  );
+
+  // 当前已选开场视频健康度与已缓存字幕状态
+  const selectedClipHealth = useQuery({
+    ...openingHealthQuery(openingClip?.id || ""),
+    enabled: !!window.desktop && !!openingClip,
+  });
+
+  const cachedSelectedCaptions = openingClip
+    ? (queryClient.getQueryData<OpeningCaption[]>([
+        "opening-captions",
+        openingClip.id,
+      ]) ?? openingClip.captions)
+    : undefined;
+
+  const selectedClipMeta = openingClip
+    ? getOpeningClipDisplayMeta(openingClip, cachedSelectedCaptions)
+    : undefined;
+
+  // 何时必须自动展开内嵌字幕/画幅校对器（兼顾小白省心折叠与异常/新传视频即时引导）
+  const mustShowInlineCaptionEditor =
+    !usingFrameCraft ||
+    Boolean(temporaryOpening) ||
+    Boolean(selectedClipHealth.data) ||
+    Boolean(selectedClipHealth.error) ||
+    Boolean(framingRequired && !openingFit) ||
+    Boolean(onRetryLayout) ||
+    !Array.isArray(cachedSelectedCaptions) ||
+    openingDirty;
+
+  const showInlineCaptionEditor =
+    Boolean(openingClip) &&
+    (mustShowInlineCaptionEditor || expandedCaptionClipId === openingClip?.id);
 
   const editPart =
     library && currentMix
@@ -300,6 +425,20 @@ export function StudioConfigStep({
         .join(" · ")
     : "三室两厅 · 128㎡";
 
+  const handleSelectTemplate = (pkg: FactoryFrameCraftPackage) => {
+    markTemplateUsed(pkg.id);
+    onSelectFrameCraft(pkg);
+    setStageTab("cover");
+  };
+
+  const handleSelectOpening = (clipId: string) => {
+    markOpeningUsed(clipId);
+    onSelectSavedOpening(clipId);
+    if (usingFrameCraft) {
+      setStageTab("opening");
+    }
+  };
+
   const renderPoster = (large = false) => {
     if (usingFrameCraft) {
       const renderedCoverUrl =
@@ -386,16 +525,7 @@ export function StudioConfigStep({
                 </div>
               )}
               {showSafeZone && !fcCoverCanvas?.landscape && (
-                <div
-                  aria-hidden="true"
-                  style={{
-                    position: "absolute",
-                    inset: "7% 5% 25% 5%",
-                    border: "2px dashed rgba(56, 189, 248, 0.7)",
-                    borderRadius: 10,
-                    pointerEvents: "none",
-                  }}
-                />
+                <div className="optical-reticle-safezone" aria-hidden="true" />
               )}
             </>
           )}
@@ -518,16 +648,7 @@ export function StudioConfigStep({
               )}
             </div>
             {showSafeZone && !landscape && (
-              <div
-                aria-hidden="true"
-                style={{
-                  position: "absolute",
-                  inset: "7% 5% 25% 5%",
-                  border: "2px dashed rgba(56, 189, 248, 0.7)",
-                  borderRadius: 10,
-                  pointerEvents: "none",
-                }}
-              />
+              <div className="optical-reticle-safezone" aria-hidden="true" />
             )}
           </>
         )}
@@ -535,16 +656,46 @@ export function StudioConfigStep({
     );
   };
 
+  const rightStageOpeningNode =
+    usingFrameCraft && needsOpening && openingClip ? (
+      <div>
+        <div className="cover-stage-header">
+          <strong>
+            开场与字幕预演（{openingClip.duration.toFixed(1)} 秒）
+          </strong>
+          {!showInlineCaptionEditor && (
+            <Button
+              size="small"
+              className="optical-glass-btn"
+              onClick={() => setExpandedCaptionClipId(openingClip.id)}
+            >
+              微调字幕
+            </Button>
+          )}
+        </div>
+        <div className="cover-stage-frame-wrap is-opening-stage">
+          <div className="cinema-phone-halo" aria-hidden="true" />
+          <OpeningPreview
+            url={openingClip.url}
+            name={`${openingClip.name} 舞台预演`}
+            captions={cachedSelectedCaptions}
+            landscape={landscapeAvatar}
+            fit={previewFit}
+          />
+        </div>
+      </div>
+    ) : undefined;
+
   return (
     <section
-      className="wizard-canvas-step"
-      aria-label="第三步：导演配置台（风格搭配、音色与实时封面预演）"
+      className="wizard-canvas-step flagship-glass"
+      aria-label="第三步：声画定调（风格搭配、音色与实时封面预演）"
     >
       <div className="wizard-step-header">
         <div>
-          <h2>选择成套全流程模板与配音</h2>
+          <h2>定调画面风格与讲房声音</h2>
           <p className="muted">
-            选择成套模板后，会使用对应的封面、开场、运镜与文案规则。
+            常用风格与开场片头自动置顶，更多素材可打开右侧画廊抽屉检索；右侧真机舞台可联动预演封面、开场字幕与样片。
           </p>
         </div>
         <div className="wizard-step-header-actions">
@@ -561,20 +712,57 @@ export function StudioConfigStep({
       </div>
 
       <div className="wizard-config-layout">
-        {/* 左侧：全展开配置模块 */}
+        {/* 左侧：聚焦主流程配置列 */}
         <div className="wizard-config-main">
-          {/* 模块 1：成套全流程模板（仅历史旧任务编辑时回显旧版整套方案） */}
+          {/* 模块 1：成套全流程模板（主画布精选 1 行 + 抽屉画廊支持 30+ 套扩展） */}
           {usingFrameCraft ? (
             <>
               <div className="wizard-config-card">
                 <div className="wizard-config-card-head">
-                  <h3>1. 选择成套全流程模板</h3>
-                  <span className="muted">
-                    {framecraftPackages.length > 0
-                      ? `已上架 ${framecraftPackages.length} 套全流程模板`
-                      : "暂无已上架的成套模板"}
-                  </span>
+                  <div className="wizard-card-title-group">
+                    <h3>1. 选择成片风格</h3>
+                    {framecraftPackages.length > MAX_INLINE_TEMPLATES && (
+                      <span className="wizard-inline-pill">常用置顶</span>
+                    )}
+                  </div>
+                  {framecraftPackages.length > 0 && (
+                    <div className="wizard-card-head-controls">
+                      {hasBothTplModes && (
+                        <Segmented
+                          size="small"
+                          value={tplModeFilter}
+                          onChange={(val) =>
+                            setTplModeFilter(val as TemplateModeFilter)
+                          }
+                          options={[
+                            {
+                              label: `全部 (${tplCounts.all})`,
+                              value: "all",
+                            },
+                            {
+                              label: `真人出镜 (${tplCounts.avatar})`,
+                              value: "avatar",
+                            },
+                            {
+                              label: `纯口播 (${tplCounts.voiceover})`,
+                              value: "voiceover",
+                            },
+                          ]}
+                        />
+                      )}
+                      <Button
+                        size="small"
+                        icon={<LayoutGrid size={13} />}
+                        onClick={() => setTplDrawerOpen(true)}
+                      >
+                        {framecraftPackages.length > MAX_INLINE_TEMPLATES
+                          ? `全部 ${framecraftPackages.length} 套风格`
+                          : `风格画廊 (${framecraftPackages.length})`}
+                      </Button>
+                    </div>
+                  )}
                 </div>
+
                 {selectedFrameCraftUnpublished && (
                   <Alert
                     type="warning"
@@ -583,64 +771,22 @@ export function StudioConfigStep({
                     title="之前选中的成套模板已在云端下架，请重新选择其他模板"
                   />
                 )}
+
                 {framecraftPackages.length > 0 ? (
-                  <div className="wizard-bundle-grid">
-                    {framecraftPackages.map((pkg) => {
-                      const active = pkg.id === activeFrameCraft?.id;
-                      const needsIntro = frameCraftNeedsOpening(pkg);
-                      const hasCover = frameCraftHasCover(pkg);
-                      const hasEnding = frameCraftHasEnding(pkg);
-                      const canvas = frameCraftCanvas(pkg);
-                      const orient = canvas
-                        ? `${canvas.width === canvas.height ? "方形" : canvas.landscape ? "横屏" : "竖屏"} ${canvas.ratio}`
-                        : "比例待识别";
-                      return (
-                        <button
-                          key={pkg.id}
-                          type="button"
-                          disabled={disabled}
-                          className={`wizard-bundle-card${active ? " is-selected" : ""}`}
-                          onClick={() => onSelectFrameCraft(pkg)}
-                        >
-                          <img
-                            src={
-                              needsIntro
-                                ? "/media/agent-tour.webp"
-                                : "/media/interior-1.jpg"
-                            }
-                            alt=""
-                          />
-                          <div className="wizard-bundle-info">
-                            <strong>{pkg.name}</strong>
-                            <small>
-                              {[
-                                needsIntro ? "真人开场" : "纯口播",
-                                orient,
-                                hasCover ? "含封面" : "无封面",
-                                hasEnding ? "含结尾" : "",
-                                pkg.version ? `v${pkg.version}` : "",
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </small>
-                            {pkg.description && (
-                              <small style={{ display: "block", marginTop: 2 }}>
-                                {pkg.description}
-                              </small>
-                            )}
-                          </div>
-                          <span className="wizard-bundle-state">
-                            {active ? (
-                              <>
-                                <Check size={14} /> 当前使用
-                              </>
-                            ) : (
-                              "使用"
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
+                  <div
+                    className={`wizard-bundle-grid is-poster-grid${
+                      featuredFrameCraft.length <= 2 ? " is-compact-pair" : ""
+                    }`}
+                  >
+                    {featuredFrameCraft.map((pkg) => (
+                      <TemplatePosterCard
+                        key={pkg.id}
+                        pkg={pkg}
+                        active={pkg.id === activeFrameCraft?.id}
+                        disabled={disabled}
+                        onSelect={handleSelectTemplate}
+                      />
+                    ))}
                   </div>
                 ) : (
                   <Alert
@@ -656,7 +802,7 @@ export function StudioConfigStep({
                 <div className="wizard-config-card is-highlight">
                   <div className="wizard-config-card-head">
                     <h3>
-                      <Picture size={16} aria-hidden="true" /> 2.
+                      <Picture size={16} aria-hidden="true" /> {coverSectionNo}.
                       选择封面底图（必选）
                     </h3>
                     <Space size={8}>
@@ -815,14 +961,19 @@ export function StudioConfigStep({
             </div>
           )}
 
-          {/* 模块 3：真人开场视频（需要时自动全展开） */}
+          {/* 模块 2/3：真人开场视频（人物首帧卡 + 台词摘要 + 片头库抽屉 + 紧凑确认条） */}
           {needsOpening && (
             <div className="wizard-config-card is-highlight">
               <div className="wizard-config-card-head">
-                <h3>
-                  <Film size={16} aria-hidden="true" />{" "}
-                  真人开场视频（当前模式必选）
-                </h3>
+                <div className="wizard-card-title-group">
+                  <h3>
+                    <Film size={16} aria-hidden="true" /> {openingSectionNo}.
+                    选择真人开场视频（必选）
+                  </h3>
+                  {(openingVideos ?? []).length > MAX_INLINE_OPENINGS && (
+                    <span className="wizard-inline-pill">最近常用</span>
+                  )}
+                </div>
                 <MediaDrop
                   label="或拖入开场视频"
                   disabled={disabled || openingDirty}
@@ -836,39 +987,57 @@ export function StudioConfigStep({
                   >
                     {temporaryOpening ? "更换临时视频" : "临时上传视频"}
                   </Button>
-                  <Link to="/settings/appearance" className="text-link">
-                    管理片头库
-                  </Link>
+                  <Button
+                    size="small"
+                    icon={<LayoutGrid size={13} />}
+                    disabled={disabled || openingDirty}
+                    onClick={() => setOpeningDrawerOpen(true)}
+                  >
+                    {(openingVideos ?? []).length > MAX_INLINE_OPENINGS
+                      ? `全部片头库 (${(openingVideos ?? []).length})`
+                      : `管理片头库 (${(openingVideos ?? []).length})`}
+                  </Button>
                 </MediaDrop>
               </div>
-              <div className="wizard-opening-grid">
-                {(openingVideos ?? []).map((clip) => {
-                  const selected =
-                    !temporaryOpening && savedOpeningId === clip.id;
-                  return (
-                    <button
-                      key={clip.id}
-                      type="button"
-                      disabled={disabled || openingDirty}
-                      className={`wizard-part-chip${selected ? " is-selected" : ""}`}
-                      onClick={() => onSelectSavedOpening(clip.id)}
-                    >
-                      <strong>{clip.name}</strong>
-                      <small>{clip.duration.toFixed(1)} 秒 · 已存片头</small>
-                    </button>
-                  );
-                })}
-                {!openingVideosLoading && !(openingVideos ?? []).length && (
-                  <span className="muted">
-                    片头库暂无视频，可直接点击右上角「临时上传视频」（支持 2–30
-                    秒、50MB 内）。
-                  </span>
-                )}
-              </div>
+
+              {featuredOpenings.length > 0 ? (
+                <div className="wizard-opening-grid is-visual-grid">
+                  {featuredOpenings.map((clip) => {
+                    const selected =
+                      !temporaryOpening && savedOpeningId === clip.id;
+                    const cachedCues =
+                      queryClient.getQueryData<OpeningCaption[]>([
+                        "opening-captions",
+                        clip.id,
+                      ]) ?? clip.captions;
+                    return (
+                      <OpeningVideoCard
+                        key={clip.id}
+                        clip={clip}
+                        selected={selected}
+                        disabled={disabled || openingDirty}
+                        cachedCaptions={cachedCues}
+                        onSelect={() => handleSelectOpening(clip.id)}
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                !openingVideosLoading && (
+                  <div className="opening-empty-hint">
+                    <span className="muted">
+                      片头库暂无已存视频，可点击右上角「临时上传视频」，或打开「管理片头库」存入常用真人开场（支持
+                      2–30 秒、50MB 内）。
+                    </span>
+                  </div>
+                )
+              )}
+
               {openingVideosError && (
                 <Alert
                   type="error"
                   showIcon
+                  style={{ marginTop: 10 }}
                   title="片头库读取失败"
                   action={
                     <Button
@@ -881,14 +1050,78 @@ export function StudioConfigStep({
                   }
                 />
               )}
+
               {temporaryOpening && (
                 <p className="muted" style={{ margin: "10px 0 0" }}>
                   本次临时开场：{temporaryOpening.name}（
                   {temporaryOpening.duration.toFixed(1)} 秒）
                 </p>
               )}
-              {openingClip && (
-                <div style={{ marginTop: 12 }}>
+
+              {/* 已就绪熟片：默认收拢为清爽单行确认条，告别双视频框与长表单 */}
+              {openingClip && selectedClipMeta && !showInlineCaptionEditor && (
+                <div className="selected-opening-summary-bar">
+                  <div className="selected-opening-summary-main">
+                    <span
+                      className="selected-opening-check"
+                      aria-hidden="true"
+                    >
+                      <Check size={13} />
+                    </span>
+                    <div className="selected-opening-copy">
+                      <div className="selected-opening-headline">
+                        <strong>
+                          已选开场：{selectedClipMeta.displayTitle}
+                        </strong>
+                        <span>{openingClip.duration.toFixed(1)} 秒</span>
+                        {selectedClipMeta.isNoisyFilename && (
+                          <small title={selectedClipMeta.rawFilename}>
+                            原文件：{selectedClipMeta.rawFilename}
+                          </small>
+                        )}
+                      </div>
+                      <p className="selected-opening-quote">
+                        识别台词：{selectedClipMeta.quoteText}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="selected-opening-actions">
+                    {usingFrameCraft && (
+                      <Button
+                        size="small"
+                        icon={<Play size={13} />}
+                        onClick={() => setStageTab("opening")}
+                      >
+                        右侧预演
+                      </Button>
+                    )}
+                    <Button
+                      size="small"
+                      icon={<ChevronDown size={14} />}
+                      onClick={() => setExpandedCaptionClipId(openingClip.id)}
+                    >
+                      微调字幕与语速
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* 需要核对或用户主动展开时：显示完整字幕与语速面板 */}
+              {openingClip && showInlineCaptionEditor && (
+                <div className="selected-opening-editor-box">
+                  {!mustShowInlineCaptionEditor && (
+                    <div className="selected-opening-editor-head">
+                      <span>开场原声字幕与衔接语速微调</span>
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<ChevronUp size={14} />}
+                        onClick={() => setExpandedCaptionClipId(undefined)}
+                      >
+                        收起面板
+                      </Button>
+                    </div>
+                  )}
                   {rateControl}
                   {framingRequired && (
                     <fieldset className="opening-framing">
@@ -932,11 +1165,12 @@ export function StudioConfigStep({
             </div>
           )}
 
-          {/* 模块 4：音色与背景音乐（全展开，语速运镜默认沿用剪辑模板） */}
+          {/* 模块 3/4：音色与背景音乐（序号自动连续顺延） */}
           <div className="wizard-config-card">
             <div className="wizard-config-card-head">
               <h3>
-                <Sliders size={16} aria-hidden="true" /> 3. 声音与背景音乐
+                <Sliders size={16} aria-hidden="true" /> {audioSectionNo}.
+                声音与背景音乐
               </h3>
             </div>
             <div className="wizard-audio-grid">
@@ -956,12 +1190,15 @@ export function StudioConfigStep({
           </div>
         </div>
 
-        {/* 右侧：粘性实景封面准备渲染预览台 */}
+        {/* 右侧：唯一的粘性流光手机真机预演舱（封面 / 开场字幕 / 字幕样板 / 样片视频联动） */}
         <aside className="wizard-config-preview">
-          <div className="cover-stage-card">
+          <div className="cover-stage-card obsidian-pod">
             <FrameCraftTemplateSamples
               key={activeFrameCraft?.id}
               packageId={usingFrameCraft ? activeFrameCraft?.id : undefined}
+              openingPreview={rightStageOpeningNode}
+              activeTab={stageTab}
+              onTabChange={setStageTab}
             >
               <div className="cover-stage-header">
                 <strong>
@@ -969,11 +1206,12 @@ export function StudioConfigStep({
                     ? "模板自带封面样板"
                     : usingFrameCraft && fcHasCover && !previewPhoto
                       ? "封面效果预览（示例底图）"
-                      : "封面效果预览"}
+                      : "9:16 封面真机预演"}
                 </strong>
                 <Button
                   data-diag="ui.StudioConfigStep.单独精看"
                   size="small"
+                  className="optical-glass-btn"
                   icon={<Expand size={13} />}
                   onClick={() => setZoomCover(true)}
                 >
@@ -997,6 +1235,7 @@ export function StudioConfigStep({
                 </div>
               )}
               <div className="cover-stage-frame-wrap">
+                <div className="cinema-phone-halo" aria-hidden="true" />
                 {renderPoster(false)}
               </div>
               <div className="cover-stage-caption">
@@ -1026,8 +1265,8 @@ export function StudioConfigStep({
                 </Tooltip>
               </div>
             </FrameCraftTemplateSamples>
-            <p className="muted" style={{ margin: "10px 0 0", fontSize: 12 }}>
-              点击下一步生成文案后，可统一核对每一行标题与口播字数，确认无误再开始制作。
+            <p className="muted" style={{ margin: "10px 0 0", fontSize: 13 }}>
+              点击下一步生成文案后，可免费核对标题与口播字数，确认无误再开始合成。
             </p>
           </div>
 
@@ -1039,6 +1278,28 @@ export function StudioConfigStep({
           </div>
         </aside>
       </div>
+
+      {/* 抽屉 1：全部成片风格画廊 */}
+      <TemplateGalleryDrawer
+        open={tplDrawerOpen}
+        packages={framecraftPackages}
+        selectedId={activeFrameCraft?.id}
+        disabled={disabled}
+        initialMode={tplModeFilter}
+        onClose={() => setTplDrawerOpen(false)}
+        onSelect={handleSelectTemplate}
+      />
+
+      {/* 抽屉 2：真人开场片头库 */}
+      <OpeningLibraryDrawer
+        open={openingDrawerOpen}
+        clips={openingVideos ?? []}
+        selectedId={!temporaryOpening ? savedOpeningId : undefined}
+        disabled={disabled || openingDirty}
+        onClose={() => setOpeningDrawerOpen(false)}
+        onSelectClip={handleSelectOpening}
+        onRefetchClips={onRefetchOpeningVideos}
+      />
 
       <Modal
         open={zoomCover}

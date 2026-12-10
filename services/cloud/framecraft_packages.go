@@ -763,6 +763,15 @@ func (s *server) frameCraftFile(w http.ResponseWriter, r *http.Request, a actor,
 			return
 		}
 		key := frameCraftObjectKey(id)
+		if r.URL.Query().Get("delivery") == "direct" {
+			link, err := store.client.Presign(ctx, &oss.GetObjectRequest{Bucket: &store.bucket, Key: &key}, oss.PresignExpires(10*time.Minute))
+			if err != nil {
+				respond(w, nil, fail(503, "无法生成模板下载地址"))
+				return
+			}
+			respond(w, object{"url": link.URL}, nil)
+			return
+		}
 		result, err := store.client.GetObject(ctx, &oss.GetObjectRequest{Bucket: &store.bucket, Key: &key})
 		if err != nil {
 			respond(w, nil, fail(503, "暂时无法读取云端模板包，请重试"))

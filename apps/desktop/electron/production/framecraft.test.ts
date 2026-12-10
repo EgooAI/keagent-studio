@@ -74,7 +74,11 @@ function cloudQueueFixture(sample = false, autoCover = false) {
   const dir = workflow.directory(owner);
   const api = vi.fn(async (route: string, binary: boolean) => {
     if (!binary && route === "/v1/framecraft/packages") return published;
-    if (binary && published.length && route === "/v1/framecraft/file/" + row.id)
+    if (
+      binary &&
+      published.length &&
+      route === `/v1/framecraft/file/${row.id}?delivery=direct`
+    )
       return bytes;
     throw new Error("Unexpected route " + route);
   });
@@ -885,6 +889,45 @@ describe("FrameCraft desktop integration", () => {
     ).toBe(false);
   }, 90_000);
 
+  it("downloads directly from OSS without credentials and reuses the verified bytes after restart", async () => {
+    const { workflow, row } = cloudQueueFixture();
+    const owner = workflow.owner("user-queue");
+    const bytes = fs.readFileSync(
+      "tests/fixtures/framecraft/legacy-short-tour.zip",
+    );
+    const urls = [
+      "https://oss.example.test/file?ticket=1",
+      "https://oss.example.test/file?ticket=2",
+    ];
+    const api = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ url: urls[0] }))
+      .mockResolvedValueOnce(Response.json({ url: urls[1] }));
+    const storage = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array(bytes)));
+    const client = () => new FrameCraftCloud(workflow, api, () => {});
+    const first = client();
+    const [file, concurrent] = await Promise.all([
+      first.resolve(owner, row.id),
+      first.resolve(owner, row.id),
+    ]);
+    expect(concurrent).toBe(file);
+    expect(fs.readFileSync(file).equals(bytes)).toBe(true);
+    expect(await client().resolve(owner, row.id)).toBe(file);
+    expect(api).toHaveBeenCalledTimes(2);
+    for (const [route, binary] of api.mock.calls) {
+      expect(route).toBe(`/v1/framecraft/file/${row.id}?delivery=direct`);
+      expect(binary).toBe(true);
+    }
+    expect(storage.mock.calls.map(([url]) => String(url))).toEqual(urls);
+    for (const [, options] of storage.mock.calls) {
+      expect(options).toMatchObject({ credentials: "omit", redirect: "error" });
+      expect(options?.headers).toBeUndefined();
+    }
+  });
+
   it("shares the first download, reuses a verified package across restarts and repairs a damaged cache", async () => {
     const { workflow, row, api } = cloudQueueFixture();
     const owner = workflow.owner("user-queue");
@@ -962,7 +1005,10 @@ describe("FrameCraft desktop integration", () => {
             },
           ];
         }
-        if (route === `/v1/framecraft/file/${cloudId}` && binary) {
+        if (
+          route === `/v1/framecraft/file/${cloudId}?delivery=direct` &&
+          binary
+        ) {
           return new Response(new Uint8Array(pkgBytes));
         }
         throw new Error("Unexpected route: " + route);

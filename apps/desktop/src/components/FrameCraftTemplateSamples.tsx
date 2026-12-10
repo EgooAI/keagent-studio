@@ -1,9 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Empty, Segmented, Spin } from "antd";
 import { request } from "./panoramaClient";
 
-const tabs = [
+const baseTabs = [
   { value: "cover", label: "封面样板" },
   { value: "caption", label: "字幕样板" },
   { value: "video", label: "样片视频" },
@@ -76,12 +76,42 @@ export function TemplateSampleCover({
 
 export function FrameCraftTemplateSamples({
   packageId,
+  openingPreview,
+  activeTab,
+  onTabChange,
   children,
 }: {
   packageId?: string;
+  openingPreview?: ReactNode;
+  activeTab?: string;
+  onTabChange?: (tab: string) => void;
   children: ReactNode;
 }) {
-  const [tab, setTab] = useState("cover");
+  const [internalTab, setInternalTab] = useState("cover");
+  const rawTab = activeTab ?? internalTab;
+  const tab = !openingPreview && rawTab === "opening" ? "cover" : rawTab;
+
+  const setTab = (next: string) => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
+
+  useEffect(() => {
+    if (!openingPreview && rawTab === "opening") {
+      setInternalTab("cover");
+      onTabChange?.("cover");
+    }
+  }, [openingPreview, rawTab, onTabChange]);
+
+  const tabs = openingPreview
+    ? [
+        { value: "cover", label: "封面样板" },
+        { value: "opening", label: "开场预演" },
+        { value: "caption", label: "字幕样板" },
+        { value: "video", label: "样片视频" },
+      ]
+    : baseTabs;
+
   const attached = useTemplateAttachments(packageId);
   const included =
     tab === "video" ? attached.data?.videoUrl : attached.data?.captionUrl;
@@ -92,7 +122,11 @@ export function FrameCraftTemplateSamples({
         "framecraft-samples",
         { packageId },
       ),
-    enabled: attached.isSuccess && tab !== "cover" && !included,
+    enabled:
+      attached.isSuccess &&
+      tab !== "cover" &&
+      tab !== "opening" &&
+      !included,
     retry: false,
     staleTime: Infinity,
   });
@@ -104,9 +138,11 @@ export function FrameCraftTemplateSamples({
         aria-label="模板样板"
         value={tab}
         options={tabs}
-        onChange={setTab}
+        onChange={(val) => setTab(String(val))}
       />
-      {attached.isError ? (
+      {tab === "opening" && openingPreview ? (
+        openingPreview
+      ) : attached.isError ? (
         <Alert
           type="error"
           message="读取模板样板失败"

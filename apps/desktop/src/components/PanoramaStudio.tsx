@@ -1669,26 +1669,77 @@ function StudioWizard({ owner }: { owner: string }) {
     (list.data?.counts.running ?? 0);
 
   const voiceSelect = (
-    <Select
-      aria-label="批次音色"
-      style={{ width: "100%" }}
-      allowClear
-      showSearch
-      optionFilterProp="label"
-      placeholder={voiceSummary}
-      value={voiceId}
-      disabled={busy}
-      onChange={(value) => {
-        recordAction("factory_voice_select");
-        setVoiceId(value);
-        setIssues([]);
-      }}
-      options={voiceOptions}
-    />
+    <div style={{ display: "grid", gap: 6 }}>
+      <Select
+        aria-label="批次音色"
+        style={{ width: "100%" }}
+        allowClear
+        showSearch
+        optionFilterProp="label"
+        placeholder={voiceSummary}
+        value={voiceId}
+        disabled={busy}
+        onChange={(value) => {
+          recordAction("factory_voice_select");
+          setVoiceId(value);
+          setIssues([]);
+        }}
+        options={voiceOptions}
+      />
+      <div className="studio-voice-assist-bar">
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <span className="voice-waveform-strip" aria-hidden="true">
+            {[8, 16, 11, 19, 13, 9].map((h, idx) => (
+              <span key={idx} style={{ height: h }} />
+            ))}
+          </span>
+          <span className="muted">专属声纹让讲房更有信任感</span>
+        </span>
+        <Link to="/style?tab=voices" className="text-link">
+          去复刻我的专属声音 →
+        </Link>
+      </div>
+    </div>
   );
 
+  const musicQuickMode = !musicId
+    ? "none"
+    : musicVolume <= 22
+      ? "soft"
+      : "upbeat";
+
   const musicSelect = (
-    <div className="factory-music-controls">
+    <div className="factory-music-controls" style={{ display: "grid", gap: 10 }}>
+      <Segmented
+        size="small"
+        value={musicQuickMode}
+        disabled={busy}
+        options={[
+          { label: "轻柔伴奏（推荐）", value: "soft" },
+          { label: "明快节奏", value: "upbeat" },
+          { label: "不配音乐", value: "none" },
+        ]}
+        onChange={(mode) => {
+          recordAction("factory_music_select");
+          setIssues([]);
+          if (mode === "none") {
+            setMusicId("");
+            return;
+          }
+          const tracks = musicTracks.data ?? [];
+          if (mode === "soft") {
+            if (!musicId && tracks[0]) setMusicId(tracks[0].id);
+            setMusicVolume(15);
+            setMusicDucking(true);
+          } else {
+            if (!musicId && (tracks[1] || tracks[0])) {
+              setMusicId((tracks[1] ?? tracks[0]).id);
+            }
+            setMusicVolume(30);
+            setMusicDucking(true);
+          }
+        }}
+      />
       <div className="factory-music-options">
         <Select
           aria-label="选择背景音乐"
@@ -1729,7 +1780,7 @@ function StudioWizard({ owner }: { owner: string }) {
             setIssues([]);
           }}
         />
-        <Link to="/settings/music" className="text-link">
+        <Link to="/style?tab=music" className="text-link">
           管理音乐库
         </Link>
       </div>
@@ -1840,34 +1891,35 @@ function StudioWizard({ owner }: { owner: string }) {
   const hasNextReview =
     !!list.data?.nextReviewId && list.data.nextReviewId !== detailId;
 
+  const activeRailStep = wizardStep >= 4 ? 4 : wizardStep;
   const railSteps: {
-    step: WizardStep;
+    step: 1 | 2 | 3 | 4;
     title: string;
     sub: string;
     canJump: boolean;
   }[] = [
     {
       step: 1,
-      title: "挑选房源",
-      sub: propertyIds.length ? `已选 ${propertyIds.length} 套` : "选择房源",
+      title: "甄选房源",
+      sub: propertyIds.length ? `已选 ${propertyIds.length} 套` : "选择拍摄房源",
       canJump: wizardStep <= 3 || (wizardStep === 4 && row?.phase === "review"),
     },
     {
       step: 2,
-      title: "导播选景",
+      title: "实景取景",
       sub: shotProperties.length
-        ? `${selectedPropertyCount}/${shotProperties.length} 套已满 6 镜`
-        : "挑选 6 镜",
+        ? `${selectedPropertyCount}/${shotProperties.length} 套已满 6 幕`
+        : "点选 6 幕空间",
       canJump:
         (propertyIds.length > 0 && wizardStep <= 3) ||
         (wizardStep === 4 && row?.phase === "review"),
     },
     {
       step: 3,
-      title: "导演配置",
+      title: "声画定调",
       sub:
         (usingFrameCraft ? activeFrameCraftPackage?.name : currentMix?.name) ||
-        "模板与配音",
+        "风格与讲房音色",
       canJump:
         (propertyIds.length > 0 &&
           selectedPropertyCount === shotProperties.length &&
@@ -1876,28 +1928,19 @@ function StudioWizard({ owner }: { owner: string }) {
     },
     {
       step: 4,
-      title: "统一核对",
-      sub: "封面样式与限字",
+      title: "审阅成片",
+      sub:
+        row?.phase === "done" || row?.phase === "archived"
+          ? "成片已就绪"
+          : wizardStep >= 4
+            ? "审稿与本机合成"
+            : "免费审稿后合成",
       canJump:
         !!detailId &&
         (wizardStep >= 4 ||
           (!!editingSetup &&
             selectedPropertyCount === shotProperties.length &&
             !step3Blockers.length)),
-    },
-    {
-      step: 5,
-      title: "渲染与成片",
-      sub:
-        row?.phase === "done" || row?.phase === "archived"
-          ? "成片已就绪"
-          : "实时剧场",
-      canJump:
-        !!detailId &&
-        !!row &&
-        ["queued", "running", "archiving", "done", "archived"].includes(
-          row.phase,
-        ),
     },
   ];
 
@@ -1926,10 +1969,19 @@ function StudioWizard({ owner }: { owner: string }) {
         />
       )}
       <PageHeader
-        title="AI 视频工厂"
-        description="专注视频创作：选房源 → 6 镜导播 → 风格与封面预演 → 统一限字核对 → 渲染与成片。"
+        title="影像工坊"
+        description="四步把 3D 实景化作带本人嗓音的讲房短片；中途切换页面会自动为你保留当前草稿。"
         actions={
           <Space wrap>
+            {desktop && wizardStep <= 3 && propertyIds.length > 0 && (
+              <Button
+                data-diag="ui.PanoramaStudio.清空草稿"
+                disabled={busy || openingDirty}
+                onClick={startNewWizard}
+              >
+                清空草稿
+              </Button>
+            )}
             <Button
               data-diag="ui.PanoramaStudio.作品与发布"
               icon={<Send size={15} />}
@@ -1989,22 +2041,16 @@ function StudioWizard({ owner }: { owner: string }) {
             />
           )}
 
-          {/* 5 步全画布纯粹创作工坊 */}
+          {/* 4 步全画布纯粹影像工坊 */}
           <div className="wizard-shell">
-            {wizardStep <= 3 && propertyIds.length > 0 && (
-              <Button
-                data-diag="ui.PanoramaStudio.清空草稿"
-                disabled={busy || openingDirty}
-                onClick={startNewWizard}
-              >
-                清空草稿
-              </Button>
-            )}
-            {/* 顶部交互式 5 步导轨 */}
-            <nav className="wizard-step-rail" aria-label="新建视频五步流程">
+            {/* 顶部交互式 4 步导轨 */}
+            <nav className="wizard-step-rail" aria-label="影像工坊四步流程">
               {railSteps.map((item) => {
-                const isDone = item.step < wizardStep;
-                const isActive = item.step === wizardStep;
+                const isDone =
+                  item.step < activeRailStep ||
+                  (item.step === 4 &&
+                    (row?.phase === "done" || row?.phase === "archived"));
+                const isActive = item.step === activeRailStep;
                 return (
                   <button
                     key={item.step}
@@ -2025,7 +2071,7 @@ function StudioWizard({ owner }: { owner: string }) {
                     }}
                   >
                     <span className="wizard-rail-num">
-                      {isDone ? <Check size={14} /> : item.step}
+                      {isDone && !isActive ? <Check size={14} /> : item.step}
                     </span>
                     <span className="wizard-rail-copy">
                       <strong>{item.title}</strong>
@@ -2271,20 +2317,20 @@ function StudioWizard({ owner }: { owner: string }) {
 
             {/* Step 4 & Step 5：生成前统一核对台 / AI 渲染剧场 / 成片放映厅（全画布直接渲染，无弹窗！） */}
             {(wizardStep === 4 || wizardStep === 5) && (
-              <section className="wizard-canvas-step">
+              <section className="wizard-canvas-step flagship-glass">
                 <div className="wizard-step-header">
                   <div>
                     <h2>
                       {wizardStep === 4
-                        ? "生成前统一核对 · 封面渲染样式与字数校验"
+                        ? "审阅讲房文稿与封面 · 确认后开始合成"
                         : row?.phase === "done" || row?.phase === "archived"
-                          ? "成片验收放映厅"
-                          : "AI 视频实时渲染剧场"}
+                          ? "成片试映厅"
+                          : "正在为你合成讲房短片"}
                     </h2>
                     <p className="muted">
                       {wizardStep === 4
-                        ? "右侧实时呈现封面准备渲染样式，核对每行标题与口播字数全部合规后点击开始渲染。"
-                        : "本机引擎实时渲染并自动归档至「作品与发布」，可随时新建下一批或前往作品与发布统一分发。"}
+                        ? "右侧真机预演舱实时呈现封面排版，核对标题与口播字数合适后点击开始制作。"
+                        : "本机引擎自动完成配音对齐、运镜与归档，成片可直接一键发至微信视频号。"}
                     </p>
                   </div>
                   <Space wrap>
@@ -2452,22 +2498,25 @@ function StudioWizard({ owner }: { owner: string }) {
                   )}
                   {wizardStep === 2 && (
                     <span>
-                      选景进度：
+                      取景进度：
                       <strong>
                         {selectedPropertyCount} / {shotProperties.length}
                       </strong>{" "}
-                      套已选满 6 镜
+                      套已选满 6 幕
                     </span>
                   )}
                   {wizardStep === 3 && (
                     <div className="wizard-footer-meta">
                       <span>
-                        {propertyIds.length} 套 × {templateIds.length} 搭配 ={" "}
-                        <strong>{pairs.length}</strong> 条
+                        本次将制作 <strong>{pairs.length}</strong> 条房源短片
                       </span>
-                      {step3Blockers.length > 0 && (
+                      {step3Blockers.length > 0 ? (
                         <span className="wizard-footer-blocker">
                           {step3Blockers[0]}
+                        </span>
+                      ) : (
+                        <span className="wizard-footer-free-note">
+                          此步仅免费生成文字初稿，下一步确认无误后才预扣积分
                         </span>
                       )}
                     </div>
@@ -2495,7 +2544,7 @@ function StudioWizard({ owner }: { owner: string }) {
                       disabled={!propertyIds.length}
                       onClick={() => setWizardStep(2)}
                     >
-                      下一步：导播选景 <ArrowRight size={15} />
+                      下一步：实景取景 <ArrowRight size={15} />
                     </Button>
                   )}
                   {wizardStep === 2 && (
@@ -2508,7 +2557,7 @@ function StudioWizard({ owner }: { owner: string }) {
                       }
                       onClick={() => setWizardStep(3)}
                     >
-                      下一步：配置风格与配音 <ArrowRight size={15} />
+                      下一步：声画定调 <ArrowRight size={15} />
                     </Button>
                   )}
                   {wizardStep === 3 && (
@@ -2522,8 +2571,8 @@ function StudioWizard({ owner }: { owner: string }) {
                       onClick={() => void run(create)}
                     >
                       {editingSetup
-                        ? "应用配置并返回统一核对"
-                        : `生成 ${pairs.length} 条文案并进入统一核对`}{" "}
+                        ? "应用配置并返回审阅"
+                        : `免费生成 ${pairs.length} 条文稿，进入审阅`}{" "}
                       <ArrowRight size={15} />
                     </Button>
                   )}

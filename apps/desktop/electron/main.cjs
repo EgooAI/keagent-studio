@@ -389,9 +389,9 @@ function createWindow() {
     titleBarStyle: integratedTitle ? "hidden" : "default",
     titleBarOverlay:
       process.platform === "win32"
-        ? { color: "#00000000", symbolColor: "#c8d5ee", height: 28 }
+        ? { color: "#00000000", symbolColor: "#1e293b", height: 28 }
         : process.platform === "darwin",
-    backgroundColor: "#060913",
+    backgroundColor: "#f8faff",
     webPreferences: {
       backgroundThrottling: true,
       preload: path.join(__dirname, "preload.cjs"),
@@ -401,6 +401,12 @@ function createWindow() {
     },
   });
   mainWindow = window;
+  if (
+    !process.argv.includes("--smoke-test") &&
+    !process.argv.includes("--hidden")
+  ) {
+    window.show();
+  }
   const trayMenu = Menu.buildFromTemplate([
     { id: "open", label: `打开 ${productName}`, click: showMainWindow },
     { type: "separator" },
@@ -516,6 +522,7 @@ function createWindow() {
           throw new Error("Unexpected window title: " + window.getTitle());
         if (
           !heading.includes("创作工作台") &&
+          !/(早安|午安|下午好|晚上好)/.test(heading) &&
           heading !== `登录 ${productName}`
         )
           throw new Error("Unexpected renderer content: " + heading);

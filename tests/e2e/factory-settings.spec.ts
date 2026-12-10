@@ -1051,13 +1051,13 @@ test("视频工厂从选房进入导播，返回保留选择，取消后禁止�
   await fixture(page);
   await page.goto("/#/studio/create");
   const property = page.getByRole("button", { name: /房源号 101140860601/ });
-  const next = page.getByRole("button", { name: "下一步：导播选景" });
+  const next = page.getByRole("button", { name: "下一步：实景取景" });
   await expect(next).toBeDisabled();
   await property.click();
   await expect(property).toHaveAttribute("aria-pressed", "true");
   await next.click();
   await expect(
-    page.getByRole("button", { name: "下一步：配置风格与配音" }),
+    page.getByRole("button", { name: "下一步：声画定调" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "上一步", exact: true }).click();
   await expect(property).toHaveAttribute("aria-pressed", "true");
@@ -1233,6 +1233,167 @@ test("自动取帧模板显示封面样图，上传模板可在选图前预览",
       coverImagePath: "fixture/cover.jpg",
     }),
   );
+});
+
+test("声画定调支持多模板分类抽屉检索、多片头台词检索、紧凑确认条与右侧舞台开场预演", async ({
+  page,
+}) => {
+  await fixture(page, false, false, true);
+  await page.addInitScript(() => {
+    sessionStorage.setItem(
+      "fixture-framecraft-packages",
+      JSON.stringify([
+        {
+          id: "fc-v1",
+          name: "沉浸漫游 · 纯口播一号",
+          version: "1.0.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+          },
+        },
+        {
+          id: "fc-v2",
+          name: "学区快讲 · 纯口播二号",
+          version: "1.0.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+          },
+        },
+        {
+          id: "fc-a1",
+          name: "黑金质感 · 经纪人开场",
+          version: "1.0.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml", opening: "opening.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+          },
+        },
+        {
+          id: "fc-a2",
+          name: "阳光居家 · 经纪人开场",
+          version: "1.0.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml", opening: "opening.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+          },
+        },
+        {
+          id: "fc-a3",
+          name: "急售笋盘 · 经纪人开场",
+          version: "1.0.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml", opening: "opening.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+          },
+        },
+        {
+          id: "fc-a4",
+          name: "豪宅露台 · 专享真人模板",
+          version: "1.0.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml", opening: "opening.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+          },
+        },
+      ]),
+    );
+  });
+
+  await openConfig(page);
+  await page.evaluate(() => {
+    const bridge = (window as any).desktop;
+    const original = bridge.request.bind(bridge);
+    const mockOpenings = Array.from({ length: 6 }, (_, i) => ({
+      id: String(i + 1).repeat(64),
+      name:
+        i === 0
+          ? "d829225482f3bd3e69a8f14cb2_前11.6秒.mp4"
+          : `日常实拍片头-${i + 1}.mp4`,
+      duration: 4.5 + i,
+      url: "/media/demo-property.mp4",
+      captions: [
+        {
+          start: 0.2,
+          end: 2.8,
+          text:
+            i === 0
+              ? "今天带大家看崇文门南北通透好房"
+              : `这是第 ${i + 1} 条标准开场台词`,
+        },
+      ],
+    }));
+    bridge.request = async (method: string, args: any) => {
+      if (method === "panorama.opening-videos") return mockOpenings;
+      if (method === "panorama.opening-clip-health") return null;
+      if (method === "panorama.opening-clip-layout") return { landscape: false };
+      return original(method, args);
+    };
+  });
+
+  // 主画布默认最多展示 4 张成片风格卡，且无真人开场时序号为 1 -> 2
+  await expect(page.locator(".wizard-config-main .wizard-bundle-card")).toHaveCount(
+    4,
+  );
+  await expect(
+    page.getByRole("heading", { name: "2. 声音与背景音乐" }),
+  ).toBeVisible();
+
+  // 打开全部 6 套风格画廊抽屉，检索并选中第 6 套真人模板
+  await page.getByRole("button", { name: "全部 6 套风格" }).click();
+  const tplSearch = page.getByPlaceholder(/搜索模板名称/);
+  await tplSearch.fill("豪宅露台");
+  await page
+    .locator(".ant-drawer")
+    .getByText("豪宅露台 · 专享真人模板", { exact: true })
+    .click();
+
+  // 选中后置顶回主画布，且步骤序号自动顺延为 1 -> 2 -> 3
+  await expect(bundle(page, "豪宅露台 · 专享真人模板")).toHaveClass(
+    /is-selected/,
+  );
+  await expect(
+    page.getByRole("heading", { name: "2. 选择真人开场视频（必选）" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "3. 声音与背景音乐" }),
+  ).toBeVisible();
+
+  // 主画布片头区最多展示 4 张，点开全部片头库 (6) 按台词搜索乱码文件名视频
+  await expect(
+    page.locator(".wizard-opening-grid .opening-visual-card"),
+  ).toHaveCount(4);
+  await page.getByRole("button", { name: "全部片头库 (6)" }).click();
+  await page
+    .getByPlaceholder(/按台词或名称搜索/)
+    .fill("崇文门南北通透");
+  await page
+    .locator(".ant-drawer .opening-visual-card")
+    .filter({ hasText: "今天带大家看崇文门南北通透好房" })
+    .click();
+
+  // 已就绪字幕默认收拢为单行确认条，且右侧 9:16 舞台自动联动切至「开场预演」
+  await expect(page.locator(".selected-opening-summary-bar")).toContainText(
+    "今天带大家看崇文门南北通透好房",
+  );
+  await expect(
+    page.locator(".wizard-config-preview").getByText(/开场与字幕预演/),
+  ).toBeVisible();
+
+  // 点击「微调字幕与语速」可按需展开内嵌字幕框，并支持随时收起
+  await page.getByRole("button", { name: "微调字幕与语速" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "第 1 句字幕" }),
+  ).toHaveValue("今天带大家看崇文门南北通透好房");
+  await page.getByRole("button", { name: "收起面板" }).click();
+  await expect(page.locator(".selected-opening-summary-bar")).toBeVisible();
 });
 
 test("云端下架后阻止提交旧搭配，重新选择可用搭配后恢复", async ({ page }) => {
@@ -1421,7 +1582,7 @@ test("推荐同款独立换三项，保存后重新打开并跨房源批量使�
     await page
       .getByRole("button", { name: new RegExp("房源号 " + number) })
       .click();
-  await page.getByRole("button", { name: "下一步：导播选景" }).click();
+  await page.getByRole("button", { name: "下一步：实景取景" }).click();
   await configureShots(page, 2);
   await bundle(page, "短视频带看 · 经纪人开场").click();
   await expect(part(page, "经纪人随口聊")).toHaveClass(/is-selected/);
@@ -1519,7 +1680,7 @@ async function selectSixViews(page: Page) {
 }
 
 function nextConfig(page: Page) {
-  return page.getByRole("button", { name: "下一步：配置风格与配音" });
+  return page.getByRole("button", { name: "下一步：声画定调" });
 }
 
 async function configureShots(page: Page, count = 1) {
@@ -1535,13 +1696,13 @@ async function openConfig(page: Page) {
   await page.goto("/#/studio/create");
   const home = page.getByRole("button", { name: /房源号 101140860601/ });
   await home.click();
-  await page.getByRole("button", { name: "下一步：导播选景" }).click();
+  await page.getByRole("button", { name: "下一步：实景取景" }).click();
   await configureShots(page);
 }
 
 function createButton(page: Page, count = 1) {
   return page.getByRole("button", {
-    name: `生成 ${count} 条文案并进入统一核对`,
+    name: `免费生成 ${count} 条文稿，进入审阅`,
   });
 }
 
@@ -1653,7 +1814,7 @@ test("单机位自主取景、编辑与下载规格", async ({ page }) => {
   await modal.getByRole("button", { name: "更新此镜头" }).click();
   await expect(cards).toHaveCount(2);
   await cards.last().getByTitle("下载单张").click();
-  await page.getByRole("button", { name: "下载已选静图 (2)" }).click();
+  await page.getByRole("button", { name: "存实景图发朋友圈 (2)" }).click();
   const downloads = await page.evaluate(() =>
     (window as any).factorySettingsTest.calls.filter((c: any) =>
       c.method.startsWith("panorama.factory-download"),
@@ -1677,7 +1838,7 @@ test("素材不足或读取失败时不能进入配置，重试后重新检查",
     }),
   );
   await page.getByRole("button", { name: /房源号 101140860601/ }).click();
-  await page.getByRole("button", { name: "下一步：导播选景" }).click();
+  await page.getByRole("button", { name: "下一步：实景取景" }).click();
   const retry = page.getByRole("button", { name: /重\s*试/ });
   await expect(retry).toBeVisible();
   await expect(nextConfig(page)).toBeDisabled();
@@ -1979,7 +2140,7 @@ test("导演配置发现已选开场中断，只将用户确认的可播片段�
     page.getByRole("button", { name: "试听可播放片段" }),
   ).toBeVisible();
   const next = page.getByRole("button", {
-    name: /生成 1 条文案并进入统一核对/,
+    name: /免费生成 1 条文稿，进入审阅/,
   });
   await next.click();
   const dialog = page.getByRole("dialog", { name: /保留可播放/ });
@@ -2473,9 +2634,9 @@ test("导演配置免费往返，统一核对底部展示积分并保留手改�
   await expect(page.getByText(/预计消耗|预估扣费/)).toHaveCount(0);
   await back.click();
   await back.click();
-  await page.getByRole("button", { name: "下一步：导播选景" }).click();
+  await page.getByRole("button", { name: "下一步：实景取景" }).click();
   await nextConfig(page).click();
-  await page.getByRole("button", { name: "应用配置并返回统一核对" }).click();
+  await page.getByRole("button", { name: "应用配置并返回审阅" }).click();
   await expect(script).toHaveValue(edited);
   await expect(cost).toBeVisible();
   const state = await page.evaluate(() => (window as any).factorySettingsTest);
@@ -2496,7 +2657,7 @@ test("更换文案模板可保留口播，再次换模板可确认重写", async
   const changeTemplate = async (name: string) => {
     await page.getByRole("button", { name: "上一步", exact: true }).click();
     await selectTemplates(page, [name]);
-    await page.getByRole("button", { name: "应用配置并返回统一核对" }).click();
+    await page.getByRole("button", { name: "应用配置并返回审阅" }).click();
     return page.getByRole("dialog", { name: "按新文案模板重写口播？" });
   };
   const keep = await changeTemplate("标准房源带看 · 1.0.0");
@@ -3857,7 +4018,7 @@ test("批量选择跨页保留，统一核对可切换任务并连续开始渲�
   await page.getByRole("button", { name: /房源号 SH120\b/ }).click();
   await pagination.getByTitle("1", { exact: true }).click();
   await expect(first).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "下一步：导播选景" }).click();
+  await page.getByRole("button", { name: "下一步：实景取景" }).click();
   await configureShots(page, 2);
   await selectTemplates(page, ["标准房源带看 · 1.0.0"]);
   await submitReview(page, 2);
@@ -3940,7 +4101,7 @@ test("房源中心可直接制作，工厂支持按房源号和素材筛选后�
   await expect(incomplete).toHaveCount(0);
   await search.fill("SH1001");
   await page.getByRole("button", { name: /房源号 SH1001\b/ }).click();
-  await page.getByRole("button", { name: "下一步：导播选景" }).click();
+  await page.getByRole("button", { name: "下一步：实景取景" }).click();
   await expect(page.getByLabel("切换本批房源").getByRole("button")).toHaveCount(
     3,
   );
@@ -4051,14 +4212,14 @@ test("工厂选满六镜后切换导航能恢复草稿并清空重来", async ({
   await expect(slots).toHaveCount(6);
   await page.getByRole("button", { name: "清空草稿" }).click();
   await expect(
-    page.getByRole("button", { name: /下一步：导播选景/ }),
+    page.getByRole("button", { name: /下一步：实景取景/ }),
   ).toBeDisabled();
   await page.getByRole("button", { name: /房源号 101140860601/ }).click();
-  await page.getByRole("button", { name: "下一步：导播选景" }).click();
+  await page.getByRole("button", { name: "下一步：实景取景" }).click();
   await selectSixViews(page);
-  await page.getByRole("button", { name: /下一步：配置风格与配音/ }).click();
+  await page.getByRole("button", { name: /下一步：声画定调/ }).click();
   await page
-    .getByRole("button", { name: "生成 1 条文案并进入统一核对" })
+    .getByRole("button", { name: "免费生成 1 条文稿，进入审阅" })
     .click();
   await expect
     .poll(() =>
@@ -4079,7 +4240,7 @@ test("工厂选满六镜后切换导航能恢复草稿并清空重来", async ({
     .getByRole("link", { name: "AI 视频工厂" })
     .click();
   await expect(
-    page.getByRole("button", { name: /下一步：导播选景/ }),
+    page.getByRole("button", { name: /下一步：实景取景/ }),
   ).toBeDisabled();
 });
 
@@ -4292,7 +4453,7 @@ test("导演配置切换语速档位后试听开场衔接并提交同一档位",
   await listen.click();
   await expect(page.getByLabel("开场与配音衔接试听")).toBeVisible();
   await page
-    .getByRole("button", { name: /生成 1 条文案并进入统一核对/ })
+    .getByRole("button", { name: /免费生成 1 条文稿，进入审阅/ })
     .click();
   await expect
     .poll(() =>

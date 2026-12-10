@@ -11,9 +11,11 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
@@ -359,13 +361,14 @@ func TestFrameCraftPackageLifecycle(t *testing.T) {
 			data := []byte(frameCraftTestManifest + "#" + strings.Repeat("a", 1<<20))
 			filename, mime := "tour.yaml", "application/x-yaml"
 			puts := 0
+			var gets atomic.Int32
 			if storage == "oss" {
 				filename, mime = "tour.zip", "application/zip"
 				data = frameCraftTestZip(t, map[string]string{"pack.yaml": frameCraftTestManifest})
 				key := "/private-local/framecraft-packages/v1/" + digestBytes(data) + ".zip"
 				var stored []byte
 				endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path != key || r.Header.Get("Authorization") == "" {
+					if r.URL.Path != key || (r.Header.Get("Authorization") == "" && (r.Method != "GET" || r.URL.Query().Get("x-oss-signature") == "")) {
 						t.Error("incorrect OSS request", r.Method, r.URL.Path)
 						w.WriteHeader(403)
 						return
@@ -382,6 +385,7 @@ func TestFrameCraftPackageLifecycle(t *testing.T) {
 						}
 						stored, _ = io.ReadAll(r.Body)
 					case "GET":
+						gets.Add(1)
 						_, _ = w.Write(stored)
 					default:
 						w.WriteHeader(405)
@@ -482,6 +486,41 @@ func TestFrameCraftPackageLifecycle(t *testing.T) {
 					t.Fatal("download mismatch", owner, w.Header())
 				}
 			}
+			getDirect := func(owner string, status int) {
+				t.Helper()
+				before := gets.Load()
+				w := signedCreditsRequest(t, s, "GET", "/v1/framecraft/file/"+id+"?delivery=direct", nil, owner)
+				if w.Code != status || gets.Load() != before {
+					t.Fatal("unexpected direct download response", w.Code)
+				}
+				if status != 200 {
+					return
+				}
+				if storage == "db" {
+					if !bytes.Equal(w.Body.Bytes(), data) {
+						t.Fatal("database download mismatch")
+					}
+					return
+				}
+				var ticket struct{ URL string }
+				if err := json.Unmarshal(w.Body.Bytes(), &ticket); err != nil {
+					t.Fatal(err)
+				}
+				link, err := url.Parse(ticket.URL)
+				if err != nil || link.Query().Get("x-oss-expires") != "600" || w.Header().Get("Cache-Control") != "no-store" {
+					t.Fatal("invalid short-lived download ticket")
+				}
+				resp, err := http.Get(ticket.URL)
+				if err != nil {
+					t.Fatal("direct OSS request failed")
+				}
+				defer resp.Body.Close()
+				got, err := io.ReadAll(resp.Body)
+				if err != nil || resp.StatusCode != 200 || !bytes.Equal(got, data) {
+					t.Fatal("direct OSS bytes mismatch")
+				}
+			}
+			getDirect("old", 200)
 			get("old", 200)
 			w := signedCreditsRequest(t, s, "GET", "/v1/framecraft/packages", nil, "other")
 			if w.Code != 200 || !strings.Contains(w.Body.String(), "wendujia-short-tour@1.0.0") || strings.Contains(w.Body.String(), `"content":`) {
@@ -507,6 +546,8 @@ func TestFrameCraftPackageLifecycle(t *testing.T) {
 			}
 			list(false, 0)
 			get("new", 404)
+			getDirect("new", 404)
+			getDirect("old", 200)
 			get("old", 200)
 			w = httptest.NewRecorder()
 			s.frameCraftFile(w, httptest.NewRequest("GET", "/", nil), admin, id)

@@ -58,7 +58,7 @@ export function CoverRenderStage({
   titleValid,
 }: CoverRenderStageProps) {
   const [zoomOpen, setZoomOpen] = useState(false);
-  const [showSafeZone, setShowSafeZone] = useState(false);
+  const [showSafeZone, setShowSafeZone] = useState(true);
   const [backdropMode, setBackdropMode] = useState<"real" | "contrast">("real");
 
   const landscape = config.aspectRatio === "16:9";
@@ -185,16 +185,7 @@ export function CoverRenderStage({
             </div>
           )}
           {showSafeZone && !landscape && (
-            <div
-              aria-hidden="true"
-              style={{
-                position: "absolute",
-                inset: "7% 5% 25% 5%",
-                border: "2px dashed rgba(56, 189, 248, 0.7)",
-                borderRadius: 10,
-                pointerEvents: "none",
-              }}
-            />
+            <div className="optical-reticle-safezone" aria-hidden="true" />
           )}
         </>
       )}
@@ -203,11 +194,11 @@ export function CoverRenderStage({
 
   return (
     <>
-      <div className="cover-stage-card">
+      <div className="cover-stage-card obsidian-pod">
         <div className="cover-stage-header">
           <strong>
             <Eye size={15} aria-hidden="true" />
-            封面效果预览
+            真机封面实时预演
           </strong>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <Tag color={titleValid ? "success" : "error"} style={{ margin: 0 }}>
@@ -215,6 +206,7 @@ export function CoverRenderStage({
             </Tag>
             <Button
               size="small"
+              className="optical-glass-btn"
               icon={<Expand size={13} />}
               onClick={() => setZoomOpen(true)}
             >
@@ -222,7 +214,10 @@ export function CoverRenderStage({
             </Button>
           </div>
         </div>
-        <div className="cover-stage-frame-wrap">{renderPoster(false)}</div>
+        <div className="cover-stage-frame-wrap">
+          <div className="cinema-phone-halo" aria-hidden="true" />
+          {renderPoster(false)}
+        </div>
         <div className="cover-stage-caption">
           <span>
             {styleName} · {config.aspectRatio}

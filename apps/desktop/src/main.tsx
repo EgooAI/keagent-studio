@@ -15,10 +15,11 @@ import {
 } from "./DesktopBoundary";
 import LoginGate from "./LoginGate";
 import { isLive } from "@keagent/api-client";
-import { ThemeProvider, useThemeMode } from "@keagent/theme";
+import { palettes, ThemeProvider, useThemeMode } from "@keagent/theme";
 import "antd/dist/reset.css";
 import "./styles.css";
 import "./studio-theme.css";
+import "./flagship-daylight.css";
 
 function DesktopChromeTheme() {
   const { mode } = useThemeMode();
@@ -56,7 +57,7 @@ const router = createHashRouter([
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <DesktopBoundary>
-      <ThemeProvider defaultMode="dark">
+      <ThemeProvider defaultMode="light" defaultPalette={palettes[1]}>
         <DesktopChromeTheme />
         <ConfigProvider
           locale={zhCN}

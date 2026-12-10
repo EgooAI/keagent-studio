@@ -16,6 +16,7 @@ import {
   Modal,
   Popconfirm,
   Space,
+  Switch,
   Tabs,
   Tag,
   Upload,
@@ -49,6 +50,8 @@ import { OpeningVideos } from "../components/OpeningVideos";
 import { MusicLibrary } from "../components/MusicLibrary";
 import { FrameCraftLibrary } from "../components/FrameCraftLibrary";
 import { ThemeSettings } from "@keagent/theme";
+import { creditSummaryQuery } from "../lib/creditSummary";
+import { useExperimentalFeatures } from "../lib/experimentalFeatures";
 import { platformLabels } from "@keagent/shared-types";
 import { PageHeader } from "../components/common";
 import { useWorkspace } from "../lib/workspace";
@@ -207,14 +210,19 @@ export default function SettingsPage({
   onLogout?: () => Promise<void>;
 }) {
   const { message } = App.useApp();
-  const { section = "account" } = useParams();
+  const { section } = useParams();
   const navigate = useNavigate();
   const screens = Grid.useBreakpoint();
   const { data } = useWorkspace();
+  const experimental = useExperimentalFeatures();
+  const creditSummary = useQuery({
+    ...creditSummaryQuery,
+    enabled: isLive,
+  });
   const account = useQuery({
     queryKey: ["settings-account"],
     queryFn: () => authRequest<SessionUser>("session"),
-    enabled: isLive && section === "account",
+    enabled: isLive && (section === "account" || section === "overview"),
     retry: false,
   });
   const [creator, setCreator] = useState(false);
@@ -610,7 +618,191 @@ export default function SettingsPage({
       )}
     </>
   );
+  const availableCredits =
+    (creditSummary.data?.purchased?.available ?? 0) +
+    (creditSummary.data?.granted?.available ?? 0);
+
+  const overview = (
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      <div
+        className="panel flagship-glass"
+        style={{ padding: "22px 26px" }}
+      >
+        {isLive ? (
+          <>
+            <DouyinAccounts />
+            {window.desktop && <BeikeAccount />}
+          </>
+        ) : (
+          demoConnections
+        )}
+      </div>
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+          gap: 20,
+        }}
+      >
+        <section
+          className="obsidian-pod"
+          style={{
+            padding: "22px 26px",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "space-between",
+            gap: 16,
+          }}
+        >
+          <div>
+            <h2 style={{ margin: "0 0 6px" }}>创作积分能量舱</h2>
+            <p className="obsidian-muted" style={{ margin: 0 }}>
+              {isLive ? (
+                <>
+                  当前可用余额{" "}
+                  <strong style={{ color: "var(--accent)", fontSize: 22 }}>
+                    {creditSummary.data
+                      ? availableCredits.toLocaleString("zh-CN")
+                      : "—"}
+                  </strong>{" "}
+                  积分（合成失败或中途取消均全额自动退回）。
+                </>
+              ) : (
+                "当前为演示环境，正式登录后可在此输入兑换码充值并查看明细。"
+              )}
+            </p>
+          </div>
+          <div>
+            <Button
+              type="primary"
+              onClick={() => navigate("/settings/credits")}
+            >
+              前往积分兑换与消耗明细 →
+            </Button>
+          </div>
+        </section>
+
+        <section
+          className="panel flagship-glass"
+          style={{ padding: "22px 26px" }}
+        >
+          <ThemeSettings
+            onSaved={(ok) => recordAction(ok ? "theme_saved" : "theme_failed")}
+          />
+        </section>
+      </div>
+
+      <details
+        className="panel flagship-glass"
+        style={{
+          padding: "16px 24px",
+          background: "rgba(248, 250, 252, 0.78)",
+        }}
+      >
+        <summary
+          style={{
+            cursor: "pointer",
+            fontWeight: 650,
+            color: "var(--muted)",
+            userSelect: "none",
+          }}
+        >
+          实验与扩展功能（默认已折叠收起防误触：AI 获客 / 抖音多平台开关 / 诊断日志）
+        </summary>
+        <div
+          style={{
+            marginTop: 14,
+            paddingTop: 14,
+            borderTop: "1px solid var(--line)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 14,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 16,
+            }}
+          >
+            <div>
+              <strong>开启「AI 获客（内测版）」侧栏入口</strong>
+              <p className="muted" style={{ margin: "2px 0 0" }}>
+                目前尚在内测打磨阶段，功能不稳定。日常制作与发微信视频号无需开启。
+              </p>
+            </div>
+            <Switch
+              aria-label="开启 AI 获客侧栏入口"
+              checked={experimental.enableLeads}
+              onChange={(checked) =>
+                experimental.update({ enableLeads: checked })
+              }
+            />
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 16,
+            }}
+          >
+            <div>
+              <strong>显示「抖音」多平台发布与账号连接选项</strong>
+              <p className="muted" style={{ margin: "2px 0 0" }}>
+                默认收起以专注微信视频号发布；开启后可在平台连接与发布面板中选用抖音。
+              </p>
+            </div>
+            <Switch
+              aria-label="显示抖音多平台选项"
+              checked={experimental.enableDouyin}
+              onChange={(checked) =>
+                experimental.update({ enableDouyin: checked })
+              }
+            />
+          </div>
+
+          <Space wrap style={{ paddingTop: 4 }}>
+            <Button size="small" onClick={() => navigate("/settings/account")}>
+              个人账号安全
+            </Button>
+            <Button size="small" onClick={() => navigate("/settings/storage")}>
+              存储与云端素材库
+            </Button>
+            {window.desktop && (
+              <Button
+                size="small"
+                onClick={() => navigate("/settings/framecraft")}
+              >
+                模板库详情
+              </Button>
+            )}
+            <Button size="small" onClick={() => navigate("/settings/privacy")}>
+              隐私和授权
+            </Button>
+            {isLive && window.desktop && (
+              <Button
+                size="small"
+                onClick={() => navigate("/settings/diagnostics")}
+              >
+                诊断与日志
+              </Button>
+            )}
+            <Button size="small" onClick={() => navigate("/settings/about")}>
+              软件更新与关于
+            </Button>
+          </Space>
+        </div>
+      </details>
+    </div>
+  );
+
   const items = [
+    { key: "overview", label: "偏好总览", children: overview },
     { key: "account", label: "个人面板", children: accountSettings },
     { key: "appearance", label: "开场视频库", children: <OpeningVideos /> },
     { key: "music", label: "背景音乐库", children: <MusicLibrary /> },
@@ -678,16 +870,19 @@ export default function SettingsPage({
   ];
   return (
     <div className="settings-page">
-      <PageHeader title="设置" description="管理账号、素材和工作环境。" />
+      <PageHeader
+        title="偏好与账号"
+        description="集中管理微信视频号与贝壳找房连接、创作积分及流光界面外观；低频与内测功能已为你折叠收起。"
+      />
       <section className="settings-workspace" aria-label="工作区设置">
         <Tabs
           tabPlacement={screens.lg ? "start" : "top"}
           activeKey={
-            items.some((item) => item.key === section)
-              ? section
-              : section === "diagnostics"
-                ? "about"
-                : "account"
+            !section
+              ? "overview"
+              : items.some((item) => item.key === section)
+                ? section
+                : "about"
           }
           onChange={(key) => navigate(`/settings/${key}`)}
           items={items.map(({ key, label, children }) => ({

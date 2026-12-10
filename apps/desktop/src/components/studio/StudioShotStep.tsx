@@ -14,11 +14,10 @@ import {
   App,
 } from "antd";
 import {
-  ArrowLeft,
-  ArrowRight,
   Check,
   Compass,
   Download,
+  RotateCcw,
   Trash2,
 } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -192,9 +191,9 @@ export function StudioShotStep({
 
   if (!property) {
     return (
-      <section className="wizard-canvas-step">
+      <section className="wizard-canvas-step flagship-glass">
         <div className="wizard-empty-box">
-          <Empty description="请先在第一步选择房源" />
+          <Empty description="请先在第 1 步甄选房源" />
         </div>
       </section>
     );
@@ -203,7 +202,7 @@ export function StudioShotStep({
   function addShot(id: string, slot?: number) {
     if (slot === undefined && selected.length >= 6) {
       recordAction("blocked_shot_limit");
-      return "已选满 6 个镜头，请先移除一个再选";
+      return "已选满 6 幕画面，如需替换请先移除一幕";
     }
     const shot = parseShotId(id);
     if (
@@ -212,7 +211,7 @@ export function StudioShotStep({
       )
     ) {
       recordAction("blocked_shot_angle");
-      return "这个角度和同一拍摄点已选的画面太接近了，请把画面多转动一点再选";
+      return "与已选画面角度太接近了，请换一个方向以保证运镜丰富度";
     }
     if (slot === undefined) updateCurrent([...selected, id]);
     else updateCurrent(selected.map((v, i) => (i === slot ? id : v)));
@@ -253,7 +252,7 @@ export function StudioShotStep({
             : { shotId: selected[slot], index: slot + 1 }),
         },
       );
-      if (r.saved) void toast.success("已保存 " + (r.count ?? 1) + " 张图片");
+      if (r.saved) void toast.success("已保存 " + (r.count ?? 1) + " 张实景美图");
     } catch (e) {
       void toast.error(e instanceof Error ? e.message : "下载失败");
     } finally {
@@ -275,20 +274,30 @@ export function StudioShotStep({
 
   return (
     <section
-      className="wizard-canvas-step"
-      aria-label="第二步：导播台挑选 6 个实景镜头"
+      className="obsidian-pod studio-optical-pod"
+      aria-label="第二步：360° 空间光学取景"
     >
-      <div className="wizard-step-header">
+      <div className="optical-pod-header">
         <div>
-          <h2>导播台挑选实景镜头（每套选满 6 镜）</h2>
-          <p className="muted">
-            按拍摄点浏览前/右/后/左四向高清画面，点击即可加入底部胶片轨；也可打开
-            360° 自主取景精确构图，支持键盘 ← / → 切换拍摄点。
+          <h2>360° 空间光学取景 · 挑选 6 幕画面（{property.title}）</h2>
+          <p className="obsidian-muted">
+            先点选房间，再点击任意满意的角度画面落入下方 6 个空槽；第 1 幕将兼作视频封面主视觉。
           </p>
         </div>
-        <div className="wizard-step-header-actions">
-          <span className="wizard-shot-counter">
-            当前房源已选 <strong>{selected.length} / 6</strong> 镜
+        <div className="optical-pod-actions">
+          {scenes.length > 0 && selected.length > 0 && (
+            <Button
+              size="small"
+              className="optical-glass-btn"
+              icon={<RotateCcw size={13} />}
+              disabled={disabled}
+              onClick={() => updateCurrent([])}
+            >
+              清空重选
+            </Button>
+          )}
+          <span className="optical-shot-counter">
+            已选 <strong>{selected.length} / 6</strong> 幕
           </span>
         </div>
       </div>
@@ -318,10 +327,10 @@ export function StudioShotStep({
       )}
 
       {vrImporting ? (
-        <div className="wizard-loading-box">
+        <div className="optical-loading-box">
           <Spin size="large" />
-          <p style={{ marginTop: 12, fontWeight: 500 }}>
-            正在为您获取该房源的 VR 全景图
+          <p style={{ marginTop: 12, fontWeight: 500, color: "var(--ink)" }}>
+            正在为您拉取该房源的 3D 实景画面
             {vrStatus.data && vrStatus.data.total > 0
               ? `（已完成 ${vrStatus.data.completed}/${vrStatus.data.total}）`
               : "…"}
@@ -335,21 +344,20 @@ export function StudioShotStep({
               />
             </div>
           )}
-          <p className="muted">请稍候，获取完成后会自动加载可选画面</p>
+          <p className="obsidian-muted">获取完成后将自动展开房间视角</p>
         </div>
       ) : materials.isPending ? (
-        <div className="wizard-loading-box">
+        <div className="optical-loading-box">
           <Spin size="large" />
-          <p className="muted">正在加载 VR 全景拍摄点…</p>
+          <p className="obsidian-muted">正在加载 360° 空间视角…</p>
         </div>
       ) : vrFailed && !scenes.length ? (
         <Alert
           type="warning"
           showIcon
-          title="该房源的 VR 全景图获取失败"
+          title="该房源的 3D 实景获取失败"
           description={
-            vrStatus.data?.error ||
-            "请前往房源详情重新获取 VR 全景图后再来挑选镜头。"
+            vrStatus.data?.error || "请前往房源详情重新获取实景后再来取景。"
           }
           action={
             <Space>
@@ -370,7 +378,7 @@ export function StudioShotStep({
           showIcon
           title={formatClientError(
             materials.error,
-            "暂时无法读取该房源的 VR 画面，请稍后重试",
+            "暂时无法读取该房源的 3D 实景，请稍后重试",
           )}
           action={
             <Space>
@@ -382,147 +390,118 @@ export function StudioShotStep({
                 重试
               </Button>
               <Link to={`/properties/${property.id}?tab=materials`}>
-                去房源详情导入素材
+                去房源详情补充实景
               </Link>
             </Space>
           }
         />
       ) : !scenes.length ? (
-        <div className="wizard-empty-box">
-          <Empty description="这套房源还没有导入 VR 全景图">
+        <div className="optical-loading-box">
+          <Empty description={<span style={{ color: "var(--muted)" }}>这套房源尚未导入 3D 实景画面</span>}>
             <Link to={`/properties/${property.id}?tab=materials`}>
-              <Button type="primary">前往房源详情导入 VR 全景图</Button>
+              <Button type="primary">前往房源详情获取 3D 实景</Button>
             </Link>
           </Empty>
         </div>
       ) : (
         <>
-          {/* 拍摄点编号矩阵 */}
-          <div className="wizard-station-panel">
-            <div className="wizard-station-head">
-              <div>
-                <strong>
-                  拍摄点 {String(stationIndex + 1).padStart(2, "0")} ·{" "}
-                  {station?.room || "空间"}
-                </strong>
-                <span className="muted" style={{ marginLeft: 10 }}>
-                  共 {scenes.length} 个拍摄点
-                </span>
-              </div>
-              <Space>
-                <Button
-                  data-diag="ui.StudioShotStep.上一机位"
-                  size="small"
-                  icon={<ArrowLeft size={14} />}
-                  disabled={stationIndex === 0}
-                  onClick={() => setStationIndex((i) => Math.max(0, i - 1))}
-                >
-                  上一拍摄点
-                </Button>
-                <Button
-                  data-diag="ui.StudioShotStep.下一机位"
-                  size="small"
-                  disabled={stationIndex >= scenes.length - 1}
-                  onClick={() =>
-                    setStationIndex((i) => Math.min(scenes.length - 1, i + 1))
-                  }
-                >
-                  下一拍摄点 <ArrowRight size={14} />
-                </Button>
-              </Space>
-            </div>
-
+          {/* 房间直选条 + 光学方位标尺（取代原 01/02/03 编号方块） */}
+          <div className="optical-room-bar">
             <div
-              className="wizard-station-matrix"
-              role="listbox"
+              className="optical-room-tabs"
               aria-label="拍摄点列表"
             >
               {scenes.map((scene, idx) => {
                 const pickedHere = selected.filter(
                   (id) => readShot(id)?.stationId === scene.id,
                 ).length;
+                const roomLabel =
+                  scene.room?.trim() || `空间 ${idx + 1}`;
                 return (
                   <button
                     key={scene.id}
                     type="button"
-                    className={`wizard-station-btn${idx === stationIndex ? " is-active" : ""}${pickedHere > 0 ? " has-picks" : ""}`}
-                    title={`${String(idx + 1).padStart(2, "0")} · ${scene.room}`}
+                    className={`optical-room-pill${idx === stationIndex ? " is-active" : ""}${pickedHere > 0 ? " has-picks" : ""}`}
+                    title={roomLabel}
                     onClick={() => setStationIndex(idx)}
                   >
-                    <span>{String(idx + 1).padStart(2, "0")}</span>
+                    <span>{roomLabel}</span>
                     {pickedHere > 0 && <i>{pickedHere}</i>}
                   </button>
                 );
               })}
             </div>
-
-            {/* 四向实景高清大图 */}
-            <div className="wizard-views-grid">
-              {views.map((view) => {
-                const pickOrder = selected.indexOf(view.id);
-                const isPicked = pickOrder >= 0;
-                const parsed = readShot(view.id);
-                return (
-                  <div
-                    key={view.id}
-                    className={`wizard-view-card${isPicked ? " is-picked" : ""}`}
-                  >
-                    <div className="wizard-view-photo">
-                      <ShotThumb
-                        propertyId={property.id}
-                        id={view.id}
-                        url={view.url}
-                        alt={`${station?.room} ${view.label}`}
-                      />
-                      <button
-                        type="button"
-                        className="wizard-view-image-btn"
-                        disabled={disabled}
-                        onClick={() => toggleView(view.id)}
-                      >
-                        <span
-                          className={`wizard-view-pill${isPicked ? " is-picked" : ""}`}
-                        >
-                          {isPicked ? (
-                            <>
-                              <Check size={13} /> 第 {pickOrder + 1} 镜
-                            </>
-                          ) : (
-                            "+ 选入镜头"
-                          )}
-                        </span>
-                      </button>
-                    </div>
-                    <div className="wizard-view-foot">
-                      <span>{view.label}</span>
-                      {parsed && station && (
-                        <Button
-                          size="small"
-                          type="text"
-                          icon={<Compass size={13} />}
-                          disabled={disabled}
-                          onClick={() =>
-                            setFraming({ shot: parsed, room: station.room })
-                          }
-                        >
-                          360° 自主取景
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <span className="optical-compass-ruler" aria-hidden="true">
+              ← 0° 正前 · 90° 右侧 · 180° 后方 · 270° 左侧 →
+            </span>
           </div>
 
-          {/* 底部 6 镜胶片排布轨 */}
-          <div className="wizard-filmstrip-panel">
+          {/* 四向实景光学镜头 */}
+          <div className="optical-views-grid">
+            {views.map((view) => {
+              const pickOrder = selected.indexOf(view.id);
+              const isPicked = pickOrder >= 0;
+              const parsed = readShot(view.id);
+              return (
+                <div
+                  key={view.id}
+                  className={`optical-view-card${isPicked ? " is-picked" : ""}`}
+                >
+                  <div className="optical-view-photo">
+                    <ShotThumb
+                      propertyId={property.id}
+                      id={view.id}
+                      url={view.url}
+                      alt={`${station?.room} ${view.label}`}
+                    />
+                    <button
+                      type="button"
+                      className="wizard-view-image-btn"
+                      disabled={disabled}
+                      onClick={() => toggleView(view.id)}
+                    >
+                      <span
+                        className={`optical-pick-badge${isPicked ? " is-picked" : ""}`}
+                      >
+                        {isPicked ? (
+                          <>
+                            <Check size={13} /> 第 {pickOrder + 1} 幕
+                          </>
+                        ) : (
+                          "+ 选入空槽"
+                        )}
+                      </span>
+                    </button>
+                  </div>
+                  <div className="optical-view-foot">
+                    <span>{view.label}</span>
+                    {parsed && station && (
+                      <button
+                        type="button"
+                        className="optical-framing-link"
+                        disabled={disabled}
+                        onClick={() =>
+                          setFraming({ shot: parsed, room: station.room })
+                        }
+                      >
+                        <Compass size={13} /> 360° 自主取景
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 底部 6 个初始电影分镜灯箱空槽 */}
+          <div className="optical-lightbox-strip">
             {previews.some(
               (p) => p.video !== preview.video || p.speed !== preview.speed,
             ) && (
-              <label>
-                试看搭配{" "}
+              <label style={{ color: "var(--muted)", fontSize: 13 }}>
+                试看画幅{" "}
                 <Select
+                  size="small"
                   value={preview.key}
                   onChange={setPreviewKey}
                   options={previews.map((p) => ({
@@ -532,15 +511,19 @@ export function StudioShotStep({
                 />
               </label>
             )}
-            <div className="wizard-filmstrip-head">
+            <div className="optical-lightbox-head">
               <div>
-                <strong>已选 6 镜胶片排布轨（{selected.length} / 6）</strong>
-                <span className="muted" style={{ marginLeft: 10 }}>
-                  成片将按第 1 镜至第 6 镜顺序横摇播放，第 1
-                  镜默认作为封面实景底图
+                <strong style={{ color: "var(--ink)" }}>
+                  电影分镜轨道
+                </strong>
+                <span style={{ color: "var(--accent)", marginLeft: 8, fontWeight: 600 }}>
+                  （当前已选 {selected.length} / 6 幕）
+                </span>
+                <span className="obsidian-muted" style={{ marginLeft: 10 }}>
+                  建议将采光最敞亮的客厅放入第 1 幕作为视频封面主视觉
                 </span>
               </div>
-              <Space wrap>
+              <Space size={8} wrap>
                 <Segmented
                   size="small"
                   value={ratio}
@@ -551,26 +534,34 @@ export function StudioShotStep({
                     { label: "16:9", value: "16:9" },
                   ]}
                 />
-                <Button
-                  size="small"
-                  icon={<Download size={13} />}
-                  loading={downloading}
-                  disabled={!selected.length}
-                  onClick={() => void download()}
-                >
-                  下载已选静图 ({selected.length})
-                </Button>
+                {selected.length > 0 && (
+                  <Button
+                    size="small"
+                    className="optical-glass-btn"
+                    icon={<Download size={13} />}
+                    loading={downloading}
+                    onClick={() => void download()}
+                  >
+                    存实景图发朋友圈 ({selected.length})
+                  </Button>
+                )}
               </Space>
             </div>
 
-            <div className="wizard-filmstrip-slots">
+            <div className="optical-slots-grid">
               {Array.from({ length: 6 }).map((_, slotIdx) => {
                 const shotId = selected[slotIdx];
+                const isCoverSlot = slotIdx === 0;
                 if (!shotId) {
                   return (
-                    <div key={slotIdx} className="wizard-film-slot is-empty">
-                      <span>第 {slotIdx + 1} 镜</span>
-                      <small>点击上方画面加入</small>
+                    <div
+                      key={slotIdx}
+                      className={`optical-empty-slot wizard-film-slot is-empty${isCoverSlot ? " is-cover-slot" : ""}`}
+                    >
+                      <strong>
+                        {isCoverSlot ? "第 1 幕 · 封面主镜" : `第 ${slotIdx + 1} 幕`}
+                      </strong>
+                      <small>空槽待点选</small>
                     </div>
                   );
                 }
@@ -579,16 +570,19 @@ export function StudioShotStep({
                   ? stationMap.get(parsed.stationId)
                   : undefined;
                 return (
-                  <div key={shotId} className="wizard-film-slot is-filled">
-                    <div className="wizard-film-thumb">
+                  <div
+                    key={shotId}
+                    className="optical-filled-slot wizard-film-slot is-filled"
+                  >
+                    <div className="optical-slot-thumb">
                       <ShotThumb
                         propertyId={property.id}
                         id={shotId}
                         url={viewUrlMap.get(shotId)}
                       />
-                      <span className="wizard-film-order">
+                      <span className="optical-slot-order">
                         #{slotIdx + 1}
-                        {slotIdx === 0 && " · 封面首镜"}
+                        {isCoverSlot && " · 封面主镜"}
                       </span>
                       <button
                         type="button"
@@ -603,12 +597,12 @@ export function StudioShotStep({
                         <Trash2 size={12} />
                       </button>
                     </div>
-                    <div className="wizard-film-meta">
+                    <div className="optical-slot-meta">
                       <strong title={st?.room}>
                         {st?.room || "实景"}
-                        {parsed?.framing === "custom" ? " · 自定义视角" : ""}
+                        {parsed?.framing === "custom" ? " · 自由构图" : ""}
                       </strong>
-                      <div className="wizard-film-actions">
+                      <div className="optical-slot-actions">
                         <button
                           type="button"
                           disabled={slotIdx === 0}

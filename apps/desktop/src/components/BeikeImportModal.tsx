@@ -17,6 +17,7 @@ import {
   Modal,
   Segmented,
   Select,
+  Switch,
   Tag,
 } from "antd";
 import { Search } from "lucide-react";
@@ -36,6 +37,7 @@ import {
   beikeHouseToPropertyInput,
   supplementBeikeProperty,
 } from "../lib/beike";
+import { savePropertyVrLink } from "./PropertyForm";
 import "./beike-import.css";
 
 type BeikeCliStatus = {
@@ -112,6 +114,7 @@ export function BeikeImportModal({
   const [selected, setSelected] = useState<string[]>([]);
   const [supplementId, setSupplementId] = useState<string>();
   const [pending, setPending] = useState<"search" | "import" | null>(null);
+  const [autoFetchVr, setAutoFetchVr] = useState(true);
   const byNumber = mode === "number";
   const browserQuery = byNumber && source === "browser" && !!window.desktop;
   const waitingForBrowser = browserQuery && pending === "search";
@@ -269,6 +272,7 @@ export function BeikeImportModal({
     try {
       const failedIds: string[] = [];
       const reasons: string[] = [];
+      const autoVrQueue: { prop: Property; city: string; number: string }[] = [];
       let duplicates = 0;
       for (const house of chosen) {
         if (!supplementId && existingByNumber.has(house.id)) {
@@ -314,6 +318,16 @@ export function BeikeImportModal({
                 `房源已保存，全景图暂未开始下载：${error instanceof Error ? error.message : "请在房源详情中重试"}`,
               );
             }
+          } else if (
+            window.desktop &&
+            autoFetchVr &&
+            /^\d+$/.test(house.id)
+          ) {
+            autoVrQueue.push({
+              prop: saved,
+              city: result.city,
+              number: house.id,
+            });
           }
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
@@ -350,6 +364,40 @@ export function BeikeImportModal({
           { queryKey: ["workspace"] },
           { cancelRefetch: false },
         );
+        if (autoVrQueue.length > 0) {
+          void (async () => {
+            for (const item of autoVrQueue) {
+              try {
+                const link =
+                  item.prop.details?.vrUrl ||
+                  (await readBeike("vr", {
+                    city: item.city,
+                    number: item.number,
+                  }));
+                if (!link) continue;
+                if (!item.prop.details?.vrUrl) {
+                  await savePropertyVrLink(item.prop, link, queryClient);
+                }
+                const job = await productionRequest<VrImportStatus>(
+                  "property-vr-import",
+                  {
+                    propertyId: item.prop.id,
+                    background: true,
+                    onlyIfMissing: true,
+                  },
+                );
+                const queryKey = ["property-vr-status", item.prop.id];
+                await queryClient.cancelQueries({ queryKey });
+                queryClient.setQueryData(queryKey, job);
+                await queryClient.invalidateQueries({
+                  queryKey: ["workspace"],
+                });
+              } catch {
+                // 单个房源后台获取 VR 失败时不阻塞其余房源，用户可在卡片上一键重试
+              }
+            }
+          })();
+        }
       }
     } finally {
       setPending(null);
@@ -721,6 +769,36 @@ export function BeikeImportModal({
             </p>
           )}
         </>
+      )}
+      {window.desktop && (
+        <div
+          style={{
+            marginTop: 14,
+            padding: "11px 14px",
+            borderRadius: 10,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            background: "color-mix(in srgb, var(--accent) 7%, var(--surface-subtle))",
+            border: "1px solid color-mix(in srgb, var(--accent) 22%, var(--line))",
+          }}
+        >
+          <div>
+            <strong style={{ fontSize: 13 }}>
+              导入后自动在后台下载全屋 3D 实景画面（推荐）
+            </strong>
+            <span className="muted" style={{ marginLeft: 8, fontSize: 13 }}>
+              省去手动进详情页下载，实景就绪即可开拍
+            </span>
+          </div>
+          <Switch
+            aria-label="导入后自动在后台下载全屋 3D 实景画面"
+            checked={autoFetchVr}
+            disabled={!!pending}
+            onChange={setAutoFetchVr}
+          />
+        </div>
       )}
     </Modal>
   );
