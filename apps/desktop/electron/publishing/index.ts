@@ -619,6 +619,7 @@ export function registerPublishing(
             loginStatus: "logged_out",
           });
           await browser.open(id, false, (code) => report?.("failed", code));
+          if (value.waitForLogin === true) await browser.waitForLogin(id);
           data = { id };
         } else if (method === "account.open") {
           if (value.purpose === "verification")
@@ -627,6 +628,8 @@ export function registerPublishing(
             await browser.open(accountId, value.purpose === "social", (code) =>
               report?.("failed", code),
             );
+          if (value.waitForLogin === true)
+            await browser.waitForLogin(accountId);
           data = await state();
         } else if (method === "channels.verification") {
           const record = publisher.active;
@@ -644,7 +647,11 @@ export function registerPublishing(
         } else if (method === "account.check" || method === "account.save") {
           data = await browser.check(
             accountId,
-            method === "account.save" ? "save" : "manual",
+            method === "account.save"
+              ? "save"
+              : value.purpose === "publish"
+                ? "configure"
+                : "manual",
           );
           if ((data as DouyinAccount).loginStatus === "logged_in")
             queue.accountReady(requestIdentity, accountId);

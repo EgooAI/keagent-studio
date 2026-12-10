@@ -46,6 +46,11 @@ import {
   type DouyinPublishRecord,
 } from "@keagent/shared-types";
 import { ChannelsCopyFields } from "../components/ChannelsCopyFields";
+import {
+  PublishAccountField,
+  usePublishLoginChecks,
+  verifiedAccount,
+} from "../components/PublishAccountField";
 import { PageHeader } from "../components/common";
 import PublishExecutionSteps from "../components/PublishExecutionSteps";
 import DouyinVerificationNotice from "../components/DouyinVerificationNotice";
@@ -197,10 +202,6 @@ function ArtifactPublishDetail({
     queryKey: artifactKey,
     queryFn: () => artifactExchange.getArtifact(artifactId),
   });
-  const accounts = useQuery({
-    queryKey: ["douyin", "accounts"],
-    queryFn: douyinApi.accounts,
-  });
   const [recordsPlatform, setRecordsPlatform] = useState(defaultPlatform);
   const [recordOffset, setRecordOffset] = useState(0);
   const [detailTab, setDetailTab] = useState<"preview" | "records">(() =>
@@ -236,6 +237,7 @@ function ArtifactPublishDetail({
   const [shortTitle, setShortTitle] = useState<string>();
   const [configurationRevision, setConfigurationRevision] = useState<number>();
   const configuring = configurationRevision !== undefined;
+  const [loginSession, setLoginSession] = useState("");
   const [dirty, setDirty] = useState(false);
   const blocker = useBlocker(dirty);
   const returnFocus = useRef<HTMLButtonElement>(null);
@@ -394,19 +396,15 @@ function ArtifactPublishDetail({
           : "确认定时发布"
         : `立即发布到${platformName}`;
   const deviceId = desktop.data?.deviceId;
-  const publishingAccounts = (target: PublishPlatform) =>
-    (accounts.data?.items ?? []).filter(
-      (account) =>
-        (account.platform ?? "douyin") === target &&
-        !account.unboundAt &&
-        account.deviceId === deviceId,
-    );
-  const accountReady = pendingPlatforms.every((p) =>
-    publishingAccounts(p).some(
-      (account) =>
-        account.id === values?.accountIds?.[p] &&
-        account.loginStatus === "logged_in",
-    ),
+  const loginCheck = usePublishLoginChecks(
+    configuring ? pendingPlatforms : [],
+    loginSession,
+    deviceId,
+  );
+  const accountReady = pendingPlatforms.every(
+    (p) =>
+      !!values?.accountIds?.[p] &&
+      verifiedAccount(loginCheck(p))?.id === values.accountIds[p],
   );
   const local =
     !!deviceId &&
@@ -510,16 +508,8 @@ function ArtifactPublishDetail({
   }
   function openPublishConfiguration(targetRevision: number) {
     if (!current) return;
-    const hasLoggedInDouyin = publishingAccounts("douyin").some(
-      (acc) => acc.loginStatus === "logged_in",
-    );
-    const targetPlat: PublishPlatform =
-      !enableDouyin && !(defaultPlatform === "douyin" && hasLoggedInDouyin)
-        ? "channels"
-        : defaultPlatform;
-    const loggedInTarget = publishingAccounts(targetPlat).filter(
-      (acc) => acc.loginStatus === "logged_in",
-    );
+    const targetPlat = defaultPlatform;
+    setLoginSession(crypto.randomUUID());
     attempts.current.clear();
     setSubmitted([]);
     form.resetFields();
@@ -528,9 +518,7 @@ function ArtifactPublishDetail({
       title: current.content.title,
       description: current.content.script,
       hashtags: [],
-      ...(loggedInTarget.length === 1
-        ? { accountIds: { [targetPlat]: loggedInTarget[0].id } }
-        : {}),
+      accountIds: {},
     });
     setError(undefined);
     setConfigurationRevision(targetRevision);
@@ -1506,6 +1494,7 @@ function ArtifactPublishDetail({
                   <div key={target}>
                     <Form.Item
                       name={["accountIds", target]}
+                      preserve={false}
                       label={
                         dual
                           ? publishPlatformLabels[target] + "账号"
@@ -1519,29 +1508,13 @@ function ArtifactPublishDetail({
                         },
                       ]}
                     >
-                      <Select
-                        placeholder={
-                          "选择当前设备的" +
-                          publishPlatformLabels[target] +
-                          "账号"
-                        }
+                      <PublishAccountField
+                        key={loginSession}
+                        platform={target}
+                        check={loginCheck(target)}
                         disabled={busy || !pendingPlatforms.includes(target)}
-                        options={publishingAccounts(target).map((account) => ({
-                          value: account.id,
-                          disabled: account.loginStatus !== "logged_in",
-                          label:
-                            account.name +
-                            (account.loginStatus !== "logged_in"
-                              ? "（需登录）"
-                              : ""),
-                        }))}
                       />
                     </Form.Item>
-                    <p className="publish-config-account-link">
-                      <Link to="/settings/platforms">
-                        添加或重新登录{publishPlatformLabels[target]}账号
-                      </Link>
-                    </p>
                   </div>
                 ))}
                 <Form.Item name="timing" label="发布时间">

@@ -317,6 +317,8 @@ test("投递队列与记录点击「重新发布 / 核对结果」及待发片�
     const deviceId = "dev-1";
     const channelsAccId = "c".repeat(32);
     const douyinAccId = "d".repeat(32);
+    let channelsLoggedIn = false;
+    let douyinChecks = 0;
     const artChannelsId = "1".repeat(32);
     const artDouyinId = "2".repeat(32);
     const artReadyId = "3".repeat(32);
@@ -586,7 +588,44 @@ test("投递队列与记录点击「重新发布 / 核对结果」及待发片�
       },
       publishing: {
         subscribe: () => () => {},
-        request: async (method: string) => {
+        request: async (
+          method: string,
+          input?: { accountId?: string; waitForLogin?: boolean },
+        ) => {
+          if (method === "account.check") {
+            const channels = input?.accountId === channelsAccId;
+            if (!channels && ++douyinChecks === 1)
+              return {
+                ok: false,
+                error: {
+                  code: "NETWORK_ERROR",
+                  message: "连接平台失败，请重试",
+                },
+              };
+            if (channels && !channelsLoggedIn)
+              await new Promise<void>((resolve) =>
+                window.addEventListener("finish-login-check", () => resolve(), {
+                  once: true,
+                }),
+              );
+            return {
+              ok: true,
+              data: {
+                id: input?.accountId,
+                name: channels ? "已核验的视频号" : "已核验的抖音号",
+                loginStatus:
+                  channels && !channelsLoggedIn ? "expired" : "logged_in",
+              },
+            };
+          }
+          if (
+            method === "account.open" &&
+            input?.accountId === channelsAccId &&
+            input.waitForLogin
+          ) {
+            channelsLoggedIn = true;
+            return { ok: true, data: {} };
+          }
           if (method === "state") {
             return {
               ok: true,
@@ -637,6 +676,34 @@ test("投递队列与记录点击「重新发布 / 核对结果」及待发片�
   ).toHaveCount(0);
   const configDialog = page.getByRole("dialog", { name: "配置发布" });
   await expect(configDialog).toBeVisible();
+  const accountSelect = configDialog.getByRole("combobox", {
+    name: "发布账号",
+  });
+  const submit = configDialog.getByRole("button", {
+    name: "立即发布到微信视频号",
+  });
+  await expect(accountSelect).toBeDisabled();
+  await expect(submit).toBeDisabled();
+  const body = configDialog.getByLabel("补充正文");
+  const originalBody = await body.inputValue();
+  await body.fill("检查期间编辑的正文");
+  await expect(configDialog.getByText("正在检查登录状态…")).toBeVisible();
+  await expect(async () => {
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("finish-login-check")),
+    );
+    await expect(
+      configDialog.getByRole("button", { name: "去微信扫码登录" }),
+    ).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await expect(accountSelect).toBeDisabled();
+  await configDialog.getByRole("button", { name: "去微信扫码登录" }).click();
+  await expect(accountSelect).toBeEnabled();
+  await expect(body).toHaveValue("检查期间编辑的正文");
+  await expect(submit).toBeDisabled();
+  await accountSelect.click();
+  await page.getByText("已核验的视频号", { exact: true }).last().click();
+  await body.fill(originalBody);
   await expect(
     configDialog.getByRole("button", { name: "立即发布到微信视频号" }),
   ).toBeEnabled();
@@ -672,10 +739,23 @@ test("投递队列与记录点击「重新发布 / 核对结果」及待发片�
     .filter({ hasText: "梵悦108" });
   await douyinRow.getByRole("button", { name: "重新发布" }).click();
   await expect(configDialog).toBeVisible();
+  await expect(accountSelect).toBeDisabled();
+  await expect(
+    configDialog.getByRole("button", { name: "去登录抖音" }),
+  ).toHaveCount(0);
+  await configDialog.getByRole("button", { name: "重新检查" }).click();
+  await expect(async () => {
+    await accountSelect.click();
+    await page
+      .getByText("已核验的抖音号", { exact: true })
+      .last()
+      .click({ timeout: 1000 });
+  }).toPass();
   await expect(
     configDialog.getByRole("button", { name: "立即发布到抖音" }),
   ).toBeEnabled();
   await configDialog.getByRole("button", { name: /取\s*消/ }).click();
+  await page.getByRole("button", { name: "放弃修改", exact: true }).click();
   await detailDrawer.getByRole("button", { name: "关闭", exact: true }).click();
 
   // 3. 点击「核对结果」直接进入成片详情的「发布记录」页签

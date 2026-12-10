@@ -41,7 +41,8 @@ import type { ProfileKey } from "./runtime/browser/contracts";
 import type { ExecutionStepReporter } from "./runtime/task-executor/execution-log";
 
 type AccountCheckReason =
-  "background" | "manual" | "save" | "publish" | "queue";
+  "background" | "manual" | "configure" | "save" | "publish" | "queue";
+const PUBLISH_LOGIN_TTL_MS = 3 * 60_000;
 
 export class DouyinBrowser {
   private profiles: ProfileManager;
@@ -69,6 +70,15 @@ export class DouyinBrowser {
     }
   >();
   private pendingLogins = new Map<string, Promise<void>>();
+  private recentPublishLogins = new Map<
+    string,
+    {
+      identity: PublishingIdentity;
+      platform: SocialPlatform;
+      platformUserId: string;
+      checkedAt: number;
+    }
+  >();
   private qr?: {
     expiresAt: number;
     accountId: string;
@@ -115,6 +125,7 @@ export class DouyinBrowser {
     return (expiresAt?: number) => {
       if (expiresAt) {
         if (signal.aborted) return;
+        this.recentPublishLogins.delete(accountId);
         notifiedAt = expiresAt;
         this.verificationWaits.set(accountId, {
           expiresAt,
@@ -335,6 +346,7 @@ export class DouyinBrowser {
     const account = await this.owned(accountId);
     signal.throwIfAborted();
     if (!social || account.platform === "channels") {
+      this.recentPublishLogins.delete(accountId);
       const identity = await this.identity();
       signal.throwIfAborted();
       const existing = this.chromeWindows.get(accountId);
@@ -371,6 +383,10 @@ export class DouyinBrowser {
       await view.openOrReusePage(DOUYIN_LOGIN_CONFIG.homeUrl);
       this.changed();
     });
+  }
+  async waitForLogin(accountId: string) {
+    const window = this.chromeWindows.get(accountId);
+    if (window?.action === "login") await window.done;
   }
   private chromeWindow(
     action: "login" | "manage",
@@ -596,12 +612,33 @@ export class DouyinBrowser {
     for (const [id, entry] of this.views)
       entry.view.setVisible(visible && id === accountId);
   }
-  check(
+  async check(
     accountId: string,
     reason: AccountCheckReason = "background",
     signal?: AbortSignal,
   ): Promise<DouyinAccount> {
-    const manual = reason === "manual" || reason === "save";
+    if (
+      (reason === "configure" || reason === "queue") &&
+      this.recentPublishLogins.has(accountId)
+    ) {
+      const account = await this.owned(accountId);
+      const identity = await this.identity();
+      signal?.throwIfAborted();
+      const recent = this.recentPublishLogins.get(accountId);
+      if (
+        recent &&
+        !this.chromeWindows.has(accountId) &&
+        samePublisher(recent.identity, identity) &&
+        recent.platform === (account.platform ?? "douyin") &&
+        recent.platformUserId === account.platformUserId &&
+        account.loginStatus === "logged_in"
+      ) {
+        const age = Date.now() - recent.checkedAt;
+        if (age >= 0 && age < PUBLISH_LOGIN_TTL_MS) return account;
+      }
+    }
+    const manual =
+      reason === "manual" || reason === "save" || reason === "configure";
     const publishing = reason === "publish" || reason === "queue";
     const controller = new AbortController();
     const checkSignal = signal
@@ -631,6 +668,7 @@ export class DouyinBrowser {
     const identity = await this.identity();
     if (
       account.platform === "channels" ||
+      reason === "configure" ||
       reason === "manual" ||
       reason === "queue" ||
       reason === "publish"
@@ -645,6 +683,7 @@ export class DouyinBrowser {
         );
       }
       const profile = this.profileFor(identity, accountId);
+      this.recentPublishLogins.delete(accountId);
       const result = await this.chrome(
         {
           action: "check",
@@ -765,6 +804,18 @@ export class DouyinBrowser {
         this.require(accountId).view.markSaved();
       } else this.loginError = undefined;
       if (social || platform === "channels") this.profiles.save(profile);
+      if (
+        !social &&
+        saved.loginStatus === "logged_in" &&
+        saved.platformUserId
+      ) {
+        this.recentPublishLogins.set(accountId, {
+          identity: expected,
+          platform,
+          platformUserId: saved.platformUserId,
+          checkedAt: Date.now(),
+        });
+      }
     }
     this.changed();
     return saved;
@@ -831,6 +882,7 @@ export class DouyinBrowser {
     });
   }
   async unbind(accountId: string): Promise<void> {
+    this.recentPublishLogins.delete(accountId);
     return this.run(accountId, true, async () => {
       const identity = await this.identity();
       const account = await this.owned(accountId);
@@ -969,6 +1021,16 @@ export class DouyinBrowser {
             if (currentStep)
               steps.record("completed", currentStep, currentStep);
           } catch (error) {
+            if (
+              error instanceof PublishingError &&
+              [
+                "LOGIN_REQUIRED",
+                "VERIFICATION_REQUIRED",
+                "ACCOUNT_CHANGED",
+                "ACCOUNT_MISMATCH",
+              ].includes(error.code)
+            )
+              this.recentPublishLogins.delete(accountId);
             if (currentStep)
               steps.record("failed", currentStep, currentStep, {
                 error,
@@ -1168,6 +1230,7 @@ export class DouyinBrowser {
     for (const job of this.chromeWindows.values()) job.controller.abort();
     this.chromeWindows.clear();
     this.pendingLogins.clear();
+    this.recentPublishLogins.clear();
     this.verificationWaits.clear();
     this.lifetime.abort(new PublishingError("INTERRUPTED", "浏览器执行已中断"));
     this.lifetime = new AbortController();

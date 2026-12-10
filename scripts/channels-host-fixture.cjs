@@ -1,5 +1,5 @@
 // Exercise the real main-process and preload entry points without using a WeChat account.
-const { app, BrowserWindow, session } = require("electron");
+const { app, BrowserWindow, ipcMain, session } = require("electron");
 const assert = require("node:assert/strict");
 const { mkdir, readFile, writeFile } = require("node:fs/promises");
 const path = require("node:path");
@@ -13,6 +13,9 @@ app.setPath("userData", root);
 
 async function main() {
   await app.whenReady();
+  ipcMain.on("keagent-sentry:config", (event) => {
+    event.returnValue = { enabled: false };
+  });
   const host = "https://host.example";
   const window = new BrowserWindow({
     show: false,
@@ -212,6 +215,64 @@ async function main() {
     assert.equal(changed.ok, false);
     assert.equal(changed.error.code, "ACCOUNT_CHANGED");
     currentId = accounts.get(id).platformUserId;
+
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    const checkForPublish = () =>
+      ipc("account.check", { accountId: id, purpose: "publish" });
+    const checkCount = () =>
+      calls.filter((action) => action === "check").length;
+    try {
+      const before = checkCount();
+      await checkForPublish();
+      assert.equal(
+        checkCount(),
+        before + 1,
+        "a failed account check must invalidate the previous success",
+      );
+      now += 179_999;
+      await checkForPublish();
+      assert.equal(
+        checkCount(),
+        before + 1,
+        "repeat publish must reuse the verified login",
+      );
+      now += 1;
+      await checkForPublish();
+      assert.equal(
+        checkCount(),
+        before + 2,
+        "a cache hit must not extend the three minute window",
+      );
+      accounts.get(id).loginStatus = "expired";
+      await checkForPublish();
+      assert.equal(
+        checkCount(),
+        before + 3,
+        "a known logout must trigger a fresh check",
+      );
+      const douyinId = "d".repeat(32);
+      accounts.set(douyinId, {
+        ...accounts.get(id),
+        id: douyinId,
+        platform: "douyin",
+      });
+      await ipc("account.check", { accountId: douyinId, purpose: "publish" });
+      assert.equal(
+        checkCount(),
+        before + 4,
+        "the other platform needs its own login check",
+      );
+      await checkForPublish();
+      assert.equal(
+        checkCount(),
+        before + 4,
+        "both platforms keep independent results",
+      );
+    } finally {
+      Date.now = realNow;
+    }
 
     const requestKey = "test-request";
     let submissions = 0;

@@ -47,7 +47,6 @@ import {
   formatDouyinSchedule,
   validateDouyinInput,
   type ArtifactReviewState,
-  type DouyinAccount,
   type DouyinBatchInput,
   type DouyinQueue,
   type DouyinQueueEntry,
@@ -67,6 +66,11 @@ import {
 } from "../lib/douyin";
 import { PageHeader, formatDate } from "./common";
 import { ChannelsCopyFields } from "./ChannelsCopyFields";
+import {
+  PublishAccountField,
+  usePublishLoginChecks,
+  verifiedAccount,
+} from "./PublishAccountField";
 import {
   ProductionQueuePanel,
   useProductionSummary,
@@ -1926,9 +1930,7 @@ export function PublishWorkbench({
       {!!batchRows.length && (
         <PublishBatch
           rows={batchRows}
-          accounts={localAccounts.filter(
-            (a) => (a.platform ?? "douyin") === platform,
-          )}
+          deviceId={desktop.data?.deviceId}
           platform={platform}
           onClose={() => setBatchRows([])}
           onQueued={(updated) => {
@@ -1976,24 +1978,22 @@ function BatchChannelsCover({ artifactId }: { artifactId: string }) {
 function PublishBatch({
   platform,
   rows,
-  accounts,
+  deviceId,
   onClose,
   onQueued,
 }: {
   platform: PublishPlatform;
   rows: DouyinWorkspaceRow[];
-  accounts: DouyinAccount[];
+  deviceId?: string;
   onClose: () => void;
   onQueued: (result: DouyinQueue) => void;
 }) {
   const owner = useContext(OwnerContext);
   const pricing = useQuery(creditPricingQuery);
-  const eligible = accounts.filter(
-    (account) => account.loginStatus === "logged_in",
-  );
-  const [accountId, setAccount] = useState(
-    eligible.length === 1 ? eligible[0].id : undefined,
-  );
+  const [session] = useState(() => crypto.randomUUID());
+  const check = usePublishLoginChecks([platform], session, deviceId)(platform);
+  const [accountId, setAccount] = useState<string>();
+  const accountReady = !!accountId && verifiedAccount(check)?.id === accountId;
   type CopyEdit = Partial<
     Pick<DouyinQueueEntry, "title" | "description" | "hashtags" | "shortTitle">
   >;
@@ -2045,6 +2045,7 @@ function PublishBatch({
   async function enqueue() {
     if (
       !accountId ||
+      !accountReady ||
       !entries.length ||
       issues.some(Boolean) ||
       submitting.current
@@ -2094,10 +2095,7 @@ function PublishBatch({
       okText={"确认发布 " + rows.length + " 条"}
       confirmLoading={busy}
       okButtonProps={{
-        disabled:
-          !eligible.some((account) => account.id === accountId) ||
-          !entries.length ||
-          issues.some(Boolean),
+        disabled: !accountReady || !entries.length || issues.some(Boolean),
       }}
       onOk={() => void enqueue()}
       styles={{ body: { maxHeight: "63vh", overflowY: "auto" } }}
@@ -2120,23 +2118,15 @@ function PublishBatch({
       </p>
       <div className="publish-batch-account">
         <label htmlFor="publish-batch-account-id">发布账号</label>
-        <Select
+        <PublishAccountField
           id="publish-batch-account-id"
           aria-label="批次发布账号"
-          placeholder={`选择已登录的本机${publishPlatformLabels[platform]}账号`}
+          platform={platform}
+          check={check}
           value={accountId}
           disabled={busy}
           onChange={setAccount}
-          options={eligible.map((account) => ({
-            value: account.id,
-            label: account.name,
-          }))}
         />
-        {!eligible.length && (
-          <Link to="/settings/platforms">
-            登录{publishPlatformLabels[platform]}账号
-          </Link>
-        )}
       </div>
       {(error || query.error) && (
         <Alert
