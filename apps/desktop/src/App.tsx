@@ -1,6 +1,14 @@
 import { OwnerContext } from "./lib/owner";
 import { useDouyinDesktop } from "./lib/douyin";
-import { lazy, memo, Suspense, useEffect, useContext, useRef } from "react";
+import {
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useContext,
+  useRef,
+  type ReactNode,
+} from "react";
 import {
   Link,
   NavLink,
@@ -39,6 +47,7 @@ import { creditSummaryQuery } from "./lib/creditSummary";
 import { useDesktopEventBridge, useSseHealthy } from "./lib/desktopEvents";
 import { useExperimentalFeatures } from "./lib/experimentalFeatures";
 import { useWorkspace } from "./lib/workspace";
+import { DesktopBoundary } from "./DesktopBoundary";
 import DouyinBrowserWorkspace from "./components/DouyinBrowserWorkspace";
 import ChannelsVerification from "./components/ChannelsVerification";
 import { DesktopDouyinVerificationNotice } from "./components/DouyinVerificationNotice";
@@ -293,6 +302,32 @@ const SidebarCreditsRow = memo(function SidebarCreditsRow() {
     </NavLink>
   );
 });
+
+function WorkspacePage({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  return (
+    <DesktopBoundary
+      resetKey={location.pathname + location.search}
+      fallback={
+        <Alert
+          type="error"
+          showIcon
+          title="当前页面暂时无法显示"
+          description="可以重新加载当前页，也可以从左侧打开其他页面。"
+          action={
+            <Button onClick={() => window.location.reload()}>
+              重新加载当前页
+            </Button>
+          }
+        />
+      }
+    >
+      <Suspense fallback={<Skeleton active paragraph={{ rows: 10 }} />}>
+        {children}
+      </Suspense>
+    </DesktopBoundary>
+  );
+}
 
 export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
   const { data, error, isPending } = useWorkspace();
@@ -583,7 +618,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
           ) : isPending ? (
             <Skeleton active paragraph={{ rows: 12 }} />
           ) : (
-            <Suspense fallback={<Skeleton active paragraph={{ rows: 10 }} />}>
+            <WorkspacePage>
               <Routes>
                 <Route index element={<Navigate to="/dashboard" replace />} />
                 <Route path="/dashboard" element={<DashboardPage />} />
@@ -715,7 +750,7 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
                   }
                 />
               </Routes>
-            </Suspense>
+            </WorkspacePage>
           )}
           <footer className="app-footer">
             <span>温度家</span>

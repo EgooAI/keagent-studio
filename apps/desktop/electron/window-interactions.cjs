@@ -1,3 +1,54 @@
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+function loadWorkspace(window, entry, onError) {
+  const contents = window.webContents;
+  const entryUrl = new URL(entry);
+  const recovery = pathToFileURL(
+    path.join(__dirname, "workspace-unavailable.html"),
+  ).href;
+  let retryUrl = entryUrl.href;
+  function isWorkspace(url) {
+    return url.protocol === entryUrl.protocol && url.host === entryUrl.host;
+  }
+  function load(url) {
+    void window.loadURL(url).catch((error) => {
+      // Main document failures are handled by did-fail-load below.
+      if (
+        url === recovery &&
+        !window.isDestroyed() &&
+        error.code !== "ERR_ABORTED"
+      )
+        onError(error);
+    });
+  }
+  contents.on("will-navigate", (event, url) => {
+    if (contents.getURL() === recovery && url === recovery + "?retry") {
+      event.preventDefault();
+      load(retryUrl);
+    } else if (!isWorkspace(new URL(url))) {
+      event.preventDefault();
+    }
+  });
+  function unavailable(url) {
+    if (
+      !URL.canParse(url) ||
+      !isWorkspace(new URL(url)) ||
+      window.isDestroyed()
+    )
+      return;
+    retryUrl = url;
+    load(recovery);
+  }
+  contents.on("did-fail-load", (_event, code, _reason, url, mainFrame) => {
+    if (mainFrame && code !== -3) unavailable(url);
+  });
+  contents.on("did-navigate", (_event, url, status) => {
+    if (status >= 400) unavailable(url);
+  });
+  load(entry);
+}
+
 // Recovery always requires an explicit user choice. Duplicate crash notifications share one prompt.
 function watchRenderer(window, dialog, isQuitting, lifecycle) {
   let pending = false,
@@ -71,4 +122,10 @@ function externalHttpUrl(rawUrl) {
     throw new Error("仅支持打开网页链接");
   return parsed.toString();
 }
-module.exports = { watchRenderer, editMenu, drainTasks, externalHttpUrl };
+module.exports = {
+  loadWorkspace,
+  watchRenderer,
+  editMenu,
+  drainTasks,
+  externalHttpUrl,
+};

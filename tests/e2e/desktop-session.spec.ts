@@ -73,6 +73,28 @@ test("渲染异常提供三个恢复入口", async ({ page }) => {
   await expect(page.locator(".diagnostics-page")).toBeVisible();
 });
 
+test("声音与片头页面加载失败后仍可切换页面，恢复后可重试原页面", async ({
+  page,
+}) => {
+  await page.route("**/pages/StyleHubPage.tsx*", (route) => route.abort());
+  await openDesktop(page);
+  const style = page.getByRole("link", { name: "声音与片头", exact: true });
+  await style.click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "当前页面暂时无法显示" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "房源画册", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "房源画册" })).toBeVisible();
+  await style.click();
+  await page.unroute("**/pages/StyleHubPage.tsx*");
+  await page.getByRole("button", { name: "重新加载当前页" }).click();
+  await expect(page.getByRole("heading", { name: "声音与片头" })).toBeVisible();
+  // The test bridge returns incomplete voice and pricing data. Their failures stay local.
+  await expect(page.getByText("无法加载音色", { exact: true })).toBeVisible();
+  await expect(page.getByText("暂时无法获取复刻价格")).toBeVisible();
+  await expect(page.getByRole("button", { name: "刷新列表" })).toBeVisible();
+});
+
 test("Windows 标题栏在首次挂载和切换主题时同步更新", async ({ page }) => {
   await openDesktop(page);
   await expect(page.locator("html")).toHaveAttribute(

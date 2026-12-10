@@ -36,8 +36,10 @@ if (
 const files = [
   "apps/desktop/dist",
   "apps/desktop/electron/main.cjs",
+  "apps/desktop/electron/stdio.cjs",
   "apps/desktop/electron/media-protocol.cjs",
   "apps/desktop/electron/window-interactions.cjs",
+  "apps/desktop/electron/workspace-unavailable.html",
   "apps/desktop/electron/auth.cjs",
   "apps/desktop/electron/sse-client.cjs",
   "apps/desktop/electron/event-bus.cjs",

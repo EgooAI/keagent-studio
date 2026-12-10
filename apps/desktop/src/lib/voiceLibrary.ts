@@ -5,7 +5,15 @@ import type { VoiceLibrary, VoiceUpload } from "@keagent/shared-types";
 export function useVoiceLibrary() {
   return useQuery({
     queryKey: ["personal-voices"],
-    queryFn: () => authRequest<VoiceLibrary>("voice.list"),
+    queryFn: async () => {
+      const library = await authRequest<VoiceLibrary>("voice.list");
+      if (
+        !Array.isArray(library?.voices) ||
+        (library.publicVoices != null && !Array.isArray(library.publicVoices))
+      )
+        throw new Error("音色列表暂时无法读取，请刷新列表重试。");
+      return library;
+    },
     enabled: isLive,
     retry: false,
     refetchInterval: 10000,

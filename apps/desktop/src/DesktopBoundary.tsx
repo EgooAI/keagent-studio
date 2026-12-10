@@ -49,7 +49,7 @@ export function DesktopRecovery() {
   return <DesktopRecoveryView />;
 }
 export class DesktopBoundary extends Component<
-  { children: ReactNode },
+  { children: ReactNode; resetKey?: string; fallback?: ReactNode },
   { failed: boolean }
 > {
   state = { failed: false };
@@ -59,7 +59,13 @@ export class DesktopBoundary extends Component<
   componentDidCatch(error: Error, info: ErrorInfo) {
     captureReactBoundaryError(error, info.componentStack);
   }
+  componentDidUpdate(previous: Readonly<typeof this.props>) {
+    if (this.state.failed && previous.resetKey !== this.props.resetKey)
+      this.setState({ failed: false });
+  }
   render() {
-    return this.state.failed ? <DesktopRecoveryView /> : this.props.children;
+    return this.state.failed
+      ? (this.props.fallback ?? <DesktopRecoveryView />)
+      : this.props.children;
   }
 }

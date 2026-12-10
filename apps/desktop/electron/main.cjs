@@ -1,3 +1,4 @@
+require("./stdio.cjs");
 const {
   app,
   BrowserWindow,
@@ -16,6 +17,7 @@ const { pathToFileURL } = require("node:url");
 const { previewMediaResponse } = require("./media-protocol.cjs");
 const sentry = require("./sentry.cjs");
 const {
+  loadWorkspace,
   watchRenderer,
   editMenu,
   drainTasks,
@@ -486,16 +488,6 @@ function createWindow() {
   }
   returnWindowSetup(window);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  window.webContents.on("will-navigate", (event, url) => {
-    const target = new URL(url);
-    const current = new URL(window.webContents.getURL());
-    if (
-      target.protocol !== current.protocol ||
-      target.hostname !== current.hostname ||
-      target.port !== current.port
-    )
-      event.preventDefault();
-  });
   window.webContents.on("will-prevent-unload", (event) => {
     showMainWindow();
     const choice = dialog.showMessageBoxSync(window, {
@@ -509,9 +501,6 @@ function createWindow() {
     if (choice === 1) event.preventDefault();
     else updates.cancelClose();
   });
-  if (app.isPackaged || process.argv.includes("--built"))
-    window.loadURL("keagent://app/index.html");
-  else window.loadURL(devOrigin);
   if (process.argv.includes("--smoke-test")) {
     window.webContents.once("did-finish-load", async () => {
       try {
@@ -569,6 +558,20 @@ function createWindow() {
     window.webContents.once("did-fail-load", () => app.exit(1));
     setTimeout(() => app.exit(1), 30000).unref();
   }
+  const entry =
+    app.isPackaged || process.argv.includes("--built")
+      ? "keagent://app/index.html"
+      : devOrigin;
+  loadWorkspace(window, entry, (error) => {
+    sentry.captureDesktopException(error, {
+      component: "desktop",
+      stage: "workspace-load",
+    });
+    dialog.showErrorBox(
+      productName,
+      "无法打开工作台恢复页面，请重新启动温度家。",
+    );
+  });
 }
 
 app.whenReady().then(() => {

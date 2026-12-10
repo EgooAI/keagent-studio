@@ -40,7 +40,16 @@ export const creditSummaryQuery = queryOptions({
 
 export const creditPricingQuery = queryOptions({
   queryKey: ["credit-pricing"],
-  queryFn: () => authRequest<CreditPricing>("credits.pricing"),
+  queryFn: async () => {
+    const pricing = await authRequest<CreditPricing>("credits.pricing");
+    if (
+      !pricing?.prices ||
+      typeof pricing.prices !== "object" ||
+      Array.isArray(pricing.prices)
+    )
+      throw new Error("暂时无法读取积分价格，请稍后重试。");
+    return pricing;
+  },
   retry: false,
   staleTime: 60_000,
 });
