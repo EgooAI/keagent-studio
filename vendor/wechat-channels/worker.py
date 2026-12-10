@@ -70,6 +70,32 @@ class AccountPage:
 
 
 class ChromeVideo(TencentVideo):
+    async def prepare_video_for_publish(self, page):
+        await self.wait_for_realtime_verification(page)
+        editor = page.locator("div.input-editor")
+        for _ in range(4):
+            try:
+                await editor.click(timeout=5000)
+                break
+            except Exception:
+                await self._dismiss_switch_account_dialog(page)
+                await page.wait_for_timeout(500)
+        else:
+            await editor.click(timeout=8000)
+
+        await page.keyboard.type(self.title)
+        if self.desc.strip():
+            await self.fill_description(page)
+
+        tags = [tag.removeprefix("#") for tag in (self.tags or [])
+                if isinstance(tag, str) and tag.removeprefix("#")]
+        if tags:
+            await page.keyboard.press("Enter")
+            for tag in tags:
+                await page.keyboard.type("#" + tag)
+                await page.keyboard.press("Space")
+            tencent_logger.info(f"成功添加话题：{len(tags)}")
+
     async def apply_original_statement(self, page):
         """Leave the video label as supplied by the Channels publish form."""
         return None
@@ -234,7 +260,7 @@ async def upload(page, job, commands):
     uploader = ChromeVideo(
         title=data["title"],
         short_title=short_title,
-        tags=[tag.removeprefix("#") for tag in data["hashtags"]],
+        tags=data["hashtags"],
         desc=data["description"],
         file_path=job["videoPath"],
         thumbnail_path=job.get("coverPath"),

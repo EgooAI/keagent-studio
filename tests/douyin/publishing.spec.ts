@@ -41,7 +41,9 @@ test("AI 获客 opens the observation form and renders a controlled desktop resu
     .getByLabel("标准视频链接")
     .fill("https://www.douyin.com/video/12345");
   await page.getByRole("button", { name: "打开并核验作品" }).click();
-  await expect(page.getByText("暂无评论", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByText("暂无评论", { exact: true }).first(),
+  ).toBeVisible();
   await expect(
     page.getByText("夹具作者", { exact: false }).first(),
   ).toBeVisible();
@@ -703,7 +705,7 @@ test("微信视频号默认发布，验证定时整点并显示无公开链接�
   await config.getByText("预览发布文案", { exact: true }).click();
   await expect(config.locator(".channels-copy-preview > div")).toHaveJSProperty(
     "textContent",
-    title + "\n#两居 \n客厅朝南。",
+    title + "\n客厅朝南。\n#两居 ",
   );
   await config.getByText("定时发布", { exact: true }).click();
   const targetDate = new Date(Date.now() + (48 + 8) * 3600_000)

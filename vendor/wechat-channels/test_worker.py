@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import worker
 
@@ -107,6 +107,59 @@ class BrowserSelectionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(worker.JobError) as raised:
             worker.bundled_binary()
         self.assertEqual(raised.exception.code, "BROWSER_COMPONENT_UNAVAILABLE")
+
+
+class PublishCopyTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.video = worker.ChromeVideo("首行", "file.mp4", [], 0, "unused")
+        self.video.wait_for_realtime_verification = AsyncMock()
+        self.video._dismiss_switch_account_dialog = AsyncMock()
+        self.page = Mock()
+        self.page.keyboard = AsyncMock()
+        self.page.locator.return_value.click = AsyncMock()
+        self.page.wait_for_timeout = AsyncMock()
+
+    async def test_description_precedes_native_topics(self):
+        self.video.desc = " 补充正文 "
+        self.video.tags = ["#话题1", "", None, "话题2"]
+        await self.video.prepare_video_for_publish(self.page)
+        self.assertEqual(self.page.keyboard.mock_calls, [
+            call.type("首行"), call.press("Enter"), call.type(" 补充正文 "), call.press("Enter"),
+            call.type("#话题1"), call.press("Space"), call.type("#话题2"), call.press("Space"),
+        ])
+
+    async def test_topics_follow_title_when_description_is_blank(self):
+        self.video.tags = ["话题1"]
+        for desc in ("", "   "):
+            with self.subTest(desc=desc):
+                self.video.desc = desc
+                self.page.keyboard.reset_mock()
+                await self.video.prepare_video_for_publish(self.page)
+                self.assertEqual(self.page.keyboard.mock_calls, [
+                    call.type("首行"), call.press("Enter"), call.type("#话题1"), call.press("Space"),
+                ])
+
+    async def test_description_ends_without_newline_when_no_valid_topics(self):
+        self.video.desc = "补充正文"
+        for tags in ([], ["#", "", None]):
+            with self.subTest(tags=tags):
+                self.video.tags = tags
+                self.page.keyboard.reset_mock()
+                await self.video.prepare_video_for_publish(self.page)
+                self.assertEqual(self.page.keyboard.mock_calls, [
+                    call.type("首行"), call.press("Enter"), call.type("补充正文"),
+                ])
+
+    async def test_obstructed_editor_is_retried_before_typing(self):
+        self.page.locator.return_value.click.side_effect = [worker.BrowserTimeout("遮挡"), None]
+        self.page.attach_mock(self.video.wait_for_realtime_verification, "verify")
+        self.page.attach_mock(self.video._dismiss_switch_account_dialog, "dismiss")
+        await self.video.prepare_video_for_publish(self.page)
+        self.assertEqual(self.page.mock_calls, [
+            call.verify(self.page), call.locator("div.input-editor"), call.locator().click(timeout=5000),
+            call.dismiss(self.page), call.wait_for_timeout(500), call.locator().click(timeout=5000),
+            call.keyboard.type("首行"),
+        ])
 
 
 class WorkerTests(unittest.IsolatedAsyncioTestCase):

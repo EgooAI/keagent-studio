@@ -294,6 +294,13 @@ const queueStatus = (row: DouyinQueueRow) =>
             resultSource: row.resultSource,
           });
 
+export type PublishDetailIntent = "preview" | "configure" | "records";
+
+export interface PublishDetailOpenRequest {
+  intent: PublishDetailIntent;
+  nonce: number;
+}
+
 export type PublishDetailSurface = (
   content: ReactNode,
   suspended: boolean,
@@ -306,6 +313,7 @@ export function PublishWorkbench({
     artifactId: string,
     platform: PublishPlatform,
     surface: PublishDetailSurface,
+    openRequest?: PublishDetailOpenRequest,
   ) => ReactNode;
 }) {
   const { message, modal } = App.useApp();
@@ -352,6 +360,11 @@ export function PublishWorkbench({
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<DouyinWorkspaceRow[]>([]);
   const [selectedId, setSelectedId] = useState("");
+  const [detailPlatform, setDetailPlatform] =
+    useState<PublishPlatform>("channels");
+  const [detailOpenRequest, setDetailOpenRequest] =
+    useState<PublishDetailOpenRequest>({ intent: "preview", nonce: 0 });
+  const openNonceRef = useRef(0);
   const [batchRows, setBatchRows] = useState<DouyinWorkspaceRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [wide, setWide] = useState(
@@ -521,6 +534,8 @@ export function PublishWorkbench({
     setOnlyLocalReady(false);
     setSearchInput("");
     setSearch("");
+    setDetailPlatform(platform);
+    setDetailOpenRequest({ intent: "preview", nonce: ++openNonceRef.current });
     setSelectedId(artifactId);
     setSearchParams(
       (current) => {
@@ -665,11 +680,23 @@ export function PublishWorkbench({
     if (wide && selectedId) focus.current?.focus({ preventScroll: true });
   }, [wide, selectedId]);
 
-  function openDetail(id: string, trigger?: HTMLElement, row?: DouyinQueueRow) {
-    if (row && row.kind !== "message")
-      setPlatform(
-        !enableDouyin || row.platform === "channels" ? "channels" : "douyin",
-      );
+  function openDetail(
+    id: string,
+    trigger?: HTMLElement,
+    row?: DouyinQueueRow,
+    intent: PublishDetailIntent = "preview",
+  ) {
+    if (row && row.kind !== "message") {
+      const rowPlat: PublishPlatform =
+        row.platform === "channels" ? "channels" : "douyin";
+      setDetailPlatform(rowPlat);
+      if (enableDouyin) setPlatform(rowPlat);
+    } else if (id) {
+      setDetailPlatform(platform);
+    }
+    if (id) {
+      setDetailOpenRequest({ intent, nonce: ++openNonceRef.current });
+    }
     if (trigger) detailTrigger.current = trigger;
     setSelectedId(id);
     if (!id)
@@ -882,7 +909,7 @@ export function PublishWorkbench({
             >
               拍新房源短片
             </Button>
-            <Link className="publish-account-link" to="/settings/overview">
+            <Link className="publish-account-link" to="/settings/platforms">
               <Users size={16} aria-hidden="true" /> 平台账号连接
             </Link>
             <Button
@@ -917,7 +944,9 @@ export function PublishWorkbench({
           <Film size={16} aria-hidden="true" />
           <span>待发作品与片库</span>
           <em className={artifactTodoCount > 0 ? "is-accent" : ""}>
-            {artifactTodoCount > 0 ? `${artifactTodoCount} 待发` : `共 ${statusTotal}`}
+            {artifactTodoCount > 0
+              ? `${artifactTodoCount} 待发`
+              : `共 ${statusTotal}`}
           </em>
         </button>
 
@@ -1506,25 +1535,42 @@ export function PublishWorkbench({
                       title: "操作",
                       width: inlineDetail ? 108 : 122,
                       fixed: compact ? undefined : "right",
-                      render: (_, row) => (
-                        <Button
-                          size="small"
-                          type="link"
-                          onClick={(event) =>
-                            openDetail(row.id, event.currentTarget)
-                          }
-                        >
-                          {row.status === "unknown" || row.status === "failed"
-                            ? "去核对"
-                            : row.review.state === "pending" ||
-                                (row.review.state === "approved" &&
-                                  row.status === "unpublished")
-                              ? platform === "channels"
-                                ? "试映并发视频号"
-                                : "配置发布"
-                              : "详情"}
-                        </Button>
-                      ),
+                      render: (_, row) => {
+                        const needsRecordCheck =
+                          row.status === "unknown" || row.status === "failed";
+                        const readyToConfigure =
+                          row.review.state === "approved" &&
+                          row.status === "unpublished";
+                        const intent: PublishDetailIntent = needsRecordCheck
+                          ? "records"
+                          : readyToConfigure
+                            ? "configure"
+                            : "preview";
+                        return (
+                          <Button
+                            size="small"
+                            type="link"
+                            onClick={(event) =>
+                              openDetail(
+                                row.id,
+                                event.currentTarget,
+                                undefined,
+                                intent,
+                              )
+                            }
+                          >
+                            {needsRecordCheck
+                              ? "去核对"
+                              : readyToConfigure
+                                ? "配置发布"
+                                : row.review.state === "pending"
+                                  ? platform === "channels"
+                                    ? "试映并发视频号"
+                                    : "试映验收"
+                                  : "详情"}
+                          </Button>
+                        );
+                      },
                     },
                   ]}
                 />
@@ -1692,6 +1738,12 @@ export function PublishWorkbench({
                                   row.artifactId!,
                                   event.currentTarget,
                                   row,
+                                  row.state === "failed"
+                                    ? "configure"
+                                    : row.state === "unknown" ||
+                                        row.state === "interrupted"
+                                      ? "records"
+                                      : "preview",
                                 )
                               }
                             >
@@ -1834,34 +1886,38 @@ export function PublishWorkbench({
                 />
               )}
               {selectedId &&
-                detail(selectedId, platform, (content, suspended) =>
-                  wide ? (
-                    <aside
-                      ref={focus}
-                      tabIndex={-1}
-                      className="publish-bench-detail"
-                      aria-label="成片详情"
-                    >
-                      <Button
-                        className="publish-close"
-                        type="text"
-                        size="small"
-                        aria-label="关闭成片详情"
-                        icon={<X size={16} />}
-                        onClick={() => openDetail("")}
-                      />
-                      {content}
-                    </aside>
-                  ) : (
-                    <Drawer
-                      title="成片详情"
-                      size={520}
-                      open={!suspended}
-                      onClose={() => openDetail("")}
-                    >
-                      {content}
-                    </Drawer>
-                  ),
+                detail(
+                  selectedId,
+                  detailPlatform,
+                  (content, suspended) =>
+                    wide ? (
+                      <aside
+                        ref={focus}
+                        tabIndex={-1}
+                        className="publish-bench-detail"
+                        aria-label="成片详情"
+                      >
+                        <Button
+                          className="publish-close"
+                          type="text"
+                          size="small"
+                          aria-label="关闭成片详情"
+                          icon={<X size={16} />}
+                          onClick={() => openDetail("")}
+                        />
+                        {content}
+                      </aside>
+                    ) : (
+                      <Drawer
+                        title="成片详情"
+                        size={520}
+                        open={!suspended}
+                        onClose={() => openDetail("")}
+                      >
+                        {content}
+                      </Drawer>
+                    ),
+                  detailOpenRequest,
                 )}
             </div>
           </>
@@ -2115,17 +2171,6 @@ function PublishBatch({
                 }
               />
             </label>
-            <div>
-              话题
-              <HashtagInput
-                label={`第 ${index + 1} 条话题`}
-                value={entry.hashtags ?? []}
-                disabled={busy}
-                onChange={(hashtags) =>
-                  editCopy(entry.artifactId, { hashtags })
-                }
-              />
-            </div>
             <label>
               {channels ? "补充正文" : "发布正文"}
               <Input.TextArea
@@ -2138,6 +2183,17 @@ function PublishBatch({
                 }
               />
             </label>
+            <div>
+              话题
+              <HashtagInput
+                label={`第 ${index + 1} 条话题`}
+                value={entry.hashtags ?? []}
+                disabled={busy}
+                onChange={(hashtags) =>
+                  editCopy(entry.artifactId, { hashtags })
+                }
+              />
+            </div>
             {channels && (
               <>
                 <ChannelsCopyFields

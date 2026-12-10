@@ -77,12 +77,12 @@ test("Windows 标题栏在首次挂载和切换主题时同步更新", async ({ 
   await openDesktop(page);
   await expect(page.locator("html")).toHaveAttribute(
     "data-native-theme",
-    "dark",
+    "light",
   );
-  await page.getByRole("button", { name: /切换.*浅色/ }).click();
+  await page.getByRole("button", { name: /切换.*深色/ }).click();
   await expect(page.locator("html")).toHaveAttribute(
     "data-native-theme",
-    "light",
+    "dark",
   );
 });
 
@@ -139,7 +139,7 @@ test("桌面会话在短暂断网后保留工作台，失效后停在登录页",
     sidebar.getByRole("link", { name: "温度家 工作台" }),
   ).toBeVisible();
   await expect(
-    sidebar.getByText("AI 房产创作引擎", { exact: true }),
+    sidebar.getByText("实景 · 温暖讲房", { exact: true }),
   ).toBeVisible();
   await expect(page).toHaveTitle("温度家 · 房产创作工作台");
   // A remount would discard unsaved component state as well as this marker.

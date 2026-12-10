@@ -30,7 +30,12 @@ export default function DouyinAccounts() {
   const client = useQueryClient();
   const { message } = App.useApp();
   const { enableDouyin } = useExperimentalFeatures();
-  const visiblePlatforms: SocialPlatform[] = enableDouyin
+  const hasBoundDouyin =
+    query.data?.items.some(
+      (a) => (a.platform ?? "douyin") === "douyin" && !a.unboundAt,
+    ) ?? false;
+  const showDouyin = enableDouyin || hasBoundDouyin;
+  const visiblePlatforms: SocialPlatform[] = showDouyin
     ? accountPlatforms
     : ["channels"];
   const [busy, setBusy] = useState("");

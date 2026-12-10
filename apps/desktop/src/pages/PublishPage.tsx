@@ -52,6 +52,7 @@ import DouyinVerificationNotice from "../components/DouyinVerificationNotice";
 import {
   PublishWorkbench,
   reviewLabels,
+  type PublishDetailOpenRequest,
   type PublishDetailSurface,
 } from "../components/PublishWorkbench";
 import { artifactMedia } from "../lib/artifactMedia";
@@ -73,12 +74,13 @@ import DemoPublishPage, {
 export default function PublishPage() {
   return isLive ? (
     <PublishWorkbench
-      detail={(id, platform, surface) => (
+      detail={(id, platform, surface, openRequest) => (
         <ArtifactPublishDetail
           key={`${id}-${platform}`}
           artifactId={id}
           defaultPlatform={platform}
           surface={surface}
+          openRequest={openRequest}
         />
       )}
     />
@@ -175,10 +177,12 @@ function ArtifactPublishDetail({
   artifactId,
   defaultPlatform = "channels",
   surface,
+  openRequest,
 }: {
   artifactId: string;
   defaultPlatform?: PublishPlatform;
   surface?: PublishDetailSurface;
+  openRequest?: PublishDetailOpenRequest;
 }) {
   const pricing = useQuery(creditPricingQuery);
   const { enableDouyin } = useExperimentalFeatures();
@@ -199,7 +203,9 @@ function ArtifactPublishDetail({
   });
   const [recordsPlatform, setRecordsPlatform] = useState(defaultPlatform);
   const [recordOffset, setRecordOffset] = useState(0);
-  const [detailTab, setDetailTab] = useState<"preview" | "records">("preview");
+  const [detailTab, setDetailTab] = useState<"preview" | "records">(() =>
+    openRequest?.intent === "records" ? "records" : "preview",
+  );
   const records = useQuery({
     queryKey: ["douyin", "records", artifactId, recordsPlatform, recordOffset],
     queryFn: () => douyinApi.records(artifactId, recordOffset, recordsPlatform),
@@ -225,6 +231,8 @@ function ArtifactPublishDetail({
   const platform = platforms.includes("channels") ? "channels" : "douyin";
   const platformName = publishPlatformLabels[platform];
   const channels = platform === "channels";
+  const showMultiPlatform =
+    enableDouyin || defaultPlatform === "douyin" || !channels;
   const [shortTitle, setShortTitle] = useState<string>();
   const [configurationRevision, setConfigurationRevision] = useState<number>();
   const configuring = configurationRevision !== undefined;
@@ -242,11 +250,35 @@ function ArtifactPublishDetail({
   );
   const [submitted, setSubmitted] = useState<PublishPlatform[]>([]);
   const [autoOpenAfterApprove, setAutoOpenAfterApprove] = useState(false);
+  const handledOpenNonce = useRef<number>(undefined);
+  const [pendingDirectConfigure, setPendingDirectConfigure] = useState(
+    () => openRequest?.intent === "configure",
+  );
   useEffect(() => {
-    if (!enableDouyin && recordsPlatform !== "channels") {
+    if (!openRequest || handledOpenNonce.current === openRequest.nonce) return;
+    handledOpenNonce.current = openRequest.nonce;
+    if (openRequest.intent === "records") {
+      setPendingDirectConfigure(false);
+      setRecordsPlatform(defaultPlatform);
+      setRecordOffset(0);
+      setDetailTab("records");
+    } else if (openRequest.intent === "configure") {
+      setDetailTab("preview");
+      setPendingDirectConfigure(true);
+    } else {
+      setPendingDirectConfigure(false);
+      setDetailTab("preview");
+    }
+  }, [openRequest, defaultPlatform]);
+  useEffect(() => {
+    if (
+      !enableDouyin &&
+      defaultPlatform !== "douyin" &&
+      recordsPlatform !== "channels"
+    ) {
       setRecordsPlatform("channels");
     }
-  }, [enableDouyin, recordsPlatform]);
+  }, [enableDouyin, defaultPlatform, recordsPlatform]);
   useEffect(() => {
     if (blocker.state !== "blocked") return;
     const dialog = modal.confirm({
@@ -478,9 +510,13 @@ function ArtifactPublishDetail({
   }
   function openPublishConfiguration(targetRevision: number) {
     if (!current) return;
-    const targetPlat: PublishPlatform = !enableDouyin
-      ? "channels"
-      : defaultPlatform;
+    const hasLoggedInDouyin = publishingAccounts("douyin").some(
+      (acc) => acc.loginStatus === "logged_in",
+    );
+    const targetPlat: PublishPlatform =
+      !enableDouyin && !(defaultPlatform === "douyin" && hasLoggedInDouyin)
+        ? "channels"
+        : defaultPlatform;
     const loggedInTarget = publishingAccounts(targetPlat).filter(
       (acc) => acc.loginStatus === "logged_in",
     );
@@ -639,20 +675,8 @@ function ArtifactPublishDetail({
         message.success("已保存核对结果，可返回「预览验收」重新配置发布。");
     });
   }
-  if (!current) {
-    const status = (
-      <>
-        {!embedded && <PageHeader title="成片与发布" />}
-        {artifact.error ? (
-          <Alert type="error" title={publishingMessage(artifact.error)} />
-        ) : (
-          <p>正在读取成片…</p>
-        )}
-      </>
-    );
-    return surface ? surface(status, false) : status;
-  }
   const canConfigure =
+    !!current &&
     !!handoff &&
     !!previewSource &&
     assetsReadyForPublish &&
@@ -673,6 +697,40 @@ function ArtifactPublishDetail({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoOpenAfterApprove, canConfigure, current?.review.revision]);
+
+  useEffect(() => {
+    if (!pendingDirectConfigure || !current) return;
+    if (
+      !approved ||
+      playbackFailed ||
+      preview.isError ||
+      videoMetadata?.isError ||
+      handoffQuery.isError ||
+      (video && deviceId && !canPreview)
+    ) {
+      setPendingDirectConfigure(false);
+      return;
+    }
+    if (!canConfigure || busy || artifactInUse) return;
+    setPendingDirectConfigure(false);
+    openPublishConfiguration(current.review.revision);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    pendingDirectConfigure,
+    current?.id,
+    current?.review.revision,
+    approved,
+    canConfigure,
+    playbackFailed,
+    preview.isError,
+    videoMetadata?.isError,
+    handoffQuery.isError,
+    video,
+    deviceId,
+    canPreview,
+    busy,
+    artifactInUse,
+  ]);
 
   useEffect(() => {
     if (
@@ -711,6 +769,20 @@ function ArtifactPublishDetail({
     busy,
     artifactInUse,
   ]);
+
+  if (!current) {
+    const status = (
+      <>
+        {!embedded && <PageHeader title="成片与发布" />}
+        {artifact.error ? (
+          <Alert type="error" title={publishingMessage(artifact.error)} />
+        ) : (
+          <p>正在读取成片…</p>
+        )}
+      </>
+    );
+    return surface ? surface(status, false) : status;
+  }
   let previewStatus = "正在加载视频预览…";
   if (previewError) previewStatus = previewError;
   else if (
@@ -1041,7 +1113,7 @@ function ArtifactPublishDetail({
                   )),
           )}
         />
-        {enableDouyin && (
+        {showMultiPlatform && (
           <Segmented<PublishPlatform>
             aria-label="记录平台"
             value={recordsPlatform}
@@ -1283,15 +1355,16 @@ function ArtifactPublishDetail({
           </aside>
 
           <div className="publish-dualtone-form">
-            {!enableDouyin && (
+            {!showMultiPlatform && (
               <div className="channels-focus-banner">
                 <Send size={15} aria-hidden="true" />
                 <span>
-                  发布至 <strong>微信视频号</strong> · 后台静默投递，如需扫码验证将及时提示
+                  发布至 <strong>微信视频号</strong> ·
+                  后台静默投递，如需扫码验证将及时提示
                 </span>
               </div>
             )}
-            {enableDouyin && (
+            {showMultiPlatform && (
               <>
                 <p style={{ margin: "0 0 10px", fontSize: 13 }}>
                   成功发布将消耗{" "}
@@ -1326,7 +1399,11 @@ function ArtifactPublishDetail({
                   void act(() => start(edit));
               }}
               initialValues={{
-                platforms: [!enableDouyin ? "channels" : defaultPlatform],
+                platforms: [
+                  !enableDouyin && defaultPlatform !== "douyin"
+                    ? "channels"
+                    : defaultPlatform,
+                ],
                 hashtags: [],
                 description: "",
                 timing: "immediate",
@@ -1353,214 +1430,234 @@ function ArtifactPublishDetail({
             >
               <Form.Item
                 name="platforms"
-                hidden={!enableDouyin}
+                hidden={!showMultiPlatform}
                 normalize={(next, previous) => (next.length ? next : previous)}
                 label="发布平台"
                 className="channels-config-platform"
               >
                 <Checkbox.Group options={publishPlatformOptions} />
               </Form.Item>
-          <div>
-            <Form.Item
-              name="title"
-              label={dual ? "标题 / 描述首行" : channels ? "描述首行" : "标题"}
-              rules={[
-                {
-                  required: true,
-                  message: channels ? "请输入描述首行" : "请输入标题",
-                },
-              ]}
-            >
-              <Input showCount />
-            </Form.Item>
-            {!channels && (
-              <Form.Item name="description" label="正文">
-                <Input.TextArea
-                  data-diag-change="edit.PublishPage.正文"
-                  rows={5}
-                  showCount
-                />
-              </Form.Item>
-            )}
-            <Form.Item name="hashtags" label="话题">
-              <HashtagInput disabled={busy} />
-            </Form.Item>
-            {channels && (
-              <>
-                <Form.Item name="description" label="补充正文">
-                  <Input.TextArea
-                    data-diag-change="edit.PublishPage.补充正文"
-                    rows={3}
-                    showCount
-                  />
-                </Form.Item>
-                <ChannelsCopyFields
-                  title={values?.title || ""}
-                  description={values?.description || ""}
-                  hashtags={values?.hashtags || []}
-                  shortTitle={shortTitle}
-                  disabled={busy}
-                  onShortTitleChange={(value) => {
-                    setShortTitle(value);
-                    setDirty(true);
-                  }}
-                />
-              </>
-            )}
-          </div>
-          <div>
-            {platforms.map((target) => (
-              <div key={target}>
+              <div>
                 <Form.Item
-                  name={["accountIds", target]}
+                  name="title"
                   label={
-                    dual ? publishPlatformLabels[target] + "账号" : "发布账号"
+                    dual ? "标题 / 描述首行" : channels ? "描述首行" : "标题"
+                  }
+                  extra={
+                    channels
+                      ? "显示在视频左下角第 1 行，刷视频时最先露出"
+                      : undefined
                   }
                   rules={[
                     {
-                      required: pendingPlatforms.includes(target),
-                      message:
-                        "请选择" + publishPlatformLabels[target] + "账号",
+                      required: true,
+                      message: channels ? "请输入描述首行" : "请输入标题",
                     },
                   ]}
                 >
-                  <Select
-                    placeholder={
-                      "选择当前设备的" + publishPlatformLabels[target] + "账号"
+                  <Input showCount />
+                </Form.Item>
+                <Form.Item
+                  name="description"
+                  label={channels ? "补充正文" : "正文"}
+                  extra={
+                    channels
+                      ? "紧跟首行显示，点「展开」看房源详情（留空则不填）"
+                      : undefined
+                  }
+                >
+                  <Input.TextArea
+                    data-diag-change={
+                      channels
+                        ? "edit.PublishPage.补充正文"
+                        : "edit.PublishPage.正文"
                     }
-                    disabled={busy || !pendingPlatforms.includes(target)}
-                    options={publishingAccounts(target).map((account) => ({
-                      value: account.id,
-                      disabled: account.loginStatus !== "logged_in",
-                      label:
-                        account.name +
-                        (account.loginStatus !== "logged_in"
-                          ? "（需登录）"
-                          : ""),
-                    }))}
+                    rows={channels ? 3 : 5}
+                    showCount
                   />
                 </Form.Item>
-                <p className="publish-config-account-link">
-                  <Link to="/settings/platforms">
-                    添加或重新登录{publishPlatformLabels[target]}账号
-                  </Link>
-                </p>
-              </div>
-            ))}
-            <Form.Item name="timing" label="发布时间">
-              <Radio.Group
-                options={[
-                  { value: "immediate", label: "立即发布" },
-                  { value: "scheduled", label: "定时发布" },
-                ]}
-              />
-            </Form.Item>
-            {scheduled && (
-              <Form.Item
-                name="scheduleTime"
-                label={
-                  channels ? "预约日期（北京时间）" : "预约时间（北京时间）"
-                }
-                preserve={false}
-                extra={
-                  channels
-                    ? "可选超过 2 小时、14 天内的整点。"
-                    : "请选择 2 小时后至 14 天内的时间。"
-                }
-                rules={[{ required: true, message: "请选择预约时间" }]}
-              >
-                {channels ? (
-                  <ChannelsSchedule />
-                ) : (
-                  <Input type="datetime-local" />
-                )}
-              </Form.Item>
-            )}
-            {previewSource?.cover &&
-              (channels ? (
-                <figure className="channels-cover-preview">
-                  <img src={previewSource.cover} alt="成片竖版封面" />
-                  <figcaption>个人主页卡片 · 3:4</figcaption>
-                </figure>
-              ) : (
-                scheduled && (
-                  <img
-                    className="douyin-cover-thumbnail"
-                    src={previewSource.cover}
-                    alt="预约发布封面"
+                <Form.Item
+                  name="hashtags"
+                  label="话题"
+                  extra={
+                    channels
+                      ? "自动排在文案末尾，用于进入同城与话题推荐池"
+                      : undefined
+                  }
+                >
+                  <HashtagInput disabled={busy} />
+                </Form.Item>
+                {channels && (
+                  <ChannelsCopyFields
+                    title={values?.title || ""}
+                    description={values?.description || ""}
+                    hashtags={values?.hashtags || []}
+                    shortTitle={shortTitle}
+                    disabled={busy}
+                    onShortTitleChange={(value) => {
+                      setShortTitle(value);
+                      setDirty(true);
+                    }}
                   />
-                )
-              ))}
-          </div>
-          {invalid && invalid !== shortTitleIssue && (
-            <Alert type="warning" title={invalid} />
-          )}
-          {scheduleIssue && <Alert type="warning" title={scheduleIssue} />}
-          {configuring &&
-            error &&
-            (error.code === publishVerificationCode ? (
-              <Alert
-                type="warning"
-                showIcon
-                title={publishVerificationLabel(platform)}
-                description={publishingFailureText(
-                  publishVerificationCode,
-                  "failed",
-                  platform,
                 )}
-                action={
-                  platform !== "channels" && (
-                    <Button
-                      data-diag="ui.PublishPage.打开 账号浏览器"
-                      size="small"
-                      disabled={busy || !values?.accountIds?.[platform]}
-                      onClick={() => {
-                        const accountId = values?.accountIds?.[platform];
-                        if (accountId)
-                          void act(() =>
-                            douyinDesktop("account.open", { accountId }),
-                          );
-                      }}
+              </div>
+              <div>
+                {platforms.map((target) => (
+                  <div key={target}>
+                    <Form.Item
+                      name={["accountIds", target]}
+                      label={
+                        dual
+                          ? publishPlatformLabels[target] + "账号"
+                          : "发布账号"
+                      }
+                      rules={[
+                        {
+                          required: pendingPlatforms.includes(target),
+                          message:
+                            "请选择" + publishPlatformLabels[target] + "账号",
+                        },
+                      ]}
                     >
-                      打开{platformName}账号浏览器
-                    </Button>
-                  )
-                }
-              />
-            ) : (
-              <Alert
-                type="error"
-                showIcon
-                title={error.message}
-                action={
-                  (error.code === "ARTIFACT_ALREADY_SUBMITTED" ||
-                    error.code === "OUTCOME_UNRESOLVED") && (
-                    <Button
-                      size="small"
-                      onClick={() => {
-                        resetConfiguration();
-                        setRecordsPlatform(platform);
-                        setRecordOffset(0);
-                        setDetailTab("records");
-                      }}
-                    >
-                      查看发布记录
-                    </Button>
-                  )
-                }
-              />
-            ))}
-          {configuring && !canSubmit && (
-            <Alert
-              type="warning"
-              showIcon
-              title={
-                alreadyInQueue
-                  ? `该成片已加入${platformName}发布队列。`
-                  : "发布条件已变化，请返回详情检查验收和本机文件。"
-              }
-            />
-          )}
+                      <Select
+                        placeholder={
+                          "选择当前设备的" +
+                          publishPlatformLabels[target] +
+                          "账号"
+                        }
+                        disabled={busy || !pendingPlatforms.includes(target)}
+                        options={publishingAccounts(target).map((account) => ({
+                          value: account.id,
+                          disabled: account.loginStatus !== "logged_in",
+                          label:
+                            account.name +
+                            (account.loginStatus !== "logged_in"
+                              ? "（需登录）"
+                              : ""),
+                        }))}
+                      />
+                    </Form.Item>
+                    <p className="publish-config-account-link">
+                      <Link to="/settings/platforms">
+                        添加或重新登录{publishPlatformLabels[target]}账号
+                      </Link>
+                    </p>
+                  </div>
+                ))}
+                <Form.Item name="timing" label="发布时间">
+                  <Radio.Group
+                    options={[
+                      { value: "immediate", label: "立即发布" },
+                      { value: "scheduled", label: "定时发布" },
+                    ]}
+                  />
+                </Form.Item>
+                {scheduled && (
+                  <Form.Item
+                    name="scheduleTime"
+                    label={
+                      channels ? "预约日期（北京时间）" : "预约时间（北京时间）"
+                    }
+                    preserve={false}
+                    extra={
+                      channels
+                        ? "可选超过 2 小时、14 天内的整点。"
+                        : "请选择 2 小时后至 14 天内的时间。"
+                    }
+                    rules={[{ required: true, message: "请选择预约时间" }]}
+                  >
+                    {channels ? (
+                      <ChannelsSchedule />
+                    ) : (
+                      <Input type="datetime-local" />
+                    )}
+                  </Form.Item>
+                )}
+                {previewSource?.cover &&
+                  (channels ? (
+                    <figure className="channels-cover-preview">
+                      <img src={previewSource.cover} alt="成片竖版封面" />
+                      <figcaption>个人主页卡片 · 3:4</figcaption>
+                    </figure>
+                  ) : (
+                    scheduled && (
+                      <img
+                        className="douyin-cover-thumbnail"
+                        src={previewSource.cover}
+                        alt="预约发布封面"
+                      />
+                    )
+                  ))}
+              </div>
+              {invalid && invalid !== shortTitleIssue && (
+                <Alert type="warning" title={invalid} />
+              )}
+              {scheduleIssue && <Alert type="warning" title={scheduleIssue} />}
+              {configuring &&
+                error &&
+                (error.code === publishVerificationCode ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title={publishVerificationLabel(platform)}
+                    description={publishingFailureText(
+                      publishVerificationCode,
+                      "failed",
+                      platform,
+                    )}
+                    action={
+                      platform !== "channels" && (
+                        <Button
+                          data-diag="ui.PublishPage.打开 账号浏览器"
+                          size="small"
+                          disabled={busy || !values?.accountIds?.[platform]}
+                          onClick={() => {
+                            const accountId = values?.accountIds?.[platform];
+                            if (accountId)
+                              void act(() =>
+                                douyinDesktop("account.open", { accountId }),
+                              );
+                          }}
+                        >
+                          打开{platformName}账号浏览器
+                        </Button>
+                      )
+                    }
+                  />
+                ) : (
+                  <Alert
+                    type="error"
+                    showIcon
+                    title={error.message}
+                    action={
+                      (error.code === "ARTIFACT_ALREADY_SUBMITTED" ||
+                        error.code === "OUTCOME_UNRESOLVED") && (
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            resetConfiguration();
+                            setRecordsPlatform(platform);
+                            setRecordOffset(0);
+                            setDetailTab("records");
+                          }}
+                        >
+                          查看发布记录
+                        </Button>
+                      )
+                    }
+                  />
+                ))}
+              {configuring && !canSubmit && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={
+                    alreadyInQueue
+                      ? `该成片已加入${platformName}发布队列。`
+                      : "发布条件已变化，请返回详情检查验收和本机文件。"
+                  }
+                />
+              )}
             </Form>
           </div>
         </div>

@@ -253,7 +253,9 @@ export function channelsDescription(
   hashtags: string[],
 ): string {
   const topics = hashtags.map((tag) => `#${tag.replace(/^#/, "")} `).join("");
-  return `${title}\n${topics}\n${description}`;
+  return [title, description.trim() ? description : "", topics]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** OpenCLI counts UTF-16 code units. Keep UI, Main and Go aligned, including emoji. */

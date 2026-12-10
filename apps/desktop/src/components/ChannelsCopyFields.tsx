@@ -69,8 +69,8 @@ export function ChannelsCopyFields({
       >
         {issue ||
           (shortTitle === undefined
-            ? "随描述首行自动生成，可修改"
-            : "使用自定义短标题")}
+            ? "个人主页卡片与微信转发标题（7–15 字），随描述首行自动生成，可修改"
+            : "个人主页卡片与微信转发标题（7–15 字），当前使用自定义短标题")}
       </small>
       <details className="channels-copy-preview">
         <summary>{labelPrefix}预览发布文案</summary>
