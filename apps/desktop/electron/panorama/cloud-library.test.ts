@@ -29,6 +29,57 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("opens cached property materials while cloud sync is busy and shares a cloud-only restore", async () => {
+  const { api, library } = setup();
+  const saved = { scenes: [{ id: "vr", kind: "panorama" }], references: [] };
+  const state = {
+    imports: { house: saved },
+    cloudLibrary: {} as Record<string, { evicted: boolean }>,
+    jobs: [],
+  };
+  library.workflow.store = () => state;
+  let release!: () => void;
+  library.tail = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const check = vi.spyOn(library, "ensureProperty");
+  try {
+    await library.preparePropertyPreview(user, "house");
+    expect(check).not.toHaveBeenCalled();
+    state.cloudLibrary["property:house"] = { evicted: true };
+    const missing = Promise.allSettled([
+      library.preparePropertyPreview(user, "house"),
+      library.preparePropertyPreview(user, "house"),
+    ]);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(api).not.toHaveBeenCalled();
+    release();
+    const results = await missing;
+    expect(results.map((result) => result.status)).toEqual([
+      "rejected",
+      "rejected",
+    ]);
+    expect(api).toHaveBeenCalledTimes(1);
+    // Once the cloud listing has been checked, an empty house can open immediately too.
+    await library.preparePropertyPreview(user, "empty");
+    expect(api).toHaveBeenCalledTimes(1);
+  } finally {
+    release();
+  }
+});
+
+it("restores files for a cloud-only property before returning its preview", async () => {
+  const { api, library } = setup();
+  const remote = { kind: "property", id: "cloud", revision: 2 };
+  api.mockResolvedValue({ configured: true, items: [remote] });
+  const download = vi.spyOn(library, "download").mockResolvedValue(true);
+  await library.preparePropertyPreview(user, "cloud");
+  expect(download).toHaveBeenCalledWith(
+    expect.objectContaining({ user }),
+    remote,
+  );
+});
+
 it("preserves the local record after removing the last synced property material", async () => {
   const { api, library } = setup();
   const saved = {

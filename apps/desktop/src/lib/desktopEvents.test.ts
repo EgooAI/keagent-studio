@@ -28,12 +28,21 @@ function mountBridge(desktop = true) {
 
 it.each([
   [
+    "listing-images",
+    [["property-image-progress"], ["workspace"], ["studio-step1-properties"]],
+  ],
+  [
     "production",
     [["factory-list"], ["factory-detail"], ["dashboard-factory-summary"]],
   ],
   [
     "vr",
-    [["property-vr-status"], ["workspace"], ["property-production-material"]],
+    [
+      ["property-vr-status"],
+      ["workspace"],
+      ["property-production-material"],
+      ["studio-step1-properties"],
+    ],
   ],
   [
     "library",
@@ -54,7 +63,7 @@ it.each([
 it("invalidates shared keys once per batch", () => {
   const { subscribe, invalidate } = mountBridge();
   subscribe.mock.calls[0][0]({ topics: ["vr", "library", "vr", "unknown"] });
-  expect(invalidate).toHaveBeenCalledTimes(5);
+  expect(invalidate).toHaveBeenCalledTimes(6);
 });
 
 it("tracks SSE health and resets on logout and unmount", () => {

@@ -2,9 +2,7 @@ import { recordAction } from "../lib/operationLog";
 import { Link } from "react-router-dom";
 import provinces from "../../electron/beike/provinces.json";
 import slugs from "../../electron/beike/cities.json";
-import { useBeikeListing } from "../lib/useBeikeListing";
-import { request as productionRequest } from "./panoramaClient";
-import type { VrImportStatus } from "../lib/propertyVr";
+import { delistedMessage, useBeikeListing } from "../lib/useBeikeListing";
 import { useEffect, useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -17,13 +15,11 @@ import {
   Modal,
   Segmented,
   Select,
-  Switch,
   Tag,
 } from "antd";
 import { Search } from "lucide-react";
 import {
   demoApi,
-  getBeikeHouseDetail,
   searchBeikeHouses,
   serviceRequest,
 } from "@keagent/api-client";
@@ -35,9 +31,10 @@ import type {
 } from "@keagent/shared-types";
 import {
   beikeHouseToPropertyInput,
+  saveCliFloorplans,
   supplementBeikeProperty,
 } from "../lib/beike";
-import { savePropertyVrLink } from "./PropertyForm";
+import { collectBeikeMaterials } from "../lib/beikeMaterials";
 import "./beike-import.css";
 
 type BeikeCliStatus = {
@@ -99,7 +96,6 @@ export function BeikeImportModal({
   const readBeike = useBeikeListing();
   const formId = useId();
   const [mode, setMode] = useState<"conditions" | "number">("conditions");
-  const [source, setSource] = useState<"cli" | "browser">("cli");
   const [city, setCity] = useState(initialCity);
   useEffect(() => {
     if (open) setCity(initialCity());
@@ -114,9 +110,8 @@ export function BeikeImportModal({
   const [selected, setSelected] = useState<string[]>([]);
   const [supplementId, setSupplementId] = useState<string>();
   const [pending, setPending] = useState<"search" | "import" | null>(null);
-  const [autoFetchVr, setAutoFetchVr] = useState(true);
   const byNumber = mode === "number";
-  const browserQuery = byNumber && source === "browser" && !!window.desktop;
+  const browserQuery = byNumber && !!window.desktop;
   const waitingForBrowser = browserQuery && pending === "search";
   const searchResult = result && "overBudget" in result ? result : undefined;
   const overBudget = searchResult?.overBudget ?? [];
@@ -128,10 +123,6 @@ export function BeikeImportModal({
       .map((p) => [listingNumber(p.propertyNumber), p]),
   );
   const number = listingNumber(propertyNumber);
-  const incomplete =
-    result &&
-    "incompleteIds" in result &&
-    result.incompleteIds?.includes(number);
   const localMatch =
     byNumber && /^\d+$/.test(number) ? existingByNumber.get(number) : undefined;
   const existing =
@@ -148,8 +139,7 @@ export function BeikeImportModal({
         : serviceRequest<BeikeCliStatus>("/v1/beike-cli/status", {}),
   });
 
-  const localOnly =
-    byNumber && !browserQuery && status.data?.reason !== "ready";
+  const localOnly = byNumber && !window.desktop;
 
   function clearResults() {
     setResult(undefined);
@@ -209,17 +199,13 @@ export function BeikeImportModal({
     if (byNumber) {
       clearResults();
       if (supplement && localMatch) {
-        setSource("browser");
         setSupplementId(localMatch.id);
       }
     }
     try {
       let rememberCity = true;
       if (byNumber) {
-        const next =
-          browserQuery || supplement
-            ? await readBeike("detail", { city: searchCity, number: id })
-            : await getBeikeHouseDetail(searchCity, [id]);
+        const next = await readBeike({ city: searchCity, number: id });
         if (!next) return;
         const match = next.houses.find(
           (house) => house.id === id && validHouse(house),
@@ -230,7 +216,7 @@ export function BeikeImportModal({
           ...next,
           houses,
           returned: houses.length,
-          fromBrowser: browserQuery || supplement,
+          fromBrowser: next.fromBrowser,
         });
         setSelected(
           match && (supplement || !existingByNumber.has(match.id))
@@ -272,7 +258,6 @@ export function BeikeImportModal({
     try {
       const failedIds: string[] = [];
       const reasons: string[] = [];
-      const autoVrQueue: { prop: Property; city: string; number: string }[] = [];
       let duplicates = 0;
       for (const house of chosen) {
         if (!supplementId && existingByNumber.has(house.id)) {
@@ -304,30 +289,24 @@ export function BeikeImportModal({
           } else {
             saved = await demoApi.createProperty(input);
           }
-          if (result.fromBrowser && saved.details?.vrUrl) {
-            try {
-              const job = await productionRequest<VrImportStatus>(
-                "property-vr-import",
-                { propertyId: saved.id, background: true, onlyIfMissing: true },
-              );
-              const queryKey = ["property-vr-status", saved.id];
-              await queryClient.cancelQueries({ queryKey });
-              queryClient.setQueryData(queryKey, job);
-            } catch (error) {
+          if (window.desktop) {
+            const download = byNumber
+              ? collectBeikeMaterials(
+                  saved,
+                  house,
+                  !!result.fromBrowser,
+                  queryClient,
+                )
+              : saveCliFloorplans(saved).then(() =>
+                  queryClient.invalidateQueries({
+                    queryKey: ["property-production-material", saved.id],
+                  }),
+                );
+            void download.catch((error) =>
               message.warning(
-                `房源已保存，全景图暂未开始下载：${error instanceof Error ? error.message : "请在房源详情中重试"}`,
-              );
-            }
-          } else if (
-            window.desktop &&
-            autoFetchVr &&
-            /^\d+$/.test(house.id)
-          ) {
-            autoVrQueue.push({
-              prop: saved,
-              city: result.city,
-              number: house.id,
-            });
+                `房源 ${house.id} 已保存，素材可在详情页重试。${error instanceof Error ? error.message : ""}`,
+              ),
+            );
           }
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
@@ -364,40 +343,6 @@ export function BeikeImportModal({
           { queryKey: ["workspace"] },
           { cancelRefetch: false },
         );
-        if (autoVrQueue.length > 0) {
-          void (async () => {
-            for (const item of autoVrQueue) {
-              try {
-                const link =
-                  item.prop.details?.vrUrl ||
-                  (await readBeike("vr", {
-                    city: item.city,
-                    number: item.number,
-                  }));
-                if (!link) continue;
-                if (!item.prop.details?.vrUrl) {
-                  await savePropertyVrLink(item.prop, link, queryClient);
-                }
-                const job = await productionRequest<VrImportStatus>(
-                  "property-vr-import",
-                  {
-                    propertyId: item.prop.id,
-                    background: true,
-                    onlyIfMissing: true,
-                  },
-                );
-                const queryKey = ["property-vr-status", item.prop.id];
-                await queryClient.cancelQueries({ queryKey });
-                queryClient.setQueryData(queryKey, job);
-                await queryClient.invalidateQueries({
-                  queryKey: ["workspace"],
-                });
-              } catch {
-                // 单个房源后台获取 VR 失败时不阻塞其余房源，用户可在卡片上一键重试
-              }
-            }
-          })();
-        }
       }
     } finally {
       setPending(null);
@@ -426,7 +371,6 @@ export function BeikeImportModal({
         <Button
           onClick={() => {
             setMode("number");
-            setSource(window.desktop ? "browser" : "cli");
             clearResults();
           }}
         >
@@ -507,27 +451,6 @@ export function BeikeImportModal({
           clearResults();
         }}
       />
-      {byNumber && window.desktop && (
-        <div className="beike-search-mode">
-          <Segmented<"cli" | "browser">
-            aria-label="房源号查询来源"
-            value={source}
-            disabled={!!pending}
-            options={[
-              {
-                value: "cli",
-                label: "快速查询",
-                disabled: status.data?.reason !== "ready",
-              },
-              { value: "browser", label: "浏览器查询（可同步 VR）" },
-            ]}
-            onChange={(value) => {
-              setSource(value);
-              clearResults();
-            }}
-          />
-        </div>
-      )}
       {waitingForBrowser && (
         <p role="status">
           正在贝壳浏览器中查询房源。如需登录或人工验证，请在打开的窗口中完成。
@@ -694,9 +617,7 @@ export function BeikeImportModal({
         />
       )}
       {localOnly && !localMatch && (
-        <p role="status">
-          可核对已有房源号；查询新房源请改用浏览器查询或联系管理员开通快速查询。
-        </p>
+        <p role="status">请在桌面端登录贝壳后按房源号查询。</p>
       )}
       {result && (
         <>
@@ -711,7 +632,7 @@ export function BeikeImportModal({
           {matchedHouse && (
             <p className="beike-summary" role="status">
               房源号 {matchedHouse.id}
-              {browserQuery &&
+              {result.fromBrowser &&
                 ` · ${result.city} ${matchedHouse.district || ""}`}
               {matchedHouse.status && ` · ${matchedHouse.status}`}
               {result.fromBrowser &&
@@ -758,47 +679,19 @@ export function BeikeImportModal({
                 />
               ))}
             </Checkbox.Group>
+          ) : byNumber ? (
+            <Alert role="alert" type="error" showIcon title={delistedMessage} />
           ) : (
             <p className="beike-empty" role="status">
-              {incomplete
-                ? "已查到该房源，但暂未返回完整详情。" +
-                  (window.desktop ? "可切换到「浏览器查询」继续获取。" : "")
-                : byNumber
-                  ? "未查到该房源，请核对城市与房源号是否正确。"
-                  : "没有符合条件的结果，请调整搜索条件。"}
+              没有符合条件的结果，请调整搜索条件。
             </p>
           )}
         </>
       )}
-      {window.desktop && (
-        <div
-          style={{
-            marginTop: 14,
-            padding: "11px 14px",
-            borderRadius: 10,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            background: "color-mix(in srgb, var(--accent) 7%, var(--surface-subtle))",
-            border: "1px solid color-mix(in srgb, var(--accent) 22%, var(--line))",
-          }}
-        >
-          <div>
-            <strong style={{ fontSize: 13 }}>
-              导入后自动在后台下载全屋 3D 实景画面（推荐）
-            </strong>
-            <span className="muted" style={{ marginLeft: 8, fontSize: 13 }}>
-              省去手动进详情页下载，实景就绪即可开拍
-            </span>
-          </div>
-          <Switch
-            aria-label="导入后自动在后台下载全屋 3D 实景画面"
-            checked={autoFetchVr}
-            disabled={!!pending}
-            onChange={setAutoFetchVr}
-          />
-        </div>
+      {byNumber && (!result || hasHouses) && (
+        <p className="muted">
+          导入后自动获取 VR 全景图、户型图、室内实拍和小区实景。
+        </p>
       )}
     </Modal>
   );

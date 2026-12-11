@@ -100,6 +100,7 @@ class PanoramaWorkflow {
     this.previews = new Set();
     this.capabilityPromise = null;
     this.sourceFlight = new Map();
+    this.imageImports = new Map();
     this.openingFlights = new Map();
     this.openingReviews = new Map();
     this.openingRestores = new Map();
@@ -248,18 +249,15 @@ class PanoramaWorkflow {
             property.panoramas,
           ));
       const vrImport = this.vrImportStatus(owner, property.id);
-      const vrActive =
-        vrImport &&
-        ["downloading", "converting", "saving"].includes(vrImport.phase);
-      const vrFailed = vrImport?.phase === "failed";
+      const blocked = factory.materialBlocker(
+        this,
+        owner,
+        property.id,
+        imports?.[property.id],
+      );
       const importStatus =
-        property.sample || hasPanorama
-          ? "ready"
-          : vrActive
-            ? "importing"
-            : vrFailed
-              ? "import_failed"
-              : "incomplete";
+        blocked?.importStatus ??
+        (property.sample || hasPanorama ? "ready" : "incomplete");
       return {
         ...property,
         image,
@@ -1281,8 +1279,23 @@ class PanoramaWorkflow {
       this.persist(owner);
       return result;
     }
+    if (method === "property-image-progress") {
+      return Object.fromEntries(this.imageImports.get(owner) || []);
+    }
     if (method === "property-vr-status") {
       const status = this.vrImports.get(owner + ":" + input.propertyId)?.status;
+      const saved = state.imports[input.propertyId];
+      if (
+        (!status || status.phase === "succeeded") &&
+        factory.partialGallery(saved)
+      )
+        return {
+          phase: "failed",
+          completed: saved.vrGallery.count,
+          total: saved.vrGallery.expectedCount,
+          error: "全景图未获取完整，请重新获取",
+          notice: `已保存 ${saved.vrGallery.count}/${saved.vrGallery.expectedCount} 个完整拍摄点，请重新获取后再制作视频。`,
+        };
       const notice = state.imports[input.propertyId]?.vrGallery?.notice;
       const count =
         state.imports[input.propertyId]?.vrGallery?.count ??
@@ -1305,7 +1318,12 @@ class PanoramaWorkflow {
     if (method === "property-vr-import")
       return this.importVr(owner, property, input, assertCurrent);
     if (sources.methods.has(method)) {
-      const flightKey = `${owner}:${method}`;
+      const flightKey = [
+        "property-floorplans",
+        "property-beike-images",
+      ].includes(method)
+        ? `${owner}:listing-images:${input.propertyId}`
+        : `${owner}:${method}`;
       domain.ensure(
         !this.sourceFlight.has(flightKey),
         "素材操作处理中，请稍候",
@@ -2984,7 +3002,7 @@ class PanoramaWorkflow {
         saved?.scenes?.filter(factory.isPanorama).length ||
         (!factory.clearedRemotePanoramas(saved, property.panoramas) &&
           property.panoramas?.length);
-      if (count) {
+      if (count && !factory.partialGallery(saved)) {
         const status = {
           phase: "succeeded",
           completed: count,
@@ -3004,12 +3022,18 @@ class PanoramaWorkflow {
       );
       return input.background ? current.status : current.pending;
     }
-    const imported =
-      saved?.spatial?.source === source
-        ? saved.scenes.filter(
-            (scene) => scene.spatial?.workId === saved.spatial.workId,
-          )
-        : [];
+    let imported = [];
+    if (saved?.spatial?.source === source && !factory.partialGallery(saved)) {
+      imported = saved.scenes.filter(
+        (scene) => scene.spatial?.workId === saved.spatial.workId,
+      );
+    } else if (input.fromListing && saved?.vrGallery?.source === source) {
+      const stations = saved.scenes.filter((scene) =>
+        Number.isInteger(scene.vrPoint),
+      );
+      if (stations.length === saved.vrGallery.expectedCount)
+        imported = stations;
+    }
     if (imported.length) {
       const count = imported.length;
       const status = { phase: "succeeded", completed: count, total: count };
@@ -3017,7 +3041,7 @@ class PanoramaWorkflow {
       this.notifyEvent?.("vr");
       return input.background
         ? status
-        : { count, scenes: imported, workId: saved.spatial.workId };
+        : { count, scenes: imported, workId: saved.spatial?.workId };
     }
     const job = {
       source,

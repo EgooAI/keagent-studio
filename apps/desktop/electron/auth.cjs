@@ -128,6 +128,24 @@ function registerAuth(
     },
     async (operation, payload, signal) => {
       signal?.throwIfAborted();
+      if (operation === "beike-floorplans") {
+        return (
+          await request(
+            "/v1/beike-cli/call",
+            {
+              namespace: "buy",
+              command: "material",
+              args: {
+                city: payload.city,
+                id: payload.number,
+                "entity-type": "house",
+              },
+            },
+            true,
+            signal,
+          )
+        ).data;
+      }
       const billingTask =
         payload?.billingContext?.taskId ||
         (operation === "reserve-video-hold" && payload?.taskId);
@@ -1347,7 +1365,6 @@ function registerAuth(
     if (
       [
         "beikeBrowser.detail",
-        "beikeBrowser.vr",
         "beikeBrowser.login",
         "beikeBrowser.check",
         "beikeBrowser.record",
@@ -1550,6 +1567,7 @@ function registerAuth(
         method === "panorama.factory-catalog" && args[0]?.cachedOnly === true;
       if (cachedCatalog && (!token || !verifiedUserId)) return null;
       const identity = [
+        "panorama.source-restore",
         "panorama.factory-shot-preview",
         "panorama.factory-materials",
         "panorama.factory-list",
@@ -1561,6 +1579,7 @@ function registerAuth(
         : cachedCatalog ||
             ([
               "panorama.property-vr-status",
+              "panorama.property-image-progress",
               "panorama.factory-review-shot",
             ].includes(method) &&
               token &&
@@ -1573,6 +1592,8 @@ function registerAuth(
         [
           "panorama.generate",
           "panorama.prepare",
+          "panorama.property-floorplans",
+          "panorama.property-beike-images",
           "panorama.property-import",
           "panorama.property-material-update",
           "panorama.property-material-remove",
@@ -1585,24 +1606,36 @@ function registerAuth(
         );
       }
       if (
-        [
+        ([
           "panorama.source-restore",
+          "panorama.property-beike-images",
+          "panorama.property-floorplans",
           "panorama.property-import",
           "panorama.property-material-update",
           "panorama.property-material-remove",
-        ].includes(method) &&
+        ].includes(method) ||
+          (method === "panorama.property-vr-import" && args[0]?.fromListing)) &&
         args[0]?.propertyId !== "panorama-cc0-sample"
       ) {
         const owner = workflow.owner(identity.userId);
-        await library
-          .ensureProperty(identity.userId, args[0].propertyId)
-          .catch((e) => {
-            if (
-              !workflow.store(owner).imports[args[0].propertyId] &&
-              ![404, 503].includes(e.status)
-            )
-              throw e;
-          });
+        const restore =
+          method === "panorama.source-restore"
+            ? library.preparePropertyPreview(
+                identity.userId,
+                args[0].propertyId,
+              )
+            : library.ensureProperty(identity.userId, args[0].propertyId);
+        await restore.catch((e) => {
+          if (
+            (method === "panorama.source-restore" &&
+              workflow.store(owner).cloudLibrary?.[
+                "property:" + args[0].propertyId
+              ]?.evicted) ||
+            (!workflow.store(owner).imports[args[0].propertyId] &&
+              ![404, 503].includes(e.status))
+          )
+            throw e;
+        });
       }
       if (
         ["panorama.music-remove", "panorama.opening-video-remove"].includes(
@@ -1638,6 +1671,10 @@ function registerAuth(
           .removeIfSynced(identity.userId, "property", args[0].propertyId)
           .catch(syncError);
       else if (
+        (method === "panorama.property-floorplans" &&
+          (result.added > 0 || result.updated > 0)) ||
+        (method === "panorama.property-beike-images" &&
+          Object.values(result).some((group) => group.saved)) ||
         [
           "panorama.property-import",
           "panorama.property-material-update",
@@ -1748,7 +1785,6 @@ function registerAuth(
       "library.download",
       "beikeBrowser.check",
       "beikeBrowser.detail",
-      "beikeBrowser.vr",
     ]);
     const runDispatch = () =>
       tracedOperations.has(method)

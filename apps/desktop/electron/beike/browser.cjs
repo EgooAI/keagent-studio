@@ -92,6 +92,18 @@ function readListing({ target, vrOnly }) {
       ? performance.now() -
         performance.getEntriesByType("navigation")[0].domComplete
       : null;
+  if (
+    !house &&
+    (/^404\s*页$/i.test(document.title.trim()) ||
+      document.body?.innerText.includes("你要找的页面不见了") ||
+      /^(?:该房源已下架|房源不存在|该房源不存在|未找到该房源)[！!。]?$/.test(
+        (
+          document.querySelector("main h1, .empty-title, .error-title, h1")
+            ?.textContent || ""
+        ).trim(),
+      ))
+  )
+    return { absent: true };
   if (!house) return vrOnly ? { vrCandidates: [], loadedFor } : null;
   if (String(house.houseCode) !== number)
     throw new Error("详情页房源编号与输入不一致");
@@ -116,15 +128,6 @@ function readListing({ target, vrOnly }) {
     hasVr,
     loadedFor,
   };
-  if (vrOnly) return vr;
-  const price = /^(\d+(?:,\d{3})*(?:\.\d+)?)\s*(万|亿)\s*元?$/.exec(
-    String(house.houseTotalPrice ?? "").trim(),
-  );
-  const area = /^(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:㎡|平米|平方米|m²)$/i.exec(
-    String(house.houseArea ?? "").trim(),
-  );
-  if (!price || !area || !house.houseTitle)
-    throw new Error("房源主要字段缺失或格式已改变");
   const text = (value) =>
     typeof value === "string" &&
     !/^(?:暂无数据|未知|暂无|--|-)$/.test(value.trim())
@@ -136,6 +139,19 @@ function readListing({ target, vrOnly }) {
   const field = (name) =>
     text(basic.find((item) => item.name === name)?.value) ||
     text(register.find((item) => item.name === name)?.value);
+  const explicitStatus =
+    field("挂牌状态") || field("房源状态") || text(house.status);
+  if (["已下架", "已成交", "已过户"].includes(explicitStatus))
+    return { absent: true };
+  if (vrOnly) return vr;
+  const price = /^(\d+(?:,\d{3})*(?:\.\d+)?)\s*(万|亿)\s*元?$/.exec(
+    String(house.houseTotalPrice ?? "").trim(),
+  );
+  const area = /^(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:㎡|平米|平方米|m²)$/i.exec(
+    String(house.houseArea ?? "").trim(),
+  );
+  if (!price || !area || !house.houseTitle)
+    throw new Error("房源主要字段缺失或格式已改变");
   const transaction = [
     "交易权属",
     "产权年限",
@@ -162,10 +178,47 @@ function readListing({ target, vrOnly }) {
   const points = (house.tags ?? [])
     .map((tag) => text(tag.title))
     .filter(Boolean);
-  const explicitStatus =
-    field("挂牌状态") || field("房源状态") || text(house.status);
+  const floorPlanUrls = sources
+    .flatMap((source) => [
+      ...(Array.isArray(source.frame_picture)
+        ? source.frame_picture.map((entry) => entry?.url)
+        : []),
+      ...(Array.isArray(source.frame_info_card?.list)
+        ? source.frame_info_card.list.map((entry) => entry?.picture)
+        : []),
+    ])
+    .filter(
+      (value) => typeof value === "string" && value.startsWith("https://"),
+    );
+  const albums = [detail, liveDetail].filter(
+    (entry) => String(entry?.houseInfo?.houseCode) === number,
+  );
+  function photos(items, urlField, label) {
+    const byUrl = new Map();
+    for (const item of items) {
+      const url = item?.[urlField];
+      if (
+        typeof url === "string" &&
+        url.startsWith("https://") &&
+        !byUrl.has(url)
+      )
+        byUrl.set(url, { url, label: label(item) });
+    }
+    return [...byUrl.values()];
+  }
   return {
     id: number,
+    floorPlanUrls: [...new Set(floorPlanUrls)],
+    interiorPhotos: photos(
+      sources.flatMap((source) => source.house_picture || []),
+      "url",
+      (item) => text(item.type) || "室内实拍",
+    ),
+    communityPhotos: photos(
+      albums.flatMap((entry) => entry.resblockInfo?.images || []),
+      "image_url",
+      (item) => "小区" + (text(item.image_type_cn) || "实景图"),
+    ),
     cityShort: detail.cityShort,
     listingUrl: target,
     title: house.houseTitle,
@@ -174,9 +227,7 @@ function readListing({ target, vrOnly }) {
     orientation: text(house.orientation),
     floor: text(house.floorStr) || text(house.floor),
     builtYear: text(house.buildingFinishYear),
-    status: ["在售", "已下架", "已成交"].includes(explicitStatus)
-      ? explicitStatus
-      : undefined,
+    status: explicitStatus === "在售" ? explicitStatus : undefined,
     elevator:
       house.elevator === "有电梯"
         ? "有"
@@ -229,7 +280,10 @@ async function visit(page, url, referer, record) {
       code,
       code === "timeout" ? "ETIMEDOUT" : undefined,
     );
-    throw new Error("贝壳页面打开失败，请检查网络、城市和房源号后重试");
+    throw Object.assign(
+      new Error("贝壳页面打开失败，请检查网络、城市和房源号后重试"),
+      { status: error.status },
+    );
   }
 }
 
@@ -345,6 +399,16 @@ async function runPage(
             if (!/Execution context was destroyed/.test(error.message))
               throw error;
           });
+        if (listing?.absent) {
+          if (action === "vr")
+            throw new Error("该房源已下架，无法获取素材。请更换房源。");
+          return {
+            city: input.city,
+            houses: [],
+            returned: 0,
+            browserLookup: "absent",
+          };
+        }
         if (listing) {
           const { vrCandidates, hasVr, loadedFor, cityShort, ...house } =
             listing;
@@ -434,6 +498,26 @@ function isBeikeHotPoolEnabled(env = process.env) {
   return !/^(0|false|off|no)$/i.test(env.KEAGENT_BEIKE_HOT_POOL?.trim());
 }
 
+async function setWindowState(context, page, windowState) {
+  const session = await context.newCDPSession(page);
+  try {
+    const { windowId, bounds } = await session.send(
+      "Browser.getWindowForTarget",
+    );
+    if (bounds.windowState === windowState) return;
+    const set = (state) =>
+      session.send("Browser.setWindowBounds", {
+        windowId,
+        bounds: { windowState: state },
+      });
+    // Chromium requires restoring a minimized window before maximizing it.
+    if (bounds.windowState !== "normal") await set("normal");
+    await set(windowState);
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
+
 function readAccountRecord(file) {
   try {
     const record = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -447,18 +531,6 @@ function readAccountRecord(file) {
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw new Error("无法读取贝壳账号记录，请重新检查");
-  }
-}
-
-function recentLogin(file) {
-  try {
-    const record = readAccountRecord(file);
-    if (record?.loggedIn !== true) return null;
-    const age = Date.now() - Date.parse(record.checkedAt);
-    return age >= 0 && age < 30 * 60 * 1000 ? record : null;
-  } catch {
-    // An unusable cache requires a fresh interactive account check.
-    return null;
   }
 }
 
@@ -605,20 +677,39 @@ function beikeBrowser(
         }
         operation.signal.addEventListener("abort", close, { once: true });
         operation.signal.throwIfAborted();
-        if (!headless && entry.page)
-          await entry.page.bringToFront().catch(() => {});
         const page =
           entry.page ??
           entry.context.pages()[0] ??
           (await entry.context.newPage());
         entry.page = page;
-        if (!headless) visiblePage = page;
+        if (!headless) {
+          visiblePage = page;
+          await setWindowState(entry.context, page, "maximized").catch(
+            () => {},
+          );
+          await page.bringToFront().catch(() => {});
+        }
         if (headless) page.setDefaultNavigationTimeout(15000);
         const result = await visitPage(page, entry);
         operation.signal.throwIfAborted();
         if (entry.closed || page.isClosed())
           throw new DOMException("贝壳浏览器窗口已关闭", "AbortError");
-        if (poolEnabled) {
+        visiblePage = undefined;
+        let keepWindow = poolEnabled;
+        if (keepWindow && listing) {
+          try {
+            await setWindowState(entry.context, page, "minimized");
+          } catch {
+            // Release the window if it cannot be parked after this lookup.
+            keepWindow = false;
+          }
+        }
+        if (
+          keepWindow &&
+          !operation.signal.aborted &&
+          !entry.closed &&
+          !page.isClosed()
+        ) {
           idle = entry;
           entry.timer = setTimeout(() => releaseIfIdle(entry), idleTtlMs);
           entry.timer.unref?.();
@@ -692,10 +783,8 @@ function beikeBrowser(
         );
       }
       return await withBrowser(false, async (page, entry) => {
-        const verified =
-          entry.authenticated ??
-          recentLogin(file) ??
-          (await accountRecord(page, "login", entry));
+        const verified = await accountRecord(page, "login", entry);
+        if (!verified.loggedIn) throw new Error("请先登录贝壳账号");
         readingListing = true;
         let prompted = false;
         let accountName = verified.accountName ?? null;
@@ -711,6 +800,28 @@ function beikeBrowser(
                 : { loggedIn: null, verificationRequired: true },
             );
           },
+        }).catch(async (error) => {
+          if (action === "vr" && [404, 410].includes(error.status))
+            throw new Error("该房源已下架，无法获取素材。请更换房源。");
+          if (
+            action !== "detail" ||
+            prompted ||
+            page.isClosed() ||
+            operation.signal.aborted ||
+            error.name === "AbortError"
+          )
+            throw error;
+          // Distinguish a missing listing from a failed read after checking the session.
+          const check = await accountRecord(page, "check", entry);
+          if (!check.loggedIn) throw new Error("请先完成贝壳登录或验证后重试");
+          return {
+            city: input.city,
+            houses: [],
+            returned: 0,
+            browserLookup: [404, 410].includes(error.status)
+              ? "absent"
+              : "unavailable",
+          };
         });
         entry.authenticated = prompted
           ? save({ loggedIn: true, accountName })

@@ -430,22 +430,20 @@ describe("Realsee spatial import", () => {
       propertyId: "p",
     });
     expect(saved.vrFragments).toHaveLength(5);
-    expect(
-      await factory.load(
+    await expect(
+      factory.load(
         workflow,
         owner,
         { ...property, panoramas: ["https://example.org/stale"] },
         () => {},
       ),
-    ).toHaveLength(2);
+    ).rejects.toMatchObject({ code: "MATERIALS_INCOMPLETE" });
     workflow.vrImports.clear();
     expect(
-      (
-        await workflow.handle("owner-a", "property-vr-status", {
-          propertyId: "p",
-        })
-      ).notice,
-    ).toBe(partial.notice);
+      await workflow.handle("owner-a", "property-vr-status", {
+        propertyId: "p",
+      }),
+    ).toMatchObject({ phase: "failed", completed: 2, total: 3 });
     download.mockImplementation(original);
     const complete = await run();
     expect(complete.count).toBe(3);
@@ -665,6 +663,21 @@ describe("Realsee spatial import", () => {
     expect(status).toEqual({ phase: "succeeded", completed: 1, total: 1 });
     expect(workflow.store(owner).imports.p).toBe(previous);
     expect(spatial.download).not.toHaveBeenCalled();
+  });
+  it("downloads the listing tour alongside manual panoramas and reuses it on the next fetch", async () => {
+    const { workflow, property, owner, previous } = fixture();
+    const input = { propertyId: property.id, fromListing: true };
+    const fetch = () =>
+      workflow.handle("owner-a", "property-vr-import", input, property);
+    const first = await fetch();
+    expect(first.count).toBeGreaterThan(0);
+    expect(workflow.store(owner).imports.p.scenes).toContainEqual(
+      previous.scenes[0],
+    );
+    const download = vi.mocked(spatial.download);
+    download.mockClear();
+    expect((await fetch()).count).toBe(first.count);
+    expect(download).not.toHaveBeenCalled();
   });
   it("reuses a restored gallery before downloading a browser listing's VR tour", async () => {
     const { workflow, owner, property, previous } = fixture();

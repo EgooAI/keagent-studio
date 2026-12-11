@@ -9,6 +9,11 @@ import {
   Trash2,
 } from "lucide-react";
 import type { PropertyMaterialCategory } from "@keagent/shared-types";
+import {
+  imageProgressText,
+  type ImageReport,
+  type ListingImageProgress,
+} from "../lib/beikeMaterials";
 import { PreviewImage } from "./MediaPreview";
 import "./property-materials.css";
 
@@ -19,6 +24,7 @@ export interface PropertyMaterialItem {
   description?: string;
   category: PropertyMaterialCategory;
   editable?: boolean;
+  communityPhoto?: boolean;
 }
 
 type MaterialFilterKey = "all" | PropertyMaterialCategory;
@@ -133,6 +139,9 @@ export function PropertyMaterialsTab({
   photos,
   vrFragments = [],
   panoramaActions,
+  listingAction,
+  imageReport,
+  imageProgress,
   canUploadSupplementary = false,
   busy = false,
   addingFloorplan = false,
@@ -150,6 +159,9 @@ export function PropertyMaterialsTab({
   photos: PropertyMaterialItem[];
   vrFragments?: { index: number; face: string; url: string }[];
   panoramaActions?: ReactNode;
+  listingAction?: ReactNode;
+  imageReport?: ImageReport;
+  imageProgress?: ListingImageProgress;
   canUploadSupplementary?: boolean;
   busy?: boolean;
   addingFloorplan?: boolean;
@@ -291,19 +303,46 @@ export function PropertyMaterialsTab({
             全景主镜头、户型图与普通实拍图，后续视频制作与解说词撰写将按分类自动调用。
           </p>
         </div>
-        <Segmented<MaterialFilterKey>
-          aria-label="素材分类筛选"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { label: `全部 (${totalCount})`, value: "all" },
-            { label: `VR 全景图 (${panoramas.length})`, value: "panorama" },
-            { label: `户型图 (${floorplans.length})`, value: "floorplan" },
-            { label: `普通实拍 (${photos.length})`, value: "photo" },
-          ]}
-        />
+        {listingAction}
+        {(!readFeedback || hasAnyAssets) && (
+          <Segmented<MaterialFilterKey>
+            aria-label="素材分类筛选"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { label: `全部 (${totalCount})`, value: "all" },
+              { label: `VR 全景图 (${panoramas.length})`, value: "panorama" },
+              { label: `户型图 (${floorplans.length})`, value: "floorplan" },
+              { label: `普通实拍 (${photos.length})`, value: "photo" },
+            ]}
+          />
+        )}
       </header>
 
+      {imageReport && !imageProgress && (
+        <p role="status" className="property-material-status-bar">
+          {(["floorplan", "interior", "community"] as const)
+            .map((key) => {
+              const part = imageReport[key];
+              return (
+                {
+                  floorplan: "户型图",
+                  interior: "室内实拍",
+                  community: "小区实景",
+                }[key] +
+                " · " +
+                (part.unavailable
+                  ? "未取得浏览器资料"
+                  : part.error
+                    ? `已保存 ${part.saved} 张，获取失败，可重试`
+                    : part.saved
+                      ? `已保存 ${part.saved} 张`
+                      : "贝壳未提供")
+              );
+            })
+            .join("　")}
+        </p>
+      )}
       {note && <div className="property-material-status-bar">{note}</div>}
 
       {readFeedback && (
@@ -404,6 +443,9 @@ export function PropertyMaterialsTab({
               <div className="property-material-section-head">
                 <div className="property-material-section-copy">
                   <h3 id="floorplans-title">{floorplans.length} 张户型图</h3>
+                  {imageProgress?.group === "floorplan" && (
+                    <p role="status">{imageProgressText(imageProgress)}</p>
+                  )}
                   <p>
                     完整保留平面布局、尺寸与指北针不裁切，供解说词识别空间动线及后续视频户型展示调用。
                   </p>
@@ -463,6 +505,9 @@ export function PropertyMaterialsTab({
               <div className="property-material-section-head">
                 <div className="property-material-section-copy">
                   <h3 id="photos-title">{photos.length} 张普通实拍图</h3>
+                  {imageProgress && imageProgress.group !== "floorplan" && (
+                    <p role="status">{imageProgressText(imageProgress)}</p>
+                  )}
                   <p>
                     存放小区园林、建筑外立面、阳台视野或局部精装实拍，与 VR
                     全景图分开归档、互不混排。
@@ -484,25 +529,48 @@ export function PropertyMaterialsTab({
               </div>
 
               {photos.length > 0 ? (
-                <ul className="property-material-gallery is-photo">
-                  {photos.map((item, index) => (
-                    <MaterialCard
-                      key={item.id ?? `${item.url}-${index}`}
-                      item={item}
-                      aspectClass="is-photo"
-                      busy={actionLocked}
-                      onPreview={() =>
-                        setPreviewState({ category: "photo", index })
-                      }
-                      onEdit={
-                        item.editable ? () => openEditModal(item) : undefined
-                      }
-                      onDelete={
-                        item.editable ? () => confirmRemove(item) : undefined
-                      }
-                    />
-                  ))}
-                </ul>
+                <>
+                  {[false, true]
+                    .filter((community) =>
+                      photos.some(
+                        (item) => Boolean(item.communityPhoto) === community,
+                      ),
+                    )
+                    .map((community) => (
+                      <div key={String(community)}>
+                        <h4>{community ? "小区实景" : "房源实拍"}</h4>
+                        <ul className="property-material-gallery is-photo">
+                          {photos.map(
+                            (item, index) =>
+                              Boolean(item.communityPhoto) === community && (
+                                <MaterialCard
+                                  key={item.id ?? `${item.url}-${index}`}
+                                  item={item}
+                                  aspectClass="is-photo"
+                                  busy={actionLocked}
+                                  onPreview={() =>
+                                    setPreviewState({
+                                      category: "photo",
+                                      index,
+                                    })
+                                  }
+                                  onEdit={
+                                    item.editable
+                                      ? () => openEditModal(item)
+                                      : undefined
+                                  }
+                                  onDelete={
+                                    item.editable
+                                      ? () => confirmRemove(item)
+                                      : undefined
+                                  }
+                                />
+                              ),
+                          )}
+                        </ul>
+                      </div>
+                    ))}
+                </>
               ) : (
                 <div className="property-material-empty">
                   <p>

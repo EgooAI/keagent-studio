@@ -962,7 +962,9 @@ function StudioWizard({ owner }: { owner: string }) {
     const ids = propertyIds.filter(
       (id) =>
         id === "panorama-cc0-sample" ||
-        workspace.properties.some((p) => p.id === id),
+        workspace.properties.some(
+          (p) => p.id === id && p.importStatus === "ready",
+        ),
     );
     if (ids.length !== propertyIds.length) {
       setPropertyIds(ids);

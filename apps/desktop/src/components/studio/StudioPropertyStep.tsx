@@ -21,8 +21,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { Property } from "@keagent/shared-types";
-import { vrProgressText } from "../../lib/propertyVr";
+import { isVrImporting, vrProgressText } from "../../lib/propertyVr";
 import { useQuickFetchPropertyVr } from "../../lib/quickFetchPropertyVr";
+import { imageProgressText } from "../../lib/beikeMaterials";
 import { BeikeImportModal } from "../BeikeImportModal";
 import { PropertyForm } from "../PropertyForm";
 import {
@@ -48,7 +49,8 @@ export function StudioPropertyStep({
   onProperties,
 }: StudioPropertyStepProps) {
   const { message } = App.useApp();
-  const { fetchingId, fetchVrForProperty } = useQuickFetchPropertyVr();
+  const { fetchingId, fetchVrForProperty, imageProgress } =
+    useQuickFetchPropertyVr();
   const [search, setSearch] = useState("");
   const [district, setDistrict] = useState<string>();
   const [material, setMaterial] = useState<"all" | "ready">("all");
@@ -56,13 +58,36 @@ export function StudioPropertyStep({
   const [importOpen, setImportOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
 
+  const inventoryMap = useMemo(
+    () => new Map(inventory.map((p) => [p.id, p])),
+    [inventory],
+  );
+
+  const readyIds =
+    material === "ready"
+      ? inventory
+          .filter(
+            (p) =>
+              p.importStatus === "ready" &&
+              !imageProgress?.[p.id] &&
+              fetchingId !== p.id,
+          )
+          .map((p) => p.id)
+      : undefined;
   const query = useQuery({
-    queryKey: ["studio-step1-properties", search, district, material, page],
+    queryKey: [
+      "studio-step1-properties",
+      search,
+      district,
+      material,
+      page,
+      readyIds,
+    ],
     queryFn: () =>
       factoryRequest<FactoryProperties>("properties", {
         search: search.trim() || undefined,
         district,
-        material: material === "ready" ? "ready" : undefined,
+        selectedIds: readyIds,
         page,
       }),
     retry: false,
@@ -80,20 +105,27 @@ export function StudioPropertyStep({
     if (rows?.length) onPropertiesRef.current(rows);
   }, [rows]);
 
-  const inventoryMap = useMemo(
-    () => new Map(inventory.map((p) => [p.id, p])),
-    [inventory],
-  );
-
   // 默认将「3D 实景已就绪」的房源优先排在前面，减少新手误点未就绪房源
   const listRows = useMemo(() => {
-    const base = rows ?? [];
+    const base = (rows ?? []).map((row) => {
+      const property = inventoryMap.get(row.id);
+      const vrImport = property?.vrImport ?? row.vrImport;
+      const active =
+        isVrImporting(vrImport) ||
+        row.importStatus === "importing" ||
+        !!imageProgress?.[row.id] ||
+        fetchingId === row.id;
+      const importStatus = active
+        ? "importing"
+        : (property?.importStatus ?? "incomplete");
+      return { ...row, importStatus, vrImport };
+    });
     return [...base].sort((a, b) => {
       const aReady = a.importStatus === "ready" || a.sample ? 0 : 1;
       const bReady = b.importStatus === "ready" || b.sample ? 0 : 1;
       return aReady - bReady;
     });
-  }, [rows]);
+  }, [rows, inventoryMap, imageProgress, fetchingId]);
 
   const selectedSet = new Set(selectedIds);
 
@@ -105,6 +137,10 @@ export function StudioPropertyStep({
     }
     const ready = row.importStatus === "ready" || row.sample;
     if (!ready) {
+      if (imageProgress?.[row.id]) {
+        void message.info(imageProgressText(imageProgress[row.id]));
+        return;
+      }
       if (row.importStatus === "importing" || fetchingId === row.id) {
         void message.info(
           "这套房源的 3D 实景正在后台下载，完成后会自动变为可选，请稍候",
@@ -231,14 +267,16 @@ export function StudioPropertyStep({
               const importing =
                 row.importStatus === "importing" || fetchingId === row.id;
               const importFailed = row.importStatus === "import_failed";
-              const unreadyHint = importing
-                ? "正在后台下载 3D 实景，完成后自动可选"
-                : "点击将直接为您后台获取这套房源的 3D 实景画面";
+              const unreadyHint = imageProgress?.[row.id]
+                ? imageProgressText(imageProgress[row.id])
+                : importing
+                  ? "正在后台下载 3D 实景，完成后自动可选"
+                  : "点击获取这套房源的 VR、户型图及实拍素材";
               return (
                 <Tooltip key={row.id} title={!ready ? unreadyHint : undefined}>
                   <button
                     type="button"
-                    disabled={disabled}
+                    disabled={disabled || (importing && !selected)}
                     className={`wizard-property-card${selected ? " is-selected" : ""}${!ready ? " is-unready" : ""}`}
                     aria-pressed={selected}
                     onClick={() => toggle(row)}
@@ -304,12 +342,20 @@ export function StudioPropertyStep({
                           ) : importing ? (
                             <>
                               <Loader2 size={12} className="spin-icon" />{" "}
-                              {row.importStatus === "importing"
-                                ? vrProgressText(row.vrImport)
-                                : "正在获取实景…"}
+                              <span>
+                                {isVrImporting(row.vrImport) &&
+                                  vrProgressText(row.vrImport)}
+                                {isVrImporting(row.vrImport) &&
+                                  imageProgress?.[row.id] && <br />}
+                                {imageProgress?.[row.id] &&
+                                  imageProgressText(imageProgress[row.id])}
+                                {!isVrImporting(row.vrImport) &&
+                                  !imageProgress?.[row.id] &&
+                                  "正在获取素材…"}
+                              </span>
                             </>
                           ) : importFailed ? (
-                            "● 实景获取失败"
+                            "● 素材未获取完整"
                           ) : (
                             "● 缺少 3D 实景"
                           )}
@@ -321,7 +367,7 @@ export function StudioPropertyStep({
                               ? "点击选入"
                               : importing
                                 ? "请稍候"
-                                : "原地一键获取实景"}
+                                : "获取房源素材"}
                         </span>
                       </div>
                     </div>

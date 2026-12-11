@@ -2,7 +2,13 @@ const domain = require("../panorama/domain.cjs");
 const providers = require("../panorama/providers.cjs");
 const { isPanorama, normalizeReferenceCategory } = require("./factory.cjs");
 
-const methods = new Set(["beike-import", "source-restore"]);
+const { importFloorplans, importListingImages } = require("./floorplans.cjs");
+const methods = new Set([
+  "beike-import",
+  "source-restore",
+  "property-floorplans",
+  "property-beike-images",
+]);
 async function handle(
   workflow,
   owner,
@@ -47,6 +53,36 @@ async function handle(
     ? AbortSignal.any([controller.signal, parentSignal])
     : controller.signal;
   try {
+    if (
+      method === "property-beike-images" ||
+      method === "property-floorplans"
+    ) {
+      const jobs = workflow.imageImports.get(owner) || new Map();
+      workflow.imageImports.set(owner, jobs);
+      const progress = (group, saved, total, failed = 0) => {
+        jobs.set(input.propertyId, { group, saved, total, failed });
+        workflow.notifyEvent?.("listing-images");
+      };
+      const download =
+        method === "property-floorplans"
+          ? importFloorplans
+          : importListingImages;
+      try {
+        return await download(
+          workflow,
+          owner,
+          property,
+          input,
+          assertCurrent,
+          signal,
+          progress,
+        );
+      } finally {
+        jobs.delete(input.propertyId);
+        if (!jobs.size) workflow.imageImports.delete(owner);
+        workflow.notifyEvent?.("listing-images");
+      }
+    }
     if (method === "beike-import") {
       const result = await workflow.remote("beike-import", input, signal);
       assertCurrent();

@@ -1,6 +1,6 @@
 import { recordAction } from "../lib/operationLog";
 import { thumbnailURL } from "../components/MediaPreview";
-import { useBeikeListing } from "../lib/useBeikeListing";
+import { imageProgressText, type ImageReport } from "../lib/beikeMaterials";
 import { useQuickFetchPropertyVr } from "../lib/quickFetchPropertyVr";
 import {
   isVrImporting,
@@ -68,11 +68,7 @@ import { useWorkspace } from "../lib/workspace";
 import { PageHeader, PropertyPhoto, formatPrice } from "../components/common";
 import { parseCsv, propertyNumbersFromRows } from "../lib/importFile";
 import { request as productionRequest } from "../components/panoramaClient";
-import {
-  PropertyForm,
-  PropertyVrLinkForm,
-  savePropertyVrLink,
-} from "../components/PropertyForm";
+import { PropertyForm, PropertyVrLinkForm } from "../components/PropertyForm";
 import { BeikeImportModal } from "../components/BeikeImportModal";
 import { PropertyInfoTab } from "../components/PropertyInfoTab";
 import {
@@ -135,7 +131,8 @@ export default function PropertiesPage() {
   const { message } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
-  const { fetchingId, fetchVrForProperty } = useQuickFetchPropertyVr();
+  const { fetchingId, fetchVrForProperty, imageProgress } =
+    useQuickFetchPropertyVr();
   const inventory = data?.properties ?? emptyInventory;
   const hasImportingVr = useMemo(
     () => inventory.some((p) => p.importStatus === "importing"),
@@ -282,6 +279,11 @@ export default function PropertiesPage() {
             <span>
               {p.community}
               <small>{p.propertyNumber}</small>
+              {imageProgress?.[p.id] && (
+                <small role="status">
+                  {imageProgressText(imageProgress[p.id])}
+                </small>
+              )}
               {p.details?.browserVr && (
                 <small>
                   <BrowserVrStatus property={p} />
@@ -349,22 +351,23 @@ export default function PropertiesPage() {
       },
       {
         title: "操作",
-        shouldCellUpdate: (a, b) => a !== b,
         width: 124,
         fixed: "right",
         align: "right",
         render: (_, p: Property) => (
           <div className="library-table-actions">
             <DeletePropertyButton property={p} compact iconOnly />
-            {p.importStatus === "importing" ? (
-              <Tooltip title="这套房源的 VR 全景图正在后台下载，完成后会自动可制作">
+            {p.importStatus !== "ready" || imageProgress?.[p.id] ? (
+              <Tooltip title="房源素材就绪后即可制作视频">
                 <Button
                   size="small"
                   type="link"
                   disabled
                   style={{ paddingInline: 0 }}
                 >
-                  {vrProgressText(p.vrImport)}
+                  {isVrImporting(p.vrImport)
+                    ? vrProgressText(p.vrImport)
+                    : "素材未就绪"}
                 </Button>
               </Tooltip>
             ) : (
@@ -376,7 +379,7 @@ export default function PropertiesPage() {
         ),
       },
     ],
-    [detailLinkState, query.sort, videoLabel, statusLabel],
+    [detailLinkState, query.sort, videoLabel, statusLabel, imageProgress],
   );
   if (!data) return null;
   const resetConditions = () =>
@@ -808,9 +811,11 @@ export default function PropertiesPage() {
         <div className="property-grid">
           {pageRows.map((property) => {
             const ready = property.importStatus === "ready" || property.sample;
-            const importing =
-              property.importStatus === "importing" ||
-              fetchingId === property.id;
+            const pictures = imageProgress?.[property.id];
+            const vrActive =
+              isVrImporting(property.vrImport) ||
+              (property.importStatus === "importing" && !pictures);
+            const querying = fetchingId === property.id;
             return (
               <article
                 className="property-card flagship-glass"
@@ -885,28 +890,50 @@ export default function PropertiesPage() {
                   </p>
                 </div>
                 <footer className="card-property-footer">
-                  <span
-                    className="card-material-state"
-                    data-status={ready ? "ready" : property.importStatus}
-                  >
-                    {importing ? (
-                      property.importStatus === "importing" ? (
-                        vrProgressText(property.vrImport)
-                      ) : (
-                        "正在获取实景…"
-                      )
-                    ) : property.importStatus === "import_failed" ? (
-                      "实景获取失败"
-                    ) : property.details?.browserVr && !ready ? (
-                      <BrowserVrStatus property={property} />
-                    ) : ready ? (
-                      "3D 实景已就绪"
-                    ) : (
-                      "缺少 3D 实景"
+                  <div className="card-material-status" role="status">
+                    {vrActive && (
+                      <span
+                        className="card-material-state"
+                        data-status="importing"
+                      >
+                        {vrProgressText(property.vrImport)}
+                      </span>
                     )}
-                  </span>
+                    {pictures && (
+                      <span
+                        className="card-material-state"
+                        data-status="importing"
+                      >
+                        {imageProgressText(pictures)}
+                      </span>
+                    )}
+                    {!vrActive && !pictures && (
+                      <span
+                        className="card-material-state"
+                        data-status={
+                          querying
+                            ? "importing"
+                            : ready
+                              ? "ready"
+                              : property.importStatus
+                        }
+                      >
+                        {querying ? (
+                          "正在获取素材…"
+                        ) : property.importStatus === "import_failed" ? (
+                          "素材未获取完整"
+                        ) : property.details?.browserVr && !ready ? (
+                          <BrowserVrStatus property={property} />
+                        ) : ready ? (
+                          "3D 实景已就绪"
+                        ) : (
+                          "缺少 3D 实景"
+                        )}
+                      </span>
+                    )}
+                  </div>
                   <DeletePropertyButton property={property} compact iconOnly />
-                  {importing ? (
+                  {vrActive ? (
                     <Tooltip title="这套房源的 3D 实景正在后台下载，完成后会自动变为可拍">
                       <button
                         type="button"
@@ -920,13 +947,21 @@ export default function PropertiesPage() {
                         准备实景中…
                       </button>
                     </Tooltip>
+                  ) : pictures || fetchingId === property.id ? (
+                    <button
+                      type="button"
+                      className="card-action-pill is-busy"
+                      disabled
+                    >
+                      获取房源素材
+                    </button>
                   ) : !ready && window.desktop ? (
                     <button
                       type="button"
                       className="card-action-pill is-fetch"
                       onClick={() => void fetchVrForProperty(property)}
                     >
-                      一键获取实景
+                      获取房源素材
                     </button>
                   ) : (
                     <Link
@@ -1173,7 +1208,8 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
       : "";
   const listHref = returnSearch ? `/properties${returnSearch}` : "/properties";
   const queryClient = useQueryClient();
-  const readBeike = useBeikeListing();
+  const { fetchingId, fetchVrForProperty, imageProgress } =
+    useQuickFetchPropertyVr();
   const [editing, setEditing] = useState(false);
   const [vrLookupError, setVrLookupError] = useState<{
     id: string;
@@ -1181,7 +1217,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
   }>();
   const [addingVrLink, setAddingVrLink] = useState(false);
   const [activeImport, setActiveImport] = useState<
-    MaterialImportKind | "fetchVr" | "startVr" | null
+    MaterialImportKind | "startVr" | null
   >(null);
   const material = useQuery({
     queryKey: ["property-production-material", propertyId],
@@ -1192,12 +1228,22 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
         scenes: PanoramaScene[];
         vrFragments?: { index: number; face: string; url: string }[];
         references?: PanoramaScene[];
+        beikeImageReport?: ImageReport;
         remoteSceneIds?: string[];
       }>("source-restore", {
         propertyId,
       }),
   });
   const property = data?.properties.find((p) => p.id === propertyId);
+  const imageGroup = imageProgress?.[propertyId]?.group;
+  const previousImageGroup = useRef(imageGroup);
+  useEffect(() => {
+    if (previousImageGroup.current && previousImageGroup.current !== imageGroup)
+      void queryClient.invalidateQueries({
+        queryKey: ["property-production-material", propertyId],
+      });
+    previousImageGroup.current = imageGroup;
+  }, [imageGroup, propertyId, queryClient]);
   const vrJobKey = ["property-vr-status", propertyId];
   const vrJob = useQuery({
     ...vrStatusQuery(propertyId, !!property?.details?.browserVr),
@@ -1349,6 +1395,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
       room: ref.room || `实拍图 ${index + 1}`,
       description: ref.description || "",
       category: "photo",
+      communityPhoto: ref.beikeGroup === "community",
       editable: canEditMaterials && Boolean(ref.id),
     }));
   const hasPanoramas = panoramaItems.length > 0;
@@ -1358,12 +1405,15 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
   let materialReadFeedback: ReactNode;
   if (material.isLoading && !hasPanoramas) {
     materialReadFeedback = (
-      <Skeleton
-        active
-        title={false}
-        paragraph={{ rows: 2 }}
-        aria-label="正在读取房源素材"
-      />
+      <div role="status">
+        正在读取房源素材…
+        <Skeleton
+          active
+          title={false}
+          paragraph={{ rows: 2 }}
+          aria-label="正在读取房源素材"
+        />
+      </div>
     );
   } else if (materialReadError) {
     materialReadFeedback = (
@@ -1405,7 +1455,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
           ? "贝壳详情页显示该房源暂无 VR。"
           : browserVr === "unresolved"
             ? "暂未读到可用的 VR 链接，可重新获取。"
-            : "自动下载会打开贝壳房源页查找 VR 链接。已有如视链接时，可直接粘贴下载。";
+            : "从贝壳获取素材会一起检查 VR、户型图、室内实拍和小区实景。已有如视链接时，可直接粘贴下载。";
     let progress: string | undefined;
     if (job?.phase === "downloading")
       progress = job.total
@@ -1417,67 +1467,11 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
     if (job?.phase === "succeeded" && (hasPanoramas || job.notice))
       progress = job.notice ?? `已保存 ${job.completed} 个 VR 机位`;
     if (job?.phase === "failed")
-      progress = `链接已保存，全景图导入失败（${job.error}）。`;
-    if (activeImport === "fetchVr")
-      progress =
-        "正在贝壳浏览器中获取 VR 链接。如需登录或人工验证，请在该窗口中完成。";
+      progress = job.notice ?? `链接已保存，全景图导入失败（${job.error}）。`;
     if (progress) materialNote = <span role="status">{progress}</span>;
     panoramaActions = (
       <>
-        <Button
-          loading={
-            activeImport === "fetchVr" || activeImport === "startVr" || vrBusy
-          }
-          disabled={
-            vrJob.isPending ||
-            material.isPending ||
-            materialReadError ||
-            activeImport !== null ||
-            vrBusy
-          }
-          onClick={async () => {
-            if (useSavedLink) {
-              await startSavedVr();
-              return;
-            }
-            setVrLookupError(undefined);
-            setActiveImport("fetchVr");
-            try {
-              const link = await readBeike("vr", {
-                city: property.city,
-                number: property.propertyNumber,
-              });
-              if (!link) return;
-              await savePropertyVrLink(property, link, queryClient);
-              if (hasPanoramas) {
-                message.success("已保存房源 VR 链接");
-              } else {
-                await startSavedVr();
-              }
-            } catch (error) {
-              setVrLookupError({
-                id: property.id,
-                message: formatClientError(error, "获取或保存 VR 链接失败"),
-              });
-            } finally {
-              setActiveImport(null);
-            }
-          }}
-        >
-          {activeImport === "fetchVr"
-            ? "正在获取 VR 链接…"
-            : activeImport === "startVr" || vrBusy
-              ? "正在导入全景图…"
-              : hasPanoramas
-                ? "从贝壳获取 VR 链接"
-                : useSavedLink
-                  ? "从已存链接导入全景图"
-                  : browserVr
-                    ? "重新从贝壳获取 VR 链接"
-                    : "自动从贝壳下载全景图"}
-        </Button>
         {property.details?.vrUrl &&
-          !useSavedLink &&
           (!hasPanoramas || job?.notice || job?.phase === "failed") &&
           !vrBusy && (
             <Button
@@ -1578,7 +1572,11 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
               <Button
                 data-diag="ui.PropertiesPage.创建视频任务"
                 type="primary"
-                disabled={vrBusy}
+                disabled={
+                  vrBusy ||
+                  property.importStatus !== "ready" ||
+                  !!imageProgress?.[property.id]
+                }
                 onClick={() => navigate(`/studio?propertyId=${property.id}`)}
               >
                 {vrBusy ? (
@@ -1631,6 +1629,26 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
                   )
                 }
                 panoramaActions={panoramaActions}
+                listingAction={
+                  canEditMaterials &&
+                  property.city &&
+                  /^\d+$/.test(
+                    property.propertyNumber.normalize("NFKC").trim(),
+                  ) && (
+                    <Button
+                      loading={
+                        fetchingId === property.id ||
+                        !!imageProgress?.[property.id]
+                      }
+                      disabled={!!activeImport || vrBusy || material.isPending}
+                      onClick={() => void fetchVrForProperty(property)}
+                    >
+                      从贝壳获取房源素材
+                    </Button>
+                  )
+                }
+                imageReport={material.data?.beikeImageReport}
+                imageProgress={imageProgress?.[property.id]}
                 canUploadSupplementary={canEditMaterials}
                 busy={
                   activeImport !== null ||

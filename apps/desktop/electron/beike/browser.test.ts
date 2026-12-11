@@ -78,6 +78,21 @@ class MockPage extends EventEmitter {
 }
 
 class MockContext extends EventEmitter {
+  windowState = "normal";
+  windowStates: string[] = [];
+  newCDPSession = vi.fn(async () => ({
+    send: async (
+      method: string,
+      params?: { bounds: { windowState: string } },
+    ) => {
+      if (method === "Browser.getWindowForTarget")
+        return { windowId: 1, bounds: { windowState: this.windowState } };
+      if (method !== "Browser.setWindowBounds") throw new Error(method);
+      this.windowState = params!.bounds.windowState;
+      this.windowStates.push(this.windowState);
+    },
+    detach: async () => {},
+  }));
   page = new MockPage();
   tabs = [this.page];
   pages = () => this.tabs.filter((p) => !p.closed);
@@ -139,7 +154,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("imports three listings serially with two, one and one navigations in one context", async () => {
+it("imports three listings serially with a fresh login check in one context", async () => {
   const { run, browser, launch, contexts } = fixture();
   expect(await run("record")).toBeNull();
   const first = run("detail");
@@ -162,10 +177,22 @@ it("imports three listings serially with two, one and one navigations in one con
   ).toEqual([
     [account, home],
     [target("1"), account],
-    [target("2"), target("1")],
-    [target("3"), target("2")],
+    [account, target("1")],
+    [target("2"), account],
+    [account, target("2")],
+    [target("3"), account],
   ]);
-  expect(page.bringToFront).toHaveBeenCalledTimes(2);
+  expect(page.bringToFront).toHaveBeenCalledTimes(3);
+  expect(
+    contexts[0].windowStates.filter((state) => state !== "normal"),
+  ).toEqual([
+    "maximized",
+    "minimized",
+    "maximized",
+    "minimized",
+    "maximized",
+    "minimized",
+  ]);
   expect(launch).toHaveBeenCalledTimes(1);
   expect(contexts[0].close).not.toHaveBeenCalled();
   await browser.stop();
@@ -174,24 +201,25 @@ it("imports three listings serially with two, one and one navigations in one con
 });
 
 it.each([
-  ["fresh", true, 29, true],
-  ["expired", true, 30, false],
-  ["future", true, -1, false],
-  ["logged out", false, 1, false],
-  ["unverified", null, 1, false],
-  ["invalid", "true", 1, false],
+  ["fresh", true, 29],
+  ["expired", true, 30],
+  ["future", true, -1],
+  ["logged out", false, 1],
+  ["unverified", null, 1],
+  ["invalid", "true", 1],
 ] as const)(
   "uses a %s persisted account record appropriately",
-  async (_, loggedIn, minutes, direct) => {
+  async (_, loggedIn, minutes) => {
     const { run, contexts, seed } = fixture();
     seed({
       loggedIn,
       checkedAt: new Date(Date.now() - minutes * 60000).toISOString(),
     });
     await run("detail");
-    expect(contexts[0].page.goto.mock.calls.map(([url]) => url)).toEqual(
-      direct ? [target("1")] : [account, target("1")],
-    );
+    expect(contexts[0].page.goto.mock.calls.map(([url]) => url)).toEqual([
+      account,
+      target("1"),
+    ]);
   },
 );
 
@@ -208,6 +236,7 @@ it.each([
     const { page } = contexts[0];
     page.goto.mockClear();
     page.redirect = (url) => {
+      if (url === account) return account;
       page.redirect = (next) => next;
       if (gate === "passport") return passport;
       if (gate === "hip") return hip;
@@ -221,8 +250,12 @@ it.each([
     const result = run("detail", "2", "owner-a", record);
     await pending.promise;
     expect(browser.busy).toBe(true);
+    expect(contexts[0].windowState).toBe("maximized");
     expect(page.evaluate).not.toHaveBeenCalled();
-    expect(page.goto.mock.calls.map(([url]) => url)).toEqual([target("2")]);
+    expect(page.goto.mock.calls.map(([url]) => url)).toEqual([
+      account,
+      target("2"),
+    ]);
     expect(await run("record")).toMatchObject({
       loggedIn: stage === "beike_signin" ? false : null,
     });
@@ -234,6 +267,7 @@ it.each([
           ? account
           : home;
     expect(await result).toMatchObject({ houses: [{ id: "2" }] });
+    expect(contexts[0].windowState).toBe("minimized");
     expect(
       record.mock.calls.filter(
         ([name]) => name === stage || name === "beike_wait_finished",
@@ -243,7 +277,9 @@ it.each([
       ["beike_wait_finished", "observed"],
     ]);
     expect(page.goto.mock.calls.map(([url]) => url)).toEqual(
-      landing === "listing" ? [target("2")] : [target("2"), target("2")],
+      landing === "listing"
+        ? [account, target("2")]
+        : [account, target("2"), target("2")],
     );
     expect(await run("record")).toMatchObject({
       loggedIn: true,
@@ -272,6 +308,7 @@ it.each([
     });
     const record = vi.fn();
     const checked = await run("check", "1", "owner-a", record);
+    expect(contexts[0].newCDPSession).not.toHaveBeenCalled();
     expect(checked).toEqual({ ...result, checkedAt: expect.any(String) });
     expect(await run("record")).toEqual(checked);
     expect(record).toHaveBeenCalledWith(stage, code);
@@ -319,9 +356,10 @@ it.each([
     expect(launch.mock.calls.map(([, , h]) => h)).toEqual([headless, false]);
     const profiles = launch.mock.calls.map(([, profile]) => profile);
     expect(profiles[0] === profiles[1]).toBe(owner === "owner-a");
-    expect(contexts[1].page.goto.mock.calls.map(([url]) => url)).toEqual(
-      owner === "owner-a" ? [target("2")] : [account, target("2")],
-    );
+    expect(contexts[1].page.goto.mock.calls.map(([url]) => url)).toEqual([
+      account,
+      target("2"),
+    ]);
   },
 );
 
@@ -355,6 +393,7 @@ it.each(["context", "last page"])(
     await run("detail", "2");
     expect(launch).toHaveBeenCalledTimes(2);
     expect(contexts[1].page.goto.mock.calls.map(([url]) => url)).toEqual([
+      account,
       target("2"),
     ]);
   },
@@ -368,7 +407,10 @@ it("reuses another live tab when the original tab closes", async () => {
   await run("vr", "2");
   expect(launch).toHaveBeenCalledTimes(1);
   expect(tab.bringToFront).toHaveBeenCalledOnce();
-  expect(tab.goto.mock.calls.map(([url]) => url)).toEqual([target("2")]);
+  expect(tab.goto.mock.calls.map(([url]) => url)).toEqual([
+    account,
+    target("2"),
+  ]);
 });
 
 it("closes each operation when the hot pool is disabled", async () => {
@@ -384,14 +426,16 @@ it("closes each operation when the hot pool is disabled", async () => {
   expect(contexts[1].close).toHaveBeenCalledOnce();
 });
 
-it("discards a context after a listing read error", async () => {
+it("reports an unavailable page separately from a missing listing", async () => {
   const { run, contexts, launch } = fixture();
   await run("login");
   contexts[0].page.evaluate.mockRejectedValueOnce(new Error("read failed"));
-  await expect(run("detail")).rejects.toThrow("read failed");
-  expect(contexts[0].close).toHaveBeenCalledOnce();
-  await run("detail");
-  expect(launch).toHaveBeenCalledTimes(2);
+  expect(await run("detail")).toMatchObject({
+    houses: [],
+    browserLookup: "unavailable",
+  });
+  expect(await run("detail")).toMatchObject({ houses: [{ id: "1" }] });
+  expect(launch).toHaveBeenCalledTimes(1);
 });
 
 it("queues a different listing and shares duplicate requests during manual login", async () => {
@@ -421,6 +465,7 @@ it("queues a different listing and shares duplicate requests during manual login
   expect(page.goto.mock.calls.map(([url]) => url)).toEqual([
     account,
     target("1"),
+    account,
     target("2"),
   ]);
   expect(launch).toHaveBeenCalledOnce();

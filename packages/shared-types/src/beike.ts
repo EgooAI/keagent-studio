@@ -49,6 +49,9 @@ export interface BeikeCommunityInfo {
 }
 
 export interface BeikeHouseDetail extends BeikeHouse {
+  floorPlanUrls?: string[];
+  interiorPhotos?: { url: string; label: string }[];
+  communityPhotos?: { url: string; label: string }[];
   description?: string;
   sellingPoints?: string[];
   elevator?: "有" | "无";
@@ -72,6 +75,7 @@ export interface BeikeHouseDetail extends BeikeHouse {
 }
 
 export interface BeikeDetailResult {
+  browserLookup?: "absent" | "unavailable";
   city: string;
   returned: number;
   houses: BeikeHouseDetail[];

@@ -1274,7 +1274,10 @@ describe("simple video factory", () => {
   it("reports importing and import_failed VR status clearly instead of missing materials", async () => {
     const { workflow, property } = await fixture();
     const owner = workflow.owner("a");
-    const unready = { ...property, id: "vr-loading-prop", panoramas: [] };
+    const unready = {
+      ...property,
+      panoramas: ["https://example.org/previous.jpg"],
+    };
     workflow.vrImports.set(owner + ":" + unready.id, {
       pending: Promise.resolve(),
       status: { phase: "downloading", completed: 3, total: 8 },
@@ -1289,7 +1292,7 @@ describe("simple video factory", () => {
     });
 
     workflow.factoryProperties = async () => ({
-      rows: [{ ...unready, importStatus: "incomplete" }],
+      rows: [{ ...unready, importStatus: "ready" }],
       total: 1,
       page: 1,
       districts: [],
@@ -1326,5 +1329,30 @@ describe("simple video factory", () => {
       code: "VR_IMPORT_FAILED",
       message: expect.stringContaining("上次获取失败"),
     });
+    workflow.vrImports.clear();
+    workflow.imageImports.set(
+      owner,
+      new Map([[property.id, { group: "interior", saved: 1, total: 4 }]]),
+    );
+    expect(workflow.withPropertyCovers("a", [property])[0].importStatus).toBe(
+      "importing",
+    );
+    await expect(
+      workflow.handle("a", "factory-materials", { propertyId: property.id }),
+    ).rejects.toMatchObject({ code: "IMAGES_IN_PROGRESS" });
+    workflow.imageImports.clear();
+    expect(workflow.withPropertyCovers("a", [property])[0].importStatus).toBe(
+      "ready",
+    );
+    delete workflow.store(owner).imports[property.id];
+    workflow.factoryProperties = async () => ({
+      rows: [{ ...property, importStatus: "ready", panoramas: [] }],
+    });
+    expect(workflow.withPropertyCovers("a", [property])[0].importStatus).toBe(
+      "incomplete",
+    );
+    await expect(
+      workflow.handle("a", "factory-materials", { propertyId: property.id }),
+    ).rejects.toThrow("还没有 VR 全景图");
   });
 });

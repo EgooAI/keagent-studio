@@ -32,6 +32,7 @@ import { OwnerContext } from "../lib/owner";
 import { hasDesktopPush } from "../lib/desktopEvents";
 import { theaterProgress } from "../lib/productionResults";
 import { useQuickFetchPropertyVr } from "../lib/quickFetchPropertyVr";
+import { imageProgressText } from "../lib/beikeMaterials";
 import { readDraft } from "../lib/studioDraft";
 import { useWorkspace } from "../lib/workspace";
 import "./DashboardPage.css";
@@ -76,7 +77,8 @@ export default function DashboardPage() {
   const queryClient = useQueryClient();
   const { message } = App.useApp();
   const isDesktop = !!window.desktop;
-  const { fetchingId, fetchVrForProperty } = useQuickFetchPropertyVr();
+  const { fetchingId, fetchVrForProperty, imageProgress } =
+    useQuickFetchPropertyVr();
   const [dismissedNoticeId, setDismissedNoticeId] = useState("");
   const [connectingPlatform, setConnectingPlatform] = useState<
     "beike" | "channels" | null
@@ -695,7 +697,10 @@ export default function DashboardPage() {
           {data.properties.length ? (
             <ul className="flagship-property-mini-list">
               {data.properties.slice(0, 4).map((p) => {
-                const ready = p.importStatus === "ready" || p.sample;
+                const ready =
+                  (p.importStatus === "ready" || p.sample) &&
+                  !imageProgress?.[p.id] &&
+                  fetchingId !== p.id;
                 const importing =
                   p.importStatus === "importing" || fetchingId === p.id;
                 return (
@@ -730,10 +735,17 @@ export default function DashboardPage() {
                             : ready
                               ? "3D 实景已就绪"
                               : importing
-                                ? "正在后台拉取实景…"
+                                ? p.importStatus === "importing"
+                                  ? "正在后台拉取实景…"
+                                  : "正在获取房源素材…"
                                 : "缺少 3D 实景"}
                         </span>
                       </div>
+                      {imageProgress?.[p.id] && (
+                        <small role="status">
+                          {imageProgressText(imageProgress[p.id])}
+                        </small>
+                      )}
                     </div>
 
                     {ready ? (
@@ -752,10 +764,12 @@ export default function DashboardPage() {
                         size="small"
                         type="primary"
                         ghost
-                        loading={importing}
+                        loading={importing || !!imageProgress?.[p.id]}
                         onClick={() => void fetchVrForProperty(p)}
                       >
-                        {importing ? "获取中" : "一键获取实景"}
+                        {importing || imageProgress?.[p.id]
+                          ? "获取中"
+                          : "获取房源素材"}
                       </Button>
                     )}
                   </li>

@@ -27,6 +27,44 @@ function clearedRemotePanoramas(saved, panoramas) {
   );
 }
 
+function partialGallery(saved) {
+  const gallery = saved?.vrGallery;
+  return gallery && gallery.count < gallery.expectedCount;
+}
+
+function materialBlocker(workflow, owner, id, saved) {
+  const vr = workflow.vrImportStatus(owner, id);
+  if (vr && ["downloading", "converting", "saving"].includes(vr.phase))
+    return {
+      importStatus: "importing",
+      code: "VR_IMPORT_IN_PROGRESS",
+      message: "该房源的 VR 全景图正在获取中，请等待获取完成后再制作视频",
+    };
+  if (workflow.imageImports.get(owner)?.has(id))
+    return {
+      importStatus: "importing",
+      code: "IMAGES_IN_PROGRESS",
+      message: "房源图片正在获取中，请等待获取完成后再制作视频",
+    };
+  if (vr?.phase === "failed")
+    return {
+      importStatus: "import_failed",
+      code: "VR_IMPORT_FAILED",
+      message: "该房源的 VR 全景图上次获取失败，请先到房源详情重新获取",
+    };
+  if (
+    partialGallery(saved) ||
+    Object.values(saved?.beikeImageReport || {}).some(
+      (group) => group.failed > 0,
+    )
+  )
+    return {
+      importStatus: "import_failed",
+      code: "MATERIALS_INCOMPLETE",
+      message: "房源素材未获取完整，请到房源详情重新获取后再制作视频",
+    };
+}
+
 async function load(
   workflow,
   owner,
@@ -37,11 +75,26 @@ async function load(
   if (property.id === "panorama-cc0-sample")
     return (await workflow.loadSample(owner, assertCurrent)).scenes;
   const state = workflow.store(owner);
+  const ensureAvailable = () => {
+    const blocked = materialBlocker(
+      workflow,
+      owner,
+      property.id,
+      state.imports[property.id],
+    );
+    if (blocked)
+      throw Object.assign(new Error(blocked.message), {
+        code: blocked.code,
+        status: blocked.importStatus === "importing" ? 409 : 422,
+      });
+  };
+  ensureAvailable();
   if (
     !state.imports[property.id] ||
     state.cloudLibrary?.["property:" + property.id]?.evicted
   )
     await workflow.ensureCloudProperty?.(owner, property.id);
+  ensureAvailable();
   const saved = state.imports[property.id];
   const panoramas = Array.isArray(property.panoramas) ? property.panoramas : [];
   const images = clearedRemotePanoramas(saved, panoramas)
@@ -65,20 +118,10 @@ async function load(
       ? !saved.remoteSceneIds.includes(scene.id)
       : !saved.remoteFingerprint,
   );
-  if (scenes.length + images.length === 0) {
-    const vr = workflow.vrImportStatus?.(owner, property.id);
-    if (vr && ["downloading", "converting", "saving"].includes(vr.phase))
-      throw Object.assign(
-        new Error("该房源的 VR 全景图正在获取中，请等待获取完成后再制作视频"),
-        { code: "VR_IMPORT_IN_PROGRESS", status: 409 },
-      );
-    if (vr?.phase === "failed")
-      throw Object.assign(
-        new Error("该房源的 VR 全景图上次获取失败，请先到房源详情重新获取"),
-        { code: "VR_IMPORT_FAILED", status: 422 },
-      );
-    domain.ensure(false, "这套房源还没有 VR 全景图，请先到房源详情导入");
-  }
+  domain.ensure(
+    scenes.length + images.length > 0,
+    "这套房源还没有 VR 全景图，请先到房源详情导入",
+  );
   domain.ensure(images.length <= 20, "每套房源最多使用20张制作图片");
   const controller = new AbortController();
   workflow.previews.add(controller);
@@ -261,8 +304,30 @@ async function importProperty(workflow, owner, property, input, assertCurrent) {
     added.push({ ...scene, kind: storedKind, category });
   }
   // A second material operation may finish while the files are being decoded.
+  return appendPropertyMaterials(
+    workflow,
+    owner,
+    property,
+    referenceOnly,
+    added,
+  );
+}
+
+function appendPropertyMaterials(
+  workflow,
+  owner,
+  property,
+  referenceOnly,
+  added,
+) {
+  const state = workflow.store(owner);
   const saved = state.imports[property.id];
-  const count = checkImportCapacity(saved, referenceOnly, added.length);
+  // The picker limits manual selections; a verified listing can contain a larger album.
+  const count =
+    referenceOnly && added.every((scene) => scene.beikeGroup)
+      ? (saved?.scenes || []).filter(isPanorama).length +
+        (saved?.references?.length || 0)
+      : checkImportCapacity(saved, referenceOnly, added.length);
   const previous = saved?.scenes || [];
   const references = saved?.references || [];
   state.imports[property.id] = {
@@ -416,9 +481,12 @@ function removePropertyMaterial(
 
 module.exports = {
   isPanorama,
+  partialGallery,
+  materialBlocker,
   load,
   clearedRemotePanoramas,
   importProperty,
+  appendPropertyMaterials,
   normalizeReferenceCategory,
   updatePropertyMaterial,
   removePropertyMaterial,

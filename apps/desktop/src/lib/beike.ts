@@ -1,4 +1,18 @@
 import type { BeikeHouseDetail, Property } from "@keagent/shared-types";
+import { request as productionRequest } from "../components/panoramaClient";
+
+export function saveCliFloorplans(property: Property) {
+  const number = property.propertyNumber.normalize("NFKC").trim();
+  return productionRequest<{ found: number; added: number }>(
+    "property-floorplans",
+    {
+      propertyId: property.id,
+      city: property.city,
+      number,
+      source: "cli",
+    },
+  );
+}
 
 export type BeikePropertyInput = Pick<
   Property,

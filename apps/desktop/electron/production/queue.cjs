@@ -778,10 +778,10 @@ class ProductionQueue {
     }
     if (method === "properties") {
       const readyIds = Object.entries(state.imports)
-        .filter(([, value]) =>
-          value.scenes?.some(
-            (scene) => !scene.kind || scene.kind === "panorama",
-          ),
+        .filter(
+          ([id, value]) =>
+            value.scenes?.some(factory.isPanorama) &&
+            !factory.materialBlocker(this.workflow, owner, id, value),
         )
         .map(([id]) => id);
       const result = await this.workflow.factoryProperties({
@@ -797,31 +797,33 @@ class ProductionQueue {
         material: input.material,
         page: input.page,
         all: input.all === true,
-        readyIds: [
-          ...new Set([
-            ...readyIds,
-            ...(this.workflow.cloudProperties?.() || []),
-          ]),
-        ],
+        readyIds,
         selectedIds: input.selectedIds,
       });
-      if (input.all !== true) {
+      if (input.all === true) {
+        result.rows = result.rows.filter(
+          (row) =>
+            !factory.materialBlocker(
+              this.workflow,
+              owner,
+              row.id,
+              state.imports[row.id],
+            ),
+        );
+      } else {
         for (const row of result.rows) {
           const scene = state.imports[row.id]?.scenes?.[0];
           if (scene?.asset)
             row.image = this.workflow.url(owner, "assets/" + scene.asset);
           const vrImport = this.workflow.vrImportStatus?.(owner, row.id);
-          if (vrImport) {
-            row.vrImport = vrImport;
-            if (row.importStatus !== "ready") {
-              if (
-                ["downloading", "converting", "saving"].includes(vrImport.phase)
-              )
-                row.importStatus = "importing";
-              else if (vrImport.phase === "failed")
-                row.importStatus = "import_failed";
-            }
-          }
+          if (vrImport) row.vrImport = vrImport;
+          const blocked = factory.materialBlocker(
+            this.workflow,
+            owner,
+            row.id,
+            state.imports[row.id],
+          );
+          if (blocked) row.importStatus = blocked.importStatus;
         }
       }
       return result;
@@ -1274,6 +1276,16 @@ class ProductionQueue {
         continue;
       }
       const sample = property.id === "panorama-cc0-sample";
+      const blocked = factory.materialBlocker(
+        this.workflow,
+        owner,
+        property.id,
+        state.imports[property.id],
+      );
+      if (blocked) {
+        issue(blocked.message);
+        continue;
+      }
       const remoteMedia =
         Array.isArray(property.panoramas) && property.panoramas.length > 0;
       if (
@@ -1283,17 +1295,7 @@ class ProductionQueue {
         ) &&
         (property.importStatus !== "ready" || !remoteMedia)
       ) {
-        const vrImport = this.workflow.vrImportStatus?.(owner, property.id);
-        if (
-          vrImport &&
-          ["downloading", "converting", "saving"].includes(vrImport.phase)
-        ) {
-          issue("该房源的 VR 全景图正在获取中，请等待获取完成后再制作视频");
-        } else if (vrImport?.phase === "failed") {
-          issue("该房源的 VR 全景图获取失败，请先到房源详情重新获取");
-        } else {
-          issue("该房源还没有导入 VR 全景图，请先到房源详情导入");
-        }
+        issue("该房源还没有导入 VR 全景图，请先到房源详情导入");
         continue;
       }
       if (!template) {
@@ -1544,6 +1546,24 @@ class ProductionQueue {
     assertCurrent();
     const completed = existing();
     if (completed) return completed;
+    // Selection can take time across a batch. Recheck before committing any tasks.
+    for (const item of items) {
+      const propertyId = item.property.id;
+      const blocked = factory.materialBlocker(
+        this.workflow,
+        owner,
+        propertyId,
+        state.imports[propertyId],
+      );
+      if (blocked)
+        issues.push({
+          propertyId,
+          templateId: item.config.templateId,
+          version: item.templateVersion,
+          error: blocked.message,
+        });
+    }
+    if (issues.length) return { issues };
     if (input.editReview) {
       return this.applyReviewSetup(
         owner,

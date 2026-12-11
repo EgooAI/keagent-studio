@@ -1853,6 +1853,32 @@ describe("production queue", () => {
     expect(templates[0].production.config).toEqual(snapshot.production.config);
   });
 
+  it("blocks submission with old selected shots while VR is downloading or all materials are missing", async () => {
+    const { workflow, owner, scenes, call, pairs } = batchFixture();
+    const pair = pairs[0];
+    const input = {
+      requestId: "check-materials",
+      pairs: [pair],
+      sceneIdsByProperty: { [pair.propertyId]: sixViews(scenes) },
+    };
+    workflow.vrImports.set(owner + ":" + pair.propertyId, {
+      status: { phase: "downloading", completed: 15, total: 143 },
+    });
+    expect((await call("create", input)).issues[0].error).toContain(
+      "VR 全景图正在获取中",
+    );
+    workflow.vrImports.clear();
+    delete workflow.store(owner).imports[pair.propertyId];
+    const rows = (await workflow.factoryProperties({})).rows;
+    workflow.factoryProperties = async () => ({
+      rows: rows.map((p: any) => ({ ...p, panoramas: [] })),
+    });
+    expect((await call("create", input)).issues[0].error).toContain(
+      "还没有导入 VR 全景图",
+    );
+    expect(workflow.store(owner).production.items).toHaveLength(0);
+  });
+
   it("validates selections per property and freezes them for every selected template", async () => {
     const { workflow, owner, scenes, call, pairs } = batchFixture();
     await call("pause");

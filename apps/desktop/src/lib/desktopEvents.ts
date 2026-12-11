@@ -7,12 +7,21 @@ import {
 import { creditSummaryQuery } from "./creditSummary";
 
 const materialKey = ["property-production-material"] as const;
+const workspaceKey = ["workspace"] as const;
+const studioPropertiesKey = ["studio-step1-properties"] as const;
 const topicKeys = new Map<string, QueryKey[]>([
   [
     "production",
     [["factory-list"], ["factory-detail"], ["dashboard-factory-summary"]],
   ],
-  ["vr", [["property-vr-status"], ["workspace"], materialKey]],
+  [
+    "vr",
+    [["property-vr-status"], workspaceKey, materialKey, studioPropertiesKey],
+  ],
+  [
+    "listing-images",
+    [["property-image-progress"], workspaceKey, studioPropertiesKey],
+  ],
   [
     "library",
     [["personal-cloud-library"], ["local-render-cache"], materialKey],

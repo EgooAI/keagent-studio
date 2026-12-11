@@ -16,6 +16,12 @@ test("查房和获取 VR 链接均显示浏览器并等待验证，按用户保�
       modes.push(headless);
       const context = await launch(profile, true);
       await context.route("https://m.ke.com/**", (route) => {
+        if (route.request().url().endsWith("/101138931180.html"))
+          return route.fulfill({
+            contentType: "text/html; charset=utf-8",
+            status: listingPage === "gone" ? 410 : 200,
+            body: "<title>404页</title><p>嗨，你要找的页面不见了..</p>",
+          });
         if (
           route.request().url().endsWith("/123.html") &&
           listingPage === "interactive"
@@ -73,6 +79,15 @@ test("查房和获取 VR 链接均显示浏览器并等待验证，按用户保�
     assert.equal(detail.houses[0].id, "123");
     assert.equal(detail.houses[0].totalPriceWan, 12000);
     assert.equal(detail.houses[0].areaSqm, 1059.5);
+    for (listingPage of ["normal", "gone"]) {
+      const missing = await initial.run(
+        "detail",
+        { ...input, number: "101138931180" },
+        "A",
+      );
+      assert.equal(missing.browserLookup, "absent");
+      assert.deepEqual(missing.houses, []);
+    }
     assert.deepEqual(modes, [true, false]);
     assert.equal((await initial.run("record", {}, "A")).loggedIn, true);
     await assert.rejects(restarted.run("detail", input, "A"), /浏览器启动失败/);
@@ -119,12 +134,13 @@ test("重复点击找回现有窗口，退出时等到独占 Chromium 资料已�
     });
     const first = assert.rejects(one);
     await visible;
+    const beforeRepeat = front;
     const two = assert.rejects(beike.run("login", {}, "A"));
-    for (let i = 0; i < 40 && !front; i++)
+    for (let i = 0; i < 40 && front === beforeRepeat; i++)
       await new Promise((resolve) => setTimeout(resolve, 25));
     await beike.stop();
     await Promise.all([first, two]);
-    assert.equal(front, 1);
+    assert.equal(front, beforeRepeat + 1);
     assert.equal(launches, 1);
     assert.equal(finished, true);
   } finally {
@@ -165,7 +181,19 @@ test("每次先进入首页，等待人工验证，复用登录后仍先进入�
                     },
                   ],
                 },
+                resblockInfo: {
+                  images: [
+                    {
+                      image_type_cn: "实景图",
+                      image_url: "https://p.ljcdn.com/community.jpg",
+                    },
+                  ],
+                },
+                chengjiaoResblock: {
+                  list: [{ frame_pic_url: "https://p.ljcdn.com/other.jpg" }],
+                },
                 houseInfo: {
+                  frame_picture: [{ url: "https://p.ljcdn.com/current.jpg" }],
                   tags: [{ title: "满五年" }, { title: "精装修" }],
                   status: 1,
                   validStatus: 1,
@@ -200,7 +228,7 @@ test("每次先进入首页，等待人工验证，复用登录后仍先进入�
                     ],
                   },
                   house_picture: [
-                    { url: "https://ke-image.ljcdn.com/a.jpg" },
+                    { url: "https://ke-image.ljcdn.com/a.jpg", type: "客厅" },
                     { url: "https://untrusted.invalid/b.jpg" },
                   ],
                   houseCode: id,
@@ -265,6 +293,16 @@ test("每次先进入首页，等待人工验证，复用登录后仍先进入�
       assert.equal(result.status, undefined);
       assert.equal(result.listingUrl, listingURL("昆明", id));
       assert.deepEqual(result.sellingPoints, ["满五年", "精装修"]);
+      assert.deepEqual(result.interiorPhotos[0], {
+        url: "https://ke-image.ljcdn.com/a.jpg",
+        label: "客厅",
+      });
+      assert.deepEqual(result.communityPhotos, [
+        { url: "https://p.ljcdn.com/community.jpg", label: "小区实景图" },
+      ]);
+      assert.deepEqual(result.floorPlanUrls, [
+        "https://p.ljcdn.com/current.jpg",
+      ]);
       for (const key of [
         "images",
         "image",

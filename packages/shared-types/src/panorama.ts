@@ -65,6 +65,7 @@ export interface PanoramaTemplate {
 export type PropertyMaterialCategory = "panorama" | "floorplan" | "photo";
 
 export interface PanoramaScene {
+  beikeGroup?: "floorplan" | "interior" | "community";
   spatial?: {
     workId: string;
     panoIndex: number;

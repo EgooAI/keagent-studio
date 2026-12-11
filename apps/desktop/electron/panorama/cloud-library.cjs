@@ -250,12 +250,16 @@ class CloudLibrary {
     this.epoch = 0;
     this.errors = new Map();
     this.remoteItems = [];
+    this.remoteListAt = 0;
+    this.previewFlights = new Map();
   }
   stop() {
     this.epoch++;
     this.abort?.abort();
     this.errors.clear();
     this.remoteItems = [];
+    this.remoteListAt = 0;
+    this.previewFlights.clear();
     this.last = 0;
     this.lastCacheTrim = 0;
   }
@@ -367,6 +371,7 @@ class CloudLibrary {
       }
     }
     this.remoteItems = remote.items;
+    this.remoteListAt = Date.now();
     const rows = new Map(remote.items.map((i) => [keyOf(i), i]));
     const before = new Map(catalog(c.state).map((item) => [keyOf(item), item]));
     for (const item of remote.items) {
@@ -707,12 +712,63 @@ class CloudLibrary {
       this.download(c, { kind: "opening", id }, true),
     );
   }
+  async preparePropertyPreview(user, id) {
+    ensure(this.current() === user, "登录状态已变更");
+    const state = this.workflow.store(this.workflow.owner(user));
+    const local = state.imports[id];
+    const index = state.cloudLibrary?.["property:" + id];
+    const cached = local && !index?.evicted;
+    const remote = this.remoteItems.find(
+      (item) => item.kind === "property" && item.id === id,
+    );
+    if (
+      cached &&
+      (!remote ||
+        remote.revision === index?.revision ||
+        (!index && !remote.deleted))
+    )
+      return;
+    if (
+      !local &&
+      !index?.evicted &&
+      (!remote || remote.deleted) &&
+      this.remoteListAt &&
+      Date.now() - this.remoteListAt < this.wakeCooldownMs
+    )
+      return;
+    let pending = this.previewFlights.get(id);
+    if (!pending) {
+      pending = this.ensureProperty(user, id).finally(() => {
+        if (this.previewFlights.get(id) === pending)
+          this.previewFlights.delete(id);
+      });
+      this.previewFlights.set(id, pending);
+    }
+    if (!cached || remote?.deleted) {
+      await pending;
+      ensure(
+        !state.cloudLibrary?.["property:" + id]?.evicted,
+        "本机素材已释放，暂时无法从云端取回，请稍后重试",
+      );
+      return;
+    }
+    const epoch = this.epoch;
+    void pending.catch((error) => {
+      if (epoch === this.epoch)
+        this.errors.set(
+          "property:" + id,
+          formatUserError(error, "房源素材同步失败"),
+        );
+    });
+  }
   async ensureProperty(user, id) {
     return this.serial(user, async (c) => {
       const local = c.state.imports[id],
         known = c.index["property:" + id];
       const result = await c.api("list");
       if (!result.configured) return;
+      this.remoteItems = result.items;
+      this.remoteListAt = Date.now();
       const item = result.items.find(
         (x) => x.kind === "property" && x.id === id,
       );
@@ -723,6 +779,7 @@ class CloudLibrary {
         detach(c.state, item);
         c.index[keyOf(item)] = { revision: item.revision, deleted: true };
         c.save();
+        c.notify();
         return;
       }
       if (

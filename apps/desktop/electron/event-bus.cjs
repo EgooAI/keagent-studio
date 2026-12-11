@@ -1,6 +1,7 @@
 const topics = new Set([
   "production",
   "vr",
+  "listing-images",
   "library",
   "credits",
   "announcements",

@@ -3,7 +3,7 @@ const fsSync = require("node:fs");
 const path = require("node:path");
 const domain = require("../panorama/domain.cjs");
 const media = require("../panorama/media.cjs");
-const { isPanorama } = require("./factory.cjs");
+const { isPanorama, partialGallery } = require("./factory.cjs");
 const faces = ["right", "left", "up", "down", "front", "back"];
 const maxSpatialPoints = 200;
 const maxSpatialAssets = 1265; // One shared manifest budget for the model, textures and cubemap faces.
@@ -692,7 +692,7 @@ async function importProperty(
     assertCurrent();
     const restored = workflow.store(owner).imports[property.id];
     const scenes = restored?.scenes?.filter(isPanorama);
-    if (scenes?.length)
+    if (scenes?.length && !partialGallery(restored))
       return {
         count: scenes.length,
         scenes,
@@ -946,7 +946,7 @@ async function importProperty(
         throw (
           firstError || new Error(fallbackReason || "没有取得完整的全景点位")
         );
-      notice = `已获取到 ${scenes.length}/${raw.panorama.list.length} 个完整拍摄点的 VR 画面${fragments.length ? `（另有 ${fragments.length} 张单视角画面已保留）` : ""}。${scenes.length ? "可直接用于普通全景视频制作；如需补全其余房间，可稍后点击重新获取。" : "暂未获取到完整全景画面，可稍后点击重新获取。"}`;
+      notice = `已获取到 ${scenes.length}/${raw.panorama.list.length} 个完整拍摄点的 VR 画面${fragments.length ? `（另有 ${fragments.length} 张单视角画面已保留）` : ""}。${scenes.length === raw.panorama.list.length ? "所有拍摄点已就绪，可制作普通全景视频。" : "请重新获取，补全拍摄点后即可制作视频。"}`;
     }
     const state = workflow.store(owner);
     const previous = state.imports[property.id];
@@ -954,7 +954,7 @@ async function importProperty(
     signal.throwIfAborted();
     assertCurrent();
     const existing = previous?.scenes?.filter(isPanorama);
-    if (input.onlyIfMissing && existing?.length)
+    if (input.onlyIfMissing && existing?.length && !partialGallery(previous))
       return {
         count: existing.length,
         scenes: existing,
@@ -965,7 +965,13 @@ async function importProperty(
       property: structuredClone(property),
       scenes: scenes.length
         ? [
-            ...(previous?.scenes || []).filter((scene) => !isPanorama(scene)),
+            ...(previous?.scenes || []).filter(
+              (scene) =>
+                !isPanorama(scene) ||
+                (input.fromListing &&
+                  !scene.spatial &&
+                  !Number.isInteger(scene.vrPoint)),
+            ),
             ...scenes,
           ]
         : previous?.scenes || [],
@@ -976,7 +982,13 @@ async function importProperty(
           ? undefined
           : previous?.spatial,
       vrGallery: notice
-        ? { source, notice, count: scenes.length, fragments }
+        ? {
+            source,
+            notice,
+            count: scenes.length,
+            expectedCount: raw.panorama.list.length,
+            fragments,
+          }
         : undefined,
       remoteFingerprint: undefined,
       remoteSceneIds: undefined,

@@ -57,6 +57,201 @@ function fixture() {
   return { workflow, bytes, property };
 }
 describe("production sources", () => {
+  it("imports the selected CLI listing's floorplans without VR and reuses them across browser variants", async () => {
+    const { workflow, property } = fixture();
+    Object.assign(property, { city: "北京", propertyNumber: "123" });
+    const source = "https://p.ljcdn.com/hdic-frame/standard_abc.png";
+    workflow.remote.mockResolvedValue({
+      data:
+        JSON.stringify({
+          "999": { 房源图片: { 户型图片: "https://p.ljcdn.com/other.jpg" } },
+          "123": { 房源图片: { 户型图片: source + ".1440x1080.jpg?x=1" } },
+        }) + "\n\n<metadata>example</metadata>",
+    });
+    const input = { propertyId: property.id, city: "北京", number: "123" };
+    const get = (extra: object) =>
+      workflow.handle(
+        "a",
+        "property-floorplans",
+        { ...input, ...extra },
+        property,
+      );
+    expect(await get({ source: "cli" })).toEqual({ found: 1, added: 1 });
+    const second = "https://p.ljcdn.com/hdic-frame/upstairs.jpg";
+    expect(
+      await get({
+        source: "browser",
+        urls: [source + "!m_fill", source + ".750x.jpg", second],
+      }),
+    ).toEqual({ found: 2, added: 1 });
+    expect(
+      providers.downloadImage.mock.calls.map(([url]: [string]) => url),
+    ).toEqual([source + ".1440x1080.jpg?x=1", second]);
+    const saved = await workflow.handle("a", "source-restore", {
+      propertyId: property.id,
+    });
+    expect(saved.scenes).toHaveLength(0);
+    expect(
+      saved.references.map((r: { category: string }) => r.category),
+    ).toEqual(["floorplan", "floorplan"]);
+    await expect(
+      get({ source: "browser", number: "999", urls: [] }),
+    ).rejects.toThrow("房源资料已变更");
+    expect(await get({ source: "browser", urls: [] })).toEqual({
+      found: 0,
+      added: 0,
+    });
+  });
+  it("keeps successful groups, fills missing plans via CLI and retries only missing photos", async () => {
+    const { workflow, property, bytes } = fixture();
+    Object.assign(property, { city: "北京", propertyNumber: "123" });
+    const url = (key: string) => "https://p.ljcdn.com/" + key + ".jpg";
+    workflow.remote.mockResolvedValue({
+      data: JSON.stringify({ "123": { 房源图片: { 户型图片: url("plan") } } }),
+    });
+    let first = true;
+    providers.downloadImage.mockImplementation(async (src: string) => {
+      if (first && src === url("garden")) throw Error("网络超时");
+      return bytes;
+    });
+    const input = {
+      propertyId: property.id,
+      city: "北京",
+      number: "123",
+      fromBrowser: true,
+      floorplan: [],
+      interior: [{ url: url("room"), label: "卧室A" }],
+      community: [{ url: url("garden"), label: "小区实景图" }],
+    };
+    const collect = () =>
+      workflow.handle("a", "property-beike-images", input, property);
+    expect(await collect()).toMatchObject({
+      floorplan: { saved: 1 },
+      interior: { saved: 1 },
+      community: { saved: 0, failed: 1 },
+    });
+    first = false;
+    providers.downloadImage.mockClear();
+    expect(await collect()).toMatchObject({
+      floorplan: { saved: 1 },
+      interior: { saved: 1 },
+      community: { saved: 1 },
+    });
+    expect(
+      providers.downloadImage.mock.calls.map(([src]: [string]) => src),
+    ).toEqual([url("garden")]);
+    const result = await workflow.handle("a", "source-restore", {
+      propertyId: property.id,
+    });
+    expect(
+      result.references.map((ref: { beikeGroup: string }) => ref.beikeGroup),
+    ).toEqual(["floorplan", "interior", "community"]);
+    expect(result.beikeImageReport.community.failed).toBe(0);
+  });
+  it("reports per-property progress during a non-VR download and clears it on completion", async () => {
+    const { workflow, property, bytes } = fixture();
+    Object.assign(property, { city: "北京", propertyNumber: "123" });
+    let release!: () => void;
+    const paused = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const url = "https://p.ljcdn.com/";
+    providers.downloadImage.mockImplementation(async (src: string) => {
+      if (src.endsWith("room2.jpg")) await paused;
+      return bytes;
+    });
+    const pending = workflow.handle(
+      "a",
+      "property-beike-images",
+      {
+        propertyId: property.id,
+        city: "北京",
+        number: "123",
+        fromBrowser: true,
+        floorplan: [{ url: url + "plan.jpg" }],
+        interior: ["room1.jpg", "room1.jpg", "room2.jpg"].map((name) => ({
+          url: url + name,
+        })),
+      },
+      property,
+    );
+    const status = (user = "a") =>
+      workflow.handle(user, "property-image-progress");
+    try {
+      await vi.waitFor(async () =>
+        expect(await status()).toEqual({
+          [property.id]: { group: "interior", saved: 1, total: 2, failed: 0 },
+        }),
+      );
+      expect(await status("b")).toEqual({});
+    } finally {
+      release();
+      await pending;
+    }
+    expect(await status()).toEqual({});
+  });
+  it("upgrades a cached mobile album without losing its IDs or edits, retaining available images when the large rendition fails", async () => {
+    const { workflow, property, bytes } = fixture();
+    Object.assign(property, { city: "北京", propertyNumber: "123" });
+    const base = "https://ke-image.ljcdn.com";
+    const plan = base + "/hdic-frame/plan.png";
+    const room = base + "/110000-inspection/room.JPG";
+    const preview = "!m_fill,w_1000,h_750,l_bk,f_jpg,ls_50?from=ke.com";
+    const large = ".1440x1080.jpg?from=ke.com";
+    const input = {
+      propertyId: property.id,
+      city: "北京",
+      number: "123",
+      fromBrowser: true,
+      floorplan: [{ url: plan + preview, label: "户型" }],
+      interior: [{ url: room + preview, label: "客厅" }],
+      community: [],
+    };
+    const get = () =>
+      workflow.handle("a", "property-beike-images", input, property);
+    const refs = () =>
+      workflow.store(workflow.owner("a")).imports[property.id].references;
+    const download = vi.mocked(providers.downloadImage);
+    download.mockImplementation(async (url: string) => {
+      if (url.includes(large))
+        throw Object.assign(Error("无大图"), { status: 404 });
+      return bytes;
+    });
+    vi.mocked(media.probe).mockResolvedValue({
+      streams: [{ codec_name: "mjpeg", width: 1000, height: 750 }],
+    });
+    await get();
+    const ids = refs().map((ref: { id: string }) => ref.id);
+    Object.assign(refs()[0], { room: "我的平面图", description: "保留备注" });
+    download.mockClear();
+    await get();
+    expect(download.mock.calls.map(([url]: [string]) => url)).toEqual([
+      plan + large,
+      room + large,
+    ]);
+    vi.mocked(media.probe).mockResolvedValue({
+      streams: [{ codec_name: "mjpeg", width: 1440, height: 1080 }],
+    });
+    download.mockReset().mockResolvedValue(bytes);
+    await get();
+    expect(refs()).toMatchObject([
+      {
+        id: ids[0],
+        room: "我的平面图",
+        description: "保留备注",
+        width: 1440,
+        height: 1080,
+      },
+      { id: ids[1], room: "客厅", width: 1440, height: 1080 },
+    ]);
+    expect(download.mock.calls.map(([url]: [string]) => url)).toEqual([
+      plan + large,
+      room + large,
+    ]);
+    download.mockClear();
+    await get();
+    expect(download).not.toHaveBeenCalled();
+  });
   it("preserves reference categories and notes across a cloud manifest restore", async () => {
     const { workflow, property, bytes } = fixture();
     const owner = workflow.owner("a");

@@ -122,6 +122,7 @@ async function fixture(
         failNextPropertyNumber: "",
         vrFragments: [] as { index: number; face: string; url: string }[],
         failNextVrImport: false,
+        imageProgress: {},
         vrJobs: {} as Record<
           string,
           { phase: string; completed: number; total: number; error?: string }
@@ -302,9 +303,13 @@ async function fixture(
                 templates: [],
                 imageTasks: [],
               };
+            if (method === "panorama.property-image-progress")
+              return structuredClone(state.imageProgress);
             if (method === "panorama.property-vr-status")
               return state.vrJobs[args[0].propertyId] ?? null;
             if (method === "panorama.source-restore") {
+              await (state as { materialReadWait?: Promise<void> })
+                .materialReadWait;
               const propId = args[0]?.propertyId;
               const custom = (state.propertyMaterials ??= {})[propId];
               return {
@@ -346,7 +351,14 @@ async function fixture(
               return state.beikeVrUrl;
             }
             if (method === "beikeBrowser.detail")
-              return state.beikeBrowserDetail;
+              return (
+                state.beikeBrowserDetail ?? {
+                  city: args[0].city,
+                  houses: [],
+                  returned: 0,
+                  browserLookup: "absent",
+                }
+              );
             if (method === "beikeBrowser.record")
               return JSON.parse(
                 sessionStorage.getItem("test-beike-record") || "null",
@@ -382,6 +394,7 @@ async function fixture(
                 id: beikeReady
                   ? "beike-" + input.propertyNumber
                   : "new-property",
+                importStatus: "incomplete",
                 sample: false,
               };
               workspace.properties.push(saved);
@@ -391,6 +404,19 @@ async function fixture(
               const saved = workspace.properties.find((p) => p.id === args[0])!;
               return structuredClone(Object.assign(saved, args[1]));
             }
+            if (method === "panorama.property-beike-images")
+              return Object.fromEntries(
+                ["floorplan", "interior", "community"].map((group) => [
+                  group,
+                  {
+                    found: input[group].length,
+                    saved: input[group].length,
+                    failed: 0,
+                  },
+                ]),
+              );
+            if (method === "panorama.property-floorplans")
+              return { found: 1, added: 1 };
             if (method === "panorama.property-vr-import") {
               const saved = workspace.properties.find(
                 (p) => p.id === input.propertyId,
@@ -405,6 +431,7 @@ async function fixture(
                 const id = input.propertyId;
                 if (state.failNextVrImport) {
                   state.failNextVrImport = false;
+                  if (saved) saved.importStatus = "import_failed";
                   return (state.vrJobs[id] = {
                     phase: "failed",
                     completed: 0,
@@ -419,6 +446,7 @@ async function fixture(
                 };
                 void Promise.resolve(state.vrDownloadWait).then(() => {
                   state.spatialImports.add(id);
+                  if (saved) saved.importStatus = "ready";
                   state.vrJobs[id] = {
                     phase: "succeeded",
                     completed: 1,
@@ -3328,7 +3356,7 @@ test("从制作素材保存 VR 链接后自动导入，已有全景图时入口�
   await expect(page.getByText("1 张 VR 全景图", { exact: true })).toBeVisible();
   await expect(addLink).toBeDisabled();
   await expect(
-    page.getByRole("button", { name: "从贝壳获取 VR 链接" }),
+    page.getByRole("button", { name: "从贝壳获取房源素材" }),
   ).toBeEnabled();
   const { details, requests } = await page.evaluate(() => {
     const { workspace, calls } = (window as any).factorySettingsTest;
@@ -3412,7 +3440,150 @@ test("制作素材按全景图、户型图、普通实拍图分类管理，支�
   await expect(page.getByText("南向中心花园", { exact: true })).toHaveCount(0);
 });
 
-test("制作素材用可见贝壳浏览器取链，失败保留旧链接，重试只导入全景图", async ({
+test("素材详情读取中不显示零张，读取完成后显示实际数量", async ({ page }) => {
+  await fixture(page);
+  await page.goto("/#/properties");
+  await page.evaluate(() => {
+    const state = (window as any).factorySettingsTest;
+    state.materialReadWait = new Promise<void>((resolve) => {
+      state.finishMaterialRead = resolve;
+    });
+    state.spatialImports.add("user-property");
+  });
+  await page.goto("/#/properties/user-property?tab=materials");
+  await expect(
+    page.getByText("正在读取房源素材…", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("素材分类筛选")).toHaveCount(0);
+  await page.evaluate(() =>
+    (window as any).factorySettingsTest.finishMaterialRead(),
+  );
+  await expect(page.getByText("VR 全景图 (1)", { exact: true })).toBeVisible();
+});
+
+test("无 VR 的房源卡片和素材分类显示图片进度，返回列表后仍能继续查看", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/#/properties");
+  await page.evaluate(() => {
+    const st = (window as any).factorySettingsTest;
+    st.workspace.properties[1].importStatus = "incomplete";
+    st.imageProgress = {
+      "user-property": { group: "floorplan", saved: 0, total: 1, failed: 0 },
+    };
+  });
+  const card = page
+    .locator(".property-card")
+    .filter({ hasText: "本人房源联调测试" });
+  const footerStatus = card.locator("footer").getByRole("status");
+  await expect(footerStatus).toContainText("户型图已就绪 0/1 张");
+  await expect(card.getByText("户型图已就绪 0/1 张")).toHaveCount(1);
+  await expect(
+    page.locator(".property-card").filter({
+      has: page.locator('a[href="#/properties/panorama-cc0-sample"]'),
+    }),
+  ).not.toContainText("户型图已就绪");
+  await card.locator('a[href="#/properties/user-property"]').first().click();
+  await page.getByRole("tab", { name: "制作素材" }).click();
+  await expect(page.getByRole("region", { name: /张户型图/ })).toContainText(
+    "户型图已就绪 0/1 张",
+  );
+  await page.evaluate(() => {
+    (window as any).factorySettingsTest.imageProgress["user-property"] = {
+      group: "interior",
+      saved: 7,
+      total: 19,
+      failed: 1,
+    };
+  });
+  await expect(
+    page.getByRole("region", { name: /张普通实拍图/ }),
+  ).toContainText("房源实拍图已就绪 7/19 张，1 张失败");
+  await page
+    .getByRole("link", { name: "房源画册", exact: true })
+    .last()
+    .click();
+  await expect(footerStatus).toContainText("房源实拍图已就绪 7/19 张");
+  await page.evaluate(() => {
+    (window as any).factorySettingsTest.imageProgress = {};
+  });
+  await expect(card).not.toContainText("房源实拍图已就绪");
+});
+
+test("房源卡片左下角同时显示 VR 和小区实景的进度", async ({ page }) => {
+  await fixture(page);
+  await page.addInitScript(() => {
+    document.addEventListener("readystatechange", () => {
+      if (document.readyState !== "interactive") return;
+      const state = (window as any).factorySettingsTest;
+      Object.assign(state.workspace.properties[1], {
+        importStatus: "importing",
+        vrImport: { phase: "downloading", completed: 2, total: 8 },
+      });
+      state.imageProgress = {
+        "user-property": { group: "community", saved: 1, total: 3, failed: 0 },
+      };
+    });
+  });
+  await page.goto("/#/properties");
+  const card = page
+    .locator(".property-card")
+    .filter({ hasText: "本人房源联调测试" });
+  const lines = card
+    .locator("footer")
+    .getByRole("status")
+    .locator('[data-status="importing"]');
+  await expect(lines).toHaveText([
+    "VR 获取中（2/8）",
+    "小区实景图已就绪 1/3 张",
+  ]);
+  await expect(card.getByText("小区实景图已就绪 1/3 张")).toHaveCount(1);
+  await page.goto("/#/studio?propertyId=user-property");
+  const studioCard = page
+    .locator(".wizard-property-card")
+    .filter({ hasText: "101140860601" });
+  await expect(studioCard).toContainText("VR 获取中（2/8）");
+  await expect(studioCard).toBeDisabled();
+  await expect(studioCard).toHaveAttribute("aria-pressed", "false");
+  await page.getByText("只看实景就绪", { exact: true }).click();
+  await expect(studioCard).toHaveCount(0);
+});
+
+test("空素材房源从直达链接也不能选入，素材就绪后才可开始取景", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.addInitScript(() => {
+    document.addEventListener("readystatechange", () => {
+      if (document.readyState !== "interactive") return;
+      const property = (window as any).factorySettingsTest.workspace
+        .properties[1];
+      if (!sessionStorage.getItem("test-has-panorama")) {
+        Object.assign(property, {
+          importStatus: "incomplete",
+          panoramas: [],
+          images: [],
+        });
+      }
+    });
+  });
+  await page.goto("/#/studio?propertyId=user-property");
+  const card = page
+    .locator(".wizard-property-card")
+    .filter({ hasText: "101140860601" });
+  await expect(card).toContainText("缺少 3D 实景");
+  await expect(card).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("button", { name: /2 实景取景/ })).toBeDisabled();
+  await page.evaluate(() => sessionStorage.setItem("test-has-panorama", "1"));
+  await page.goto("/#/studio");
+  await page.reload();
+  await expect(card).toContainText("3D 实景已就绪");
+  await card.click();
+  await expect(card).toHaveAttribute("aria-pressed", "true");
+});
+
+test("已导入房源补取素材时，贝壳显示下架就提示更换并停止下载", async ({
   page,
 }) => {
   await fixture(page);
@@ -3420,43 +3591,80 @@ test("制作素材用可见贝壳浏览器取链，失败保留旧链接，重�
   await page.evaluate(() => {
     const state = (window as any).factorySettingsTest;
     state.workspace.properties[1].details.vrUrl = "https://realsee.cn/old";
+    state.beikeBrowserDetail = {
+      city: "北京",
+      houses: [],
+      returned: 0,
+      browserLookup: "absent",
+    };
   });
-  const fetchVr = page.getByRole("button", { name: "自动从贝壳下载全景图" });
-  await page.evaluate(() => {
-    const state = (window as any).factorySettingsTest;
-    state.beikeLoggedIn = false;
-    state.beikeVrWait = new Promise<void>((resolve) => {
-      state.finishVr = resolve;
-    });
-  });
-  await fetchVr.click();
-  await expect(
-    page.getByText(
-      "正在贝壳浏览器中获取 VR 链接。如需登录或人工验证，请在该窗口中完成。",
+  await page.getByRole("button", { name: "从贝壳获取房源素材" }).click();
+  const notice = page.getByRole("dialog").filter({ hasText: "该房源已下架" });
+  await expect(notice).toContainText("请更换房源");
+  await notice.getByRole("button", { name: "知道了" }).click();
+  expect(
+    await page.evaluate(() =>
+      (window as any).factorySettingsTest.calls.filter((c: any) =>
+        [
+          "beikeCli.detail",
+          "updateProperty",
+          "panorama.property-beike-images",
+          "panorama.property-vr-import",
+        ].includes(c.method),
+      ),
     ),
-  ).toBeVisible();
-  const waiting = page.getByRole("button", { name: "正在获取 VR 链接…" });
-  await expect(waiting).toBeDisabled();
-  await waiting.evaluate((button) => (button as HTMLButtonElement).click());
-  await page.evaluate(() => (window as any).factorySettingsTest.finishVr());
+  ).toEqual([]);
+});
 
-  await expect(
-    page
-      .getByRole("status")
-      .filter({ hasText: "贝壳详情页显示该房源暂无 VR 看房。" }),
-  ).toBeVisible();
+test("制作素材整套获取，登录取消时不回退，VR 失败可单独重试并保留其他素材", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/#/properties/user-property?tab=materials");
   await page.evaluate(() => {
-    (window as any).factorySettingsTest.beikeVrError = "贝壳浏览器操作已结束";
+    const st = (window as any).factorySettingsTest,
+      property = st.workspace.properties[1];
+    property.details.vrUrl = "https://realsee.cn/old";
+    st.beikeLoggedIn = false;
+    st.beikeBrowserDetail = {
+      city: property.city,
+      returned: 1,
+      houses: [
+        {
+          id: property.propertyNumber,
+          vrUrl: "https://realsee.cn/new",
+          floorPlanUrls: ["https://p.ljcdn.com/plan.jpg"],
+          interiorPhotos: [
+            { url: "https://p.ljcdn.com/room.jpg", label: "客厅" },
+          ],
+          communityPhotos: [
+            { url: "https://p.ljcdn.com/garden.jpg", label: "小区实景图" },
+          ],
+        },
+      ],
+    };
   });
-  await fetchVr.click();
-  await expect(page.getByText("贝壳浏览器操作已结束")).toBeVisible();
+  const fetchMaterials = page.getByRole("button", {
+    name: "从贝壳获取房源素材",
+  });
+  await fetchMaterials.click();
+  await page.getByRole("button", { name: /^取\s*消$/ }).click();
+  expect(
+    await page.evaluate(() =>
+      (window as any).factorySettingsTest.calls.some((c: any) =>
+        [
+          "beikeCli.detail",
+          "updateProperty",
+          "panorama.property-beike-images",
+        ].includes(c.method),
+      ),
+    ),
+  ).toBe(false);
   await page.evaluate(() => {
-    const state = (window as any).factorySettingsTest;
-    state.beikeVrError = "";
-    state.beikeVrUrl = "https://realsee.cn/new";
-    state.failNextVrImport = true;
+    (window as any).factorySettingsTest.failNextVrImport = true;
   });
-  await fetchVr.click();
+  await fetchMaterials.click();
+  await page.getByRole("button", { name: "去登录" }).click();
   await expect(page.getByText(/链接已保存，全景图导入失败/)).toBeVisible();
   const openOtherAndReturn = async () => {
     await page
@@ -3487,46 +3695,38 @@ test("制作素材用可见贝壳浏览器取链，失败保留旧链接，重�
   await page.getByRole("button", { name: "重试导入全景图" }).click();
   await expect(page.getByText("正在下载 VR 素材 1/5")).toBeVisible();
   await openOtherAndReturn();
-  await expect(page.getByText("正在下载 VR 素材 1/5")).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "正在导入全景图…" }),
-  ).toBeDisabled();
+  await expect(fetchMaterials).toBeDisabled();
   await page.evaluate(() => {
     (window as any).factorySettingsTest.finishVrDownload();
   });
   await expect(page.getByText("1 张 VR 全景图", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "从贝壳获取 VR 链接" }).click();
-  await expect(
-    page.getByText("已保存房源 VR 链接", { exact: true }),
-  ).toBeVisible();
-  const { details, methods } = await page.evaluate(() => {
-    const state = (window as any).factorySettingsTest;
-    return {
-      details: state.workspace.properties[1].details,
-      methods: state.calls
-        .filter((c: any) =>
-          [
-            "beikeBrowser.vr",
-            "updateProperty",
-            "panorama.property-vr-import",
-          ].includes(c.method),
-        )
-        .map((c: any) => c.method),
-    };
+  await fetchMaterials.click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).factorySettingsTest.calls.filter(
+            (c: any) => c.method === "panorama.property-beike-images",
+          ).length,
+      ),
+    )
+    .toBe(2);
+  const { calls, workspace } = await page.evaluate(() => {
+    const { calls, workspace } = (window as any).factorySettingsTest;
+    return { calls, workspace };
   });
-  expect(details).toEqual({
+  expect(workspace.properties[1].details).toMatchObject({
     orientation: "南",
     vrUrl: "https://realsee.cn/new",
   });
-  expect(methods).toEqual([
-    "beikeBrowser.vr",
-    "beikeBrowser.vr",
-    "beikeBrowser.vr",
-    "updateProperty",
-    "panorama.property-vr-import",
-    "panorama.property-vr-import",
-    "beikeBrowser.vr",
-  ]);
+  expect(
+    calls.filter((c: any) => c.method === "panorama.property-beike-images")[0]
+      .input,
+  ).toMatchObject({
+    floorplan: [{ label: "户型图 1", url: "https://p.ljcdn.com/plan.jpg" }],
+    interior: [{ label: "客厅", url: "https://p.ljcdn.com/room.jpg" }],
+    community: [{ label: "小区实景图", url: "https://p.ljcdn.com/garden.jpg" }],
+  });
 });
 
 test("保存新增或更换的 VR 链接自动导入对应房源", async ({ page }) => {
@@ -3751,38 +3951,41 @@ test("贝壳按房源号查询并确认导入精确匹配的房源", async ({ pa
   await expect(page.getByText("请输入一个纯数字的贝壳房源号")).toBeVisible();
   expect(await calls("beikeCli.detail")).toEqual([]);
 
-  await field.fill("101138285187");
+  // CLI retains a record for this number even after the public listing disappears.
+  await field.fill(id);
   await submit.click();
-  await expect(
-    dialog.getByText("未查到该房源，请核对城市与房源号是否正确。"),
-  ).toBeVisible();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "该房源已下架，无法获取素材。请更换房源。",
+  );
   await expect(add).toHaveCount(0);
+  expect(await calls("beikeCli.detail")).toEqual([]);
+  expect(await calls("panorama.property-beike-images")).toEqual([]);
 
   await page.evaluate(() => {
-    (window as any).factorySettingsTest.beikeDetail.incompleteIds = [
-      "106130080135",
-    ];
+    const state = (window as any).factorySettingsTest;
+    state.beikeBrowserDetail = {
+      ...state.beikeDetail,
+      returned: 0,
+      houses: [],
+      browserLookup: "unavailable",
+    };
   });
-  await field.fill("106130080135");
   await submit.click();
   await expect(
-    dialog.getByText(
-      "已查到该房源，但暂未返回完整详情。可切换到「浏览器查询」继续获取。",
-    ),
+    page.getByText("贝壳房源页面读取失败，请稍后重新查询。"),
   ).toBeVisible();
-  await expect(add).toHaveCount(0);
-
+  await expect(dialog.getByText(/该房源已下架/)).toHaveCount(0);
+  await page.evaluate(() => {
+    const state = (window as any).factorySettingsTest;
+    state.beikeBrowserDetail = state.beikeDetail;
+  });
   await field.fill(" １０１１３８２８５１８６ ");
   await field.press("Enter");
-  await expect(dialog.getByRole("status")).toHaveText(`房源号 ${id} · 在售`);
+  await expect(dialog.getByRole("status")).toContainText("在售");
   await expect(
     dialog.getByRole("checkbox", { name: /大西洋新城E区/ }),
   ).toBeChecked();
-  expect(await calls("beikeCli.detail")).toEqual([
-    { city: "北京", ids: ["101138285187"] },
-    { city: "北京", ids: ["106130080135"] },
-    { city: "北京", ids: [id] },
-  ]);
+  expect(await calls("beikeCli.detail")).toEqual([]);
   expect(await calls("createProperty")).toEqual([]);
 
   await add.click();
@@ -3801,10 +4004,10 @@ test("贝壳按房源号查询并确认导入精确匹配的房源", async ({ pa
       }),
     }),
   ]);
-  await dialog
-    .getByRole("button", { name: "关闭", exact: true })
-    .last()
-    .click();
+  expect(await calls("panorama.property-beike-images")).toContainEqual(
+    expect.objectContaining({ city: "北京市", number: id, fromBrowser: true }),
+  );
+  await expect(dialog).not.toBeVisible();
   await expect(
     page.getByRole("main").getByText(house.title, { exact: true }),
   ).toBeVisible();
@@ -3846,7 +4049,13 @@ test("贝壳同一房源经两种方式导入后共用详情展示", async ({ pa
     await page.evaluate(
       ({ cli, browser }) => {
         Object.assign((window as any).factorySettingsTest, {
-          beikeDetail: cli,
+          beikeResult: {
+            ...cli,
+            query: "新燕花园",
+            conditions: [],
+            totalRecalled: 1,
+            overBudget: [],
+          },
           beikeBrowserDetail: browser,
         });
       },
@@ -3854,17 +4063,27 @@ test("贝壳同一房源经两种方式导入后共用详情展示", async ({ pa
     );
     await page.getByRole("button", { name: "导入房源" }).click();
     const dialog = page.getByRole("dialog", { name: "从贝壳找房" });
-    await dialog.getByText("按房源号查询", { exact: true }).click();
-    await dialog.getByText(source, { exact: true }).click();
+    if (source !== "快速查询")
+      await dialog.getByText("按房源号查询", { exact: true }).click();
+    await expect(dialog.getByLabel("房源号查询来源")).toHaveCount(0);
     await dialog.getByLabel("城市", { exact: true }).fill("广州");
     await page
       .locator(".ant-cascader-menu-item")
       .filter({ hasText: "广州" })
       .first()
       .click();
-    await dialog.getByLabel("贝壳房源号", { exact: true }).fill(house.id);
-    await dialog.getByRole("button", { name: "查询房源", exact: true }).click();
-    await dialog.getByRole("button", { name: "导入这套房源" }).click();
+    if (source === "快速查询") {
+      await dialog.getByLabel("区域、商圈或小区").fill("新燕花园");
+      await dialog.getByRole("button", { name: "搜索房源" }).click();
+      await dialog.getByRole("checkbox").check();
+      await dialog.getByRole("button", { name: "导入选中（1）" }).click();
+    } else {
+      await dialog.getByLabel("贝壳房源号", { exact: true }).fill(house.id);
+      await dialog
+        .getByRole("button", { name: "查询房源", exact: true })
+        .click();
+      await dialog.getByRole("button", { name: "导入这套房源" }).click();
+    }
     await expect(page.getByText("已导入 1 套贝壳房源")).toBeVisible();
     const starts = await page.evaluate(
       () =>
@@ -3942,6 +4161,7 @@ test("贝壳浏览器从平台账号检查登录，CLI 未配置时也能按房�
             id,
             title: "浏览器测试房源",
             description: "网页核心卖点",
+            floorPlanUrls: ["https://p.ljcdn.com/hdic-frame/current.png"],
             sellingPoints: ["满五年", "精装修"],
             transaction: "抵押信息：无抵押",
             community: "测试小区",
@@ -3979,14 +4199,33 @@ test("贝壳浏览器从平台账号检查登录，CLI 未配置时也能按房�
     input: { city: "北京", number: id },
   });
   expect(calls).toContainEqual({
+    method: "panorama.property-beike-images",
+    input: {
+      propertyId: "new-property",
+      city: "北京",
+      number: id,
+      fromBrowser: true,
+      interior: [],
+      community: [],
+      floorplan: [
+        {
+          url: "https://p.ljcdn.com/hdic-frame/current.png",
+          label: "户型图 1",
+        },
+      ],
+    },
+  });
+  expect(calls).toContainEqual({
     method: "panorama.property-vr-import",
     input: {
       propertyId: "new-property",
       background: true,
-      onlyIfMissing: true,
+      fromListing: true,
     },
   });
-  await expect(page.getByText("已导入 1 张全景图")).toBeVisible();
+  await expect(
+    page.locator(".property-card").filter({ hasText: "测试小区" }),
+  ).toContainText("3D 实景已就绪");
   expect(calls).toContainEqual({
     method: "createProperty",
     input: expect.objectContaining({
@@ -4077,7 +4316,7 @@ for (const scenario of ["absent", "unresolved", "failed"] as const) {
         ? "暂无 VR"
         : scenario === "unresolved"
           ? "暂未读到 VR 链接"
-          : "全景图获取失败",
+          : "实景获取失败",
     );
     const methods = () =>
       page.evaluate(() =>
@@ -4729,7 +4968,7 @@ test("云南选城、最近城市、已有房源和空壳详情", async ({ page 
     await page.evaluate((blank) => {
       const s = (window as any).factorySettingsTest;
 
-      s.beikeDetail = {
+      s.beikeBrowserDetail = s.beikeDetail = {
         city: "昆明",
         returned: 1,
         houses: [
@@ -4770,22 +5009,22 @@ test("云南选城、最近城市、已有房源和空壳详情", async ({ page 
   ).toHaveAttribute("href", "#/properties/user-property");
   await field.press("Enter");
   await expect(search).toBeDisabled();
-  await dialog.getByText("浏览器查询（可同步 VR）", { exact: true }).click();
+  await expect(dialog.getByLabel("房源号查询来源")).toHaveCount(0);
   await field.press("Enter");
   await expect(search).toBeDisabled();
   expect(await remoteCalls()).toEqual([]);
-  await dialog.getByText("快速查询", { exact: true }).click();
+
   await field.fill("101140860602");
   await expect(dialog.getByText("已在房源中心", { exact: true })).toHaveCount(
     0,
   );
   await search.click();
   await expect(dialog.getByRole("checkbox")).toBeChecked();
-  expect(await remoteCalls()).toEqual(["beikeCli.detail"]);
+  expect(await remoteCalls()).toEqual(["beikeBrowser.detail"]);
   await seed(true);
   await dialog.getByRole("button", { name: "查询房源" }).click();
   await expect(
-    dialog.getByText("未查到该房源，请核对城市与房源号是否正确。"),
+    dialog.getByText("该房源已下架，无法获取素材。请更换房源。"),
   ).toBeVisible();
   await page.reload();
   await seed();

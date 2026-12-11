@@ -17,10 +17,14 @@ it("batches distinct topics 70 ms after the first event", () => {
   vi.advanceTimersByTime(69);
   bus.emit("production");
   bus.emit("vr");
+  bus.emit("listing-images");
+  bus.emit("listing-images");
   bus.emit("unknown");
   expect(send).not.toHaveBeenCalled();
   vi.advanceTimersByTime(1);
-  expect(send.mock.calls).toEqual([[{ topics: ["production", "vr"] }]]);
+  expect(send.mock.calls).toEqual([
+    [{ topics: ["production", "vr", "listing-images"] }],
+  ]);
 });
 
 it("discards queued events on stop and starts a fresh window for the next session", () => {
