@@ -1630,6 +1630,116 @@ async function previewCoverImage(
   );
   return "data:image/jpeg;base64," + jpeg.toString("base64");
 }
+function narrationFilters(audio, shortTour, voiceGain) {
+  return audio.map((segment, i) => {
+    const chain = [];
+    if (shortTour)
+      chain.push("loudnorm=I=-16:TP=-1.5:LRA=11", "aresample=24000");
+    if (voiceGain !== 1 && segment.kind !== "opening")
+      chain.push(voiceGainFilter(voiceGain));
+    if (shortTour) chain.push("apad", `atrim=duration=${segment.duration}`);
+    return `[${i}:a]${chain.join(",") || "anull"}[a${i}]`;
+  });
+}
+
+function musicMixFilter(
+  music,
+  voice,
+  track,
+  shortTour,
+  musicOffset,
+  musicDuration,
+  audioContinues = false,
+) {
+  const fade = Math.min(shortTour ? 0.5 : 0.4, musicDuration / 2);
+  return (
+    [
+      `[${music}]aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${musicDuration}`,
+      `afade=t=in:d=${fade}`,
+      ...(audioContinues
+        ? []
+        : [`afade=t=out:st=${musicDuration - fade}:d=${fade}`]),
+      shortTour
+        ? `volume='${track.volume / 100}*${musicOffset ? `(0.35+0.65*clip((t-${musicOffset})/0.5,0,1))` : 1}':eval=frame[music]`
+        : `volume=${track.volume / 100},adelay=${Math.round(musicOffset * 1000)}:all=1[music]`,
+    ].join(",") +
+    `;[${voice}]aformat=sample_rates=48000:channel_layouts=stereo[voice];` +
+    (track.ducking
+      ? "[voice]asplit=2[narrator][key];[music][key]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=450[bed];[narrator][bed]"
+      : "[voice][music]") +
+    "amix=inputs=2:duration=first:normalize=0,alimiter=limit=1:level=0:latency=1[final_audio]"
+  );
+}
+
+async function mixTransitionPreview(
+  opening,
+  narration,
+  config,
+  musicFile,
+  out,
+  cwd,
+  signal,
+  audioContinues = false,
+) {
+  const segments = opening
+    ? [{ ...opening, kind: "opening" }, narration]
+    : [narration];
+  const offset = opening?.duration || 0;
+  const shortTour = config.design === "short-tour";
+  const inputs = segments.flatMap((seg) => [
+    "-i",
+    path.resolve(cwd, seg.audio),
+  ]);
+  const filters = narrationFilters(
+    segments,
+    shortTour,
+    (config.voiceVolume ?? 100) / 100,
+  );
+  filters.push(
+    segments.map((_, i) => `[a${i}]`).join("") +
+      `concat=n=${segments.length}:v=0:a=1[speech]`,
+  );
+  let output = "speech";
+  if (musicFile && config.backgroundMusic.volume > 0) {
+    inputs.push("-stream_loop", "-1", "-i", musicFile);
+    const duration = narration.duration + (shortTour ? offset : 0);
+    filters.push(
+      musicMixFilter(
+        `${segments.length}:a:0`,
+        "speech",
+        config.backgroundMusic,
+        shortTour,
+        offset,
+        duration,
+        audioContinues,
+      ),
+    );
+    output = "final_audio";
+  }
+  filters.push(
+    `[${output}]atrim=start=${Math.max(0, offset - 3)},asetpts=PTS-STARTPTS[out]`,
+  );
+  await run(
+    ffmpeg(),
+    [
+      "-v",
+      "error",
+      "-y",
+      ...inputs,
+      "-filter_complex",
+      filters.join(";"),
+      "-map",
+      "[out]",
+      "-c:a",
+      "pcm_s16le",
+      out,
+    ],
+    cwd,
+    signal,
+  );
+  return Math.min(3, offset);
+}
+
 async function render(
   job,
   audio,
@@ -2021,15 +2131,7 @@ async function render(
   const narrationFile = path.join(jobDir, "narration.wav");
   const voiceGain = (c.voiceVolume ?? 100) / 100;
   if (shortTour || voiceGain !== 1) {
-    const filters = audio.map((segment, i) => {
-      const chain = [];
-      if (shortTour)
-        chain.push("loudnorm=I=-16:TP=-1.5:LRA=11", "aresample=24000");
-      if (voiceGain !== 1 && segment.kind !== "opening")
-        chain.push(voiceGainFilter(voiceGain));
-      if (shortTour) chain.push("apad", `atrim=duration=${segment.duration}`);
-      return `[${i}:a]${chain.join(",") || "anull"}[a${i}]`;
-    });
+    const filters = narrationFilters(audio, shortTour, voiceGain);
     filters.push(
       audio.map((_, i) => `[a${i}]`).join("") +
         `concat=n=${audio.length}:v=0:a=1${roomTail ? ",apad=pad_dur=" + roomTail : ""}[voice]`,
@@ -2078,7 +2180,6 @@ async function render(
       : 0;
   const musicDuration = shortTour ? elapsed : elapsed - musicOffset;
   const mixMusic = !!musicFile && musicDuration > 0;
-  const fade = Math.min(shortTour ? 0.5 : 0.4, musicDuration / 2);
   if (listingFrame) {
     // The rendered first clip already contains the agent and the title overlay.
     await run(
@@ -2122,18 +2223,7 @@ async function render(
             "-i",
             musicFile,
             "-filter_complex",
-            [
-              `[2:a:0]aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${musicDuration}`,
-              `afade=t=in:d=${fade},afade=t=out:st=${musicDuration - fade}:d=${fade}`,
-              shortTour
-                ? `volume='${c.backgroundMusic.volume / 100}*${musicOffset ? `(0.35+0.65*clip((t-${musicOffset})/0.5,0,1))` : 1}':eval=frame[music]`
-                : `volume=${c.backgroundMusic.volume / 100},adelay=${Math.round(musicOffset * 1000)}:all=1[music]`,
-            ].join(",") +
-              ";[1:a:0]aformat=sample_rates=48000:channel_layouts=stereo[voice];" +
-              (c.backgroundMusic.ducking
-                ? "[voice]asplit=2[narrator][key];[music][key]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=450[bed];[narrator][bed]"
-                : "[voice][music]") +
-              "amix=inputs=2:duration=first:normalize=0,alimiter=limit=1:level=0:latency=1[final_audio]",
+            musicMixFilter("2:a:0", "1:a:0", c.backgroundMusic, shortTour, musicOffset, musicDuration),
           ]
         : []),
       ...(listingFrame ? ["-i", "cover.jpg"] : []),
@@ -2329,6 +2419,7 @@ module.exports = {
   speechTiming,
   trimBreaths,
   joinTransition,
+  mixTransitionPreview,
   openingDuration,
   prepareOpening,
   storedOpening,

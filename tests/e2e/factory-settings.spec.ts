@@ -1593,7 +1593,7 @@ test("第三步仅选背景乐曲风，第四步审阅页支持人声与背景�
   await expect(page.getByRole("slider", { name: "音乐音量" })).toHaveCount(0);
   await page.getByText("轻柔伴奏（推荐）", { exact: true }).click();
   await expect(
-    page.getByText("配乐混音音量可在下一步审阅时边听人声边实时微调"),
+    page.getByText("可在下一步审阅时调整配乐音量并试听"),
   ).toBeVisible();
 
   // 进入第 4 步审阅页（纯实景口播任务同样具备配音 + 背景音乐双轨混音试听与音量滑块）
@@ -5100,15 +5100,44 @@ test("云南选城、最近城市、已有房源和空壳详情", async ({ page 
 test("统一核对用当前前两句试听，调速后可恢复自动并按最终倍率确认", async ({
   page,
 }) => {
-  await fixture(page, false, true);
+  await fixture(page, false, true, true);
   await page.route("**/media/transition-fixture.mp3", (route) =>
     route.fulfill({
       path: "apps/desktop/electron/panorama/music/warm-v1.mp3",
       contentType: "audio/mpeg",
     }),
   );
+  await page.route("**/media/test-opening.mp4", (route) =>
+    route.fulfill({
+      path: "apps/desktop/public/media/template-samples/opening.mp4",
+      contentType: "video/mp4",
+    }),
+  );
+  await page.addInitScript(() => {
+    sessionStorage.setItem(
+      "fixture-framecraft-packages",
+      JSON.stringify([
+        {
+          id: "fc-avatar-review",
+          name: "短视频带看 · 经纪人开场",
+          version: "1.0.0",
+          kind: "pack",
+          schema: {
+            parts: { cover: "cover.yaml", opening: "opening.yaml" },
+            cover_source: { mode: "timeline_frame", at_ms: 0 },
+          },
+        },
+      ]),
+    );
+  });
   await openConfig(page);
-  await selectTemplates(page, ["经纪人开场测试模板 · 1.0.0"]);
+  await page.evaluate(() => {
+    const state = (window as any).factorySettingsTest;
+    state.catalog[0] = state.catalog.find(
+      (item: { id: string }) => item.id === "uploaded-opening-tour",
+    );
+  });
+  await bundle(page, "短视频带看 · 经纪人开场").click();
   await page.getByRole("button", { name: "临时上传视频" }).click();
   await submitReview(page);
   const slider = page.getByRole("slider", { name: "后段配音语速" });
@@ -5116,7 +5145,9 @@ test("统一核对用当前前两句试听，调速后可恢复自动并按最�
   await expect(slider).toHaveAttribute("aria-valuenow", "1.43");
   await expect(page.getByText("自动推荐 1.43×")).toBeVisible();
   await expect(
-    page.getByText(/先听完整真人开场，再听当前文案的前两句/),
+    page.getByText(
+      /试听开头可听原片声音，试听衔接可听开场末尾接上当前文案的前两句/,
+    ),
   ).toBeVisible();
   const listen = page.getByRole("button", { name: "试听衔接", exact: true });
   const audio = page.getByLabel("开场与配音衔接试听");
@@ -5126,8 +5157,21 @@ test("统一核对用当前前两句试听，调速后可恢复自动并按最�
         .filter((c: any) => c.method === "panorama.preview-opening-transition")
         .map((c: any) => c.input),
     );
+  const opening = page.locator("video").filter({ visible: true }).first();
+  const playOpening = page.getByRole("button", {
+    name: "试听开头",
+    exact: true,
+  });
+  await playOpening.click();
+  await expect(opening).toHaveJSProperty("paused", false);
+  await expect(audio).toHaveCount(0);
   await listen.click();
   await expect(audio).toBeVisible();
+  await expect(audio).toHaveJSProperty("paused", false);
+  await expect(opening).toHaveJSProperty("paused", true);
+  await playOpening.click();
+  await expect(audio).toHaveJSProperty("paused", true);
+  await expect(opening).toHaveJSProperty("paused", false);
   const text =
     "我们先从朝南的客厅开始看。" +
     "走到阳台就能看到小区花园，下午坐在窗边也很舒服。".repeat(4);

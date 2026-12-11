@@ -263,7 +263,7 @@ it("exports the reviewed left and right pans in opposite directions around the f
   expect(rightEnd - rightStart).toBeGreaterThan(100);
 }, 60000);
 
-it("joins the full opening to two complete edited sentences and saves the same reviewed pace for rendering", async () => {
+it("mixes the opening tail with two complete edited sentences and saves the same reviewed pace for rendering", async () => {
   const signal = AbortSignal.timeout(30000);
   const source = path.join(root, "review-opening.mp4");
   await media.run(
@@ -346,7 +346,7 @@ it("joins the full opening to two complete edited sentences and saves the same r
     preview(excerpt + "换个第三句。", 1.8),
   ]);
   expect(a).toEqual(b);
-  expect(a.openingDuration).toBeGreaterThan(4);
+  expect(a.openingDuration).toBe(3);
   expect(tts).toHaveBeenCalledTimes(2);
   expect(tts).toHaveBeenNthCalledWith(
     2,
@@ -378,13 +378,35 @@ it("joins the full opening to two complete edited sentences and saves the same r
     root,
     signal,
   );
-  expect(a.openingDuration).toBeCloseTo(5, 1);
   expect(Number(joined.format.duration)).toBeCloseTo(
     a.openingDuration + narration.duration,
     1,
   );
-  expect(await preview(excerpt, 1.8)).toEqual(a);
+  expect(await preview(excerpt + "第三句。", 1.8)).toEqual(a);
   expect(tts).toHaveBeenCalledTimes(2);
+  const withMusic = await workflow.handle(
+    "pace-review",
+    "preview-opening-transition",
+    {
+      draftId: draft.id,
+      revision: draft.revision,
+      text: excerpt,
+      reviewRate: 1.8,
+      backgroundMusic: { id: "warm-v1", volume: 40, ducking: true },
+      voiceVolume: 70,
+    },
+  );
+  expect(withMusic.url).not.toBe(a.url);
+  expect(tts).toHaveBeenCalledTimes(2);
+  expect(
+    await media.probe(
+      workflow.mediaFile("pace-review", new URL(withMusic.url)),
+      root,
+      signal,
+    ),
+  ).toMatchObject({
+    streams: [expect.objectContaining({ codec_type: "audio" })],
+  });
   const single = await preview(first, 1.8);
   expect(single.url).not.toBe(a.url);
   const singleInfo = await media.probe(
@@ -452,7 +474,7 @@ it("joins the full opening to two complete edited sentences and saves the same r
     root,
     signal,
   );
-  expect(Number(directorInfo.format.duration)).toBeGreaterThan(13);
+  expect(Number(directorInfo.format.duration)).toBeGreaterThan(10);
 
   // 纯实景口播草稿（无开场视频）同样支持审阅页前两句配音试听与直接更换/调整背景配乐音量
   const voiceOnlyConfig = domain.config({

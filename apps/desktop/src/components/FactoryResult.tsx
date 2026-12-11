@@ -1129,6 +1129,7 @@ export function FactoryTaskDetail({
                   </h3>
                 </div>
                 <OpeningPreview
+                  listenToOpening
                   url={row.openingVideoUrl}
                   errorAction={
                     <Button
@@ -1190,7 +1191,7 @@ export function FactoryTaskDetail({
                         onChange={onReviewRate}
                       />
                       <p>
-                        先听完整真人开场，再听当前文案的前两句。1.00×
+                        试听开头可听原片声音，试听衔接可听开场末尾接上当前文案的前两句。1.00×
                         是所选音色的默认语速，调节会应用到本条视频的全部后段配音。
                       </p>
 
@@ -1221,8 +1222,7 @@ export function FactoryTaskDetail({
                           reviewRate={reviewRate}
                           hasOpening
                           voiceVolume={activeVoiceVolume}
-                          musicTrackUrl={selectedMusicTrack?.url}
-                          musicTrackId={selectedMusicTrack?.id}
+                          musicTrackId={activeMusic?.id}
                           musicVolume={activeMusic?.volume ?? 0}
                           musicDucking={activeMusic?.ducking ?? true}
                           disabled={busy || !!regenerating || !transitionText}
@@ -1247,7 +1247,7 @@ export function FactoryTaskDetail({
               </div>
             )}
 
-            {/* 纯实景口播任务（无真人开场）：同样提供前两句真实配音 + 背景音乐实时混音试听与音量微调 */}
+            {/* 纯实景口播任务（无真人开场）：同样提供前两句真实配音 + 背景音乐混音试听与音量微调 */}
             {!row.openingVideoUrl &&
               editable &&
               segments.length > 0 &&
@@ -1281,8 +1281,7 @@ export function FactoryTaskDetail({
                       text={transitionText}
                       hasOpening={false}
                       voiceVolume={activeVoiceVolume}
-                      musicTrackUrl={selectedMusicTrack?.url}
-                      musicTrackId={selectedMusicTrack?.id}
+                      musicTrackId={activeMusic?.id}
                       musicVolume={activeMusic?.volume ?? 0}
                       musicDucking={activeMusic?.ducking ?? true}
                       disabled={busy || !!regenerating || !transitionText}

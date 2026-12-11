@@ -1888,7 +1888,7 @@ function StudioWizard({ owner }: { owner: string }) {
           }}
         >
           <span className="muted">
-            配乐混音音量可在下一步审阅时边听人声边实时微调
+            可在下一步审阅时调整配乐音量并试听
           </span>
           <QuickMusicListenButton track={selectedMusic} disabled={busy} />
         </div>

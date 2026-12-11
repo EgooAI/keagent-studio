@@ -53,12 +53,20 @@ export function useMusicTracks(enabled: boolean) {
   });
 }
 
-let playing: HTMLAudioElement | null = null;
-export function playExclusiveAudio(element: HTMLAudioElement) {
+let mediaIntent = 0;
+export function reserveAudioPlayback() {
+  const intent = ++mediaIntent;
+  playing?.pause();
+  return () => intent === mediaIntent;
+}
+
+let playing: HTMLMediaElement | null = null;
+export function playExclusiveAudio(element: HTMLMediaElement) {
+  mediaIntent++;
   if (playing !== element) playing?.pause();
   playing = element;
 }
-export function releaseAudio(element: HTMLAudioElement | null) {
+export function releaseAudio(element: HTMLMediaElement | null) {
   if (element && playing === element) {
     element.pause();
     playing = null;

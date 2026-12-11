@@ -547,6 +547,9 @@ async function renderPackage(packagePath, payload, options = {}) {
       "--progress",
       "--cancel-stdin",
     );
+    if (options.audioContinues) args.push("--audio-continues");
+    if (options.outAudio)
+      args.push("--out-audio", path.resolve(options.outAudio));
     if (options.outVideo) args.push("--out", path.resolve(options.outVideo));
     if (options.outCaptionFrame)
       args.push("--out-caption-frame", path.resolve(options.outCaptionFrame));
@@ -910,6 +913,8 @@ async function renderJobWithFrameCraft({
   musicFile,
   openingVideoPath,
   encoderMode,
+  previewAudio,
+  audioContinues,
 }) {
   const voiceTrack = await resolveNarrationVoice(
     audio,
@@ -1014,9 +1019,9 @@ async function renderJobWithFrameCraft({
     result = await renderPackage(packagePath, payload, {
       key,
       parts,
-      outVideo,
-      outCover,
-      outManifest,
+      ...(previewAudio
+        ? { outAudio: path.join(jobDir, "soundtrack.wav"), audioContinues }
+        : { outVideo, outCover, outManifest }),
       workDir: jobDir,
       signal,
       encoderMode,
@@ -1024,6 +1029,39 @@ async function renderJobWithFrameCraft({
     });
   } finally {
     if (scaledMusic) await fsp.rm(scaledMusic, { force: true });
+  }
+
+  if (previewAudio) {
+    const wav = path.join(jobDir, "soundtrack.wav");
+    domain.ensure(
+      result.audio_path && path.resolve(result.audio_path) === wav,
+      "模板未生成试听音频",
+    );
+    const ranges = result.body_narration_ranges || [];
+    domain.ensure(ranges.length > 0, "当前模板没有可试听的正文配音");
+    const boundary = ranges[0].start;
+    const start = openingVideoPath ? Math.max(0, boundary - 3) : 0;
+    const end = ranges.at(-1).end;
+    await media.run(
+      resolveMediaTools().ffmpeg || media.ffmpeg(),
+      [
+        "-v",
+        "error",
+        "-y",
+        "-ss",
+        String(start),
+        "-i",
+        wav,
+        "-t",
+        String(end - start),
+        "-c:a",
+        "pcm_s16le",
+        previewAudio,
+      ],
+      jobDir,
+      signal,
+    );
+    return boundary - start;
   }
 
   const video =

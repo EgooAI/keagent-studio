@@ -848,7 +848,13 @@ describe("FrameCraft desktop integration", () => {
         language: "zh-CN",
       };
       const signal = new AbortController().signal;
-      const pcm = Buffer.alloc(24000).toString("base64");
+      const speech = Buffer.alloc(24000);
+      for (let i = 0; i < speech.length / 2; i++)
+        speech.writeInt16LE(
+          Math.round(9000 * Math.sin((i * 2 * Math.PI * 440) / 24000)),
+          i * 2,
+        );
+      const pcm = speech.toString("base64");
       const audio = await Promise.all(
         segments.map((segment) =>
           media.synthesize(segment, config, cache, signal, async () => ({
@@ -860,8 +866,11 @@ describe("FrameCraft desktop integration", () => {
         "output/framecraft-templates/wendujia-agent-opening.zip",
       );
       const schema = await framecraft.inspectPackage(pkg);
-      const result = await framecraft.renderJobWithFrameCraft({
+      const options = {
         packagePath: pkg,
+        musicFile: path.resolve(
+          "apps/desktop/electron/panorama/music/warm-v1.mp3",
+        ),
         key: schema.key,
         jobDir,
         ownerDir: root,
@@ -874,6 +883,8 @@ describe("FrameCraft desktop integration", () => {
           property: { community: "示例小区", areaSqm: 89, layout: "两室一厅" },
           config: {
             ...config,
+            backgroundMusic: { id: "warm-v1", volume: 35, ducking: true },
+            voiceVolume: 85,
             openingCaptions: [{ start: 0, end: 1, text: "一起看房。" }],
           },
           coverReason: "看看窗边的采光",
@@ -889,7 +900,56 @@ describe("FrameCraft desktop integration", () => {
             },
           ],
         },
-      });
+      };
+      const result = await framecraft.renderJobWithFrameCraft(options);
+      if (count === 2) {
+        const previewAudio = path.join(jobDir, "excerpt.wav");
+        const openingSeconds = await framecraft.renderJobWithFrameCraft({
+          ...options,
+          previewAudio,
+        });
+        const ranges = result.timeline.filter(
+          (row: { role: string }) => row.role === "opening",
+        );
+        const fps = schema.canvas?.fps ?? 30;
+        const offset = Math.max(0, ranges.at(-1).end / fps - openingSeconds);
+        const decode = (file: string, start: number) =>
+          execFileSync(framecraft.resolveMediaTools().ffmpeg, [
+            "-v",
+            "error",
+            "-i",
+            file,
+            "-ss",
+            String(start),
+            "-map",
+            "0:a:0",
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-f",
+            "s16le",
+            "pipe:1",
+          ]);
+        const excerpt = decode(previewAudio, 0);
+        const finalAudio = decode(path.join(jobDir, "final.mp4"), offset);
+        // Check both sides of the cut against the encoded final mix (AAC is lossy).
+        for (const time of [openingSeconds - 0.15, openingSeconds + 0.1]) {
+          let error = 0,
+            energy = 0;
+          for (
+            let i = Math.round(time * 24000) * 2, end = i + 4800;
+            i < end;
+            i += 2
+          ) {
+            const sample = excerpt.readInt16LE(i);
+            energy += sample ** 2;
+            error += (finalAudio.readInt16LE(i) - sample) ** 2;
+          }
+          expect(energy).toBeGreaterThan(2400 * 10 ** 2);
+          expect(error / energy).toBeLessThan(0.1);
+        }
+      }
       expect(result.duration).toBeGreaterThan(2);
       const renderedVoice = path.join(jobDir, "narration.wav");
       const seconds = Number(

@@ -14,6 +14,7 @@ import {
 import { request } from "./panoramaClient";
 import { IncidentUpload } from "./DiagnosticUpload";
 import { useOpeningPlayback } from "./useOpeningPlayback";
+import { playExclusiveAudio, releaseAudio } from "./MusicLibrary";
 import { Play } from "lucide-react";
 import { openingCaptionLines } from "../../electron/production/opening-caption-lines.mjs";
 import style from "../../electron/production/opening-caption-style.json";
@@ -38,6 +39,7 @@ export function OpeningPreview({
   player,
   onActive,
   errorAction,
+  listenToOpening = false,
 }: {
   url?: string;
   name: string;
@@ -55,9 +57,11 @@ export function OpeningPreview({
   player?: RefObject<HTMLVideoElement | null>;
   onActive?: (index: number) => void;
   errorAction?: ReactNode;
+  listenToOpening?: boolean;
 }) {
   const local = useRef<HTMLVideoElement>(null);
   const ref = player ?? local;
+  const [playError, setPlayError] = useState("");
   const [time, setTime] = useState(0);
   const failure = useOpeningPlayback(ref, url);
   useEffect(() => {
@@ -69,7 +73,10 @@ export function OpeningPreview({
       frame = video!.requestVideoFrameCallback(update);
     }
     frame = video.requestVideoFrameCallback(update);
-    return () => video.cancelVideoFrameCallback(frame);
+    return () => {
+      video.cancelVideoFrameCallback(frame);
+      releaseAudio(video);
+    };
   }, [url, ref]);
   const index = captions.findIndex((c) => time >= c.start && time < c.end);
   useEffect(() => {
@@ -87,6 +94,10 @@ export function OpeningPreview({
         aria-label={name}
         ref={ref}
         controls
+        onPlay={(event) => {
+          playExclusiveAudio(event.currentTarget);
+          setPlayError("");
+        }}
         controlsList="nofullscreen"
         disablePictureInPicture
         preload="metadata"
@@ -144,6 +155,24 @@ export function OpeningPreview({
   return (
     <>
       {preview}
+      {listenToOpening && (
+        <Button
+          disabled={!url}
+          onClick={async () => {
+            const video = ref.current;
+            if (!video) return;
+            try {
+              video.currentTime = 0;
+              await video.play();
+            } catch {
+              setPlayError("开头暂时无法播放，请检查原片后重试。");
+            }
+          }}
+        >
+          试听开头
+        </Button>
+      )}
+      {playError && <small role="alert">{playError}</small>}
       {failure && (
         <Alert
           type="warning"

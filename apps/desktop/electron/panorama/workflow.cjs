@@ -105,6 +105,7 @@ class PanoramaWorkflow {
     this.openingReviews = new Map();
     this.openingRestores = new Map();
     this.transitionFlights = new Map();
+    this.transitionSpeechFlights = new Map();
     this.calibrationFlights = new Map();
     this.vrImports = new Map();
     this.renderSlots = options.renderSlots;
@@ -1659,6 +1660,7 @@ class PanoramaWorkflow {
       ]);
       try {
         let config, segment;
+        let audioContinues = false;
         if (draft) {
           config = pureNarrationPreview
             ? { ...draft.config }
@@ -1667,9 +1669,11 @@ class PanoramaWorkflow {
                 ...this.reviewPacing(owner, draft, input.reviewRate),
               };
           const text = domain.text(input.text, "衔接试听文案", 4001);
+          const sentences = domain.sentences(text, true);
+          audioContinues = sentences.length > 2 || draft.segments.length > 2;
           segment = {
             kind: draft.segments[0].kind,
-            text: domain.sentences(text, true).slice(0, 2).join("\n"),
+            text: sentences.slice(0, 2).join("\n"),
           };
         } else {
           const voices = await this.remote("voice-list", {}, signal);
@@ -1707,59 +1711,118 @@ class PanoramaWorkflow {
           preview = path.join(this.directory(owner), "preview");
         await fsp.mkdir(preview, { recursive: true });
         await fsp.mkdir(cache, { recursive: true });
+        const voiceVolume = input.voiceVolume ?? config.voiceVolume ?? 100;
+        domain.ensure(
+          Number.isInteger(voiceVolume) &&
+            voiceVolume >= 0 &&
+            voiceVolume <= 300,
+          "配音音量无效",
+        );
+        const backgroundMusic = domain.backgroundMusic(
+          input.backgroundMusic === undefined
+            ? config.backgroundMusic
+            : (input.backgroundMusic ?? undefined),
+        );
+        config = { ...config, voiceVolume, backgroundMusic };
+        const fcPackage =
+          draft?.config.framecraftPackageId ||
+          draft?.templateSnapshot?.framecraftPackageId;
+        const directPackage = draft?.templateSnapshot?.framecraftPackagePath;
         const name =
           "segment-" +
-          domain.hash(
-            pureNarrationPreview
-              ? [
-                  "narration-preview-two-sentences-v1",
-                  domain.audioKey(segment, config),
-                ]
-              : [
-                  "transition-full-opening-two-sentences-v1",
-                  openingId,
-                  domain.audioKey(segment, config),
-                ],
-          ) +
+          domain.hash([
+            "mixed-transition-v2",
+            audioContinues,
+            openingId,
+            domain.audioKey(segment, config),
+            voiceVolume,
+            backgroundMusic,
+            config.design,
+            fcPackage,
+            directPackage,
+            draft?.id,
+            draft?.revision,
+          ]) +
           ".wav";
         const file = path.join(preview, name);
         const makePreview = async () => {
-          const opening = pureNarrationPreview
-            ? undefined
-            : await media.openingAudio(
-                await this.readyOpeningFile(owner, openingId),
-                openingId,
+          if (await media.exists(file)) {
+            const meta = await fsp
+              .readFile(file + ".json", "utf8")
+              .catch(() => null);
+            if (meta) return JSON.parse(meta).openingDuration;
+          }
+          const musicFile = backgroundMusic?.volume
+            ? await this.resolveMusic(owner, backgroundMusic.id)
+            : undefined;
+          const openingFile = openingId
+            ? await this.readyOpeningFile(owner, openingId)
+            : undefined;
+          const speechKey = path.join(cache, domain.audioKey(segment, config));
+          let speech = this.transitionSpeechFlights.get(speechKey);
+          if (!speech) {
+            speech = media
+              .synthesize(
+                segment,
+                config,
                 cache,
                 signal,
-              );
-          const openingDuration = Number(opening?.duration) || 0;
-          if (await media.exists(file)) return openingDuration;
-          const narration = await media.synthesize(
-            segment,
-            config,
-            cache,
-            signal,
-            (_method, payload, previewSignal) =>
-              this.remote("preview-tts", payload, previewSignal),
-          );
-          const tmp = path.join(preview, crypto.randomUUID() + ".wav");
+                (_method, payload, previewSignal) =>
+                  this.remote("preview-tts", payload, previewSignal),
+              )
+              .finally(() => this.transitionSpeechFlights.delete(speechKey));
+            this.transitionSpeechFlights.set(speechKey, speech);
+          }
+          const narration = await speech;
+          const scratch = await fsp.mkdtemp(path.join(preview, "mix-"));
+          const tmp = path.join(scratch, "preview.wav");
           try {
-            if (pureNarrationPreview) {
-              await fsp.copyFile(path.resolve(cache, narration.audio), tmp);
+            let openingDuration;
+            if (fcPackage || directPackage) {
+              const pkg = await this.jobFrameCraftPackage(owner, draft, signal);
+              openingDuration = await framecraft.renderJobWithFrameCraft({
+                ...pkg,
+                job: { ...draft, config, segments: [segment] },
+                audio: [narration],
+                ownerDir: this.directory(owner),
+                jobDir: scratch,
+                signal,
+                musicFile,
+                openingVideoPath: openingFile,
+                previewAudio: tmp,
+                audioContinues,
+              });
             } else {
-              await media.joinTransition(
+              const opening = openingFile
+                ? await media.openingAudio(
+                    openingFile,
+                    openingId,
+                    cache,
+                    signal,
+                  )
+                : undefined;
+              openingDuration = await media.mixTransitionPreview(
                 opening,
                 narration,
+                config,
+                musicFile,
                 tmp,
                 cache,
                 signal,
+                audioContinues,
               );
             }
+            signal.throwIfAborted();
+            await fsp.writeFile(
+              tmp + ".json",
+              JSON.stringify({ openingDuration }),
+            );
+            await fsp.rename(tmp + ".json", file + ".json");
             await fsp.rename(tmp, file);
+            return openingDuration;
           } finally {
-            await fsp.rm(tmp, { force: true });
+            await fsp.rm(scratch, { recursive: true, force: true });
           }
-          return openingDuration;
         };
         let pending = this.transitionFlights.get(file);
         if (!pending) {
@@ -2918,23 +2981,7 @@ class PanoramaWorkflow {
         job.templateSnapshot?.framecraftPackageId;
       const fcDirectPath = job.templateSnapshot?.framecraftPackagePath;
       if (fcPackageRef || fcDirectPath) {
-        let resolvedPkg;
-        if (fcDirectPath) {
-          const schema = await framecraft.inspectPackage(fcDirectPath, {
-            signal,
-          });
-          domain.ensure(
-            schema.kind === "pack",
-            "仅支持使用成套全流程模板制作视频，请重新选择",
-          );
-          resolvedPkg = { packagePath: fcDirectPath, key: schema.key };
-        } else {
-          resolvedPkg = await this.resolveFrameCraftPackage(
-            owner,
-            fcPackageRef,
-            signal,
-          );
-        }
+        const resolvedPkg = await this.jobFrameCraftPackage(owner, job, signal);
         const openingVideoPath = job.config.openingVideo
           ? await this.readyOpeningFile(owner, job.config.openingVideo)
           : undefined;
@@ -3239,6 +3286,23 @@ class PanoramaWorkflow {
       "素材地址无效",
     );
     return path.join(this.directory(owner), relative);
+  }
+  async jobFrameCraftPackage(owner, job, signal) {
+    const directPath = job.templateSnapshot?.framecraftPackagePath;
+    if (directPath) {
+      const schema = await framecraft.inspectPackage(directPath, { signal });
+      domain.ensure(
+        schema.kind === "pack",
+        "仅支持使用成套全流程模板制作视频，请重新选择",
+      );
+      return { packagePath: directPath, key: schema.key };
+    }
+    return this.resolveFrameCraftPackage(
+      owner,
+      job.config.framecraftPackageId ||
+        job.templateSnapshot?.framecraftPackageId,
+      signal,
+    );
   }
   async resolveFrameCraftPackage(owner, packageId, signal) {
     const dir = this.directory(owner);
