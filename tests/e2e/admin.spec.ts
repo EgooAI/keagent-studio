@@ -340,6 +340,7 @@ async function fixture(page: Page) {
           productionRevision: 1,
         },
       });
+    if (url.pathname === "/v1/admin/framecraft") return json([]);
     if (url.pathname === "/v1/admin/resources/parts")
       return json(
         resources
@@ -1618,6 +1619,7 @@ test("快速切页时，迟到的用户查询不会覆盖任务列表", async ({
 test("公共模板可独立发布封面并与已上架的剪辑和文案组合", async ({ page }) => {
   const data = await fixture(page);
   await page.goto(adminBase + "/#/admin/resources");
+  await page.getByText("旧版兼容模板", { exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "推荐搭配", exact: true }),
   ).toBeVisible();
@@ -1708,10 +1710,10 @@ test("公共模板可独立发布封面并与已上架的剪辑和文案组合",
   await expect(copy.getByLabel("模板名称", { exact: true })).toHaveValue(
     "门店带看（副本）",
   );
-  await copy.getByLabel("封面模板", { exact: true }).click();
+  const coverSelector = copy.getByRole("combobox", { name: "封面模板" });
+  await coverSelector.fill("品牌封面");
   await page
-    .locator(".ant-select-dropdown:visible")
-    .getByText("品牌封面 · v1.0.0", { exact: true })
+    .locator('.ant-select-dropdown:visible .ant-select-item-option[title="品牌封面 · v1.0.0"]')
     .click();
   await expect(
     copy.locator(".ant-select").filter({
@@ -1814,6 +1816,7 @@ test("模板目录只显示当前版本，编辑页可更新、启用和切回�
 }) => {
   const data = await fixture(page);
   await page.goto(adminBase + "/#/admin/resources");
+  await page.getByText("旧版兼容模板", { exact: true }).click();
   await page.getByRole("button", { name: "旧版完整模板", exact: true }).click();
   const published = page.locator('tr[data-row-key="published"]');
   await published.getByRole("button", { name: "在架视频模板" }).click();

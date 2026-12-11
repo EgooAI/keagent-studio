@@ -205,6 +205,35 @@ async function fixture(
           script: ref(i ? "script2" : "script0"),
         },
       }));
+      const tourIds = [
+        "standard-tour",
+        "short-tour-vision-v1-1",
+        "short-tour-avatar",
+        "uploaded-opening-tour",
+        "spatial-tour-avatar",
+      ];
+      const packs = tourIds.flatMap((id) => {
+        const t = catalog.find((item: any) => item.id === id);
+        if (!t) return [];
+        const opening = t.production.config.videoMode === "avatar";
+        return [
+          {
+            id: "fc-" + id,
+            name: t.name,
+            version: t.version,
+            kind: "pack",
+            schema: {
+              canvas: { width_px: 1080, height_px: 1920 },
+              recommended_items: 6,
+              parts: {
+                cover: "cover.yaml",
+                ...(opening && { opening: "opening.yaml" }),
+              },
+              cover_source: { mode: "timeline_frame", at_ms: 0 },
+            },
+          },
+        ];
+      });
       Object.assign(window, {
         factorySettingsTest: state,
         desktop: {
@@ -752,7 +781,14 @@ async function fixture(
               if (cachedBundles && !input?.cachedOnly) await catalogReady;
               return {
                 framecraftPackages: JSON.parse(
-                  sessionStorage.getItem("fixture-framecraft-packages") ?? "[]",
+                  sessionStorage.getItem("fixture-framecraft-packages") ??
+                    JSON.stringify(
+                      cachedBundles
+                        ? input?.cachedOnly
+                          ? [packs[1]]
+                          : [{ ...packs[0], name: "门店新搭配" }]
+                        : packs,
+                    ),
                 ),
                 ...(withBundles
                   ? {
@@ -1005,14 +1041,20 @@ async function fixture(
                 const p = state.workspace.properties.find(
                   (item) => item.id === pair.propertyId,
                 )!;
-                const t = withBundles
-                  ? state.catalog[0]
-                  : state.catalog.find(
-                      (item: any) => item.id === pair.templateId,
-                    );
+                const t =
+                  state.catalog.find(
+                    (item: any) => "fc-" + item.id === pair.templateId,
+                  ) ??
+                  state.catalog.find(
+                    (item: any) => item.id === pair.templateId,
+                  ) ??
+                  state.catalog[0];
                 const id = "review-" + i;
                 const config = {
                   ...t.production.config,
+                  ...(pair.templateId.startsWith("fc-") && {
+                    framecraftPackageId: pair.templateId,
+                  }),
                   templateId: pair.templateId,
                   ...(input.openingVideo &&
                     t.production.config.videoMode === "avatar" && {
@@ -1236,7 +1278,8 @@ test("先显示本机推荐搭配，云端同步后替换已删除的搭配", as
   await page.evaluate(() =>
     (window as any).factorySettingsTest.finishCatalog(),
   );
-  await expect(bundle(page, "门店新搭配")).toHaveClass(/is-selected/);
+  await expect(page.getByText(/之前选中的成套模板已在云端下架/)).toBeVisible();
+  await selectPack(page, "门店新搭配");
   await expect(cached).toHaveCount(0);
 });
 
@@ -1893,35 +1936,34 @@ test("第二步支持弹性选满 6 幕后继续扩充至 8+ 幕，并在第三�
   expect(created.sceneIdsByProperty["user-property"]).toHaveLength(8);
 });
 
-test("云端下架后阻止提交旧搭配，重新选择可用搭配后恢复", async ({ page }) => {
-  await fixture(page, false, false, true);
+test("云端下架后阻止提交旧模板，重新选择上架模板后恢复", async ({ page }) => {
+  await fixture(page);
   await openConfig(page);
-  await part(page, "品牌信息栏").click();
-  await saveMix(page, "旧封面搭配");
-  const extra = page.getByText("可选，同时为每套房源额外产出其他风格版本");
-  await page
-    .locator(".ant-select")
-    .filter({ has: extra })
-    .getByRole("combobox")
-    .click();
-  await page
-    .locator(".ant-select-dropdown:visible")
-    .getByText("短视频带看 · 经纪人开场", { exact: true })
-    .click();
-  await page.keyboard.press("Escape");
-  await page.evaluate(() => {
-    (window as any).factorySettingsTest.retiredParts = ["cover1", "edit1"];
-  });
+  await selectPack(page, "标准房源带看");
+  await page.evaluate(() =>
+    sessionStorage.setItem(
+      "fixture-framecraft-packages",
+      JSON.stringify([
+        {
+          id: "fc-replacement",
+          name: "新带看",
+          version: "1.0.0",
+          kind: "pack",
+          schema: { cover_source: { mode: "timeline_frame" } },
+        },
+      ]),
+    ),
+  );
   await page.getByRole("button", { name: "刷新云端模板" }).click();
-  await expect(part(page, "品牌信息栏")).toHaveCount(0);
-  await bundle(page, "旧封面搭配").click();
-  await expect(createButton(page, 0)).toBeDisabled();
-  await page.getByText(/^推荐搭配 \(/).click();
-  await bundle(page, "短视频带看").click();
-  await expect(bundle(page, "短视频带看")).toHaveClass(/is-selected/);
-  await expect(part(page, "醒目大标题")).toHaveClass(/is-selected/);
+  await expect(page.getByText(/之前选中的成套模板已在云端下架/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /免费生成.*进入审阅/ }),
+  ).toBeDisabled();
+  await selectPack(page, "新带看");
   await submitReview(page);
-  expect((await submission(page)).pairs).toHaveLength(1);
+  expect((await submission(page)).pairs.map((p: any) => p.templateId)).toEqual([
+    "fc-replacement",
+  ]);
 });
 
 test("个人头像支持预览、取消、保存并同步到侧栏", async ({ page }) => {
@@ -2070,54 +2112,24 @@ test("声音设置展示当前声音复刻及配音价目", async ({ page }) => 
   ).toBe(true);
 });
 
-test("推荐同款独立换三项，保存后重新打开并跨房源批量使用", async ({
-  page,
-}, info) => {
-  await fixture(page, false, false, true);
+test("成套模板选择可恢复，并跨房源批量使用同一套模板", async ({ page }) => {
+  await fixture(page);
   await page.goto("/#/studio/create");
-  for (const number of ["TEST-PANORAMA-001", "101140860601"])
-    await page
-      .getByRole("button", { name: new RegExp("房源号 " + number) })
-      .click();
+  for (const n of ["TEST-PANORAMA-001", "101140860601"])
+    await page.getByRole("button", { name: new RegExp("房源号 " + n) }).click();
   await page.getByRole("button", { name: "下一步：实景取景" }).click();
   await configureShots(page, 2);
-  await bundle(page, "短视频带看 · 经纪人开场").click();
-  await expect(part(page, "经纪人随口聊")).toHaveClass(/is-selected/);
-  for (const name of ["帮买家拿个主意", "短视频带看", "品牌信息栏", "逐室讲解"])
-    await part(page, name).click();
-  await choose(page, "选择背景音乐", "暖意");
-  const volume = page.getByRole("slider", { name: "音乐音量" });
-  await volume.press("End");
-  await expect(volume).toHaveValue("100");
-  await page.getByRole("button", { name: "适中 30%" }).click();
-  await saveMix(page, "周末带看");
+  await selectPack(page, "短视频带看");
+  await page.goto("/#/studio");
   await page.reload();
-  await page.getByText(/^我的搭配 \(/).click();
-  await bundle(page, "周末带看").click();
-  await expect(volume).toHaveValue("30");
-  for (const name of ["短视频带看", "品牌信息栏", "逐室讲解"])
-    await expect(part(page, name)).toHaveClass(/is-selected/);
+  await expect(bundle(page, "短视频带看")).toHaveClass(/is-selected/);
   await choose(page, "批次音色", "公共讲解音色 · zh-CN");
-  await page.screenshot({ path: info.outputPath("factory-mix.png") });
   await submitReview(page, 2);
-  const submitted = await submission(page);
-  expect(submitted.pairs).toHaveLength(2);
-  expect(submitted.voiceId).toBe("public-zh");
-  expect(submitted.backgroundMusic).toEqual({
-    id: "warm-v1",
-    volume: 30,
-    ducking: true,
-  });
-  expect(submitted.mixes).toEqual([
-    {
-      id: "mine-1",
-      version: "1.0.0",
-      parts: {
-        edit: { id: "edit0", version: "1.0.0" },
-        cover: { id: "cover1", version: "1.0.0" },
-        script: { id: "script1", version: "1.0.0" },
-      },
-    },
+  const input = await submission(page);
+  expect(input.voiceId).toBe("public-zh");
+  expect(input.pairs.map((p: any) => [p.propertyId, p.templateId])).toEqual([
+    ["panorama-cc0-sample", "fc-short-tour-vision-v1-1"],
+    ["user-property", "fc-short-tour-vision-v1-1"],
   ]);
 });
 
@@ -2149,7 +2161,7 @@ test("音色样音无法播放时说明解码原因，重试复用已收到的�
       return original(method, args);
     };
   });
-  await page.getByLabel("公共音色", { exact: true }).click();
+  await page.getByRole("combobox", { name: "公共音色", exact: true }).click();
   await page.getByText("公共讲解音色", { exact: true }).last().click();
   await page.getByRole("button", { name: "试听公共音色" }).click();
   const retry = page.getByRole("button", { name: "重试试听" });
@@ -2205,45 +2217,19 @@ function createButton(page: Page, count = 1) {
 
 function bundle(page: Page, label: string) {
   return page
-    .locator(".wizard-bundle-card")
+    .locator(".wizard-config-main .wizard-bundle-card")
     .filter({ has: page.getByText(label, { exact: true }) });
 }
 
-function part(page: Page, label: string) {
-  return page
-    .locator(".wizard-part-chip")
-    .filter({ has: page.getByText(label, { exact: true }) });
-}
-
-async function selectTemplates(page: Page, names: string[]) {
-  const chips = page.locator(".wizard-part-chip");
-  const catalog = (await page.evaluate(() =>
-    (window as any).factorySettingsTest.catalog.map(
-      (t: { name: string; version: string }) => t.name + " · " + t.version,
-    ),
-  )) as string[];
-  await expect(chips).toHaveCount(catalog.length);
-  for (const name of names) expect(catalog).toContain(name);
-  const labels = catalog.map((name) =>
-    name.split(" · ").slice(0, -1).join(" · "),
-  );
-  await expect(chips.locator("strong")).toHaveText(labels);
-  const selected = await chips.evaluateAll((nodes) =>
-    nodes.map((node) => node.classList.contains("is-selected")),
-  );
-  for (let i = 0; i < catalog.length; i++) {
-    if (names.includes(catalog[i]) !== selected[i]) await chips.nth(i).click();
+async function selectPack(page: Page, name: string) {
+  const card = bundle(page, name);
+  if (await card.isVisible()) await card.click();
+  else {
+    await page.getByRole("button", { name: /全部 .* 套风格|风格画廊/ }).click();
+    await page.getByPlaceholder(/搜索模板名称/).fill(name);
+    await page.getByRole("dialog").getByText(name, { exact: true }).click();
   }
-}
-
-async function saveMix(page: Page, name: string) {
-  await page.getByRole("button", { name: "存为我的搭配" }).click();
-  const dialog = page.getByRole("dialog", { name: "保存为我的搭配" });
-  await dialog.getByRole("textbox").fill(name);
-  await dialog.getByRole("button", { name: /保\s*存/ }).click();
-  await expect(dialog).toBeHidden();
-  await page.getByText(/^我的搭配 \(/).click();
-  await expect(bundle(page, name)).toHaveClass(/is-selected/);
+  await expect(card).toHaveClass(/is-selected/);
 }
 
 async function submitReview(page: Page, count = 1) {
@@ -2433,7 +2419,7 @@ test("导演配置可按场景试听云端内置配乐并把同一曲目提交�
     }),
   );
   await openConfig(page);
-  await selectTemplates(page, ["标准房源带看 · 1.0.0"]);
+  await selectPack(page, "标准房源带看");
   await page.getByRole("button", { name: "试听选曲" }).click();
   const dialog = page.getByRole("dialog", { name: "试听内置曲库" });
   await choose(page, "内置音乐场景", "社区探访");
@@ -2479,38 +2465,28 @@ test("背景音乐库和新建视频共用本机曲目，默认不配乐", async
 
   await openConfig(page);
   await expect(page.getByText("不使用背景音乐", { exact: true })).toBeVisible();
-  await selectTemplates(page, ["标准房源带看 · 1.0.0"]);
+  await selectPack(page, "标准房源带看");
   await choose(page, "选择背景音乐", "带看配乐");
-  const audio = page.locator('audio[aria-label="试听 带看配乐"]');
-  await expect(audio).toBeVisible();
-  await expect(audio).toHaveJSProperty("volume", 0.15);
-  const volume = page.getByRole("slider", { name: "音乐音量" });
-  await volume.press("End");
-  await expect(volume).toHaveValue("100");
-  await page.getByRole("button", { name: "适中 30%" }).click();
-  await expect(volume).toHaveValue("30");
-  await audio.evaluate(async (element: HTMLAudioElement) => {
-    await element.play();
-    element.pause();
-  });
-  const create = createButton(page);
-  await create.scrollIntoViewIfNeeded();
-  await page.screenshot({
-    path: info.outputPath("factory-background-music.png"),
-    animations: "disabled",
-  });
-  await create.click();
-  const submission = await page.evaluate(
-    () =>
-      (window as any).factorySettingsTest.calls.find(
-        (c: any) => c.method === "panorama.factory-create",
-      ).input,
-  );
-  expect(submission.backgroundMusic).toEqual({
+  await expect(
+    page.getByText("可在下一步审阅时调整配乐音量并试听"),
+  ).toBeVisible();
+  await submitReview(page);
+  expect((await submission(page)).backgroundMusic).toMatchObject({
     id: "a".repeat(64) + ".mp3",
-    volume: 30,
-    ducking: true,
+    volume: 15,
   });
+  const volume = page.getByRole("slider", { name: "背景音乐音量" });
+  await expect(volume).toHaveValue("15");
+  await page.getByRole("button", { name: "适中 25%" }).click();
+  await expect(volume).toHaveValue("25");
+  await page.getByRole("button", { name: "保存草稿" }).click();
+  expect(
+    await page.evaluate(
+      () =>
+        (window as any).factorySettingsTest.rows[0].draft.config
+          .backgroundMusic,
+    ),
+  ).toMatchObject({ id: "a".repeat(64) + ".mp3", volume: 25 });
   await page.getByRole("button", { name: "新建下一批视频" }).click();
   await openConfig(page);
   await expect(page.getByText("不使用背景音乐", { exact: true })).toBeVisible();
@@ -2686,10 +2662,7 @@ test("导演配置发现已选开场中断，只将用户确认的可播片段�
       return original(method, args);
     };
   });
-  await page
-    .locator(".wizard-bundle-info")
-    .getByText("短视频带看 · 经纪人开场", { exact: true })
-    .click();
+  await selectPack(page, "短视频带看 · 经纪人开场");
   await page.getByRole("button", { name: "临时上传视频" }).click();
   await expect(
     page.getByRole("button", { name: "试听可播放片段" }),
@@ -2745,7 +2718,7 @@ test("横屏开场在竖屏导演配置中预览完整显示与裁切铺满，�
     route.fulfill({ contentType: "video/mp4", body: movie }),
   );
   await openConfig(page);
-  await selectTemplates(page, ["经纪人开场测试模板 · 1.0.0"]);
+  await selectPack(page, "经纪人开场测试模板");
   await page.evaluate(() => {
     const bridge = window.desktop!,
       original = bridge.request.bind(bridge);
@@ -2843,12 +2816,13 @@ test("经纪人开场每批必选，可选择本机视频库或临时上传，�
   });
   async function configureBatch() {
     await openConfig(page);
-    await selectTemplates(page, ["经纪人开场测试模板 · 1.0.0"]);
+    await selectPack(page, "经纪人开场测试模板");
   }
   await configureBatch();
   const create = createButton(page);
   await expect(create).toBeDisabled();
   await page.getByRole("button", { name: /保存的开场2.mp4/ }).click();
+  await page.getByRole("button", { name: "微调字幕" }).click();
   await expect(
     page.getByRole("textbox", { name: "自定义口播提示词" }),
   ).toHaveCount(0);
@@ -2898,16 +2872,19 @@ test("经纪人开场每批必选，可选择本机视频库或临时上传，�
 });
 
 test("房源封面短句沿用到统一核对，可换一句并保存", async ({ page }) => {
-  await fixture(page, false, false, true);
-  await openConfig(page);
-  const preview = page
-    .locator(".cover-stage-frame-wrap svg[role=img] text")
-    .nth(1);
-  await expect(preview).toBeVisible();
-  const original = (await preview.textContent())!;
+  await openCopyReviewConfig(page);
+  await page.evaluate(() => {
+    (window as any).factorySettingsTest.catalog[0].schema = {
+      parts: { cover: "wdj-listing-three-line@1.0.0" },
+    };
+  });
   await submitReview(page);
   const reason = page.getByRole("textbox", { name: "封面第二行卖点短句" });
-  await expect(reason).toHaveValue(original);
+  const original = await reason.inputValue();
+  expect(original).toBeTruthy();
+  await expect(
+    page.locator(".cover-stage-frame-wrap svg[role=img] text").nth(1),
+  ).toHaveText(original);
   await page.getByText("换一句推荐卖点", { exact: true }).click();
   await expect(reason).not.toHaveValue(original);
   await reason.fill("字");
@@ -2991,37 +2968,21 @@ test("竖版成套模板提交时沿用模板运镜和语速", async ({ page }) 
   expect(row.draft.config).toMatchObject({ speed, rate });
 });
 
-test("多模板同批提交只将手动配音倍率应用于经纪人开场", async ({ page }) => {
+test("同一房源切换成套模板，只有真人开场模板要求开场视频", async ({ page }) => {
   await fixture(page, false, true);
   await openConfig(page);
-  await selectTemplates(page, [
-    "标准房源带看 · 1.0.0",
-    "经纪人开场测试模板 · 1.0.0",
-  ]);
-  await expect(createButton(page, 2)).toBeDisabled();
+  await selectPack(page, "经纪人开场测试模板");
+  await expect(createButton(page)).toBeDisabled();
+  await selectPack(page, "标准房源带看");
+  await expect(createButton(page)).toBeEnabled();
+  await selectPack(page, "经纪人开场测试模板");
   await page.getByRole("button", { name: "临时上传视频" }).click();
-  await page.getByText("高级语速微调", { exact: true }).click();
-  const rate = page.getByRole("spinbutton", { name: "后段配音语速" });
-  await rate.fill("1.3");
-  await rate.press("Tab");
-  await page.getByRole("button", { name: "恢复自动匹配" }).click();
-  await expect(rate).toHaveValue("");
-  await rate.fill("1.3");
-  await rate.press("Tab");
-  await submitReview(page, 2);
-  const { pairs } = await submission(page);
-  expect(pairs).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        templateId: "standard-tour",
-        renderOverrides: { speed: 25 },
-      }),
-      expect.objectContaining({
-        templateId: "uploaded-opening-tour",
-        renderOverrides: { speed: 25, rate: 1.3 },
-      }),
-    ]),
-  );
+  await submitReview(page);
+  const input = await submission(page);
+  expect(input.openingVideo).toBe("a".repeat(64));
+  expect(input.pairs.map((p: any) => p.templateId)).toEqual([
+    "fc-uploaded-opening-tour",
+  ]);
 });
 
 test("成片重做先确认积分，确认制作后进入副本的制作剧场", async ({ page }) => {
@@ -3237,7 +3198,7 @@ test("导演配置免费往返，统一核对底部展示积分并保留手改�
 }) => {
   await fixture(page);
   await openConfig(page);
-  await selectTemplates(page, ["短视频带看 · 1.1.0"]);
+  await selectPack(page, "短视频带看");
   await expect(page.getByText(/预计消耗|预估扣费/)).toHaveCount(0);
   await submitReview(page);
   const cost = page.getByLabel("本条预计消耗 180 积分");
@@ -3265,21 +3226,21 @@ test("导演配置免费往返，统一核对底部展示积分并保留手改�
 test("更换文案模板可保留口播，再次换模板可确认重写", async ({ page }) => {
   await fixture(page);
   await openConfig(page);
-  await selectTemplates(page, ["短视频带看 · 1.1.0"]);
+  await selectPack(page, "短视频带看");
   await submitReview(page);
   const script = page.getByLabel("开场介绍");
   const edited = "这段口播是我在统一核对时写的。";
   await script.fill(edited);
   const changeTemplate = async (name: string) => {
     await page.getByRole("button", { name: "上一步", exact: true }).click();
-    await selectTemplates(page, [name]);
+    await selectPack(page, name);
     await page.getByRole("button", { name: "应用配置并返回审阅" }).click();
     return page.getByRole("dialog", { name: "按新文案模板重写口播？" });
   };
-  const keep = await changeTemplate("标准房源带看 · 1.0.0");
+  const keep = await changeTemplate("标准房源带看");
   await keep.getByRole("button", { name: "保留当前口播" }).click();
   await expect(script).toHaveValue(edited);
-  const rewrite = await changeTemplate("短视频带看 · 1.1.0");
+  const rewrite = await changeTemplate("短视频带看");
   await rewrite.getByRole("button", { name: "重写口播", exact: true }).click();
   await expect(script).toHaveValue("这是按新模板重写的口播。");
 });
@@ -3429,8 +3390,7 @@ test("整篇口播按任务模板的 150–200 字校验和确认制作", async 
 test("统一核对从整篇口播逐镜拖动、切换、取消并保存运镜", async ({ page }) => {
   await fixture(page, false, true);
   await openConfig(page);
-  await selectTemplates(page, ["短视频带看 · 1.1.0"]);
-  await submitReview(page);
+  await selectPack(page, "短视频带看");
   await page.evaluate(() => {
     const state = (window as any).factorySettingsTest;
     const testImage = document.createElement("canvas");
@@ -3459,18 +3419,30 @@ test("统一核对从整篇口播逐镜拖动、切换、取消并保存运镜",
       );
       state.previewPixels.push(buffer[0]);
     };
-    const r = state.rows[0];
-    r.draft.scenes.push({ ...r.draft.scenes[0], id: "room-2", room: "卧室" });
-    r.draft.segments = [
-      {
-        id: "narration",
-        kind: "narration",
-        sceneId: "room-1",
-        text: "整篇口播介绍朝南客厅和旁边的卧室。".repeat(6),
-      },
-    ];
-    r.draft.revision = ++r.revision;
+    const bridge = (window as any).desktop;
+    const request = bridge.request.bind(bridge);
+    bridge.request = async (method: string, input: unknown) => {
+      const result = await request(method, input);
+      if (method === "panorama.factory-create") {
+        const r = state.rows[0];
+        r.draft.scenes.push({
+          ...r.draft.scenes[0],
+          id: "room-2",
+          room: "卧室",
+        });
+        r.draft.segments = [
+          {
+            id: "narration",
+            kind: "narration",
+            sceneId: "room-1",
+            text: "整篇口播介绍朝南客厅和旁边的卧室。".repeat(6),
+          },
+        ];
+      }
+      return result;
+    };
   });
+  await submitReview(page);
   const first = page.getByRole("button", {
     name: "预览第 1 镜 · 客厅",
     exact: true,
@@ -3522,7 +3494,7 @@ test("统一核对从整篇口播逐镜拖动、切换、取消并保存运镜",
 test("空间走动审核可单独保存目标拍摄点并隐藏旋转方向", async ({ page }) => {
   await fixture(page, false, true);
   await openConfig(page);
-  await selectTemplates(page, ["空间走动带看 · 经纪人开场 · 1.0.0"]);
+  await selectPack(page, "空间走动带看 · 经纪人开场");
   await page.getByRole("button", { name: "临时上传视频" }).click();
   await submitReview(page);
   expect((await submission(page)).pairs[0]).not.toHaveProperty(
@@ -4626,7 +4598,7 @@ for (const scenario of ["absent", "unresolved", "failed"] as const) {
         ? "暂无 VR"
         : scenario === "unresolved"
           ? "暂未读到 VR 链接"
-          : "实景获取失败",
+          : "素材未获取完整",
     );
     const methods = () =>
       page.evaluate(() =>
@@ -4661,9 +4633,7 @@ test("新视频沿用已保存的模板与配音偏好", async ({ page }) => {
     ),
   );
   await openConfig(page);
-  await expect(page.locator(".wizard-part-chip.is-selected strong")).toHaveText(
-    "标准房源带看",
-  );
+  await expect(bundle(page, "标准房源带看")).toHaveClass(/is-selected/);
   await expect(
     page.getByText("公共讲解音色 · zh-CN", { exact: true }),
   ).toBeVisible();
@@ -4672,7 +4642,7 @@ test("新视频沿用已保存的模板与配音偏好", async ({ page }) => {
     pairs: [
       {
         propertyId: "user-property",
-        templateId: "standard-tour",
+        templateId: "fc-standard-tour",
         version: "1.0.0",
       },
     ],
@@ -4744,6 +4714,7 @@ test("只有音轨的开场能从故障提示上传原现场并复制反馈编�
   ).toBeVisible();
   await page.getByRole("button", { name: "上传本次故障" }).click();
   await expect(page.getByText("模拟网络中断")).toBeVisible();
+  await page.getByRole("link", { name: "偏好与账号" }).click();
   await page.getByRole("tab", { name: "诊断与日志" }).click();
   const diagPanel = page.getByRole("tabpanel", { name: "诊断与日志" });
   await diagPanel.getByRole("tab", { name: /故障现场/ }).click();
@@ -5002,7 +4973,7 @@ test("批量选择跨页保留，统一核对可切换任务并连续开始渲�
   await expect(first).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "下一步：实景取景" }).click();
   await configureShots(page, 2);
-  await selectTemplates(page, ["标准房源带看 · 1.0.0"]);
+  await selectPack(page, "标准房源带看");
   await submitReview(page, 2);
   expect((await submission(page)).pairs.map((p: any) => p.propertyId)).toEqual([
     "batch-property-0",
@@ -5037,7 +5008,7 @@ test("制作入口保留选房草稿，房源直达链接进入导播", async ({
   const sidebar = page.locator(".sidebar");
   await sidebar.getByRole("link", { name: "作品与发布" }).click();
   await expect(page).toHaveURL(/#\/publish/);
-  await sidebar.getByRole("link", { name: "AI 视频工厂" }).click();
+  await sidebar.getByRole("link", { name: "影像工坊" }).click();
   await expect(home).toHaveAttribute("aria-pressed", "true");
   for (const width of [1440, 1280, 600]) {
     await page.setViewportSize({ width, height: 900 });
@@ -5067,7 +5038,7 @@ test("房源中心可直接制作，工厂支持按房源号和素材筛选后�
   await page
     .locator(".property-card")
     .filter({ has: page.getByText("房源号 SH100", { exact: true }) })
-    .getByRole("link", { name: "创建视频" })
+    .getByRole("link", { name: "去拍短片" })
     .click();
   await expect(page.getByLabel("拍摄点列表")).toBeVisible();
   await page.getByRole("button", { name: "上一步", exact: true }).click();
@@ -5079,7 +5050,7 @@ test("房源中心可直接制作，工厂支持按房源号和素材筛选后�
   await search.fill("SH1002");
   const incomplete = page.getByRole("button", { name: /房源号 SH1002\b/ });
   await expect(incomplete).toBeVisible();
-  await page.getByText("仅看 VR 素材就绪", { exact: true }).click();
+  await page.getByText("只看实景就绪", { exact: true }).click();
   await expect(incomplete).toHaveCount(0);
   await search.fill("SH1001");
   await page.getByRole("button", { name: /房源号 SH1001\b/ }).click();
@@ -5185,11 +5156,11 @@ test("工厂选满六镜后切换导航能恢复草稿并清空重来", async ({
   await expect(slots).toHaveCount(6);
   await page
     .locator(".sidebar")
-    .getByRole("link", { name: "房源中心" })
+    .getByRole("link", { name: /房源画册/ })
     .click();
   await page
     .locator(".sidebar")
-    .getByRole("link", { name: "AI 视频工厂" })
+    .getByRole("link", { name: "影像工坊" })
     .click();
   await expect(slots).toHaveCount(6);
   await page.getByRole("button", { name: "清空草稿" }).click();
@@ -5215,11 +5186,11 @@ test("工厂选满六镜后切换导航能恢复草稿并清空重来", async ({
     .toBe(1);
   await page
     .locator(".sidebar")
-    .getByRole("link", { name: "房源中心" })
+    .getByRole("link", { name: /房源画册/ })
     .click();
   await page
     .locator(".sidebar")
-    .getByRole("link", { name: "AI 视频工厂" })
+    .getByRole("link", { name: "影像工坊" })
     .click();
   await expect(
     page.getByRole("button", { name: /下一步：实景取景/ }),
@@ -5454,7 +5425,9 @@ test("统一核对用当前前两句试听，调速后可恢复自动并按最�
   ).toBe(1.99);
 });
 
-test("导演配置切换语速档位后试听开场衔接并提交同一档位", async ({ page }) => {
+test("切换到真人开场模板后，在审阅中调整语速并按试听倍率制作", async ({
+  page,
+}) => {
   await fixture(page, false, true, true);
   await page.route("**/media/transition-fixture.mp3", (route) =>
     route.fulfill({
@@ -5462,42 +5435,34 @@ test("导演配置切换语速档位后试听开场衔接并提交同一档位",
       contentType: "audio/mpeg",
     }),
   );
-  await page.goto("/#/studio?propertyId=user-property");
-  await configureShots(page);
-  await page
-    .locator(".wizard-bundle-info")
-    .getByText("短视频带看 · 经纪人开场", { exact: true })
-    .click();
+  await openConfig(page);
+  await selectPack(page, "短视频带看 · 经纪人开场");
   await page.getByRole("button", { name: "临时上传视频" }).click();
-  const listen = page.getByRole("button", { name: "试听开场衔接" });
-  await listen.click();
-  await expect(page.getByLabel("开场与配音衔接试听")).toBeVisible();
-  await page.getByText("紧凑快节奏", { exact: true }).click();
-  await expect(page.getByLabel("开场与配音衔接试听")).toHaveCount(0);
-  await listen.click();
-  await expect(page.getByLabel("开场与配音衔接试听")).toBeVisible();
+  await submitReview(page);
   await page
-    .getByRole("button", { name: /免费生成 1 条文稿，进入审阅/ })
-    .click();
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (window as any).factorySettingsTest.calls
-            .filter((c: any) => c.method === "panorama.factory-create")
-            .at(-1)?.input.pacePreset,
-      ),
-    )
-    .toBe("brisk");
-  const inputs = await page.evaluate(() =>
-    (window as any).factorySettingsTest.calls
-      .filter((c: any) => c.method === "panorama.preview-opening-transition")
-      .map((c: any) => [c.input.voiceId, c.input.preset]),
+    .getByLabel("整篇配音口播")
+    .fill("走过客厅就能看到朝南的阳台，窗边采光很好。".repeat(5));
+  const speed = page.getByRole("slider", { name: "后段配音语速" });
+  await speed.fill("50");
+  const rate = Number(await speed.getAttribute("aria-valuenow"));
+  await page.getByRole("button", { name: "试听衔接", exact: true }).click();
+  await expect(page.getByLabel("开场与配音衔接试听")).toBeVisible();
+  const input = await page.evaluate(
+    () =>
+      (window as any).factorySettingsTest.calls
+        .filter((c: any) => c.method === "panorama.preview-opening-transition")
+        .at(-1).input,
   );
-  expect(inputs).toEqual([
-    ["voice-1", "match"],
-    ["voice-1", "brisk"],
-  ]);
+  expect(input.reviewRate).toBe(rate);
+  await page.getByRole("button", { name: /确认无误，开始制作/ }).click();
+  await expect(
+    page.getByRole("region", { name: "视频制作进度" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => (window as any).factorySettingsTest.rows[0].draft.config.rate,
+    ),
+  ).toBe(rate);
 });
 
 test("贝壳按钮业务失败可就地上传本次故障，未登录不会产生故障按钮", async ({
