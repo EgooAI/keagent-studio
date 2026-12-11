@@ -1,4 +1,5 @@
 import { recordAction } from "../lib/operationLog";
+import { listingCoverRows, usesListingCoverRows } from "../../electron/production/listing-cover-rows.mjs";
 import { openingHealthQuery, useOpeningImport } from "./OpeningImport";
 import { OwnerContext } from "../lib/owner";
 import { readDraft, saveDraft } from "../lib/studioDraft";
@@ -85,6 +86,7 @@ import {
   type FrameCraftCoverPhoto,
 } from "./factoryClient";
 import { request } from "./panoramaClient";
+import { needsFloorplan, publishedStandardTour, standardTourKey } from "../../electron/production/floorplan-template.mjs";
 import "./video-factory.css";
 import "./studio/studio-wizard.css";
 
@@ -106,6 +108,10 @@ function isOrdinaryShortTour(template?: FactoryTemplate) {
 }
 
 function reviewCoverTitle(draft: PanoramaDraft) {
+  if (usesListingCoverRows(draft.templateSnapshot)) {
+    const [first, , third] = listingCoverRows(draft);
+    return first + "\n" + third;
+  }
   const { config, property } = draft;
   if (draft.templateSnapshot?.cover?.imageSource === "listing-frame") {
     return config.coverTitle || "";
@@ -774,6 +780,24 @@ function StudioWizard({ owner }: { owner: string }) {
       templateKey({ id: pair.templateId, version: pair.version }),
     ),
   );
+  const packageKey = activeFrameCraftPackage?.key ?? activeFrameCraftPackage?.templateKey;
+  const ordinaryKey = standardTourKey(packageKey);
+  const ordinaryEdition = ordinaryKey && publishedStandardTour(ordinaryKey, framecraftPackages);
+  const checkFloorplans = Boolean(activeFrameCraftPackage &&
+    (needsFloorplan(activeFrameCraftPackage.schema) || ordinaryKey));
+  const floorplanPropertyIds = pairs.map((pair) => pair.propertyId);
+  const missingPlans = useQuery({
+    queryKey: ["property-production-material", "missing-floorplans", owner, floorplanPropertyIds],
+    queryFn: () => factoryRequest<string[]>("missing-floorplans", { propertyIds: floorplanPropertyIds }),
+    enabled: checkFloorplans && wizardStep === 3 && floorplanPropertyIds.length > 0,
+  });
+  const missingPlanNames = (missingPlans.data ?? []).map(propertyTitle);
+  const floorplanNotice = !checkFloorplans || !floorplanPropertyIds.length ? undefined
+    : missingPlans.isError ? "户型图检查失败，请重新检查"
+    : missingPlanNames.length ? (floorplanPropertyIds.length === 1
+      ? "这套房源没有可用的户型图，请选择普通版模板"
+      : `${missingPlanNames.join("、")}没有可用的户型图，请选择普通版模板`)
+    : missingPlans.isPending ? "正在检查所选房源的户型图…" : undefined;
   const selectedTemplates = templates.filter(
     (template) =>
       templateIds.includes(templateKey(template)) &&
@@ -1055,11 +1079,26 @@ function StudioWizard({ owner }: { owner: string }) {
     ? estimateBatchCost(pricing.data, 1)?.perTask
     : undefined;
 
+  const detail = useQuery({
+    queryKey: ["factory-detail", detailId],
+    queryFn: () => factoryRequest<FactoryDetail>("detail", { id: detailId }),
+    enabled: desktop && !!detailId,
+    retry: false,
+    refetchInterval: (query) =>
+      !hasDesktopPush() &&
+      ["pending", "preparing", "queued", "running", "archiving"].includes(
+        query.state.data?.phase || "",
+      )
+        ? 1200
+        : false,
+  });
+
+  const listBatchId = detail.data ? detail.data.batchId : batchId;
   const list = useQuery({
-    queryKey: ["factory-list", "studio-context", batchId, detailId],
+    queryKey: ["factory-list", "studio-context", listBatchId, detailId],
     queryFn: () =>
       factoryRequest<FactoryList>("list", {
-        batchId,
+        batchId: listBatchId,
         page: 1,
         focusId: detailId,
         afterId: detailId,
@@ -1075,20 +1114,6 @@ function StudioWizard({ owner }: { owner: string }) {
         : 8000;
     },
     placeholderData: keepPreviousData,
-  });
-
-  const detail = useQuery({
-    queryKey: ["factory-detail", detailId],
-    queryFn: () => factoryRequest<FactoryDetail>("detail", { id: detailId }),
-    enabled: desktop && !!detailId,
-    retry: false,
-    refetchInterval: (query) =>
-      !hasDesktopPush() &&
-      ["pending", "preparing", "queued", "running", "archiving"].includes(
-        query.state.data?.phase || "",
-      )
-        ? 1200
-        : false,
   });
 
   const focused =
@@ -1153,7 +1178,8 @@ function StudioWizard({ owner }: { owner: string }) {
   const scenes = edits?.scenes || row?.draft?.scenes || [];
   const coverTitle =
     edits?.coverTitle ?? (row?.draft ? reviewCoverTitle(row.draft) : "");
-  const coverReason = edits?.coverReason ?? row?.draft?.coverReason ?? "";
+  const coverReason = edits?.coverReason ?? (row?.draft && usesListingCoverRows(row.draft.templateSnapshot)
+    ? listingCoverRows(row.draft)[1] : row?.draft?.coverReason) ?? "";
 
   const refresh = () =>
     Promise.all([
@@ -1725,19 +1751,20 @@ function StudioWizard({ owner }: { owner: string }) {
       !(await act("confirm", [{ id: row.id, revision: draft.revision }]))
     )
       return;
-    const result = await factoryRequest<FactoryList>("list", {
-      batchId,
-      page: 1,
-      afterId: row.id,
-    });
     setEdits(undefined);
-    const nextId = result.nextReviewId;
-    if (nextId) {
-      navigateToReview(nextId, true);
-    } else {
-      setDetailId(row.id);
-      setWizardStep(5);
+    if (row.batchId) {
+      const result = await factoryRequest<FactoryList>("list", {
+        batchId: row.batchId,
+        page: 1,
+        afterId: row.id,
+      });
+      if (result.nextReviewId && result.nextReviewId !== row.id) {
+        navigateToReview(result.nextReviewId, true);
+        return;
+      }
     }
+    setDetailId(row.id);
+    setWizardStep(5);
   }
 
   const currentRows = list.data?.rows || [];
@@ -1897,6 +1924,8 @@ function StudioWizard({ owner }: { owner: string }) {
     blockerCodes.push(code);
   };
   if (usingFrameCraft) {
+    if (floorplanNotice)
+      block("blocked_factory_template", floorplanNotice);
     if (selectedFrameCraftUnpublished)
       block(
         "blocked_factory_template",
@@ -1945,7 +1974,10 @@ function StudioWizard({ owner }: { owner: string }) {
       ? currentRows.filter((item) => item.batchId === row.batchId)
       : undefined;
   const hasNextReview =
-    !!list.data?.nextReviewId && list.data.nextReviewId !== detailId;
+    !!row?.batchId &&
+    !list.isPlaceholderData &&
+    !!list.data?.nextReviewId &&
+    list.data.nextReviewId !== detailId;
 
   const activeRailStep = wizardStep >= 4 ? 4 : wizardStep;
   const railSteps: {
@@ -2214,6 +2246,12 @@ function StudioWizard({ owner }: { owner: string }) {
                   />
                 )}
                 <StudioConfigStep
+                  floorplanNotice={floorplanNotice}
+                  floorplanAction={floorplanNotice && (missingPlans.isError ? (
+                    <Button disabled={busy} onClick={() => void missingPlans.refetch()}>重新检查</Button>
+                  ) : missingPlanNames.length > 0 && ordinaryEdition ? (
+                    <Button type="primary" disabled={busy} onClick={() => selectFrameCraft(ordinaryEdition)}>切换到普通版</Button>
+                  ) : undefined)}
                   framecraftPackages={framecraftPackages}
                   templateSource={templateSource}
                   selectedFrameCraftId={activeFrameCraftPackage?.id}
@@ -2452,6 +2490,7 @@ function StudioWizard({ owner }: { owner: string }) {
                         draft: current?.draft || draft,
                         segments: current?.segments || draft.segments,
                         scenes: current?.scenes || draft.scenes,
+                        ...(usesListingCoverRows(draft.templateSnapshot) && { coverTitle, coverReason }),
                         ...changes,
                       }));
                     }}

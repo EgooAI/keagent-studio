@@ -19,6 +19,7 @@ export function ListingCoverPreview({
   videoFit,
   overlayOnly = false,
   customRows,
+  framecraftListing = false,
   showSafeZone = false,
 }: {
   property?: Pick<Property, "community" | "areaSqm" | "layout">;
@@ -29,6 +30,7 @@ export function ListingCoverPreview({
   videoFit?: "contain" | "cover";
   overlayOnly?: boolean;
   customRows?: [string, string, string];
+  framecraftListing?: boolean;
   showSafeZone?: boolean;
 }) {
   const [fontMetrics, setFontMetrics] = useState(yaheiMetrics);
@@ -126,6 +128,20 @@ export function ListingCoverPreview({
           </g>
         )}
         {rows.map((text, i) => {
+          if (framecraftListing) {
+            // These two cover parts use a 1080x1920 or 1920x1080 canvas.
+            // Convert their centered title boxes to this preview's SVG units.
+            const centerY = (landscape ? [196, 293, 378] : [314, 418, 508])[i];
+            const nominal = [72, 64, 44][i];
+            const units = Array.from(text).reduce((n, ch) => n + (/^[ -~]$/.test(ch) ? 0.6 : 1), 0);
+            const size = Math.min(nominal, (landscape ? 1280 : 800) / Math.max(1, units));
+            return (
+              <text key={i} x={width / 2} y={centerY * 2 / 3} dominantBaseline="central"
+                fontSize={size * 2 / 3} fill={i < 2 ? "#ffd700" : "white"}
+                stroke="black" strokeWidth={(i < 2 ? 5 : 3) * 4 / 3}
+                strokeLinejoin="round" paintOrder="stroke">{text}</text>
+            );
+          }
           const size =
             i < 2 ? titleSize : Math.min(fit(49, text), titleSize * 0.82);
           return (

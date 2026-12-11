@@ -224,6 +224,12 @@ func (s *server) synthesizePCM(ctx context.Context, language, text, voice, resou
 	if resource != qwenAudioModel || !qwenVoiceID.MatchString(voice) {
 		return nil, fail(503, "当前所选音色暂不可用，请切换其他音色重试")
 	}
+	return s.limitedSpeech(ctx, func() (any, error) {
+		return s.requestPCM(ctx, language, text, voice, resource, rate)
+	})
+}
+
+func (s *server) requestPCM(ctx context.Context, language, text, voice, resource string, rate float64) (result any, callErr error) {
 	input := object{"text": text, "voice": voice, "format": "pcm", "sample_rate": 24000, "rate": rate}
 	switch language {
 	case "zh-CN":

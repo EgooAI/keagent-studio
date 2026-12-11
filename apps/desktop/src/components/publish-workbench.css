@@ -661,6 +661,15 @@
 .publish-config-account-link {
   margin: -4px 0 14px;
 }
+.publish-config-login {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+}
+.publish-config-login .ant-btn {
+  min-height: 46px;
+  font-weight: 600;
+}
 .publish-batch-account {
   margin: 16px 0;
 }

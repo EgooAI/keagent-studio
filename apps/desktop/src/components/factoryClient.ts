@@ -54,6 +54,7 @@ export interface FactoryFrameCraftPackage {
   sha256?: string;
   source?: "cloud" | "builtin" | "local";
   schema?: {
+    inputs?: Record<string, { type?: string; optional?: boolean; default?: unknown }>;
     parts?: Record<string, string>;
     templates?: Record<string, string>;
     recommended_items?: number | null;

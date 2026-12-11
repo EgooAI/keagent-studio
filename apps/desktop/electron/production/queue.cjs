@@ -13,6 +13,7 @@ const { randomUUID } = require("node:crypto");
 const { operationContext } = require("../observability.cjs");
 const { scriptChanged, reuseReview } = require("./review-copy.cjs");
 const factory = require("./factory.cjs");
+const { needsFloorplan } = require("./floorplan-template.mjs");
 const { ownedCoverFile, usesTimelineCover } = require("./framecraft.cjs");
 const { coverHooks } = require("./cover-hooks.mjs");
 const { listingCoverError } = require("./presentation.cjs");
@@ -451,6 +452,15 @@ class ProductionQueue {
     const data = this.data(owner);
     const state = this.workflow.store(owner);
     const scope = { userId, owner, assertCurrent };
+    if (method === "missing-floorplans") {
+      ensure(Array.isArray(input.propertyIds) && input.propertyIds.length <= MAX_BATCH &&
+        input.propertyIds.every(validID), "请选择要检查户型图的房源");
+      const dir = this.workflow.directory(owner);
+      const missing = await Promise.all(input.propertyIds.map(async (id) =>
+        await factory.propertyFloorplanAsset(dir, state.imports[id]) ? undefined : id));
+      assertCurrent();
+      return missing.filter(Boolean);
+    }
     if (method === "save-mix") {
       const { backgroundMusic: selection, ...bundle } = input;
       const music = backgroundMusic(selection);
@@ -1303,7 +1313,18 @@ class ProductionQueue {
         continue;
       }
       let coverPath;
+      let floorplanAsset;
       if (template.engine === "framecraft") {
+        if (needsFloorplan(template.schema)) {
+          floorplanAsset = await factory.propertyFloorplanAsset(
+            this.workflow.directory(owner), state.imports[property.id],
+          );
+          assertCurrent();
+          if (!floorplanAsset) {
+            issue("这套房源没有可用的户型图，请选择普通版模板");
+            continue;
+          }
+        }
         const rawCover =
           pair.framecraftCoverImage || input.framecraftCoverImage;
         if (
@@ -1525,7 +1546,7 @@ class ProductionQueue {
         ...(effectiveOverrides ? { renderOverrides: effectiveOverrides } : {}),
         templateVersion: template.version,
         templateName: template.name,
-        templateSnapshot: { ...template, production },
+        templateSnapshot: { ...template, production, ...(floorplanAsset && { floorplanAsset }) },
         setup: {
           ...(coverPath && { framecraftCoverImage: coverPath }),
           sceneIds: rawIds,
@@ -2161,17 +2182,26 @@ class ProductionQueue {
     const promise = taskContext.run(item.id, async () => {
       try {
         await fs.mkdir(cache, { recursive: true });
+        await require("./station-projection.cjs").prepareTaskPanoramas(
+          this.workflow.directory(owner),
+          draft,
+          signal,
+        );
         const billing = this.workflow.billingContext(draftId, item);
         for (const segment of draft.segments) {
           signal.throwIfAborted();
           scope.assertCurrent();
-          await media.synthesize(
-            segment,
-            draft.config,
-            cache,
-            signal,
-            this.workflow.remote,
-            billing,
+          await require("../panorama/speech-queue.cjs").speechContext.run(
+            { background: true },
+            () =>
+              media.synthesize(
+                segment,
+                draft.config,
+                cache,
+                signal,
+                this.workflow.remote,
+                billing,
+              ),
           );
           // Once promoted, hand off the remaining segments to the render job.
           if (item.phase !== "queued") break;

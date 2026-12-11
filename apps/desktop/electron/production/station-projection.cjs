@@ -53,8 +53,11 @@ async function frameSource(dir, scene, signal) {
   // Older selected-shot snapshots retained the spatial work reference but no cube face names.
   const cube =
     scene.cubeFaces ||
-    (scene.viewAsset &&
-      scene.spatial &&
+    (scene.views?.front === scene.asset &&
+      faces.every((face) => scene.views?.[face]) &&
+      scene.views) ||
+    (scene.spatial &&
+      (scene.viewAsset || scene.views?.front === scene.asset) &&
       (await require("./station-views.cjs").readCubeFaces(
         dir,
         scene,
@@ -75,6 +78,17 @@ async function frameSource(dir, scene, signal) {
     input: "e",
   };
 }
+function prepareTaskPanoramas(dir, draft, signal) {
+  const template = draft.templateSnapshot;
+  if (
+    draft.config?.framecraftPackageId ||
+    template?.engine === "framecraft" ||
+    template?.framecraftPackageId ||
+    template?.framecraftPackagePath
+  ) {
+    return preparePanoramaShots(dir, draft.scenes, signal);
+  }
+}
 async function source(dir, scene, size, signal, resolved) {
   const src = resolved || (await frameSource(dir, scene, signal));
   return {
@@ -83,6 +97,85 @@ async function source(dir, scene, size, signal, resolved) {
       : src.files[0],
     input: src.input,
   };
+}
+// FrameCraft consumes equirectangular panoramas. Direction thumbnails are only for the picker.
+async function preparePanoramaShots(
+  dir,
+  scenes,
+  signal,
+  allowLocalFiles = false,
+) {
+  const shots = [];
+  const prepared = new Map();
+  for (const scene of scenes || []) {
+    if (!scene || (scene.kind && scene.kind !== "panorama")) continue;
+    const label = scene.room || `镜头 ${shots.length + 1}`;
+    try {
+      signal?.throwIfAborted();
+      const direct = allowLocalFiles && !scene.asset && scene.panorama;
+      const src = direct
+        ? { files: [direct] }
+        : await frameSource(dir, scene, signal);
+      const key = JSON.stringify(src.files);
+      let panorama = prepared.get(key);
+      if (!panorama) {
+        let faceSize;
+        for (const file of src.files) {
+          const bytes = await fs.readFile(file);
+          if (!direct)
+            ensure(
+              hash(bytes) === path.parse(file).name,
+              "原图内容已改变，请重新获取房源素材",
+            );
+          const size = require("./spatial-source.cjs").probeImageDimensions(
+            bytes,
+          );
+          ensure(size, "图片无法读取，请重新获取房源素材");
+          if (src.cube) {
+            faceSize ??= size.width;
+            ensure(
+              size.width === faceSize && size.height === faceSize,
+              "六个方向的图片须为同尺寸方图",
+            );
+          } else {
+            ensure(
+              Math.abs(size.width / size.height - 2) < 0.04,
+              "缺少完整全景图，请重新获取房源素材",
+            );
+          }
+          await previewImages.verifyImage(file, signal);
+        }
+        panorama = src.cube
+          ? await cachedImage(
+              dir,
+              "equirect-v1-" + hash(key),
+              [
+                ...src.files.flatMap((file) => ["-i", file]),
+                "-filter_complex",
+                "hstack=inputs=6,v360=input=c6x1:in_forder=rludfb:output=e:w=4096:h=2048",
+              ],
+              signal,
+            )
+          : src.files[0];
+        prepared.set(key, panorama);
+      }
+      shots.push({
+        id: scene.id || `shot-${shots.length + 1}`,
+        name: label,
+        panorama,
+        yaw_deg: scene.yaw ?? 0,
+        pitch_deg: scene.pitch ?? 0,
+      });
+    } catch (err) {
+      signal?.throwIfAborted();
+      if (err.code === "ENOSPC" || err.code === "EACCES") throw err;
+      throw new Error(
+        `${label}：${err.code === "ENOENT" ? "缺少全景素材，请重新获取" : err.message}`,
+        { cause: err },
+      );
+    }
+  }
+  return shots;
 }
 async function renderShotFrame(dir, scene, ratio, signal) {
   const lens = lenses[ratio];
@@ -175,6 +268,8 @@ async function previewShot(dir, station, shot, prepare) {
   }
 }
 module.exports = {
+  prepareTaskPanoramas,
+  preparePanoramaShots,
   faces,
   assetName,
   ensureCubeStrip,

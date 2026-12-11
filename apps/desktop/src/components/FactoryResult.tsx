@@ -56,11 +56,13 @@ import { OpeningPreview } from "./OpeningCaptions";
 import { TransitionPreview } from "./studio/TransitionPreview";
 import { request, stageNames } from "./panoramaClient";
 import { CoverRenderStage } from "./CoverRenderStage";
+import { usesListingCoverRows } from "../../electron/production/listing-cover-rows.mjs";
 import {
   charCount,
   checkListingLine1,
   checkListingLine3,
   checkListingReason,
+  checkRange,
   checkSegmentLength,
   checkShortTourLines,
   checkStandardTitle,
@@ -384,7 +386,8 @@ function renderTimelineState(row: FactoryDetail) {
   if (isPrep) activeIndex = 0;
   else if (isQueued) activeIndex = 1;
   else if (isRunning) {
-    if (stage === "images" || stage === "tts") activeIndex = 1;
+    if (stage === "images" || stage === "tts" || stage === "tts_wait")
+      activeIndex = 1;
     else if (stage === "cover") activeIndex = 3;
     else activeIndex = 2;
   } else if (isArchiving) activeIndex = 3;
@@ -403,7 +406,9 @@ function renderTimelineState(row: FactoryDetail) {
         activeIndex === 1
           ? isQueued
             ? "排队中，稍后将自动开始制作"
-            : "正在合成配音并匹配字幕时间"
+            : stage === "tts_wait"
+              ? "配音服务繁忙，正在等待重试"
+              : "正在合成配音并匹配字幕时间"
           : activeIndex > 1
             ? "配音与字幕已就绪"
             : "等待执行",
@@ -529,7 +534,8 @@ export function FactoryTaskDetail({
   const effectiveConfig = job?.config || draft?.config || config;
   const spatial = effectiveConfig?.cameraMode === "spatial";
   const coverTemplate = draft?.templateSnapshot?.cover;
-  const listingCover = coverTemplate?.imageSource === "listing-frame";
+  const engineListing = usesListingCoverRows(draft?.templateSnapshot);
+  const listingCover = engineListing || coverTemplate?.imageSource === "listing-frame";
   const isShortTour =
     !listingCover &&
     (coverTemplate?.design === "short-tour" ||
@@ -563,7 +569,9 @@ export function FactoryTaskDetail({
   const listingLine1Check = listingCover
     ? checkListingLine1(listingLine1)
     : undefined;
-  const listingReasonCheck = listingCover
+  const listingReasonCheck = engineListing
+    ? checkRange(coverReason, 4, 14, "封面第二行卖点短句")
+    : listingCover
     ? checkListingReason(coverReason)
     : undefined;
   const listingLine3Check = listingCover
@@ -852,7 +860,7 @@ export function FactoryTaskDetail({
                             ? "error"
                             : undefined
                         }
-                        placeholder="请输入 4–12 字核心卖点，例如：南北通透大三居"
+                        placeholder={engineListing ? "请输入 4–14 字房源卖点" : "请输入 4–12 字核心卖点，例如：南北通透大三居"}
                         disabled={busy}
                         onChange={(e) =>
                           onEditCover({ coverReason: e.target.value })
@@ -1186,6 +1194,7 @@ export function FactoryTaskDetail({
                     (isShortTour ? "cover" : "contain")
                   }
                   landscape={effectiveConfig?.aspectRatio === "16:9"}
+                  framecraftListing={engineListing}
                   coverRows={
                     listingCover
                       ? [
@@ -1229,7 +1238,7 @@ export function FactoryTaskDetail({
                         onChange={onReviewRate}
                       />
                       <p>
-                        试听开头可听原片声音，试听衔接可听开场末尾接上当前文案的前两句。1.00×
+                        试听衔接会从头播放完整开场，再接上当前文案的前两句配音。1.00×
                         是所选音色的默认语速，调节会应用到本条视频的全部后段配音。
                       </p>
 
@@ -1334,6 +1343,7 @@ export function FactoryTaskDetail({
             <CoverRenderStage
               property={draft.property}
               config={draft.config}
+              framecraftListing={engineListing}
               coverTemplate={coverTemplate}
               coverReason={coverReason}
               coverTitle={

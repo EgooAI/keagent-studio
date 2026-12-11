@@ -30,6 +30,10 @@ const templateLibrary = require("../production/templates.cjs");
 const factory = require("../production/factory.cjs");
 const framecraft = require("../production/framecraft.cjs");
 const {
+  preparePanoramaShots,
+  prepareTaskPanoramas,
+} = require("../production/station-projection.cjs");
+const {
   renderSamples,
   attachedSamples,
 } = require("../production/framecraft-samples.cjs");
@@ -37,6 +41,7 @@ const framecraftPackages = require("../production/framecraft-packages.cjs");
 const spatialSource = require("../production/spatial-source.cjs");
 const spatialRender = require("../production/spatial-render.cjs");
 const { reviewCover } = require("../production/review-copy.cjs");
+const { usesListingCoverRows } = require("../production/listing-cover-rows.mjs");
 const { ProductionQueue } = require("../production/queue.cjs");
 const uuid = /^[a-f0-9-]{36}$/;
 const assetName = /^[a-f0-9]{64}\.(jpg|png)$/;
@@ -1134,7 +1139,7 @@ class PanoramaWorkflow {
       domain.ensure(
         assetName.test(s.asset) &&
           fs.existsSync(path.join(this.directory(owner), "assets", s.asset)),
-        "全景原图不存在，请重新导入",
+        `${s.room || "所选机位"}：全景原图不存在，请重新获取素材`,
       );
       domain.ensure(
         typeof s.yaw === "number" &&
@@ -1156,7 +1161,7 @@ class PanoramaWorkflow {
                 path.join(this.directory(owner), "assets", s.cubeFaces[f]),
               ),
           ),
-          "机位六面图已失效",
+          `${s.room || "所选机位"}：机位六面图已失效，请重新获取素材`,
         );
       if (s.viewAsset)
         domain.ensure(
@@ -1727,7 +1732,16 @@ class PanoramaWorkflow {
             ? config.backgroundMusic
             : (input.backgroundMusic ?? undefined),
         );
-        config = { ...config, voiceVolume, backgroundMusic };
+        const previewStems = input.liveMix === true;
+        // Sliders scale these reference levels in the desktop player.
+        config = {
+          ...config,
+          voiceVolume: previewStems ? 100 : voiceVolume,
+          backgroundMusic:
+            previewStems && backgroundMusic
+              ? { ...backgroundMusic, volume: 15 }
+              : backgroundMusic,
+        };
         const fcPackage =
           draft?.config.framecraftPackageId ||
           draft?.templateSnapshot?.framecraftPackageId;
@@ -1735,12 +1749,16 @@ class PanoramaWorkflow {
         const name =
           "segment-" +
           domain.hash([
-            "mixed-transition-v2",
+            previewStems
+              ? "live-preview-stems-v1"
+              : openingId
+                ? "full-opening-transition-v3"
+                : "mixed-transition-v2",
             audioContinues,
             openingId,
             domain.audioKey(segment, config),
-            voiceVolume,
-            backgroundMusic,
+            config.voiceVolume,
+            config.backgroundMusic,
             config.design,
             fcPackage,
             directPackage,
@@ -1756,8 +1774,8 @@ class PanoramaWorkflow {
               .catch(() => null);
             if (meta) return JSON.parse(meta).openingDuration;
           }
-          const musicFile = backgroundMusic?.volume
-            ? await this.resolveMusic(owner, backgroundMusic.id)
+          const musicFile = config.backgroundMusic?.volume
+            ? await this.resolveMusic(owner, config.backgroundMusic.id)
             : undefined;
           const openingFile = openingId
             ? await this.readyOpeningFile(owner, openingId)
@@ -1794,6 +1812,7 @@ class PanoramaWorkflow {
                 musicFile,
                 openingVideoPath: openingFile,
                 previewAudio: tmp,
+                previewStems,
                 audioContinues,
               });
             } else {
@@ -1814,6 +1833,7 @@ class PanoramaWorkflow {
                 cache,
                 signal,
                 audioContinues,
+                previewStems,
               );
             }
             signal.throwIfAborted();
@@ -1841,6 +1861,7 @@ class PanoramaWorkflow {
           url: this.url(owner, "preview/" + name),
           rate: config.rate,
           openingDuration,
+          liveMix: previewStems,
         };
       } finally {
         this.previews.delete(controller);
@@ -2140,7 +2161,8 @@ class PanoramaWorkflow {
       let coverReason = draft.coverReason;
       if (input.coverReason !== undefined) {
         domain.ensure(
-          draft.templateSnapshot?.cover?.imageSource === "listing-frame",
+          draft.templateSnapshot?.cover?.imageSource === "listing-frame" ||
+            usesListingCoverRows(draft.templateSnapshot),
           "该封面没有售卖原因",
         );
         coverReason = domain.text(input.coverReason, "封面第二行短句", 24);
@@ -2724,6 +2746,7 @@ class PanoramaWorkflow {
       "空间走动带看需要完整 VR 空间，请先导入 VR 链接",
     );
     if (owner) {
+      framecraft.jobFloorplanPath(this.directory(owner), draft.templateSnapshot);
       if (
         !framecraft.usesTimelineCover(draft.templateSnapshot?.schema) &&
         (draft.config.framecraftCoverImage ||
@@ -2737,6 +2760,7 @@ class PanoramaWorkflow {
           "封面底图已失效，请重新选择封面底图",
         );
       this.scenes(owner, draft.scenes);
+      await prepareTaskPanoramas(this.directory(owner), draft);
       for (const scene of draft.scenes) {
         const asset = scene.viewAsset || scene.asset;
         const bytes = await fsp.readFile(
@@ -2954,13 +2978,20 @@ class PanoramaWorkflow {
         });
       for (const [index, segment] of job.segments.entries()) {
         update("tts", 10 + (index / job.segments.length) * 25);
-        const narration = await media.synthesize(
-          segment,
-          job.config,
-          cache,
-          signal,
-          this.remote,
-          billingContext,
+        const narration = await require("./speech-queue.cjs").speechContext.run(
+          {
+            waiting: (waiting) =>
+              update(waiting ? "tts_wait" : "tts", job.progress),
+          },
+          () =>
+            media.synthesize(
+              segment,
+              job.config,
+              cache,
+              signal,
+              this.remote,
+              billingContext,
+            ),
         );
         audio.push(narration);
         update("tts", 10 + ((index + 1) / job.segments.length) * 25);
@@ -3611,25 +3642,35 @@ class PanoramaWorkflow {
         domain.ensure(coverImagePath, "请重新选择封面底图");
       }
 
-      const payload = framecraft.buildFrameCraftPayload({
-        property,
-        scenes,
-        ownerDir: dir,
-        coverImagePath,
-        openingVideoPath,
-        openingCaptions: input.openingCaptions || openingAsset?.captions || [],
-        musicFile,
-        copy: input.copy || {},
-        inputs: input.inputs,
-        params: input.params,
-        coverFields: input.coverFields,
-        voiceName: input.autoVoice ? "本机中文语音" : undefined,
-      });
-
       const controller = new AbortController();
       this.previews.add(controller);
       try {
+        let floorplan;
+        if (input.propertyId && pkg.schema?.inputs?.floorplan?.type === "image") {
+          const floorplanAsset = await factory.propertyFloorplanAsset(dir, state.imports[input.propertyId]);
+          assertCurrent();
+          floorplan = framecraft.jobFloorplanPath(dir, { schema: pkg.schema, floorplanAsset });
+        }
+        const payload = framecraft.buildFrameCraftPayload({
+          property,
+          shots: await preparePanoramaShots(dir, scenes, controller.signal),
+          ownerDir: dir,
+          coverImagePath,
+          openingVideoPath,
+          openingCaptions:
+            input.openingCaptions || openingAsset?.captions || [],
+          musicFile,
+          copy: input.copy || {},
+          inputs: {
+            ...input.inputs,
+            ...(floorplan && { floorplan }),
+          },
+          params: input.params,
+          coverFields: input.coverFields,
+          voiceName: input.autoVoice ? "本机中文语音" : undefined,
+        });
         if (scenes.length) payload.complete_panorama_shots = true;
+
         const runId = crypto.randomUUID();
         if (action === "preview") {
           const outDir = path.join(dir, "framecraft", "previews", runId);

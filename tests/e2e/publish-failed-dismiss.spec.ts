@@ -697,12 +697,13 @@ test("投递队列与记录点击「重新发布 / 核对结果」及待发片�
     ).toBeVisible({ timeout: 500 });
   }).toPass();
   await expect(accountSelect).toBeDisabled();
-  await configDialog.getByRole("button", { name: "去微信扫码登录" }).click();
+  const scanLogin = configDialog.getByRole("button", { name: "去微信扫码登录" });
+  expect((await scanLogin.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await scanLogin.click();
   await expect(accountSelect).toBeEnabled();
   await expect(body).toHaveValue("检查期间编辑的正文");
-  await expect(submit).toBeDisabled();
-  await accountSelect.click();
-  await page.getByText("已核验的视频号", { exact: true }).last().click();
+  await expect(configDialog.getByText("已核验的视频号", { exact: true })).toBeVisible();
+  await expect(submit).toBeEnabled();
   await body.fill(originalBody);
   await expect(
     configDialog.getByRole("button", { name: "立即发布到微信视频号" }),

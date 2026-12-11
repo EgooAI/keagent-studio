@@ -289,6 +289,7 @@ function taskProjection(item, job) {
       {
         images: "preparing",
         tts: "tts",
+        tts_wait: "tts",
         opening: "opening",
         avatar: "opening",
         render: "render",

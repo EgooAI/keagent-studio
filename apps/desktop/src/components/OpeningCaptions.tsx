@@ -35,6 +35,7 @@ export function OpeningPreview({
   landscape = false,
   fit = "contain",
   coverRows,
+  framecraftListing,
   coverOverlay,
   player,
   onActive,
@@ -47,6 +48,7 @@ export function OpeningPreview({
   landscape?: boolean;
   fit?: "contain" | "cover";
   coverRows?: [string, string, string];
+  framecraftListing?: boolean;
   coverOverlay?: {
     design: "short-tour" | "standard" | "classic";
     line1: string;
@@ -106,6 +108,7 @@ export function OpeningPreview({
       {coverRows && (
         <ListingCoverPreview
           customRows={coverRows}
+          framecraftListing={framecraftListing}
           landscape={landscape}
           overlayOnly
         />

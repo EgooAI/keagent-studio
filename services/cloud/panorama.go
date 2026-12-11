@@ -25,6 +25,7 @@ type providerHTTPError struct {
 	httpStatus, code int
 	logID            string
 	name             string
+	retryAfter       string
 }
 
 func (e providerHTTPError) Unwrap() error { return e.fault }
@@ -37,7 +38,7 @@ func providerResponseFailure(response *http.Response) providerHTTPError {
 	} else if status == 401 || status == 403 {
 		message = "云端智能服务暂不可用，请联系管理员处理"
 	}
-	err := providerHTTPError{fault: fault{502, message}, httpStatus: status}
+	err := providerHTTPError{fault: fault{502, message}, httpStatus: status, retryAfter: response.Header.Get("Retry-After")}
 	var payload struct {
 		Code      json.RawMessage `json:"code"`
 		RequestID string          `json:"request_id"`

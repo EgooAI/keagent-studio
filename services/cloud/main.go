@@ -50,6 +50,7 @@ type server struct {
 	origins       []string
 	speech        func(context.Context, string, object, string) ([]byte, error)
 	voicePreviews voicePreviewCache
+	speechGates   sync.Map // workspace -> *speechGate, shared by desktop sessions
 	sourceHTTP    func(context.Context, string, string, http.Header, []byte, int64) ([]byte, error)
 	commentRead   func(context.Context, *commentGrant) (commentBatch, error)
 	commentSyncs  sync.Map // per-work in-flight syncs; do not hold a database connection while waiting
@@ -230,6 +231,11 @@ func respond(w http.ResponseWriter, value any, err error) {
 			log.Printf("request failed: %T", err)
 		}
 		details := object{"message": message}
+		var rate speechRateLimit
+		if errors.As(err, &rate) {
+			w.Header().Set("Retry-After", strconv.Itoa(rate.seconds))
+			details["retryAfterSeconds"] = rate.seconds
+		}
 		var coded interface{ ErrorCode() string }
 		if errors.As(err, &coded) {
 			details["code"] = coded.ErrorCode()
@@ -316,7 +322,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/v1/panorama/script-vision", "/v1/panorama/framecraft-copy", "/v1/voices/create", "/v1/panorama/opening-asr", "/v1/admin/ai-config/test", "/v1/admin/ai-config/verify-enable", "/v1/panorama/script-narration", "/v1/admin/music/upload", "/v1/admin/framecraft/upload", "/v1/admin/framecraft/compose":
+	case "/v1/panorama/tts", "/v1/panorama/preview-tts", "/v1/voices/preview-public", "/v1/voices/preview",
+		"/v1/panorama/script-vision", "/v1/panorama/framecraft-copy", "/v1/voices/create", "/v1/panorama/opening-asr", "/v1/admin/ai-config/test", "/v1/admin/ai-config/verify-enable", "/v1/panorama/script-narration", "/v1/admin/music/upload", "/v1/admin/framecraft/upload", "/v1/admin/framecraft/compose":
 		controller := http.NewResponseController(w)
 		_ = controller.SetReadDeadline(time.Now().Add(2 * time.Minute))
 		_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Minute))

@@ -6,6 +6,8 @@ const path = require("node:path");
 const { createInterface } = require("node:readline");
 const domain = require("../panorama/domain.cjs");
 const media = require("../panorama/media.cjs");
+const { needsFloorplan } = require("./floorplan-template.mjs");
+const { listingCoverRows, usesListingCoverRows } = require("./listing-cover-rows.mjs");
 
 const REPO_ROOT = path.resolve(__dirname, "../../../..");
 const SIDECAR_NAME =
@@ -548,6 +550,7 @@ async function renderPackage(packagePath, payload, options = {}) {
       "--cancel-stdin",
     );
     if (options.audioContinues) args.push("--audio-continues");
+    if (options.previewStems) args.push("--preview-stems");
     if (options.outAudio)
       args.push("--out-audio", path.resolve(options.outAudio));
     if (options.outVideo) args.push("--out", path.resolve(options.outVideo));
@@ -876,6 +879,15 @@ async function resolveExplicitCoverImage(job, ownerDir, jobDir, signal) {
   return undefined;
 }
 
+function jobFloorplanPath(ownerDir, snapshot) {
+  if (!needsFloorplan(snapshot?.schema)) return;
+  const asset = snapshot.floorplanAsset;
+  const file = typeof asset === "string" && /^[a-f0-9]{64}\.(jpg|png)$/.test(asset)
+    && path.join(ownerDir, "assets", asset);
+  domain.ensure(file && isFile(file), "这套房源的户型图已失效，请重新选择房源素材或切换到普通版模板");
+  return file;
+}
+
 async function renderJobWithFrameCraft({
   packagePath,
   key,
@@ -891,8 +903,10 @@ async function renderJobWithFrameCraft({
   openingVideoPath,
   encoderMode,
   previewAudio,
+  previewStems,
   audioContinues,
 }) {
+  const floorplan = jobFloorplanPath(ownerDir, job.templateSnapshot);
   const voiceTrack = await resolveNarrationVoice(
     audio,
     ownerDir,
@@ -912,7 +926,9 @@ async function renderJobWithFrameCraft({
     .map((seg) => String(seg.text || "").trim())
     .filter(Boolean)
     .join("");
+  const rows = usesListingCoverRows(job.templateSnapshot) ? listingCoverRows(job) : undefined;
   const coverTitle =
+    rows?.[1] ||
     job.coverReason ||
     job.config?.coverTitle ||
     job.config?.framecraftCopy?.cover_title ||
@@ -928,25 +944,31 @@ async function renderJobWithFrameCraft({
     musicVolume !== 15
       ? path.join(jobDir, "bgm-scaled.wav")
       : undefined;
-  const shots = buildPanoramaShots(job.scenes || [], ownerDir);
+  const shots = await require("./station-projection.cjs").preparePanoramaShots(
+    ownerDir,
+    job.scenes,
+    signal,
+    true,
+  );
   const payload = buildFrameCraftPayload({
-    property: job.property,
+    property: rows ? { ...job.property, community: rows[0] } : job.property,
     shots,
     coverImagePath,
     openingVideoPath,
     openingCaptions: job.config?.openingCaptions || [],
     voiceTrack,
-    musicFile: musicVolume === 0 ? undefined : scaledMusic ?? musicFile,
+    musicFile: musicVolume === 0 ? undefined : (scaledMusic ?? musicFile),
     spatialClips,
     copy: {
       ...(job.config?.framecraftCopy || {}),
       cover_title: coverTitle,
       cover_subtitle:
+        rows?.[2] ||
         job.config?.framecraftCopy?.cover_subtitle ||
         buildCoverSubtitle(job.property),
       body: bodyText || job.config?.framecraftCopy?.body || "",
     },
-    inputs: job.config?.framecraftInputs,
+    inputs: { ...job.config?.framecraftInputs, ...(floorplan && { floorplan }) },
     params: job.config?.framecraftParams,
     coverFields: job.config?.framecraftCoverFields,
   });
@@ -972,7 +994,11 @@ async function renderJobWithFrameCraft({
       key,
       parts,
       ...(previewAudio
-        ? { outAudio: path.join(jobDir, "soundtrack.wav"), audioContinues }
+        ? {
+            outAudio: path.join(jobDir, "soundtrack.wav"),
+            audioContinues,
+            previewStems,
+          }
         : { outVideo, outCover, outManifest }),
       workDir: jobDir,
       signal,
@@ -992,7 +1018,6 @@ async function renderJobWithFrameCraft({
     const ranges = result.body_narration_ranges || [];
     domain.ensure(ranges.length > 0, "当前模板没有可试听的正文配音");
     const boundary = ranges[0].start;
-    const start = openingVideoPath ? Math.max(0, boundary - 3) : 0;
     const end = ranges.at(-1).end;
     await media.run(
       resolveMediaTools().ffmpeg || media.ffmpeg(),
@@ -1000,20 +1025,18 @@ async function renderJobWithFrameCraft({
         "-v",
         "error",
         "-y",
-        "-ss",
-        String(start),
         "-i",
         wav,
         "-t",
-        String(end - start),
+        String(end),
         "-c:a",
-        "pcm_s16le",
+        previewStems ? "pcm_f32le" : "pcm_s16le",
         previewAudio,
       ],
       jobDir,
       signal,
     );
-    return boundary - start;
+    return boundary;
   }
 
   const video =
@@ -1036,6 +1059,7 @@ async function renderJobWithFrameCraft({
 }
 
 module.exports = {
+  jobFloorplanPath,
   REPO_ROOT,
   SIDECAR_NAME,
   resolveRuntime,

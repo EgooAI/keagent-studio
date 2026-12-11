@@ -1,5 +1,6 @@
 const { isDeepStrictEqual } = require("node:util");
 const { ensure } = require("../panorama/domain.cjs");
+const { listingCoverRows, usesListingCoverRows } = require("./listing-cover-rows.mjs");
 
 function isFrameCraftItem(item) {
   return (
@@ -44,15 +45,16 @@ function scriptChanged(previous, next) {
 
 function coverLayout(item) {
   const cover = item.templateSnapshot?.cover;
-  if (cover?.imageSource === "listing-frame") return "listing";
+  if (cover?.imageSource === "listing-frame" || usesListingCoverRows(item.templateSnapshot)) return "listing";
   if (cover?.design === "short-tour" || item.config.design === "short-tour")
     return "short-tour";
   return "standard";
 }
 
 function reviewCover(draft, next, edits) {
-  const title = edits.coverTitle ?? draft.config.coverTitle ?? "";
-  const reason = edits.coverReason ?? draft.coverReason;
+  const rows = usesListingCoverRows(draft.templateSnapshot) ? listingCoverRows(draft) : undefined;
+  const title = edits.coverTitle ?? (rows ? rows[0] + "\n" + rows[2] : draft.config.coverTitle) ?? "";
+  const reason = edits.coverReason ?? rows?.[1] ?? draft.coverReason;
   ensure(typeof title === "string" && title.length <= 2000, "封面标题无效");
   ensure(
     reason == null || (typeof reason === "string" && reason.length <= 2000),
@@ -187,7 +189,9 @@ function reuseReview(workflow, owner, draft, source, next, edits) {
     const nextBody = segments[0]?.text;
     config.framecraftCopy = {
       ...draft.config.framecraftCopy,
-      ...(config.coverTitle ? { cover_title: config.coverTitle } : {}),
+      ...(usesListingCoverRows(next.templateSnapshot)
+        ? { cover_title: cover.reason, cover_subtitle: cover.title.split("\n")[1] }
+        : config.coverTitle ? { cover_title: config.coverTitle } : {}),
       ...(typeof nextBody === "string" && nextBody.trim()
         ? { body: nextBody.trim() }
         : {}),

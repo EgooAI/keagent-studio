@@ -501,7 +501,13 @@ async function fixture(
             }
             if (method === "panorama.preview-opening-transition")
               return {
-                url: "/media/transition-fixture.mp3",
+                url: sessionStorage.getItem("fixture-preview-stems")
+                  ? "/media/preview-stems.wav"
+                  : "/media/transition-fixture.mp3",
+                liveMix: Boolean(
+                  sessionStorage.getItem("fixture-preview-stems") &&
+                  input.liveMix,
+                ),
                 rate:
                   typeof input.reviewRate === "number"
                     ? input.reviewRate
@@ -839,6 +845,8 @@ async function fixture(
                 defaults: state.workspace.profile.defaults,
               };
             }
+            if (method === "panorama.factory-missing-floorplans")
+              return input.propertyIds.filter((id: string) => id === "user-property");
             if (method === "panorama.factory-list") {
               const activePhases = [
                 "pending",
@@ -860,8 +868,11 @@ async function fixture(
               };
               const rows = state.rows.filter(
                 (row) =>
-                  !input.status ||
-                  (groups[input.status] ?? [input.status]).includes(row.phase),
+                  (!input.batchId || row.batchId === input.batchId) &&
+                  (!input.status ||
+                    (groups[input.status] ?? [input.status]).includes(
+                      row.phase,
+                    )),
               );
               const page = input.page || 1;
               return {
@@ -1570,8 +1581,33 @@ test("声画定调支持多模板分类抽屉检索、多片头台词检索、�
 
 test("第三步仅选背景乐曲风，第四步审阅页支持人声与背景乐双轨混音试听、实时调音量并保存", async ({
   page,
-}) => {
+}, testInfo) => {
   await fixture(page, false, false, true);
+  const wav = testInfo.outputPath("preview-stems.wav");
+  const bundled = path.resolve(
+    "output/desktop-media-tools",
+    process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg",
+  );
+  const pair = (volume: number, frequency: number) =>
+    Array(2).fill(`${volume}*sin(2*PI*${frequency}*t)`).join("|");
+  execFileSync(
+    process.env.FFMPEG_PATH || (existsSync(bundled) ? bundled : "ffmpeg"),
+    [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      `aevalsrc='${[pair(0.03, 220), pair(0.08, 440), pair(0.04, 660)].join("|")}':s=24000:c=5.1:d=30`,
+      "-c:a",
+      "pcm_f32le",
+      wav,
+    ],
+  );
+  await page.route("**/media/preview-stems.wav", (route) =>
+    route.fulfill({ path: wav, contentType: "audio/wav" }),
+  );
   await page.route("**/media/*.mp3", (route) =>
     route.fulfill({
       path: "apps/desktop/electron/panorama/music/warm-v1.mp3",
@@ -1579,6 +1615,23 @@ test("第三步仅选背景乐曲风，第四步审阅页支持人声与背景�
     }),
   );
   await page.addInitScript(() => {
+    sessionStorage.setItem("fixture-preview-stems", "1");
+    const probes: AnalyserNode[] = [];
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (this: AudioNode, ...args: any[]) {
+      if (args[0] === this.context.destination && this instanceof GainNode) {
+        const probe = this.context.createAnalyser();
+        Reflect.apply(connect, this, [probe]);
+        probes.push(probe);
+      }
+      return Reflect.apply(connect, this, args);
+    } as typeof connect;
+    (window as any).previewPeaks = () =>
+      probes.map((probe) => {
+        const values = new Float32Array(probe.fftSize);
+        probe.getFloatTimeDomainData(values);
+        return Math.max(...values);
+      });
     sessionStorage.setItem(
       "fixture-framecraft-packages",
       JSON.stringify([
@@ -1621,6 +1674,35 @@ test("第三步仅选背景乐曲风，第四步审阅页支持人声与背景�
   await page.getByRole("button", { name: "试听配音与配乐" }).click();
   await expect(page.getByLabel("口播与配乐试听")).toBeVisible();
   await expect(page.getByText(/人声 100% \+ 背景乐 15%/)).toBeVisible();
+  const player = page.getByLabel("口播与配乐试听");
+  const peaks = () =>
+    page.evaluate(() => (window as any).previewPeaks() as number[]);
+  await expect
+    .poll(async () => (await peaks()).map((n) => Math.round(n * 100)))
+    .toEqual([3, 8, 4]);
+  const before = await player.evaluate(
+    (el) => (el as HTMLAudioElement).currentTime,
+  );
+  await voiceSlider.fill("55");
+  await bgmSlider.fill("3");
+  await expect
+    .poll(async () => (await peaks()).map((n) => Math.round(n * 1000)))
+    .toEqual([30, 44, 8]);
+  await expect(player).toHaveJSProperty("paused", false);
+  expect(
+    await player.evaluate((el) => (el as HTMLAudioElement).currentTime),
+  ).toBeGreaterThan(before);
+  await bgmSlider.fill("0");
+  await expect.poll(async () => Math.round((await peaks())[2] * 1000)).toBe(0);
+  await bgmSlider.fill("15");
+  expect(
+    await page.evaluate(
+      () =>
+        (window as any).factorySettingsTest.calls.filter(
+          (c: any) => c.method === "panorama.preview-opening-transition",
+        ).length,
+    ),
+  ).toBe(1);
 
   // 点击快捷档位或拖动大范围滑块（AI 配音至 180%、背景乐至 160%）实时生效并可保存至草稿
   await page.getByRole("button", { name: "洪亮 180%" }).click();
@@ -2208,6 +2290,27 @@ test("选图页显示模板推荐张数，在允许范围内多选少选都可�
   await page.getByRole("button", { name: "上一步", exact: true }).click();
   await expect(nextConfig(page)).toBeEnabled();
   await expect(notice).toHaveCount(0);
+});
+
+test("户型图版本缺图时可直接切换同款普通版并保留选镜", async ({ page }) => {
+  await fixture(page, false, false, true);
+  await page.addInitScript(() => {
+    sessionStorage.setItem("fixture-framecraft-packages", JSON.stringify([
+      { id: "fc-plan", key: "wdj-tour-voice-floorplan@1.0.1", kind: "pack", name: "户型图版带看", version: "1.0.1" },
+      { id: "fc-ordinary", key: "wdj-tour-voice@1.0.0", kind: "pack", name: "普通版带看", version: "1.0.0" },
+    ]));
+  });
+  await page.goto("/#/studio?propertyId=user-property");
+  await selectSixViews(page);
+  await nextConfig(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: "这套房源没有可用的户型图" })).toBeVisible();
+  await expect(createButton(page)).toBeDisabled();
+  await page.getByRole("button", { name: "切换到普通版" }).click();
+  await expect(bundle(page, "普通版带看")).toHaveClass(/is-selected/);
+  await submitReview(page);
+  const sent = await submission(page);
+  expect(sent.pairs[0].templateId).toBe("fc-ordinary");
+  expect(sent.sceneIdsByProperty["user-property"]).toHaveLength(6);
 });
 
 test("每个机位展示四个方向，选满六镜并按顺序提交", async ({ page }) => {
@@ -2823,10 +2926,33 @@ test("房源封面短句沿用到统一核对，可换一句并保存", async ({
   await expect(reason).toHaveCount(0);
 });
 
+test("三行引擎封面的旧核对草稿显示三个实际绑定并可编辑", async ({ page }) => {
+  await openCopyReviewConfig(page);
+  await page.evaluate(() => {
+    const template = (window as any).factorySettingsTest.catalog[0];
+    template.schema = { parts: { cover: "wdj-tour-cover-wide@1.0.2" } };
+    Object.assign(template.production.config, {
+      design: "short-tour", aspectRatio: "16:9", coverTitle: "南北通透三居室",
+      framecraftCopy: { cover_title: "南北通透三居室", cover_subtitle: "建面121㎡ · 三室两厅" },
+    });
+  });
+  await submitReview(page);
+  const rows = page.locator(".cover-stage-frame-wrap svg[role=img] text");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(1)).toHaveText("南北通透三居室");
+  await expect(rows.nth(2)).toHaveText("建面121㎡ · 三室两厅");
+  await page.getByLabel("封面第三行房屋规格").fill("建面121㎡");
+  await page.getByLabel("封面第二行卖点短句").fill("客厅连着阳台");
+  await page.getByRole("button", { name: "保存草稿" }).click();
+  await expect(rows.nth(1)).toHaveText("客厅连着阳台");
+  await expect(rows.nth(2)).toHaveText("建面121㎡");
+});
+
 test("短视频带看统一核对可独立保存两行封面标题", async ({ page }) => {
-  await fixture(page);
-  await openConfig(page);
-  await selectTemplates(page, ["短视频带看 · 1.0.0"]);
+  await openCopyReviewConfig(page);
+  await page.evaluate(() => {
+    (window as any).factorySettingsTest.catalog[0].production.config.design = "short-tour";
+  });
   await submitReview(page);
   const title = page.getByLabel("封面第一行主标题");
   const subtitle = page.getByLabel("封面第二行卖点副标题");
@@ -2898,16 +3024,17 @@ test("多模板同批提交只将手动配音倍率应用于经纪人开场", as
   );
 });
 
-test("成片重做先确认最新单条积分，取消保留原片，连续确认只生成一份带预估的副本", async ({
-  page,
-}) => {
-  await fixture(page);
-  await openConfig(page);
-  await selectTemplates(page, ["短视频带看 · 1.1.0"]);
+test("成片重做先确认积分，确认制作后进入副本的制作剧场", async ({ page }) => {
+  await openCopyReviewConfig(page);
   await submitReview(page);
   await page.evaluate(() => {
     const state = (window as any).factorySettingsTest;
     const original = state.rows[0];
+    state.rows.push({
+      ...structuredClone(original),
+      id: "unrelated-review",
+      batchId: "unrelated-batch",
+    });
     original.phase = "archived";
     original.artifactId = "original-film";
     original.job = {
@@ -2964,7 +3091,21 @@ test("成片重做先确认最新单条积分，取消保留原片，连续确�
     estimateVersion: "v3",
   });
   await expect(page).toHaveURL(new RegExp("taskId=" + requestId));
-  await review.getByRole("link", { name: "任务账单" }).click();
+  await review
+    .getByRole("button", { name: "确认无误，开始制作", exact: true })
+    .click();
+  const theater = page.getByRole("region", { name: "视频制作进度" });
+  await expect(theater).toBeVisible();
+  await expect(page).toHaveURL(new RegExp("taskId=" + requestId));
+  expect(
+    await page.evaluate(
+      () =>
+        (window as any).factorySettingsTest.rows.find(
+          (r: any) => r.id === "unrelated-review",
+        ).phase,
+    ),
+  ).toBe("review");
+  await theater.getByRole("link", { name: "任务账单" }).click();
   await expect(page.getByText(/制作预估 260 积分/)).toBeVisible();
   expect(
     await page.evaluate(
@@ -2974,6 +3115,34 @@ test("成片重做先确认最新单条积分，取消保留原片，连续确�
         ).billingEstimate.estimatedCredits,
     ),
   ).toBe(100);
+});
+
+test("确认批次任务只继续核对同批任务，最后一条进入制作剧场", async ({
+  page,
+}) => {
+  await openCopyReviewConfig(page);
+  await submitReview(page);
+  await page.evaluate(() => {
+    const state = (window as any).factorySettingsTest;
+    const original = state.rows[0];
+    state.rows.push(
+      {
+        ...structuredClone(original),
+        id: "another-batch-row",
+        batchId: "another-batch",
+      },
+      { ...structuredClone(original), id: "same-batch-row" },
+    );
+  });
+  await page.getByRole("button", { name: /开始制作并核对下一条/ }).click();
+  await expect(page).toHaveURL(/taskId=same-batch-row/);
+  await page
+    .getByRole("button", { name: "确认无误，开始制作", exact: true })
+    .click();
+  await expect(
+    page.getByRole("region", { name: "视频制作进度" }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/taskId=same-batch-row/);
 });
 
 test("生产队列两个汇总视图都能翻到第 120 条，且只读取聚合分组", async ({
@@ -5221,9 +5390,7 @@ test("统一核对用当前前两句试听，调速后可恢复自动并按最�
   await expect(slider).toHaveAttribute("aria-valuenow", "1.43");
   await expect(page.getByText("自动推荐 1.43×")).toBeVisible();
   await expect(
-    page.getByText(
-      /试听开头可听原片声音，试听衔接可听开场末尾接上当前文案的前两句/,
-    ),
+    page.getByText(/试听衔接会从头播放完整开场，再接上当前文案的前两句配音/),
   ).toBeVisible();
   const listen = page.getByRole("button", { name: "试听衔接", exact: true });
   const audio = page.getByLabel("开场与配音衔接试听");
@@ -5264,7 +5431,7 @@ test("统一核对用当前前两句试听，调速后可恢复自动并按最�
     text,
     reviewRate: 1.72,
   });
-  await page.getByRole("button", { name: "再听一次" }).click();
+  await listen.click();
   expect(await calls()).toHaveLength(2);
   await page.getByRole("button", { name: "恢复自动", exact: true }).click();
   await expect(slider).toHaveValue("0");

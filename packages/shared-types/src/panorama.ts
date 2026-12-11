@@ -129,7 +129,8 @@ export interface PanoramaJob extends Omit<PanoramaDraft, "revision"> {
   draftId: string;
   draftRevision: number;
   status: "running" | "succeeded" | "failed" | "canceled";
-  stage: "images" | "tts" | "avatar" | "opening" | "render" | "cover";
+  stage:
+    "images" | "tts" | "tts_wait" | "avatar" | "opening" | "render" | "cover";
   confirmedAt?: string;
   progress: number;
   error?: string;

@@ -763,7 +763,6 @@ export default function DashboardPage() {
                       <Button
                         size="small"
                         type="primary"
-                        ghost
                         loading={importing || !!imageProgress?.[p.id]}
                         onClick={() => void fetchVrForProperty(p)}
                       >

@@ -167,6 +167,114 @@ function writeSilentWav(filePath: string, durationSec = 0.6) {
 }
 
 describe("FrameCraft desktop integration", () => {
+  it("checks and pins the same property's available floorplan before creating a tour", async () => {
+    const { call, dir, input, row, state, workflow } = cloudQueueFixture(false, true);
+    const pkg = await workflow.resolveFrameCraftPackage(workflow.owner("user-queue"), row.id);
+    vi.spyOn(workflow, "resolveFrameCraftPackage").mockResolvedValue({
+      ...pkg, schema: { ...pkg.schema, inputs: { floorplan: { type: "image" } } },
+    });
+    const propertyId = input.pairs[0].propertyId;
+    const saved = state.imports[propertyId];
+    const asset = saved.scenes[0].asset;
+    saved.references = [
+      { category: "photo", asset },
+      { category: "floorplan", asset: "f".repeat(64) + ".png" },
+    ];
+    const check = () => call("factory-missing-floorplans", { propertyIds: [propertyId, "other"] });
+    expect(await check()).toEqual([propertyId, "other"]);
+    expect((await call("factory-create", input)).issues[0].error).toContain("普通版");
+    expect(state.production.items).toHaveLength(0);
+    saved.references.push({ category: "floorplan", asset });
+    expect(await check()).toEqual(["other"]);
+    expect((await call("factory-create", input)).issues).toEqual([]);
+    const snapshot = state.production.items[0].templateSnapshot;
+    expect(framecraft.jobFloorplanPath(dir, snapshot)).toBe(path.join(dir, "assets", asset));
+    expect(framecraft.jobFloorplanPath(dir, { schema: {} })).toBeUndefined();
+    expect(() => framecraft.jobFloorplanPath(dir, { ...snapshot, floorplanAsset: "../other.jpg" })).toThrow(/户型图/);
+  }, 30000);
+  it("converts eight selected cube views once per station and preserves the camera directions", async () => {
+    const root = makeRoot();
+    const assets = path.join(root, "assets");
+    fs.mkdirSync(assets);
+    const { ffmpeg } = framecraft.resolveMediaTools();
+    const { preparePanoramaShots } = require("./station-projection.cjs");
+    const store = (color: string) => {
+      const bytes = execFileSync(ffmpeg, [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        `color=c=${color}:s=64x64`,
+        "-frames:v",
+        "1",
+        "-c:v",
+        "png",
+        "-f",
+        "image2pipe",
+        "-",
+      ]);
+      const file = createHash("sha256").update(bytes).digest("hex") + ".png";
+      fs.writeFileSync(path.join(assets, file), bytes);
+      return file;
+    };
+    const cube = {
+      front: store("red"),
+      right: store("lime"),
+      left: store("blue"),
+      back: store("yellow"),
+      up: store("white"),
+      down: store("black"),
+    };
+    const second = { ...cube, front: cube.back, back: cube.front };
+    const scenes = [cube, second].flatMap((cubeFaces, i) =>
+      [0, 90, 180, -90].map((yaw) => ({
+        asset: cubeFaces.front,
+        cubeFaces,
+        room: `点位 ${i + 1}`,
+        yaw,
+      })),
+    );
+    const shots = await preparePanoramaShots(root, scenes);
+    expect(shots.map((s: any) => s.yaw_deg)).toEqual(scenes.map((s) => s.yaw));
+    expect(new Set(shots.map((s: any) => s.panorama)).size).toBe(2);
+    const file = shots[0].panorama;
+    const dims = require("../panorama/preview-images.cjs").jpegDimensions(
+      fs.readFileSync(file),
+      true,
+    );
+    expect(dims).toEqual({ width: 4096, height: 2048 });
+    for (const [yaw, channel] of [
+      [0, 0],
+      [90, 1],
+      [-90, 2],
+    ]) {
+      const pixel = execFileSync(ffmpeg, [
+        "-v",
+        "error",
+        "-i",
+        file,
+        "-vf",
+        `v360=input=e:output=flat:yaw=${yaw}:w=16:h=16:h_fov=15:v_fov=15,format=rgb24,crop=1:1:8:8`,
+        "-frames:v",
+        "1",
+        "-f",
+        "rawvideo",
+        "-",
+      ]);
+      expect(pixel[channel]).toBeGreaterThan(230);
+    }
+    const before = fs.statSync(file).mtimeMs;
+    await preparePanoramaShots(root, scenes);
+    expect(fs.statSync(file).mtimeMs).toBe(before);
+    await expect(
+      preparePanoramaShots(root, [{ asset: cube.front, room: "书房" }]),
+    ).rejects.toThrow(/书房.*完整全景/);
+    fs.unlinkSync(path.join(assets, cube.back));
+    await expect(preparePanoramaShots(root, scenes)).rejects.toThrow(
+      /点位 1.*缺少全景/,
+    );
+  });
   it("resolves legacy, spatial and schema-defined shot counts", () => {
     const vrList = (min_items: number, max_items: number) => ({
       inputs: {
@@ -650,7 +758,10 @@ describe("FrameCraft desktop integration", () => {
     const stations = state.imports[propertyId].scenes;
     const extra = { ...stations[0], id: randomUUID(), room: "书房" };
     stations.push(extra);
-    input.sceneIdsByProperty[propertyId].push(extra.id + ":front", extra.id + ":right");
+    input.sceneIdsByProperty[propertyId].push(
+      extra.id + ":front",
+      extra.id + ":right",
+    );
     const reviewCopy = { ...copy, body: "房".repeat(121) };
     workflow.remote = async (op: string, payload: any) => {
       if (op !== "framecraft-copy") return remote(op, payload);
@@ -883,6 +994,18 @@ describe("FrameCraft desktop integration", () => {
         "output/framecraft-templates/wendujia-agent-opening.zip",
       );
       const schema = await framecraft.inspectPackage(pkg);
+      const openingVideoPath = path.join(jobDir, "full-opening.mp4");
+      execFileSync(framecraft.resolveMediaTools().ffmpeg, [
+        "-v",
+        "error",
+        "-stream_loop",
+        "1",
+        "-i",
+        path.resolve("apps/desktop/public/media/template-samples/opening.mp4"),
+        "-c",
+        "copy",
+        openingVideoPath,
+      ]);
       const options = {
         packagePath: pkg,
         musicFile: path.resolve(
@@ -893,9 +1016,7 @@ describe("FrameCraft desktop integration", () => {
         ownerDir: root,
         signal,
         audio: [{ kind: "opening", audio: "opening.wav" }, ...audio],
-        openingVideoPath: path.resolve(
-          "apps/desktop/public/media/template-samples/opening.mp4",
-        ),
+        openingVideoPath,
         job: {
           property: { community: "示例小区", areaSqm: 89, layout: "两室一厅" },
           config: {
@@ -929,15 +1050,14 @@ describe("FrameCraft desktop integration", () => {
           (row: { role: string }) => row.role === "opening",
         );
         const fps = schema.canvas?.fps ?? 30;
-        const offset = Math.max(0, ranges.at(-1).end / fps - openingSeconds);
-        const decode = (file: string, start: number) =>
+        expect(openingSeconds).toBeGreaterThan(3);
+        expect(openingSeconds).toBeCloseTo(ranges.at(-1).end / fps, 1);
+        const decode = (file: string) =>
           execFileSync(framecraft.resolveMediaTools().ffmpeg, [
             "-v",
             "error",
             "-i",
             file,
-            "-ss",
-            String(start),
             "-map",
             "0:a:0",
             "-ac",
@@ -948,10 +1068,26 @@ describe("FrameCraft desktop integration", () => {
             "s16le",
             "pipe:1",
           ]);
-        const excerpt = decode(previewAudio, 0);
-        const finalAudio = decode(path.join(jobDir, "final.mp4"), offset);
+        const excerpt = decode(previewAudio);
+        const liveAudio = path.join(jobDir, "live-preview.wav");
+        const liveBoundary = await framecraft.renderJobWithFrameCraft({
+          ...options,
+          previewAudio: liveAudio,
+          previewStems: true,
+        });
+        expect(liveBoundary).toBe(openingSeconds);
+        const liveInfo = await media.probe(liveAudio, jobDir, signal);
+        expect(liveInfo.streams[0]).toMatchObject({
+          channels: 6,
+          codec_name: "pcm_f32le",
+        });
+        const finalAudio = decode(path.join(jobDir, "final.mp4"));
         // Check both sides of the cut against the encoded final mix (AAC is lossy).
-        for (const time of [openingSeconds - 0.15, openingSeconds + 0.1]) {
+        for (const time of [
+          0.35,
+          openingSeconds - 0.15,
+          openingSeconds + 0.1,
+        ]) {
           let error = 0,
             energy = 0;
           for (

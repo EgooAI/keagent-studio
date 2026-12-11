@@ -263,7 +263,7 @@ it("exports the reviewed left and right pans in opposite directions around the f
   expect(rightEnd - rightStart).toBeGreaterThan(100);
 }, 60000);
 
-it("mixes the opening tail with two complete edited sentences and saves the same reviewed pace for rendering", async () => {
+it("mixes the complete opening with two complete edited sentences and saves the same reviewed pace for rendering", async () => {
   const signal = AbortSignal.timeout(30000);
   const source = path.join(root, "review-opening.mp4");
   await media.run(
@@ -346,7 +346,7 @@ it("mixes the opening tail with two complete edited sentences and saves the same
     preview(excerpt + "换个第三句。", 1.8),
   ]);
   expect(a).toEqual(b);
-  expect(a.openingDuration).toBe(3);
+  expect(a.openingDuration).toBeCloseTo(5, 1);
   expect(tts).toHaveBeenCalledTimes(2);
   expect(tts).toHaveBeenNthCalledWith(
     2,
@@ -407,6 +407,57 @@ it("mixes the opening tail with two complete edited sentences and saves the same
   ).toMatchObject({
     streams: [expect.objectContaining({ codec_type: "audio" })],
   });
+  const stems = (volume: number, voiceVolume: number) =>
+    workflow.handle("pace-review", "preview-opening-transition", {
+      draftId: draft.id,
+      revision: draft.revision,
+      text: excerpt,
+      reviewRate: 1.8,
+      liveMix: true,
+      backgroundMusic: { id: "warm-v1", volume, ducking: true },
+      voiceVolume,
+    });
+  const live = await stems(0, 55);
+  expect(await stems(160, 180)).toEqual(live);
+  expect(live.liveMix).toBe(true);
+  expect(tts).toHaveBeenCalledTimes(2);
+  const stemsFile = workflow.mediaFile("pace-review", new URL(live.url));
+  expect((await media.probe(stemsFile, root, signal)).streams[0].channels).toBe(
+    6,
+  );
+  const peak = async (start: number, channel: number) => {
+    const bytes = await media.run(
+      process.env.FFMPEG_PATH || "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-ss",
+        String(start),
+        "-i",
+        stemsFile,
+        "-t",
+        "0.2",
+        "-af",
+        `pan=mono|c0=c${channel}`,
+        "-f",
+        "s16le",
+        "pipe:1",
+      ],
+      root,
+      signal,
+      undefined,
+      "buffer",
+    );
+    let value = 0;
+    for (let i = 0; i < bytes.length; i += 2)
+      value = Math.max(value, Math.abs(bytes.readInt16LE(i)));
+    return value;
+  };
+  expect(await peak(1, 0)).toBeGreaterThan(100);
+  expect(await peak(1, 2)).toBe(0);
+  expect(await peak(6, 0)).toBe(0);
+  expect(await peak(6, 2)).toBeGreaterThan(100);
+  expect(await peak(6, 4)).toBeGreaterThan(0);
   const single = await preview(first, 1.8);
   expect(single.url).not.toBe(a.url);
   const singleInfo = await media.probe(
@@ -517,6 +568,13 @@ it("mixes the opening tail with two complete edited sentences and saves the same
   );
   expect(voiceOnlyPreview.openingDuration).toBe(0);
   expect(Number(voiceOnlyInfo.format.duration)).toBeGreaterThan(4);
+  const speechAlone = await workflow.handle("pace-review", "preview-opening-transition", {
+    draftId: voiceOnlyDraft.id, revision: voiceOnlyDraft.revision,
+    text: voiceOnlyDraft.segments[0].text, liveMix: true, backgroundMusic: null,
+  });
+  const plain = await media.probe(workflow.mediaFile("pace-review", new URL(speechAlone.url)), root, signal);
+  expect(plain.streams[0]).toMatchObject({ channels: 6 });
+  expect(Number(plain.format.duration)).toBeCloseTo(Number(voiceOnlyInfo.format.duration), 2);
 
   const updatedBgmDraft = await workflow.handle("pace-review", "save", {
     id: voiceOnlyDraft.id,

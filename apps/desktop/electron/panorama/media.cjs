@@ -1340,7 +1340,7 @@ async function synthesizeRaw(segment, c, cwd, signal, remote, billingContext) {
         sentence.name,
         await sentenceLength(sentence, batch),
       ],
-      c.ttsProvider === "system" ? 1 : 4,
+      1,
     ),
   );
   let seconds = 0;
@@ -1650,8 +1650,11 @@ function musicMixFilter(
   musicOffset,
   musicDuration,
   audioContinues = false,
+  previewStems = false,
 ) {
   const fade = Math.min(shortTour ? 0.5 : 0.4, musicDuration / 2);
+  const speechBus = track.ducking ? "narrator" : "voice";
+  const musicBus = track.ducking ? "bed" : "music";
   return (
     [
       `[${music}]aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${musicDuration}`,
@@ -1665,10 +1668,29 @@ function musicMixFilter(
     ].join(",") +
     `;[${voice}]aformat=sample_rates=48000:channel_layouts=stereo[voice];` +
     (track.ducking
-      ? "[voice]asplit=2[narrator][key];[music][key]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=450[bed];[narrator][bed]"
-      : "[voice][music]") +
-    "amix=inputs=2:duration=first:normalize=0,alimiter=limit=1:level=0:latency=1[final_audio]"
+      ? "[voice]asplit=2[narrator][key];[music][key]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=450[bed];"
+      : "") +
+    (previewStems
+      ? previewSpeechChannels(speechBus, musicOffset, true) +
+        `[speech_stems];[${musicBus}]pan=5.1|c4=c0|c5=c1[music_stems];` +
+        "[speech_stems][music_stems]amix=inputs=2:duration=first:normalize=0[final_audio]"
+      : `[${speechBus}][${musicBus}]amix=inputs=2:duration=first:normalize=0,alimiter=limit=1:level=0:latency=1[final_audio]`)
   );
+}
+
+// Three stereo pairs share one sample clock (original, AI narration, music).
+function previewSpeechChannels(source, openingSeconds, stereo) {
+  const opening = `lt(n,${Math.round(openingSeconds * 48000)})`;
+  const left = "val(0)",
+    right = stereo ? "val(1)" : left;
+  const channels = [
+    `if(${opening},${left},0)`,
+    `if(${opening},${right},0)`,
+    `if(${opening},0,${left})`,
+    `if(${opening},0,${right})`,
+    "0", "0",
+  ];
+  return `[${source}]aeval=exprs='${channels.join("|")}':c=5.1`;
 }
 
 async function mixTransitionPreview(
@@ -1680,6 +1702,7 @@ async function mixTransitionPreview(
   cwd,
   signal,
   audioContinues = false,
+  previewStems = false,
 ) {
   const segments = opening
     ? [{ ...opening, kind: "opening" }, narration]
@@ -1712,13 +1735,17 @@ async function mixTransitionPreview(
         offset,
         duration,
         audioContinues,
+        previewStems,
       ),
     );
     output = "final_audio";
+  } else if (previewStems) {
+    filters.push(
+      "[speech]aresample=48000[mono]",
+      previewSpeechChannels("mono", offset, false) + "[final_audio]",
+    );
+    output = "final_audio";
   }
-  filters.push(
-    `[${output}]atrim=start=${Math.max(0, offset - 3)},asetpts=PTS-STARTPTS[out]`,
-  );
   await run(
     ffmpeg(),
     [
@@ -1729,15 +1756,15 @@ async function mixTransitionPreview(
       "-filter_complex",
       filters.join(";"),
       "-map",
-      "[out]",
+      `[${output}]`,
       "-c:a",
-      "pcm_s16le",
+      previewStems ? "pcm_f32le" : "pcm_s16le",
       out,
     ],
     cwd,
     signal,
   );
-  return Math.min(3, offset);
+  return offset;
 }
 
 async function render(

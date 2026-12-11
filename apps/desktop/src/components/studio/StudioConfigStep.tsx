@@ -78,6 +78,8 @@ function bundleThumb(library: FactoryLibrary, bundle: FactoryBundle) {
 }
 
 export interface StudioConfigStepProps {
+  floorplanNotice?: string;
+  floorplanAction?: ReactNode;
   framecraftPackages: FactoryFrameCraftPackage[];
   templateSource: "framecraft" | "legacy";
   selectedFrameCraftId?: string;
@@ -124,6 +126,8 @@ export interface StudioConfigStepProps {
 }
 
 export function StudioConfigStep({
+  floorplanNotice,
+  floorplanAction,
   framecraftPackages,
   templateSource,
   selectedFrameCraftId,
@@ -753,6 +757,11 @@ export function StudioConfigStep({
                     style={{ marginBottom: 12 }}
                     title="之前选中的成套模板已在云端下架，请重新选择其他模板"
                   />
+                )}
+
+                {floorplanNotice && (
+                  <Alert type="warning" showIcon style={{ marginBottom: 12 }}
+                    title={floorplanNotice} action={floorplanAction} />
                 )}
 
                 {framecraftPackages.length > 0 ? (

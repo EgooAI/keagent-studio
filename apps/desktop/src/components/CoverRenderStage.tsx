@@ -22,6 +22,7 @@ export interface CoverRenderStageProps {
   coverReason: string;
   coverTitle: string;
   customRows?: [string, string, string];
+  framecraftListing?: boolean;
   scenes: PanoramaScene[];
   openingVideoUrl?: string;
   titleValid: boolean;
@@ -53,6 +54,7 @@ export function CoverRenderStage({
   coverReason,
   coverTitle,
   customRows,
+  framecraftListing,
   scenes,
   openingVideoUrl,
   titleValid,
@@ -64,7 +66,7 @@ export function CoverRenderStage({
   const landscape = config.aspectRatio === "16:9";
   const openingFit =
     config.openingFit ?? (config.design === "short-tour" ? "cover" : "contain");
-  const isListingFrame = coverTemplate?.imageSource === "listing-frame";
+  const isListingFrame = !!customRows || coverTemplate?.imageSource === "listing-frame";
   const isFrameOnly = coverTemplate?.imageSource === "frame";
   const design =
     coverTemplate?.design ||
@@ -123,6 +125,7 @@ export function CoverRenderStage({
               property={listingProp}
               reason={coverReason || "待填写第二行短句"}
               customRows={customRows}
+              framecraftListing={framecraftListing}
               landscape={landscape}
               backgroundImage="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><rect width='10' height='10' fill='%230b1220'/></svg>"
               showSafeZone={showSafeZone}
@@ -133,6 +136,7 @@ export function CoverRenderStage({
             property={listingProp}
             reason={coverReason || "待填写第二行短句"}
             customRows={customRows}
+            framecraftListing={framecraftListing}
             landscape={landscape}
             backgroundImage={bgImage}
             backgroundVideo={bgVideo}

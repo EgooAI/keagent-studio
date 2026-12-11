@@ -8,6 +8,7 @@ export async function request<T>(method: string, input?: unknown): Promise<T> {
 export const stageNames = {
   images: "正在处理房源图片",
   tts: "正在生成配音",
+  tts_wait: "配音服务繁忙，正在等待重试",
   avatar: "正在处理开场视频",
   opening: "正在处理开场视频",
   render: "正在制作镜头与合成视频",

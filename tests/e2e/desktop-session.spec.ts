@@ -5,6 +5,7 @@ async function openDesktop(
   page: Page,
   initial = "online",
   notices: unknown = [],
+  workspace = createInitialWorkspace(),
 ) {
   await page.clock.install();
   await page.addInitScript(
@@ -48,7 +49,7 @@ async function openDesktop(
         },
       };
     },
-    { workspace: createInitialWorkspace(), initial, notices },
+    { workspace, initial, notices },
   );
   await page.goto("http://127.0.0.1:5183/#/dashboard");
 }
@@ -93,6 +94,24 @@ test("声音与片头页面加载失败后仍可切换页面，恢复后可重�
   await expect(page.getByText("无法加载音色", { exact: true })).toBeVisible();
   await expect(page.getByText("暂时无法获取复刻价格")).toBeVisible();
   await expect(page.getByRole("button", { name: "刷新列表" })).toBeVisible();
+});
+
+test("工作台缺少实景时获取房源素材按钮文字清晰且可进入素材页", async ({ page }) => {
+  const workspace = createInitialWorkspace();
+  const property = workspace.properties[0];
+  property.importStatus = "incomplete";
+  property.propertyNumber = "";
+  await openDesktop(page, "online", [], workspace);
+  const button = page.getByRole("button", { name: "获取房源素材", exact: true });
+  for (const theme of ["light", "dark"]) {
+    if (theme === "dark") await page.getByRole("button", { name: /切换.*深色/ }).click();
+    await expect(button.locator("span")).toHaveCSS("color", "rgb(255, 255, 255)");
+    await button.hover();
+    await expect(button.locator("span")).toHaveCSS("color", "rgb(255, 255, 255)");
+    await page.mouse.move(0, 0);
+  }
+  await button.click();
+  await expect(page).toHaveURL(new RegExp(`/properties/${property.id}\\?tab=materials$`));
 });
 
 test("Windows 标题栏在首次挂载和切换主题时同步更新", async ({ page }) => {

@@ -27,6 +27,17 @@ function clearedRemotePanoramas(saved, panoramas) {
   );
 }
 
+async function propertyFloorplanAsset(dir, saved) {
+  for (const ref of saved?.references || []) {
+    if (normalizeReferenceCategory(ref) !== "floorplan" ||
+        !/^[a-f0-9]{64}\.(jpg|png)$/.test(ref.asset)) continue;
+    const file = await fs.stat(path.join(dir, "assets", ref.asset)).catch((err) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    if (file?.isFile() && file.size > 0) return ref.asset;
+  }
+}
+
 function partialGallery(saved) {
   const gallery = saved?.vrGallery;
   return gallery && gallery.count < gallery.expectedCount;
@@ -480,6 +491,7 @@ function removePropertyMaterial(
 }
 
 module.exports = {
+  propertyFloorplanAsset,
   isPanorama,
   partialGallery,
   materialBlocker,

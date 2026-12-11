@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Select } from "antd";
+import { QrCode } from "lucide-react";
 import {
   useQueries,
   useQuery,
@@ -120,12 +121,14 @@ export function PublishAccountField({
     if (!check || opening) return;
     setOpening(true);
     setLoginError("");
+    let scannedId: string | undefined;
     try {
-      await douyinDesktop(account ? "account.open" : "account.add", {
+      const result = await douyinDesktop<{ id?: string }>(account ? "account.open" : "account.add", {
         platform,
         accountId: account?.id,
         waitForLogin: true,
       });
+      scannedId = account?.id ?? result?.id;
     } catch (err) {
       if (mounted.current)
         setLoginError(
@@ -135,8 +138,11 @@ export function PublishAccountField({
         );
     } finally {
       if (mounted.current) {
-        setOpening(false);
-        void check.refetch();
+        const refreshed = verifiedAccount(await check.refetch());
+        if (mounted.current) {
+          setOpening(false);
+          if (refreshed && refreshed.id === scannedId) onChange?.(refreshed.id);
+        }
       }
     }
   }
@@ -171,7 +177,7 @@ export function PublishAccountField({
       {check && !checking && !verified && (
         <div className="publish-config-account-link" role="status">
           {needsLogin ? (
-            <>
+            <div className="publish-config-login">
               <span>
                 {opening
                   ? "请在登录窗口完成操作"
@@ -180,16 +186,19 @@ export function PublishAccountField({
                     : account
                       ? "登录已失效"
                       : "本机尚未登录"}
-              </span>{" "}
+              </span>
               <Button
-                size="small"
+                type="primary"
+                size="large"
+                block
+                icon={<QrCode size={20} aria-hidden="true" />}
                 loading={opening}
                 disabled={disabled}
                 onClick={() => void login()}
               >
                 {platform === "channels" ? "去微信扫码登录" : "去登录抖音"}
               </Button>
-            </>
+            </div>
           ) : (
             <>
               <span>

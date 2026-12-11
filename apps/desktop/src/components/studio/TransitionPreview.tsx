@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "antd";
 import { request } from "../panoramaClient";
 import { usePreviewPlayback } from "../MediaPreview";
@@ -31,13 +31,55 @@ export type TransitionPreviewProps = PreviewInput & {
   musicDucking?: boolean;
 };
 
-type Preview = { url: string; rate: number };
+type Preview = { url: string; rate: number; liveMix?: boolean };
+
+function connectPreviewMixer(context: AudioContext, element: HTMLAudioElement) {
+  const source = context.createMediaElementSource(element);
+  const splitter = context.createChannelSplitter(6);
+  source.connect(splitter);
+  const pairs = [0, 2, 4].map((first) => {
+    const stereo = context.createChannelMerger(2);
+    splitter.connect(stereo, first, 0);
+    splitter.connect(stereo, first + 1, 1);
+    const gain = context.createGain();
+    stereo.connect(gain);
+    gain.connect(context.destination);
+    return { stereo, gain };
+  });
+  return {
+    element,
+    setLevels(voice: number, music: number, immediate: boolean) {
+      for (const [index, level] of [
+        [1, voice / 100],
+        [2, music / 15],
+      ]) {
+        const gain = pairs[index].gain.gain;
+        gain.cancelScheduledValues(context.currentTime);
+        if (immediate) gain.setValueAtTime(level, context.currentTime);
+        else gain.setTargetAtTime(level, context.currentTime, 0.012);
+      }
+    },
+    disconnect() {
+      source.disconnect();
+      splitter.disconnect();
+      for (const { stereo, gain } of pairs) {
+        stereo.disconnect();
+        gain.disconnect();
+      }
+    },
+  };
+}
 
 export function TransitionPreview(props: TransitionPreviewProps) {
-  // Discard any pending playback when the draft, text, voice or mix changes.
+  // Only a change of source needs a new playback timeline.
   return (
     <TransitionPlayer
-      key={JSON.stringify({ ...props, disabled: undefined })}
+      key={JSON.stringify({
+        ...props,
+        disabled: undefined,
+        voiceVolume: undefined,
+        musicVolume: undefined,
+      })}
       {...props}
     />
   );
@@ -57,18 +99,42 @@ function TransitionPlayer({
   const [error, setError] = useState("");
   const audio = useRef<HTMLAudioElement>(null);
   const active = useRef(false);
+  const context = useRef<AudioContext | null>(null);
+  const mixer = useRef<ReturnType<typeof connectPreviewMixer> | null>(null);
   const shouldPlay = useRef<() => boolean>(() => false);
   const preview = usePreviewPlayback("audio", result?.url);
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
+      mixer.current?.disconnect();
+      mixer.current = null;
+      if (context.current) void context.current.close();
+      context.current = null;
     };
   }, []);
   useEffect(() => {
     const el = audio.current;
     return () => releaseAudio(el);
   }, [preview.url]);
+  useLayoutEffect(() => {
+    const el = audio.current;
+    if (!el || !result?.liveMix || !context.current) return;
+    const bedLevel = musicTrackId ? musicVolume : 15;
+    try {
+      if (!mixer.current || mixer.current.element !== el) {
+        mixer.current?.disconnect();
+        mixer.current = connectPreviewMixer(context.current, el);
+        mixer.current.setLevels(voiceVolume, bedLevel, true);
+      } else {
+        mixer.current.setLevels(voiceVolume, bedLevel, el.paused);
+      }
+    } catch {
+      el.pause();
+      shouldPlay.current = () => false;
+      setError("无法播放分轨试听，请重新打开审阅页。");
+    }
+  }, [voiceVolume, musicTrackId, musicVolume, result, preview.attempt]);
 
   async function play(el: HTMLAudioElement) {
     try {
@@ -83,6 +149,14 @@ function TransitionPlayer({
   async function listen() {
     setError("");
     shouldPlay.current = reserveAudioPlayback();
+    try {
+      context.current ??= new AudioContext();
+      if (context.current.state === "suspended") await context.current.resume();
+    } catch {
+      setError("音频设备暂时不可用，请检查后重试。");
+      return;
+    }
+    if (!active.current) return;
     if (result && audio.current) {
       if (preview.message || audio.current.error) preview.retry();
       else {
@@ -98,6 +172,7 @@ function TransitionPlayer({
         : null;
       const rendered = await request<Preview>("preview-opening-transition", {
         ...input,
+        liveMix: true,
         voiceVolume,
         backgroundMusic: mix,
       });
@@ -120,16 +195,14 @@ function TransitionPlayer({
         >
           {preview.message
             ? "重试试听"
-            : result
-              ? "再听一次"
-              : !("draftId" in input)
-                ? "试听开场衔接"
-                : hasOpening
-                  ? "试听衔接"
-                  : "试听配音与配乐"}
+            : !("draftId" in input)
+              ? "试听开场衔接"
+              : hasOpening
+                ? "试听衔接"
+                : "试听配音与配乐"}
         </Button>
         <small className="muted">
-          {musicTrackId && musicVolume > 0
+          {musicTrackId
             ? `人声 ${voiceVolume}% + 背景乐 ${musicVolume}%`
             : `AI 配音 ${voiceVolume}%`}
         </small>
@@ -138,6 +211,7 @@ function TransitionPlayer({
         <div className="transition-preview-player">
           <audio
             key={preview.attempt}
+            crossOrigin={result.liveMix ? "anonymous" : undefined}
             preload="auto"
             controls
             ref={audio}
@@ -150,6 +224,14 @@ function TransitionPlayer({
               }
             }}
             onPlay={(e) => {
+              if (
+                result.liveMix &&
+                mixer.current?.element !== e.currentTarget
+              ) {
+                e.currentTarget.pause();
+                setError("无法播放分轨试听，请重新打开审阅页。");
+                return;
+              }
               setError("");
               playExclusiveAudio(e.currentTarget);
             }}

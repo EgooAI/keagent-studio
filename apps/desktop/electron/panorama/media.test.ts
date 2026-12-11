@@ -388,13 +388,12 @@ describe("PCM narration", () => {
       new AbortController().signal,
       remote,
     );
-    await vi.waitFor(() => expect(pending.size).toBe(4));
-    pending.get("丁。")!();
-    pending.get("丙。")!();
-    await vi.waitFor(() => expect(pending.has("戊。")).toBe(true));
-    for (const resolve of pending.values()) resolve();
+    for (const text of new Set(parts)) {
+      await vi.waitFor(() => expect(pending.has(text)).toBe(true));
+      pending.get(text)!();
+    }
     const { audio, captions, duration: seconds } = await result;
-    expect(peak).toBe(4);
+    expect(peak).toBe(1);
     expect(remote).toHaveBeenCalledTimes(5);
     let elapsed = 0;
     expect(captions).toEqual(
@@ -410,7 +409,7 @@ describe("PCM narration", () => {
       Buffer.concat(parts.map(samples)),
     );
   });
-  it("starts TTS in sentence order with four requests in flight when the second cache check finishes first", async () => {
+  it("synthesizes one sentence at a time in order when the second cache check finishes first", async () => {
     disableMediaTools();
     const stat = fs.stat.bind(fs);
     let releaseFirst!: () => void;
@@ -445,10 +444,10 @@ describe("PCM narration", () => {
     expect(remote.mock.calls.map(([, { text }]) => text)).toEqual([
       ...new Set(parts),
     ]);
-    expect(peak).toBe(4);
+    expect(peak).toBe(1);
   });
   it.each(["invalid PCM", "external abort", "write failure"])(
-    "cancels siblings and drains temporary writes on %s",
+    "stops before the next sentence and drains temporary writes on %s",
     async (failure) => {
       const controller = new AbortController();
       const waiting = new Map<string, (value: { pcm: string }) => void>();
@@ -474,7 +473,7 @@ describe("PCM narration", () => {
         controller.signal,
         remote,
       );
-      await vi.waitFor(() => expect(waiting.size).toBe(4));
+      await vi.waitFor(() => expect(waiting.size).toBe(1));
       const error = failure === "invalid PCM" ? "云端返回无效音频" : failure;
       const rejected = expect(result).rejects.toThrow(error);
       if (failure === "external abort") controller.abort(Error(error));
@@ -493,8 +492,8 @@ describe("PCM narration", () => {
         });
       }
       await rejected;
-      expect(remote).toHaveBeenCalledTimes(4);
-      expect(cancelled).toBe(failure === "external abort" ? 4 : 3);
+      expect(remote).toHaveBeenCalledTimes(1);
+      expect(cancelled).toBe(failure === "external abort" ? 1 : 0);
       expect(await fs.readdir(dir)).toEqual([]);
     },
   );

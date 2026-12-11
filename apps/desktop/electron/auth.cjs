@@ -23,6 +23,13 @@ const {
 const { formatUserError, toUserError } = require("./user-errors.cjs");
 const sentry = require("./sentry.cjs");
 
+const { SpeechQueue } = require("./panorama/speech-queue.cjs");
+const speechRoutes = new Set([
+  "/v1/panorama/tts",
+  "/v1/panorama/preview-tts",
+  "/v1/voices/preview-public",
+  "/v1/voices/preview",
+]);
 function registerAuth(
   onTargetStopped,
   devOrigin = "http://127.0.0.1:5173",
@@ -504,7 +511,25 @@ function registerAuth(
       if (tokenRequest === pending) tokenRequest = undefined;
     }
   }
-  async function request(route, body, retry = true, signal, binary = false) {
+  const speechQueue = new SpeechQueue();
+  function request(route, body, retry = true, signal, binary = false) {
+    if (speechRoutes.has(route)) {
+      const generation = identityGeneration;
+      return speechQueue.run(() => {
+        if (generation !== identityGeneration)
+          throw new Error("登录状态已变更");
+        return sendRequest(route, body, retry, signal, binary);
+      }, signal);
+    }
+    return sendRequest(route, body, retry, signal, binary);
+  }
+  async function sendRequest(
+    route,
+    body,
+    retry = true,
+    signal,
+    binary = false,
+  ) {
     const business = route.startsWith("/v1/");
     const generation = identityGeneration;
     const needsIdentity = business
@@ -548,15 +573,17 @@ function registerAuth(
           durationMs: Math.min(86400000, Math.max(0, Date.now() - started)),
         });
     };
-    const longRequest = [
-      "/v1/panorama/framecraft-copy",
-      "/v1/panorama/script-vision",
-      "/v1/panorama/script-narration",
-      "/v1/panorama/opening-asr",
-      "/v1/voices/create",
-      "/v1/admin/ai-config/test",
-      "/v1/admin/ai-config/verify-enable",
-    ].includes(route);
+    const longRequest =
+      speechRoutes.has(route) ||
+      [
+        "/v1/panorama/framecraft-copy",
+        "/v1/panorama/script-vision",
+        "/v1/panorama/script-narration",
+        "/v1/panorama/opening-asr",
+        "/v1/voices/create",
+        "/v1/admin/ai-config/test",
+        "/v1/admin/ai-config/verify-enable",
+      ].includes(route);
     const timeout = AbortSignal.timeout(
       longRequest ? 310000 : binary ? 240000 : 65000,
     );
@@ -609,7 +636,7 @@ function registerAuth(
       await response.body?.cancel();
       if (generation !== identityGeneration) throw new Error("登录状态已变更");
       if (accessToken === credential) accessToken = "";
-      return request(route, body, false, signal, binary);
+      return sendRequest(route, body, false, signal, binary);
     }
     if (cached && response.status === 304) {
       logResult(304, "ok");
@@ -671,7 +698,11 @@ function registerAuth(
       }
       throw Object.assign(
         new Error(data.error?.message || data.message || "服务请求失败"),
-        { status: response.status, code: data.error?.code },
+        {
+          status: response.status,
+          code: data.error?.code,
+          retryAfterSeconds: data.error?.retryAfterSeconds,
+        },
       );
     }
     if (cacheable && response.status === 200) {
@@ -1571,6 +1602,7 @@ function registerAuth(
         "panorama.source-restore",
         "panorama.factory-shot-preview",
         "panorama.factory-materials",
+        "panorama.factory-missing-floorplans",
         "panorama.factory-list",
         "panorama.factory-detail",
         "panorama.framecraft-status",
