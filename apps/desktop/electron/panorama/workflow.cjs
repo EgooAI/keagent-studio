@@ -1,4 +1,8 @@
 const { panDuration } = require("../production/shot-framing.mjs");
+const {
+  panoramaTiming,
+  timedCopyPlan,
+} = require("../production/panorama-sequence.mjs");
 const stationViews = require("../production/station-views.cjs");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
@@ -1967,6 +1971,7 @@ class PanoramaWorkflow {
         for (const key of [
           "framecraftPackageId",
           "framecraftKey",
+          "framecraftParams",
           "framecraftCoverImage",
           "framecraftCopy",
         ]) {
@@ -2508,12 +2513,34 @@ class PanoramaWorkflow {
       if (isFrameCraft) {
         let copy = c.framecraftCopy;
         if (preparing && !property.sample) {
+          const packageId =
+            c.framecraftPackageId || templateSnapshot.framecraftPackageId;
+          if (
+            templateSnapshot.schema?.panorama_sequence === undefined &&
+            packageId
+          ) {
+            const pkg = await this.resolveFrameCraftPackage(
+              owner,
+              packageId,
+              signal,
+            );
+            assertCurrent();
+            templateSnapshot = { ...templateSnapshot, schema: pkg.schema };
+          }
+          const timing = panoramaTiming(
+            templateSnapshot.schema?.panorama_sequence,
+            scenes.length,
+            c,
+          );
           const generated = await this.remote(
             "framecraft-copy",
             {
               billingContext,
               property: scriptProperty,
-              copyPlan: templateSnapshot?.schema?.copy_plan || {},
+              copyPlan: timedCopyPlan(
+                templateSnapshot.schema?.copy_plan || {},
+                timing,
+              ),
               openingText,
               forReview: true,
             },
@@ -3415,6 +3442,11 @@ class PanoramaWorkflow {
     if (action === "remove") {
       return framecraftPackages.removePackage(dir, input.id);
     }
+    if (action === "panorama-sequence") {
+      const pkg = await this.resolveFrameCraftPackage(owner, input.packageId);
+      assertCurrent();
+      return pkg.schema?.panorama_sequence ?? null;
+    }
     if (action === "canvas") {
       const pkg = await this.resolveFrameCraftPackage(owner, input.packageId);
       assertCurrent();
@@ -3587,6 +3619,7 @@ class PanoramaWorkflow {
       const controller = new AbortController();
       this.previews.add(controller);
       try {
+        if (scenes.length) payload.complete_panorama_shots = true;
         const runId = crypto.randomUUID();
         if (action === "preview") {
           const outDir = path.join(dir, "framecraft", "previews", runId);

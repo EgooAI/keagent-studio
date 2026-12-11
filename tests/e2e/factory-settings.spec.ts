@@ -2806,23 +2806,18 @@ test("短视频带看统一核对可独立保存两行封面标题", async ({ pa
   await expect(title).toHaveValue("崇文门西大街");
 });
 
-test("竖版短视频使用每秒 25% 的平移速度并保留模板语速", async ({ page }) => {
-  await fixture(page);
-  await openConfig(page);
-  await selectTemplates(page, ["短视频带看 · 1.1.0"]);
+test("竖版成套模板提交时沿用模板运镜和语速", async ({ page }) => {
+  await openCopyReviewConfig(page);
   await submitReview(page);
   const input = await submission(page);
-  expect(input.pairs[0].renderOverrides).toEqual({ speed: 25 });
-  await expect(page.getByText("1.1x 语速 · 每画面约 4 秒")).toBeVisible();
+  expect(input.pairs[0].templateId).toBe("fc-copy-review");
+  expect(input.pairs[0].renderOverrides?.speed).toBeUndefined();
+  expect(input.pairs[0].renderOverrides?.rate).toBeUndefined();
   const row = await page.evaluate(
     () => (window as any).factorySettingsTest.rows[0],
   );
-  expect(row.draft.config).toMatchObject({
-    speed: 25,
-    rate: 1.1,
-    maxSweep: 180,
-  });
-  expect(row.draft.templateSnapshot.production.config.speed).toBe(36);
+  const { speed, rate } = row.draft.templateSnapshot.production.config;
+  expect(row.draft.config).toMatchObject({ speed, rate });
 });
 
 test("多模板同批提交只将手动配音倍率应用于经纪人开场", async ({ page }) => {
@@ -3134,6 +3129,42 @@ test("统一核对校验口播字数，离开提醒后可保存并按最新修�
     action: "confirm",
     rows: [{ id: "review-0", revision: 2 }],
   });
+});
+
+test("十张全景按模板各播四秒，审稿时提示配音留白或从头循环", async ({
+  page,
+}) => {
+  await openCopyReviewConfig(page);
+  await page.evaluate(() => {
+    const bridge = (window as any).desktop;
+    const request = bridge.request.bind(bridge);
+    bridge.request = async (method: string, input: unknown) => {
+      const result = await request(method, input);
+      if (method === "panorama.factory-create") {
+        const { draft } = (window as any).factorySettingsTest.rows[0];
+        draft.templateSnapshot.schema = {
+          panorama_sequence: { item_duration_ms: 4000 },
+        };
+        draft.config.rate = 1;
+        draft.config.pace = { baseCps: 5, targetCps: 5, speaker: "test" };
+        draft.scenes = Array.from({ length: 10 }, (_, i) => ({
+          ...draft.scenes[0],
+          id: "room-" + i,
+          room: "镜头" + (i + 1),
+        }));
+        draft.segments = [
+          { id: "narration", kind: "narration", text: "房".repeat(100) },
+        ];
+      }
+      return result;
+    };
+  });
+  await submitReview(page);
+  await expect(page.getByText(/10 镜一轮 40 秒.*最后约 20 秒/)).toBeVisible();
+  await page.getByLabel("整篇配音口播").fill("房".repeat(205));
+  await expect(
+    page.getByText(/10 镜一轮 40 秒.*从第一镜循环，播至 44 秒/),
+  ).toBeVisible();
 });
 
 test("整篇口播按任务模板的 150–200 字校验和确认制作", async ({ page }) => {

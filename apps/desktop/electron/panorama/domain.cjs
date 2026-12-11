@@ -209,6 +209,13 @@ function config(input, personalTemplates = []) {
     input.framecraftPackageId
   ) {
     c.framecraftPackageId = input.framecraftPackageId;
+    if (
+      input.framecraftParams &&
+      typeof input.framecraftParams === "object" &&
+      !Array.isArray(input.framecraftParams)
+    ) {
+      c.framecraftParams = { ...input.framecraftParams };
+    }
   }
   if (typeof input.framecraftKey === "string" && input.framecraftKey) {
     c.framecraftKey = input.framecraftKey;

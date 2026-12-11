@@ -1,4 +1,9 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  estimateBodyMs,
+  panoramaTiming,
+} from "../../electron/production/panorama-sequence.mjs";
 import { PreviewImage, PreviewVideo, thumbnailURL } from "./MediaPreview";
 import { IncidentUpload } from "./DiagnosticUpload";
 import {
@@ -34,6 +39,7 @@ import type {
   BackgroundMusicSelection,
   PanoramaScene,
   PanoramaSegment,
+  PanoramaSequenceTiming,
 } from "@keagent/shared-types";
 import { formatDate } from "./common";
 import { BuiltinMusicPicker, musicGroup, useMusicTracks } from "./MusicLibrary";
@@ -621,10 +627,39 @@ export function FactoryTaskDetail({
     (reviewRate === "auto" ? draft?.automaticNarration?.rate : reviewRate) ??
     effectiveConfig?.rate ??
     1;
-  const totalEstSeconds = estimateSpeechSeconds(
-    segments.map((s) => s.text).join(""),
-    effectiveConfig?.language,
-    estRate,
+  const packageId =
+    effectiveConfig?.framecraftPackageId ||
+    (draft?.templateSnapshot?.id?.startsWith("fc-")
+      ? draft.templateSnapshot.id
+      : undefined);
+  const savedSequence = draft?.templateSnapshot?.schema?.panorama_sequence;
+  const sequenceQuery = useQuery({
+    queryKey: ["framecraft-panorama-sequence", packageId],
+    enabled: editable && !!packageId && savedSequence === undefined,
+    queryFn: () =>
+      request<PanoramaSequenceTiming | null>("framecraft-panorama-sequence", {
+        packageId,
+      }),
+    staleTime: Infinity,
+  });
+  const timing = panoramaTiming(
+    savedSequence === undefined ? sequenceQuery.data : savedSequence,
+    scenes.length,
+    { ...effectiveConfig, rate: estRate },
+  );
+  const totalEstSeconds = timing
+    ? Math.round(totalChars / timing.charsPerSecond)
+    : estimateSpeechSeconds(
+        segments.map((s) => s.text).join(""),
+        effectiveConfig?.language,
+        estRate,
+      );
+  const voiceMs = timing
+    ? Math.round((totalChars / timing.charsPerSecond) * 1000)
+    : 0;
+  const bodyMs = timing ? estimateBodyMs(timing, voiceMs) : 0;
+  const uniformShots = timing?.durations.every(
+    (ms) => ms === timing.durations[0],
   );
 
   const reviewRows = segmentChecks.map(({ segment, check }) => ({
@@ -1012,11 +1047,14 @@ export function FactoryTaskDetail({
               <div className="factory-review-list">
                 {reviewRows.map(({ segment, index, check: segCheck }) => {
                   const scene = index >= 0 ? scenes[index] : undefined;
-                  const segSec = estimateSpeechSeconds(
-                    segment.text,
-                    effectiveConfig?.language,
-                    estRate,
-                  );
+                  const segSec =
+                    timing && segment.kind === "narration"
+                      ? totalEstSeconds
+                      : estimateSpeechSeconds(
+                          segment.text,
+                          effectiveConfig?.language,
+                          estRate,
+                        );
                   const label =
                     segment.kind === "narration"
                       ? "整篇配音口播"
@@ -1375,7 +1413,13 @@ export function FactoryTaskDetail({
                 <span>语速与运镜</span>
                 <strong>
                   {estRate}x 语速
-                  {!spatial &&
+                  {timing &&
+                    uniformShots &&
+                    ` · 每镜 ${timing.durations[0] / 1000} 秒`}
+                  {timing && !uniformShots && " · 各镜头按模板时长播放"}
+                  {!packageId &&
+                    !timing &&
+                    !spatial &&
                     effectiveConfig?.speed &&
                     ` · 每画面约 ${Math.round((100 / effectiveConfig.speed) * 10) / 10} 秒`}
                 </strong>
@@ -1384,6 +1428,18 @@ export function FactoryTaskDetail({
                 <span>预计口播时长</span>
                 <strong>约 {totalEstSeconds} 秒</strong>
               </div>
+              {timing && (
+                <div className="precheck-checklist-row">
+                  <span>后段画面</span>
+                  <strong>
+                    {scenes.length} 镜一轮 {timing.roundMs / 1000} 秒
+                    {voiceMs > timing.roundMs &&
+                      ` · 预计从第一镜循环，播至 ${bodyMs / 1000} 秒`}
+                    {Math.round((bodyMs - voiceMs) / 1000) > 0 &&
+                      ` · 最后约 ${Math.round((bodyMs - voiceMs) / 1000)} 秒${activeMusic && activeMusic.volume > 0 ? "仅配乐" : "无人声"}`}
+                  </strong>
+                </div>
+              )}
               <div className="precheck-checklist-row">
                 <span>AI 配音音量</span>
                 <strong>
@@ -1763,7 +1819,7 @@ export function FactoryTaskDetail({
                 <span>语速与运镜参数</span>
                 <strong>
                   {effectiveConfig?.rate}x 语速
-                  {!spatial && ` · ${effectiveConfig?.speed}%/秒`}
+                  {!packageId && !spatial && ` · ${effectiveConfig?.speed}%/秒`}
                 </strong>
               </div>
             </div>

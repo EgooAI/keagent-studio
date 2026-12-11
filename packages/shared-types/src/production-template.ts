@@ -49,6 +49,14 @@ export type ProductionTemplateRecipe =
       };
     };
 
+export interface PanoramaSequenceTiming {
+  item_duration_ms: number;
+  duration_param?: string | null;
+  slot_durations_ms?: (number | null)[];
+  narration_rate?: number;
+  narration_rate_param?: string | null;
+}
+
 export interface ProductionTemplateSnapshot {
   id: string;
   name: string;
@@ -56,6 +64,7 @@ export interface ProductionTemplateSnapshot {
   description: string;
   production: ProductionTemplateRecipe;
   schema?: {
+    panorama_sequence?: PanoramaSequenceTiming | null;
     copy_plan?: {
       body?: {
         fields?: { key: string; chars?: { min: number; max: number } }[];

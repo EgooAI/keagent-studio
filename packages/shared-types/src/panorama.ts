@@ -51,6 +51,7 @@ export interface PanoramaConfig {
   agentName?: string;
   agentContact?: string;
   framecraftPackageId?: string;
+  framecraftParams?: Record<string, unknown>;
   framecraftKey?: string;
   framecraftCoverImage?: string;
   framecraftCopy?: Record<string, unknown>;

@@ -595,24 +595,6 @@ function buildCoverSubtitle(property = {}) {
     .join(" · ");
 }
 
-function computeAdaptiveShotDurationMs({
-  shotCount,
-  narrationDurationSec,
-  videoMode,
-  minMs = 1800,
-  maxMs = 4000,
-}) {
-  if (
-    !(Number.isInteger(shotCount) && shotCount > 6) ||
-    !(narrationDurationSec > 0)
-  )
-    return undefined;
-  const bodyRate = videoMode === "avatar" ? 1.4 : 1.1;
-  const effectiveSec = narrationDurationSec / bodyRate;
-  const rawMs = Math.round((effectiveSec * 1000) / shotCount / 100) * 100;
-  return Math.max(minMs, Math.min(maxMs, rawMs));
-}
-
 function buildPanoramaShots(scenes, ownerDir) {
   return scenes
     .filter((scene) => scene && (!scene.kind || scene.kind === "panorama"))
@@ -633,7 +615,6 @@ function buildFrameCraftPayload({
   scenes = [],
   ownerDir,
   shots = buildPanoramaShots(scenes, ownerDir),
-  shotDurationMs,
   coverImagePath,
   openingVideoPath,
   openingCaptions = [],
@@ -680,10 +661,7 @@ function buildFrameCraftPayload({
       verified_facts: buildVerifiedFacts(property),
     },
     voice: voiceName,
-    shots:
-      shotDurationMs === undefined
-        ? shots
-        : shots.map((shot) => ({ ...shot, duration_ms: shotDurationMs })),
+    shots,
     ...(coverImagePath ? { cover_image: path.resolve(coverImagePath) } : {}),
     ...(coverFields && Object.keys(coverFields).length
       ? { cover_fields: coverFields }
@@ -831,7 +809,6 @@ async function resolveNarrationVoice(
     text: texts.join(""),
     rate: 1,
     cues,
-    durationSec: offset,
   };
 }
 
@@ -952,37 +929,9 @@ async function renderJobWithFrameCraft({
       ? path.join(jobDir, "bgm-scaled.wav")
       : undefined;
   const shots = buildPanoramaShots(job.scenes || [], ownerDir);
-  const adaptiveMs = computeAdaptiveShotDurationMs({
-    shotCount: shots.length,
-    narrationDurationSec: voiceTrack?.durationSec,
-    videoMode: job.config?.videoMode,
-  });
-  let params = job.config?.framecraftParams;
-  let shotDurationMs;
-  if (adaptiveMs !== undefined) {
-    const schema = job.templateSnapshot?.schema;
-    const durationParam = Object.entries(schema?.params || {}).find(
-      ([, spec]) => spec?.semantic === "video.render.item_duration_ms",
-    );
-    if (durationParam) {
-      const [key, spec] = durationParam;
-      if (params?.[key] === undefined) {
-        params = {
-          ...params,
-          [key]: Math.max(
-            spec.min ?? 1500,
-            Math.min(spec.max ?? 6000, adaptiveMs),
-          ),
-        };
-      }
-    } else if (schema?.copy_plan?.body?.mode !== "per_shot") {
-      shotDurationMs = adaptiveMs;
-    }
-  }
   const payload = buildFrameCraftPayload({
     property: job.property,
     shots,
-    shotDurationMs,
     coverImagePath,
     openingVideoPath,
     openingCaptions: job.config?.openingCaptions || [],
@@ -998,9 +947,12 @@ async function renderJobWithFrameCraft({
       body: bodyText || job.config?.framecraftCopy?.body || "",
     },
     inputs: job.config?.framecraftInputs,
-    params,
+    params: job.config?.framecraftParams,
     coverFields: job.config?.framecraftCoverFields,
   });
+
+  if (!previewAudio && !spatialClips?.length)
+    payload.complete_panorama_shots = true;
 
   const outVideo = path.join(jobDir, "final.mp4");
   const outCover = path.join(jobDir, "cover.jpg");
@@ -1097,7 +1049,6 @@ module.exports = {
   extractPackagePreviews,
   renderPackage,
   buildFrameCraftPayload,
-  computeAdaptiveShotDurationMs,
   buildVerifiedFacts,
   buildCoverSubtitle,
   ownedCoverFile,

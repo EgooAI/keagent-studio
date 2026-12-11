@@ -1386,7 +1386,9 @@ function StudioWizard({ owner }: { owner: string }) {
     const submittedPairs = pairs.map((pair) => {
       const cr = previewReasons.get(pairKey(pair));
       const template = pairTemplate(pair);
-      const overrides = portraitPanOverrides(template);
+      const overrides = usingFrameCraft
+        ? undefined
+        : portraitPanOverrides(template);
       const rate =
         template?.config.videoMode === "avatar" && openingClipId
           ? manualRate

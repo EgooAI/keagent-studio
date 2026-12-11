@@ -7,6 +7,11 @@ import path from "node:path";
 
 const require = createRequire(import.meta.url);
 const framecraft = require("./framecraft.cjs");
+const {
+  panoramaTiming,
+  estimateBodyMs,
+  timedCopyPlan,
+} = require("./panorama-sequence.mjs");
 const { resolveTemplateShotLimits } = require("./shot-framing.mjs");
 const framecraftPackages = require("./framecraft-packages.cjs");
 const { PanoramaWorkflow } = require("../panorama/workflow.cjs");
@@ -300,43 +305,49 @@ describe("FrameCraft desktop integration", () => {
     );
   });
 
-  it("rounds narration time per shot at the body's playback rate and clamps both ends", () => {
-    const duration = (
-      shotCount: number,
-      narrationDurationSec: number,
-      videoMode = "voiceover",
-    ) =>
-      framecraft.computeAdaptiveShotDurationMs({
-        shotCount,
-        narrationDurationSec,
-        videoMode,
-      });
-    expect(duration(6, 24)).toBeUndefined();
-    expect(duration(6.5, 24)).toBeUndefined();
-    expect(duration(10, 0)).toBeUndefined();
-    expect(duration(10, 24)).toBe(2200);
-    expect(duration(10, 28, "avatar")).toBe(2000);
-    expect(duration(16, 20)).toBe(1800);
-    expect(duration(8, 60)).toBe(4000);
+  it("fits the narration target to one pass while retaining template copy limits and whole shots on a loop", () => {
+    const plan = {
+      body: {
+        fields: [{ key: "body", chars: { min: 80, max: 150, target: 100 } }],
+      },
+    };
+    const timing = panoramaTiming(
+      { item_duration_ms: 4000, narration_rate: 1.4 },
+      10,
+      { pace: { baseCps: 5 } },
+    );
+    expect(timedCopyPlan(plan, timing).body.fields[0].chars).toEqual({
+      min: 80,
+      max: 150,
+      target: 150,
+    });
+    expect(plan.body.fields[0].chars.target).toBe(100);
+    expect(estimateBodyMs(timing, 15300)).toBe(40000);
+    expect(estimateBodyMs(timing, 40000)).toBe(40000);
+    expect(estimateBodyMs(timing, 40100)).toBe(44000);
+    const varied = panoramaTiming(
+      {
+        item_duration_ms: 4000,
+        duration_param: "seconds_ms",
+        slot_durations_ms: [2000, null],
+      },
+      3,
+      { framecraftParams: { seconds_ms: 5000 } },
+    );
+    expect(varied.durations).toEqual([2000, 5000, 2000]);
+    expect(estimateBodyMs(varied, 11200)).toBe(16000);
+    expect(timedCopyPlan(plan, varied).body.fields[0].chars.target).toBe(80);
   });
 
   it.each([
-    { count: 10, declared: true, expectedParam: 2300 },
-    { count: 10, declared: true, explicit: 3500, expectedParam: 3500 },
-    { count: 10, declared: false, expectedShotMs: 2200 },
+    { count: 10, declared: true, explicit: undefined, mode: "narration" },
+    { count: 10, declared: true, explicit: 3500 },
+    { count: 10, declared: false, mode: "narration" },
     { count: 10, declared: false, mode: "per_shot" },
-    { count: 6, declared: true },
     { count: 6, declared: false },
   ])(
-    "sets render payload timings for $count panoramas ($declared, $mode, $explicit)",
-    async ({
-      count,
-      declared,
-      explicit,
-      mode,
-      expectedParam,
-      expectedShotMs,
-    }) => {
+    "honors template timing for $count panoramas ($declared, $mode, $explicit)",
+    async ({ count, declared, explicit, mode }) => {
       const root = makeRoot();
       const file = path.join(root, "audio.wav");
       writeSilentWav(file);
@@ -378,10 +389,11 @@ describe("FrameCraft desktop integration", () => {
             },
             scenes: [
               ...Array.from({ length: count }, () => ({
-                panorama: "image.jpg",
+                panorama: path.resolve(
+                  "apps/desktop/public/media/panoramas/lebombo.jpg",
+                ),
               })),
               { kind: "photo", panorama: "photo.jpg" },
-              {},
             ],
           },
         }),
@@ -396,13 +408,12 @@ describe("FrameCraft desktop integration", () => {
         cues: [{ start: 0, end: 24, text: "看客厅" }],
       });
       expect(payload.params).toEqual(
-        expectedParam === undefined
-          ? undefined
-          : { shot_duration_ms: expectedParam },
+        explicit === undefined ? undefined : { shot_duration_ms: explicit },
       );
       expect(payload.input.shots).toHaveLength(count);
       for (const shot of payload.input.shots)
-        expect(shot.duration_ms).toBe(expectedShotMs);
+        expect(shot.duration_ms).toBeUndefined();
+      expect(payload.complete_panorama_shots).toBe(true);
     },
   );
 
