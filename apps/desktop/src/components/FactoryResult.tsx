@@ -584,7 +584,11 @@ export function FactoryTaskDetail({
   // 2) 严格配音与分镜文案字数校验
   const segmentChecks = segments.map((segment) => ({
     segment,
-    check: checkSegmentLength(segment, effectiveConfig?.language),
+    check: checkSegmentLength(
+      segment,
+      effectiveConfig?.language,
+      draft?.templateSnapshot,
+    ),
   }));
   const allSegmentsValid =
     segments.length > 0 && segmentChecks.every((item) => item.check.valid);
@@ -623,13 +627,14 @@ export function FactoryTaskDetail({
     estRate,
   );
 
-  const reviewRows: { segment: PanoramaSegment; index: number }[] =
-    segments.length === 1 && segments[0].kind === "narration"
-      ? [{ segment: segments[0], index: -1 }]
-      : segments.map((segment) => ({
-          segment,
-          index: scenes.findIndex((scene) => scene.id === segment.sceneId),
-        }));
+  const reviewRows = segmentChecks.map(({ segment, check }) => ({
+    segment,
+    check,
+    index:
+      segment.kind === "narration"
+        ? -1
+        : scenes.findIndex((scene) => scene.id === segment.sceneId),
+  }));
   const { activeIndex, steps: theaterSteps } = renderTimelineState(row);
 
   const batchStrip = batchRows && batchRows.length > 1 && onSelectTask && (
@@ -1005,12 +1010,8 @@ export function FactoryTaskDetail({
               </div>
 
               <div className="factory-review-list">
-                {reviewRows.map(({ segment, index }) => {
+                {reviewRows.map(({ segment, index, check: segCheck }) => {
                   const scene = index >= 0 ? scenes[index] : undefined;
-                  const segCheck = checkSegmentLength(
-                    segment,
-                    effectiveConfig?.language,
-                  );
                   const segSec = estimateSpeechSeconds(
                     segment.text,
                     effectiveConfig?.language,
@@ -1043,7 +1044,9 @@ export function FactoryTaskDetail({
                           <Input.TextArea
                             aria-label={label}
                             autoSize={{ minRows: 3, maxRows: 7 }}
-                            maxLength={2000}
+                            maxLength={
+                              segment.kind === "narration" ? undefined : 2000
+                            }
                             status={!segCheck.valid ? "error" : undefined}
                             disabled={busy || regenerating}
                             value={segment.text}

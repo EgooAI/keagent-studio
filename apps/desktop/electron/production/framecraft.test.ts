@@ -624,6 +624,44 @@ describe("FrameCraft desktop integration", () => {
     );
   });
 
+  it("retains a narration that still needs editing after the server rewrite and blocks approval", async () => {
+    const { workflow, state, call, input, remote, copy } = cloudQueueFixture(
+      false,
+      true,
+    );
+    const { propertyId } = input.pairs[0];
+    const stations = state.imports[propertyId].scenes;
+    const extra = { ...stations[0], id: randomUUID(), room: "书房" };
+    stations.push(extra);
+    input.sceneIdsByProperty[propertyId].push(extra.id + ":front", extra.id + ":right");
+    const reviewCopy = { ...copy, body: "房".repeat(121) };
+    workflow.remote = async (op: string, payload: any) => {
+      if (op !== "framecraft-copy") return remote(op, payload);
+      expect(payload.forReview).toBe(true);
+      return { reviewCopy };
+    };
+    expect((await call("factory-create", input)).issues).toEqual([]);
+    const [item] = state.production.items;
+    expect(item.scenes).toHaveLength(8);
+    item.templateSnapshot.schema.copy_plan.body.fields = [
+      { key: "body", chars: { min: 80, target: 100, max: 120 } },
+    ];
+    await workflow.queue.run(workflow.queue.scope, item, "prepare");
+    expect(item.phase, item.error).toBe("review");
+    const [draft] = state.drafts;
+    expect(draft.config.framecraftCopy).toEqual(reviewCopy);
+    expect(draft.segments[0].text).toBe(reviewCopy.body);
+    expect(
+      await call("factory-act", {
+        action: "confirm",
+        rows: [{ id: item.id, revision: draft.revision }],
+      }),
+    ).toMatchObject([
+      { ok: false, error: "配音文案须为 80–120 字，当前 121 字" },
+    ]);
+    expect(item.phase).toBe("review");
+  });
+
   it("renders the reviewed narration and cover from a queued package even after unlisting", async () => {
     const { workflow, state, dir, call, input, row, published, remote, copy } =
       cloudQueueFixture();
@@ -645,6 +683,7 @@ describe("FrameCraft desktop integration", () => {
       "framecraft-copy",
       expect.objectContaining({
         billingContext: expect.any(Object),
+        forReview: true,
         property: expect.objectContaining({ title: "示例两居" }),
         copyPlan: expect.objectContaining({ cover: expect.any(Object) }),
         openingText: "",

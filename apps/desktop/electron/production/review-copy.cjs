@@ -6,7 +6,7 @@ function isFrameCraftItem(item) {
     item?.templateSnapshot?.engine === "framecraft" ||
     Boolean(
       item?.config?.framecraftPackageId ||
-        item?.templateSnapshot?.framecraftPackageId,
+      item?.templateSnapshot?.framecraftPackageId,
     )
   );
 }
@@ -92,7 +92,10 @@ function reviewCover(draft, next, edits) {
 
 function reuseReview(workflow, owner, draft, source, next, edits) {
   const config = { ...next.config };
-  if (draft.config?.voiceVolume !== undefined && config.voiceVolume === undefined)
+  if (
+    draft.config?.voiceVolume !== undefined &&
+    config.voiceVolume === undefined
+  )
     config.voiceVolume = draft.config.voiceVolume;
   const cover = reviewCover(draft, next, edits);
   config.coverTitle = cover.title;
@@ -154,7 +157,13 @@ function reuseReview(workflow, owner, draft, source, next, edits) {
     texts === undefined ||
       (Array.isArray(texts) &&
         texts.length === draft.segments.length &&
-        texts.every((s) => typeof s === "string" && s.length <= 2000)),
+        texts.every(
+          (s, i) =>
+            typeof s === "string" &&
+            (draft.segments[i].kind === "narration"
+              ? Array.from(s).length <= 4000
+              : s.length <= 2000),
+        )),
     "核对稿段落已变化，请重新打开",
   );
   const segments = draft.segments.map((segment, i) => {

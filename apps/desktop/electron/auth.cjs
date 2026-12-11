@@ -549,6 +549,7 @@ function registerAuth(
         });
     };
     const longRequest = [
+      "/v1/panorama/framecraft-copy",
       "/v1/panorama/script-vision",
       "/v1/panorama/script-narration",
       "/v1/panorama/opening-asr",

@@ -241,36 +241,49 @@ func TestFrameCraftCopyPlan(t *testing.T) {
 	plan := object{"cover": object{"tone": "亲切", "fields": []object{field("cover_title"), field("cover_subtitle")}},
 		"opening": object{"fields": []object{}}, "body": object{"fields": []object{field("body")}},
 		"ending": object{"tone": "克制", "fields": []object{field("cta")}}}
-	prompt, keys, err := buildFrameCraftCopyInstruction(plan)
-	if err != nil || !slices.Equal(keys, []string{"cover_title", "cover_subtitle", "body", "cta"}) {
-		t.Fatal(keys, err)
+	compiled, err := buildFrameCraftCopyPlan(plan)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, part := range append(slices.Clone(keys), "亲切", "克制", "概括户型", "卖点", "4–12", "开场白", "学区", "产权", "朝向", "价格", "JSON") {
-		if !strings.Contains(prompt, part) {
+	var keys []string
+	for _, field := range compiled.fields {
+		keys = append(keys, field.Key)
+	}
+	if !slices.Equal(keys, []string{"cover_title", "cover_subtitle", "body", "cta"}) || compiled.narration.Key != "body" {
+		t.Fatal(keys)
+	}
+	for _, part := range append(slices.Clone(keys), "亲切", "克制", "概括户型", "卖点", "4–12", "开场白", "学区", "产权", "朝向", "价格") {
+		if !strings.Contains(compiled.instructions, part) {
 			t.Fatal("prompt missing", part)
 		}
 	}
 	result := object{"cover_title": "窗边采光", "cover_subtitle": "两房一厅", "body": " 接着看客厅 ", "cta": "预约看房"}
-	copy, err := parseFrameCraftCopyOutput(string(mustJSON(result)), keys)
+	parse := func(content string) (map[string]string, error) { return compiled.parseOutput(content, compiled.fields) }
+	copy, err := parse(string(mustJSON(result)))
 	if err != nil || copy["body"] != "接着看客厅" || copy["cta"] != result["cta"] {
 		t.Fatal(copy, err)
 	}
-	for _, value := range []any{" ", nil, 42, strings.Repeat("字", 3001)} {
+	for _, value := range []any{" ", nil, 42} {
 		result["body"] = value
-		if _, err = parseFrameCraftCopyOutput(string(mustJSON(result)), keys); err == nil {
+		if _, err = parse(string(mustJSON(result))); err == nil {
 			t.Fatalf("accepted invalid output value of type %T", value)
 		}
 	}
 	result["body"] = strings.Repeat("字", 3000)
-	if _, err = parseFrameCraftCopyOutput(string(mustJSON(result)), keys); err != nil {
+	if _, err = parse(string(mustJSON(result))); err != nil {
 		t.Fatal(err)
 	}
+	result["cta"] = strings.Repeat("字", 3001)
+	if _, err = parse(string(mustJSON(result))); err == nil {
+		t.Fatal("oversized non-narration field accepted")
+	}
+	result["cta"] = "预约看房"
 	result["extra"] = "unexpected"
-	if _, err = parseFrameCraftCopyOutput(string(mustJSON(result)), keys); err == nil {
+	if _, err = parse(string(mustJSON(result))); err == nil {
 		t.Fatal("extra field accepted")
 	}
 	for _, bad := range []string{"[]", `{"cover_title":"one"}`, "null", "not JSON"} {
-		if _, err = parseFrameCraftCopyOutput(bad, keys); err == nil {
+		if _, err = parse(bad); err == nil {
 			t.Fatal("malformed output accepted", bad)
 		}
 	}
@@ -278,12 +291,13 @@ func TestFrameCraftCopyPlan(t *testing.T) {
 	for i := range full {
 		full[i] = field(strconv.Itoa(i))
 	}
-	if _, _, err := buildFrameCraftCopyInstruction(object{"cover": object{"fields": full}}); err != nil {
+	if _, err := buildFrameCraftCopyPlan(object{"cover": object{"fields": full}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []object{nil, {}, {"body": 1}, {"cover": object{"fields": append(full, field("21"))}},
-		{"body": object{"fields": []object{field("a"), field("a")}}}, {"ending": object{"fields": []object{field("")}}}} {
-		if _, _, err := buildFrameCraftCopyInstruction(bad); err == nil {
+		{"body": object{"fields": []object{field("a"), field("a")}}}, {"ending": object{"fields": []object{field("")}}},
+		{"body": object{"fields": []object{{"key": "body", "chars": object{"min": 80, "target": 150, "max": 120}}}}}} {
+		if _, err := buildFrameCraftCopyPlan(bad); err == nil {
 			t.Fatal("invalid plan accepted", bad)
 		}
 	}
@@ -602,39 +616,98 @@ func TestFrameCraftCopyRoute(t *testing.T) {
 	t.Setenv("AI_ALLOWED_HOSTS", "framecraft.example")
 	t.Setenv("AI_API_KEY", "synthetic-test-key")
 	t.Setenv("AI_MODEL", "synthetic-test-model")
-	transport := &http.Transport{Protocols: new(http.Protocols)}
-	transport.Protocols.SetHTTP1(true)
-	reply := `{"body":"接着去客厅看看。"}`
-	transport.RegisterProtocol("https", commentTransport(func(r *http.Request) (*http.Response, error) {
-		var payload struct {
-			Messages []struct{ Role, Content string }
-		}
-		if r.URL.String() != "https://framecraft.example/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&payload) != nil || len(payload.Messages) != 2 {
-			return nil, errors.New("unexpected provider request")
-		}
-		var facts object
-		if json.Unmarshal([]byte(payload.Messages[1].Content), &facts) != nil || obj(facts["property"])["layout"] != "两居" || facts["openingText"] != "进门看一眼。" || len(facts) != 2 {
-			t.Error("incorrect property or opening context", facts)
-		}
-		return openCommentResponse(string(mustJSON(object{"choices": []object{{"message": object{"content": reply}}}}))), nil
-	}))
-	old := providerTransport
-	providerTransport = transport
-	t.Cleanup(func() { providerTransport = old })
-	request := []byte(`{"property":{"layout":"两居"},"openingText":"进门看一眼。","copyPlan":{"body":{"tone":"自然","fields":[{"key":"body","label":"口播","instruction":"介绍客厅","chars":{"min":5,"max":30}}]}},"billingContext":{"taskId":"fc-copy-test"}}`)
-	call := func() *httptest.ResponseRecorder {
-		return signedCreditsRequest(t, s, "POST", "/v1/panorama/framecraft-copy", request, "u1")
-	}
-	w := call()
-	var output struct{ Copy map[string]string }
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &output) != nil || output.Copy["body"] != "接着去客厅看看。" {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	if got := scalar(t, s, `SELECT count(*) FROM keagent_audit WHERE action='credit.video.draft-ai' AND actor_id='u1' AND target_id='fc-copy-test' AND metadata->>'stage'='framecraft-copy'`); got != 1 {
-		t.Fatal("billing context lost", got)
-	}
-	reply = `{"body":null}`
-	if w := call(); w.Code != 502 {
-		t.Fatal("invalid provider output", w.Code, w.Body.String())
+	bodyText := func(n int) string { return strings.Repeat("房", n-3) + "， 🏡" }
+	short := object{"min": 80, "target": 100, "max": 120}
+	long := object{"min": 150, "target": 170, "max": 200}
+	for i, tc := range []struct {
+		name, key            string
+		chars                object
+		replies              []any
+		forReview            bool
+		resultKey, wantError string
+	}{
+		{"191 chars corrected to 102", "body", short, []any{bodyText(191), bodyText(102)}, true, "copy", ""},
+		{"upper bound needs no rewrite", "body", short, []any{"  " + bodyText(120) + "  "}, true, "copy", ""},
+		{"legacy narration key and longer template", "narration", long, []any{bodyText(149), bodyText(150)}, false, "copy", ""},
+		{"range without optional target", "body", object{"min": 80, "max": 120}, []any{bodyText(149), bodyText(80)}, true, "copy", ""},
+		{"second miss returns editable draft", "body", short, []any{bodyText(191), bodyText(121)}, true, "reviewCopy", ""},
+		{"second miss rejected outside review", "body", short, []any{bodyText(191), bodyText(121)}, false, "", "当前 121 字，模板要求 80–120 字"},
+		{"no bounds declared", "body", nil, []any{"接着去客厅看看。"}, false, "copy", ""},
+		{"invalid provider output", "body", short, []any{nil}, false, "", "AI 返回的文案为空或过长"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			transport := &http.Transport{Protocols: new(http.Protocols)}
+			transport.Protocols.SetHTTP1(true)
+			transport.RegisterProtocol("https", commentTransport(func(r *http.Request) (*http.Response, error) {
+				var payload struct {
+					Messages []struct{ Role, Content string }
+				}
+				if calls >= len(tc.replies) || r.URL.String() != "https://framecraft.example/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&payload) != nil || len(payload.Messages) != 2 {
+					return nil, errors.New("unexpected provider request")
+				}
+				prompt := payload.Messages[0].Content
+				if target, ok := tc.chars["target"].(int); ok && !strings.Contains(prompt, "目标约 "+strconv.Itoa(target)+" 字") {
+					t.Error("missing template target")
+				}
+				var facts object
+				if json.Unmarshal([]byte(payload.Messages[1].Content), &facts) != nil || obj(facts["property"])["layout"] != "两居" || facts["openingText"] != "进门看一眼。" {
+					t.Error("incorrect property or opening context", facts)
+				}
+				reply := object{tc.key: tc.replies[calls]}
+				if calls == 0 {
+					if len(facts) != 2 {
+						t.Error("unexpected initial input", facts)
+					}
+					reply["cover_title"] = "敞亮两居"
+				} else if len(facts) != 3 || facts["previousNarration"] != tc.replies[0] || !strings.Contains(prompt, "只修订") || !strings.Contains(prompt, string(mustJSON([]string{tc.key}))) {
+					t.Error("revision should request only the spoken field and include its first draft")
+				}
+				calls++
+				return openCommentResponse(string(mustJSON(object{"choices": []object{{"message": object{"content": string(mustJSON(reply))}}}}))), nil
+			}))
+			old := providerTransport
+			providerTransport = transport
+			t.Cleanup(func() { providerTransport = old })
+			taskID := "fc-copy-test-" + strconv.Itoa(i)
+			request := object{
+				"property":       object{"layout": "两居"},
+				"openingText":    "进门看一眼。",
+				"forReview":      tc.forReview,
+				"billingContext": object{"taskId": taskID},
+				"copyPlan": object{
+					"cover": object{"fields": []object{{"key": "cover_title"}}},
+					"body": object{
+						"tone":          "自然",
+						"direct_inputs": []string{"input.shots", "input.voice"},
+						"fields":        []object{{"key": tc.key, "label": "口播", "instruction": "介绍客厅", "chars": tc.chars}},
+					},
+				},
+			}
+			w := signedCreditsRequest(t, s, "POST", "/v1/panorama/framecraft-copy", mustJSON(request), "u1")
+			if calls != len(tc.replies) {
+				t.Fatalf("provider calls = %d; response %s", calls, w.Body.String())
+			}
+			if got := scalar(t, s, `SELECT count(*) FROM keagent_audit WHERE action='credit.video.draft-ai' AND actor_id='u1' AND target_id=$1 AND metadata->>'stage'='framecraft-copy'`, taskID); got != 1 {
+				t.Fatal("expected one draft operation including the rewrite", got)
+			}
+			if got := scalar(t, s, `SELECT count(*) FROM keagent_provider_usage WHERE owner_id='u1' AND task_id=$1 AND operation='framecraft_copy'`, taskID); got != int64(calls) {
+				t.Fatal("expected one usage record per model call", got)
+			}
+			if tc.wantError != "" {
+				if w.Code != 502 || !strings.Contains(w.Body.String(), tc.wantError) {
+					t.Fatal(w.Code, w.Body.String())
+				}
+				return
+			}
+			var output map[string]map[string]string
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &output) != nil || len(output) != 1 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			got := output[tc.resultKey]
+			if got[tc.key] != strings.TrimSpace(tc.replies[len(tc.replies)-1].(string)) || got["cover_title"] != "敞亮两居" {
+				t.Fatal("unexpected narration or changed cover", got)
+			}
+		})
 	}
 }

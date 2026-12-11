@@ -316,7 +316,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/v1/panorama/script-vision", "/v1/voices/create", "/v1/panorama/opening-asr", "/v1/admin/ai-config/test", "/v1/admin/ai-config/verify-enable", "/v1/panorama/script-narration", "/v1/admin/music/upload", "/v1/admin/framecraft/upload", "/v1/admin/framecraft/compose":
+	case "/v1/panorama/script-vision", "/v1/panorama/framecraft-copy", "/v1/voices/create", "/v1/panorama/opening-asr", "/v1/admin/ai-config/test", "/v1/admin/ai-config/verify-enable", "/v1/panorama/script-narration", "/v1/admin/music/upload", "/v1/admin/framecraft/upload", "/v1/admin/framecraft/compose":
 		controller := http.NewResponseController(w)
 		_ = controller.SetReadDeadline(time.Now().Add(2 * time.Minute))
 		_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Minute))

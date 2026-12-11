@@ -1776,7 +1776,12 @@ class ProductionQueue {
       if (item.approvedRevision === revision && item.phase !== "review") return;
       ensure(item.phase === "review", "任务已离开待审核状态");
       const draft = this.workflow.draft(owner, item.draftId, revision);
-      validateSegments(draft.segments, draft.segments, draft.config.language);
+      validateSegments(
+        draft.segments,
+        draft.segments,
+        draft.config.language,
+        draft.templateSnapshot,
+      );
       await this.workflow.preflight(draft, owner, true, checks);
       assertCurrent();
       if (item.approvedRevision === revision && item.phase !== "review") return;

@@ -73,9 +73,11 @@ const hash = (value) =>
 function ensure(condition, message) {
   if (!condition) throw new Error(message);
 }
-function text(value, label, max = 1000) {
+function text(value, label, max = 1000, countCharacters = false) {
   ensure(
-    typeof value === "string" && value.trim() && value.length <= max,
+    typeof value === "string" &&
+      value.trim() &&
+      (countCharacters ? Array.from(value.trim()).length : value.length) <= max,
     `${label}不能为空，且不能超过 ${max} 字`,
   );
   ensure(
@@ -202,7 +204,10 @@ function config(input, personalTemplates = []) {
     ensure(["panorama", "spatial"].includes(input.cameraMode), "镜头模式无效");
     c.cameraMode = input.cameraMode;
   }
-  if (typeof input.framecraftPackageId === "string" && input.framecraftPackageId) {
+  if (
+    typeof input.framecraftPackageId === "string" &&
+    input.framecraftPackageId
+  ) {
     c.framecraftPackageId = input.framecraftPackageId;
   }
   if (typeof input.framecraftKey === "string" && input.framecraftKey) {
@@ -406,17 +411,35 @@ function segments(property, scenes, c) {
     },
   ];
 }
-function validateSegments(input, expected, language) {
+function validateSegments(
+  input,
+  expected,
+  language,
+  snapshot,
+  { forReview = false } = {},
+) {
   ensure(
     Array.isArray(input) && input.length === expected.length,
     "文案段落数量已变化，请重新生成",
   );
   return expected.map((s, i) => {
     ensure(input[i].id === s.id, "文案与空间不匹配");
-    const segment = { ...s, text: text(input[i].text, "分段文案", 2000) };
-    const length = narrationLength(segment, language);
-    if (length)
-      ensure(length.valid, `配音文案须为 80–120 字，当前 ${length.count} 字`);
+    const isNarration = s.kind === "narration";
+    const segment = {
+      ...s,
+      text: text(
+        input[i].text,
+        "分段文案",
+        isNarration ? 4000 : 2000,
+        isNarration,
+      ),
+    };
+    const length = narrationLength(segment, language, snapshot);
+    if (length && !forReview)
+      ensure(
+        length.valid,
+        `配音文案须为 ${length.min}–${length.max} 字，当前 ${length.count} 字`,
+      );
     return segment;
   });
 }

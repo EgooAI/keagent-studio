@@ -1558,7 +1558,7 @@ function StudioWizard({ owner }: { owner: string }) {
         };
       });
       await refresh();
-      void message.success("已重新生成符合字数规范的新文案");
+      void message.success("文案已更新，请核对后开始制作");
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       if (msg.includes("未知的工厂操作")) {

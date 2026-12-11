@@ -25,8 +25,6 @@ export const COVER_LIMITS = {
 } as const;
 
 export const SCRIPT_LIMITS = {
-  zhNarrationMin: 80,
-  zhNarrationMax: 120,
   zhSegmentMin: 8,
   zhSegmentMax: 80,
   enNarrationMin: 40,
@@ -50,7 +48,7 @@ export function checkRange(
   if (optional && count === 0) {
     return { count, min, max, valid: true, message: `${label}可留空` };
   }
-  const valid = count >= min && count <= max;
+  const valid = count > 0 && count >= min && count <= max;
   const message =
     count === 0
       ? `请填写${label}（${min}–${max} 字）`
@@ -172,13 +170,14 @@ export function checkStandardTitle(title: string): CharCheck {
 export function checkSegmentLength(
   segment: PanoramaSegment,
   language: PanoramaConfig["language"] = "zh-CN",
+  snapshot?: Parameters<typeof narrationLength>[2],
 ): CharCheck {
-  const backendCheck = narrationLength(segment, language);
+  const backendCheck = narrationLength(segment, language, snapshot);
   if (backendCheck) {
     return checkRange(
       segment.text,
-      SCRIPT_LIMITS.zhNarrationMin,
-      SCRIPT_LIMITS.zhNarrationMax,
+      backendCheck.min,
+      backendCheck.max,
       "整篇口播文案",
       false,
     );

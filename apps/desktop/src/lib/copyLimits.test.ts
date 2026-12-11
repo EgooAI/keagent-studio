@@ -14,6 +14,44 @@ import {
 } from "./copyLimits";
 
 describe("copyLimits", () => {
+  it("uses the saved template range for narration in review and production", () => {
+    const { validateSegments } = require("../../electron/panorama/domain.cjs");
+    const snapshot = {
+      schema: {
+        copy_plan: {
+          body: { fields: [{ key: "body", chars: { min: 150, max: 200 } }] },
+        },
+      },
+    };
+    const segment = {
+      id: "narration",
+      kind: "narration" as const,
+      sceneId: "s1",
+      text: "",
+    };
+    for (const count of [149, 150, 170, 200, 201]) {
+      segment.text = "房".repeat(count - 1) + "🏡";
+      const valid = count >= 150 && count <= 200;
+      expect(checkSegmentLength(segment, "zh-CN", snapshot)).toMatchObject({
+        min: 150,
+        max: 200,
+        count,
+        valid,
+      });
+      const validate = () =>
+        validateSegments([segment], [segment], "zh-CN", snapshot);
+      if (valid) expect(validate()).toEqual([segment]);
+      else {
+        expect(validate).toThrow(`配音文案须为 150–200 字，当前 ${count} 字`);
+        expect(
+          validateSegments([segment], [segment], "zh-CN", snapshot, {
+            forReview: true,
+          }),
+        ).toEqual([segment]);
+      }
+    }
+  });
+
   it("validates and splits all three listing-frame cover lines", () => {
     expect(checkListingLine1("一").valid).toBe(false);
     expect(checkListingLine1("云康园小区").valid).toBe(true);

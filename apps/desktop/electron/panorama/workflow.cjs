@@ -2092,6 +2092,7 @@ class PanoramaWorkflow {
         input.segments,
         draft.segments,
         c.language,
+        draft.templateSnapshot,
       );
       draft.scenes = scenes;
       draft.coverReason = coverReason;
@@ -2129,6 +2130,7 @@ class PanoramaWorkflow {
         draft.segments,
         draft.segments,
         draft.config.language,
+        draft.templateSnapshot,
       );
       await this.preflight(draft, owner, false, undefined, maxConcurrent);
       this.draft(owner, input.id, input.revision);
@@ -2443,16 +2445,18 @@ class PanoramaWorkflow {
       if (isFrameCraft) {
         let copy = c.framecraftCopy;
         if (preparing && !property.sample) {
-          ({ copy } = await this.remote(
+          const generated = await this.remote(
             "framecraft-copy",
             {
               billingContext,
               property: scriptProperty,
               copyPlan: templateSnapshot?.schema?.copy_plan || {},
               openingText,
+              forReview: true,
             },
             AbortSignal.any([signal, AbortSignal.timeout(310000)]),
-          ));
+          );
+          copy = generated.copy ?? generated.reviewCopy;
         } else if (property.sample) {
           const sampleBody = `一起看看${Array.from(property.title).slice(0, 16).join("")}的实景画面。跟随镜头在几个空间之间走一圈，留意房间的布局和彼此连接的位置。你可以暂停画面，仔细看看窗户的位置、家具的摆放，以及从一个空间走到另一个空间的路线。`;
           copy = {
@@ -2473,6 +2477,8 @@ class PanoramaWorkflow {
           [{ ...expected[0], text: bodyText }],
           expected,
           c.language,
+          templateSnapshot,
+          { forReview: preparing },
         );
         if (String(copy?.cover_title || "").trim())
           c.coverTitle = String(copy.cover_title).trim().slice(0, 60);

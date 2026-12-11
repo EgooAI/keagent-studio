@@ -55,6 +55,13 @@ export interface ProductionTemplateSnapshot {
   version: string;
   description: string;
   production: ProductionTemplateRecipe;
+  schema?: {
+    copy_plan?: {
+      body?: {
+        fields?: { key: string; chars?: { min: number; max: number } }[];
+      };
+    };
+  };
   parts?: TemplateBundle["parts"];
   cover?: CoverTemplate;
 }

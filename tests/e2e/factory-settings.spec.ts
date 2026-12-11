@@ -3075,12 +3075,32 @@ test("更换文案模板可保留口播，再次换模板可确认重写", async
   await expect(script).toHaveValue("这是按新模板重写的口播。");
 });
 
+async function openCopyReviewConfig(page: Page) {
+  await fixture(page, false, false, true);
+  await page.addInitScript(() =>
+    sessionStorage.setItem(
+      "fixture-framecraft-packages",
+      JSON.stringify([
+        {
+          id: "fc-copy-review",
+          kind: "pack",
+          name: "实景带看",
+          version: "1.0.0",
+          schema: {
+            parts: { cover: "cover.yaml" },
+            cover_source: { mode: "timeline_frame" },
+          },
+        },
+      ]),
+    ),
+  );
+  await openConfig(page);
+}
+
 test("统一核对校验口播字数，离开提醒后可保存并按最新修订开始渲染", async ({
   page,
 }) => {
-  await fixture(page);
-  await openConfig(page);
-  await selectTemplates(page, ["短视频带看 · 1.1.0"]);
+  await openCopyReviewConfig(page);
   await submitReview(page);
   await expect(page.getByRole("slider", { name: "后段配音语速" })).toHaveCount(
     0,
@@ -3107,13 +3127,58 @@ test("统一核对校验口播字数，离开提醒后可保存并按最新修�
   ).toBeVisible();
   const state = await page.evaluate(() => (window as any).factorySettingsTest);
   expect(state.rows[0].draft.segments[0].text).toBe(edited);
-  expect(state.rows[0].draft.config).toMatchObject({ speed: 25, rate: 1.1 });
+  expect(state.rows[0].draft.config).toMatchObject({ speed: 4, rate: 1 });
   expect(
     state.calls.find((c: any) => c.method === "panorama.factory-act").input,
   ).toMatchObject({
     action: "confirm",
     rows: [{ id: "review-0", revision: 2 }],
   });
+});
+
+test("整篇口播按任务模板的 150–200 字校验和确认制作", async ({ page }) => {
+  await openCopyReviewConfig(page);
+  await page.evaluate(() => {
+    const bridge = (window as any).desktop;
+    const request = bridge.request.bind(bridge);
+    bridge.request = async (method: string, input: unknown) => {
+      const result = await request(method, input);
+      if (method !== "panorama.factory-create") return result;
+      const r = (window as any).factorySettingsTest.rows[0];
+      r.draft.templateSnapshot = {
+        ...r.draft.templateSnapshot,
+        schema: {
+          copy_plan: {
+            body: { fields: [{ key: "body", chars: { min: 150, max: 200 } }] },
+          },
+        },
+      };
+      r.draft.segments = [
+        {
+          id: "narration",
+          kind: "narration",
+          sceneId: "room-1",
+          text: "房".repeat(149),
+        },
+      ];
+      return result;
+    };
+  });
+  await submitReview(page);
+  const script = page.getByLabel("整篇配音口播");
+  const confirm = page.getByRole("button", { name: /确认无误，开始制作/ });
+  await expect(
+    page.getByText("149 / 150–200 字", { exact: true }),
+  ).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await script.fill("房".repeat(170));
+  await expect(
+    page.getByText("170 / 150–200 字", { exact: true }),
+  ).toBeVisible();
+  await confirm.click();
+  await expect(
+    page.getByRole("region", { name: "视频制作进度" }),
+  ).toBeVisible();
 });
 
 test("统一核对从整篇口播逐镜拖动、切换、取消并保存运镜", async ({ page }) => {

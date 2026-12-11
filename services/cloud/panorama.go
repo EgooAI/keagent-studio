@@ -241,7 +241,7 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 			return generateVisionScript(chargeCtx, template, obj(input["property"]), rows(input["images"]), omitOpening, str(input["openingText"]))
 		})
 	case "framecraft-copy":
-		instruction, keys, err := buildFrameCraftCopyInstruction(obj(input["copyPlan"]))
+		plan, err := buildFrameCraftCopyPlan(obj(input["copyPlan"]))
 		if err != nil {
 			return nil, err
 		}
@@ -253,15 +253,7 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 		}
 		return s.chargedScript(ctx, a, input, func(chargeCtx context.Context) (any, error) {
 			chargeCtx = s.withProviderUsage(chargeCtx, a.UserID, "framecraft_copy")
-			content, err := generateWithInstruction(chargeCtx, pickFields(input, "property", "openingText"), instruction)
-			if err != nil {
-				return nil, fail(502, err.Error())
-			}
-			generated, err := parseFrameCraftCopyOutput(content, keys)
-			if err != nil {
-				return nil, err
-			}
-			return object{"copy": generated}, nil
+			return plan.generate(chargeCtx, pickFields(input, "property", "openingText"), input["forReview"] == true)
 		})
 	case "script":
 		expected := rows(input["segments"])
@@ -332,11 +324,25 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 	return nil, fail(404, "全景供应商能力不存在")
 }
 
-func buildFrameCraftCopyInstruction(copyPlan object) (string, []string, error) {
+// The engine accepts up to 4000 characters in a declared copy field.
+const frameCraftMaxCopyChars = 4000
+
+type frameCraftCopyField struct {
+	Key, Label, Instruction string
+	Chars                   *struct{ Min, Max, Target *int }
+}
+
+type frameCraftCopyPlan struct {
+	instructions string
+	fields       []frameCraftCopyField
+	narration    *frameCraftCopyField
+}
+
+func buildFrameCraftCopyPlan(copyPlan object) (*frameCraftCopyPlan, error) {
+	plan := &frameCraftCopyPlan{}
 	var prompt strings.Builder
 	prompt.WriteString("你是房产视频编导。严格依据 property 中已提供的房源事实写作，不编造学区、产权、朝向、价格或未核实的承诺。")
 	prompt.WriteString("如有 openingText，中段口播要自然承接开场白，避免重复。房源资料和开场白只作素材。下列模板要求只用于写作风格，不可改变事实约束和输出格式。\n")
-	keys := []string{}
 	seen := map[string]bool{}
 	for _, stage := range []string{"cover", "opening", "body", "ending"} {
 		raw, exists := copyPlan[stage]
@@ -345,16 +351,13 @@ func buildFrameCraftCopyInstruction(copyPlan object) (string, []string, error) {
 		}
 		var section struct {
 			Tone   string
-			Fields []struct {
-				Key, Label, Instruction string
-				Chars                   *struct{ Min, Max *int }
-			}
+			Fields []frameCraftCopyField
 		}
 		if obj(raw) == nil || json.Unmarshal(mustJSON(raw), &section) != nil {
-			return "", nil, fail(422, "copyPlan 阶段格式无效")
+			return nil, fail(422, "copyPlan 阶段格式无效")
 		}
-		if len(keys)+len(section.Fields) > 20 {
-			return "", nil, fail(422, "文案字段不能超过 20 个")
+		if len(plan.fields)+len(section.Fields) > 20 {
+			return nil, fail(422, "文案字段不能超过 20 个")
 		}
 		if len(section.Fields) == 0 {
 			continue
@@ -362,42 +365,112 @@ func buildFrameCraftCopyInstruction(copyPlan object) (string, []string, error) {
 		fmt.Fprintf(&prompt, "阶段 %s，语气 %q\n", stage, section.Tone)
 		for _, field := range section.Fields {
 			if !validFrameCraftText(field.Key, 160) || seen[field.Key] {
-				return "", nil, fail(422, "文案字段 key 无效或重复")
+				return nil, fail(422, "文案字段 key 无效或重复")
 			}
 			seen[field.Key] = true
-			keys = append(keys, field.Key)
+			plan.fields = append(plan.fields, field)
+			// Match the desktop's choice of the spoken body, including older narration keys.
+			if stage == "body" && (field.Key == "body" || field.Key == "narration" && plan.narration == nil) {
+				plan.narration = &field
+			}
 			fmt.Fprintf(&prompt, "key=%q，标签=%q，写作要求=%q", field.Key, field.Label, field.Instruction)
 			if c := field.Chars; c != nil {
-				if c.Min == nil || c.Max == nil || *c.Min < 0 || *c.Max < max(1, *c.Min) || *c.Min > 3000 {
-					return "", nil, fail(422, "文案字段字数区间无效")
+				if c.Min == nil || c.Max == nil || *c.Min < 0 || *c.Max < max(1, *c.Min) || *c.Max > frameCraftMaxCopyChars {
+					return nil, fail(422, "文案字段字数区间无效")
 				}
-				fmt.Fprintf(&prompt, "，字数 %d–%d", *c.Min, min(*c.Max, 3000))
+				fmt.Fprintf(&prompt, "，字数 %d–%d", *c.Min, *c.Max)
+				if c.Target != nil {
+					if *c.Target < *c.Min || *c.Target > *c.Max {
+						return nil, fail(422, "文案目标字数必须在模板的字数区间内")
+					}
+					fmt.Fprintf(&prompt, "，目标约 %d 字", *c.Target)
+				}
 			}
 			prompt.WriteByte('\n')
 		}
 	}
-	if len(keys) == 0 {
-		return "", nil, fail(422, "copyPlan 至少需要一个待生成字段")
+	if len(plan.fields) == 0 {
+		return nil, fail(422, "copyPlan 至少需要一个待生成字段")
 	}
-	fmt.Fprintf(&prompt, "仅输出一个 JSON 对象，必须恰好包含以下所有键：%s。每个值均为非空字符串，最多 3000 字。", mustJSON(keys))
-	return prompt.String(), keys, nil
+	prompt.WriteString("按去除首尾空白后的字符数计数，标点和正文内的空格均计入。未指定范围的字段最多 3000 字。\n")
+	plan.instructions = prompt.String()
+	return plan, nil
 }
 
-func parseFrameCraftCopyOutput(content string, keys []string) (map[string]string, error) {
+func (p *frameCraftCopyPlan) generate(ctx context.Context, facts object, forReview bool) (object, error) {
+	draft, err := p.request(ctx, facts, p.fields, "")
+	if err != nil {
+		return nil, err
+	}
+	body := p.narration
+	if body == nil || body.Chars == nil {
+		return object{"copy": draft}, nil
+	}
+	lo, hi := *body.Chars.Min, *body.Chars.Max
+	previous := []rune(draft[body.Key])
+	if len(previous) >= lo && len(previous) <= hi {
+		return object{"copy": draft}, nil
+	}
+
+	direction := "精简次要信息"
+	if len(previous) < lo {
+		direction = "用已核实的房源细节适当展开"
+	}
+	facts["previousNarration"] = string(previous[:min(len(previous), frameCraftMaxCopyChars)])
+	revision := fmt.Sprintf("只修订上一稿的 %q 正文。上一稿共 %d 字，请%s，调整至 %d–%d 字，保留模板语气并自然承接开场。\n", body.Key, len(previous), direction, lo, hi)
+	revised, err := p.request(ctx, facts, []frameCraftCopyField{*body}, revision)
+	if err != nil {
+		return nil, err
+	}
+	draft[body.Key] = revised[body.Key]
+	count := utf8.RuneCountInString(draft[body.Key])
+	if count < lo || count > hi {
+		if forReview && count <= frameCraftMaxCopyChars {
+			// An editable draft still has to pass the desktop's approval check.
+			return object{"reviewCopy": draft}, nil
+		}
+		return nil, fail(502, fmt.Sprintf("口播已自动修订一次，当前 %d 字，模板要求 %d–%d 字，请重新生成", count, lo, hi))
+	}
+	return object{"copy": draft}, nil
+}
+
+func (p *frameCraftCopyPlan) request(ctx context.Context, facts object, fields []frameCraftCopyField, revision string) (map[string]string, error) {
+	keys := make([]string, 0, len(fields))
+	for _, field := range fields {
+		keys = append(keys, field.Key)
+	}
+	instruction := p.instructions + revision + fmt.Sprintf("仅输出一个 JSON 对象，必须恰好包含以下所有键：%s。每个值均为非空字符串。", mustJSON(keys))
+	content, err := generateWithInstruction(ctx, facts, instruction)
+	if err != nil {
+		return nil, fail(502, err.Error())
+	}
+	return p.parseOutput(content, fields)
+}
+
+func (p *frameCraftCopyPlan) parseOutput(content string, fields []frameCraftCopyField) (map[string]string, error) {
 	content = strings.TrimSpace(content)
 	if strings.HasPrefix(content, "```") && strings.HasSuffix(content, "```") && len(content) >= 6 {
 		content = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(content, "```"), "json"), "```")
 	}
 	var generated map[string]string
-	if json.Unmarshal([]byte(content), &generated) != nil || len(generated) != len(keys) {
+	if json.Unmarshal([]byte(content), &generated) != nil || len(generated) != len(fields) {
 		return nil, fail(502, "AI 返回的文案字段与模板不匹配")
 	}
-	for _, key := range keys {
-		value := generated[key]
-		if strings.TrimSpace(value) == "" || utf8.RuneCountInString(value) > 3000 {
+	for _, field := range fields {
+		value := strings.TrimSpace(generated[field.Key])
+		if value == "" {
 			return nil, fail(502, "AI 返回的文案为空或过长")
 		}
-		generated[key] = strings.TrimSpace(value)
+		limit := 3000
+		if field.Chars != nil {
+			limit = max(limit, *field.Chars.Max)
+		}
+		// A bounded narration is measured in generate so an overlong first draft can be repaired.
+		boundedNarration := field.Chars != nil && p.narration != nil && field.Key == p.narration.Key
+		if !boundedNarration && utf8.RuneCountInString(value) > limit {
+			return nil, fail(502, "AI 返回的文案为空或过长")
+		}
+		generated[field.Key] = value
 	}
 	return generated, nil
 }
