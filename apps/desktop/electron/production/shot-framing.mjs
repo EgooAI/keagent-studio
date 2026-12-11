@@ -5,6 +5,7 @@ export const HARD_MAX_SHOTS = 64;
 export function resolveTemplateShotLimits(templateOrSchema) {
   const cameraMode =
     templateOrSchema?.cameraMode ||
+    templateOrSchema?.config?.cameraMode ||
     templateOrSchema?.production?.config?.cameraMode;
   if (
     cameraMode === "spatial" ||
@@ -18,7 +19,16 @@ export function resolveTemplateShotLimits(templateOrSchema) {
 
   const schema =
     templateOrSchema?.schema ??
-    (templateOrSchema?.inputs ? templateOrSchema : null);
+    templateOrSchema;
+  const recommended = schema?.recommended_items;
+  if (Number.isInteger(recommended) && recommended >= 1 && recommended <= HARD_MAX_SHOTS) {
+    const bounds = schema.selection_bounds;
+    const minShots = Math.max(1, bounds?.min_items ?? Math.min(DEFAULT_MIN_SHOTS, recommended));
+    const maxShots = bounds?.max_items ?? Math.max(DEFAULT_MAX_SHOTS, minShots, recommended);
+    if (minShots <= recommended && recommended <= maxShots && maxShots <= HARD_MAX_SHOTS) {
+      return { minShots, maxShots, fixed: minShots === maxShots, recommendedShots: recommended };
+    }
+  }
   const specs = Object.values(
     (typeof schema === "object" && schema?.inputs) || {},
   );

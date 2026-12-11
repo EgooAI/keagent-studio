@@ -177,6 +177,12 @@ describe("FrameCraft desktop integration", () => {
     const flexible = { minShots: 6, maxShots: 16, fixed: false };
     const six = { minShots: 6, maxShots: 6, fixed: true };
     expect(resolveTemplateShotLimits(null)).toEqual(flexible);
+    expect(resolveTemplateShotLimits({
+      ...vrList(1, 16), recommended_items: 3, selection_bounds: { min_items: 2, max_items: 5 },
+    })).toEqual({ minShots: 2, maxShots: 5, fixed: false, recommendedShots: 3 });
+    expect(resolveTemplateShotLimits({ recommended_items: 20 })).toEqual({
+      minShots: 6, maxShots: 20, fixed: false, recommendedShots: 20,
+    });
     expect(resolveTemplateShotLimits({ engine: "framecraft" })).toEqual(
       flexible,
     );

@@ -138,7 +138,8 @@ async function resolvePackage(ownerDir, id, signal) {
   const all = await listPackages(ownerDir, signal);
   const found = all.find((item) => item.id === id || item.key === id);
   domain.ensure(found, "找不到对应的 FrameCraft 模板包，请重新导入");
-  if (!found.builtin && found.schema?.panorama_sequence === undefined) {
+  if (!found.builtin && (found.schema?.panorama_sequence === undefined ||
+      found.schema?.recommended_items === undefined)) {
     return {
       ...found,
       schema: await framecraft.inspectPackage(found.packagePath, { signal }),

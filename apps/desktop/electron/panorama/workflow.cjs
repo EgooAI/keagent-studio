@@ -3447,6 +3447,16 @@ class PanoramaWorkflow {
       assertCurrent();
       return pkg.schema?.panorama_sequence ?? null;
     }
+    if (action === "selection-schema") {
+      const pkg = await this.resolveFrameCraftPackage(owner, input.packageId);
+      assertCurrent();
+      const { inputs, canvas, recommended_items, selection_bounds } = pkg.schema || {};
+      return {
+        ...(inputs && { inputs }), ...(canvas && { canvas }),
+        recommended_items: recommended_items ?? null,
+        selection_bounds: selection_bounds ?? null,
+      };
+    }
     if (action === "canvas") {
       const pkg = await this.resolveFrameCraftPackage(owner, input.packageId);
       assertCurrent();

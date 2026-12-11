@@ -75,6 +75,7 @@ export interface StudioShotStepProps {
   value: Record<string, string[]>;
   minShots?: number;
   maxShots?: number;
+  recommendedShots?: number;
   disabled?: boolean;
   onChange: (value: Record<string, string[]>) => void;
 }
@@ -84,6 +85,7 @@ export function StudioShotStep({
   value,
   minShots = DEFAULT_MIN_SHOTS,
   maxShots = DEFAULT_MAX_SHOTS,
+  recommendedShots,
   disabled,
   onChange,
 }: StudioShotStepProps) {
@@ -333,6 +335,16 @@ export function StudioShotStep({
           </span>
         </div>
       </div>
+
+      {recommendedShots !== undefined && (
+        <div className="optical-shot-recommendation" role="status" aria-label="模板选图建议">
+          <strong>当前模板推荐选 {recommendedShots} 张</strong>
+          <span>
+            已选 {selected.length} 张{selected.length === recommendedShots && "，已达到推荐张数"}
+          </span>
+          {isElastic && <p>可在 {minShots}～{maxShots} 张内自由选择。多选或少选都会改变画面与配音的配合效果。</p>}
+        </div>
+      )}
 
       {properties.length > 1 && (
         <div className="wizard-batch-pills" aria-label="切换本批房源">

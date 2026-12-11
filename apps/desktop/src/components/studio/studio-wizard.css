@@ -420,6 +420,22 @@
 .optical-pod-header p {
   margin: 0;
 }
+.optical-shot-recommendation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--accent-border);
+  border-inline-start: 4px solid var(--accent);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.optical-shot-recommendation strong { font-size: 18px; }
+.optical-shot-recommendation span { font-weight: 650; }
+.optical-shot-recommendation p { margin: 0; flex-basis: 100%; }
+
 .optical-pod-actions {
   display: flex;
   align-items: center;

@@ -53,6 +53,7 @@ import {
   DEFAULT_MAX_SHOTS,
   DEFAULT_MIN_SHOTS,
   resolveTemplateShotLimits,
+  type TemplateShotLimits,
 } from "../lib/templateShotLimits";
 import { StudioConfigStep } from "./studio/StudioConfigStep";
 import {
@@ -516,35 +517,25 @@ function StudioWizard({ owner }: { owner: string }) {
   const selectedPackage = videoPackages.find(
     (pkg) => pkg.id === selectedFrameCraftId,
   );
-  // Older catalog entries have no canvas metadata. Inspect the selected package once.
-  type PackageCanvas = NonNullable<
-    FactoryFrameCraftPackage["schema"]
-  >["canvas"];
-  const legacyCanvas = useQuery({
-    queryKey: ["framecraft-canvas", owner, selectedPackage?.id],
+  type SelectionSchema = NonNullable<FactoryFrameCraftPackage["schema"]>;
+  const selectionSchemaKey = (pkg?: FactoryFrameCraftPackage) =>
+    ["framecraft-selection-schema", owner, pkg?.id, pkg?.sha256] as const;
+  const selectionSchema = useQuery({
+    queryKey: selectionSchemaKey(selectedPackage),
     queryFn: () =>
-      request<PackageCanvas | null>("framecraft-canvas", {
-        packageId: selectedPackage!.id,
-      }),
-    enabled:
-      desktop &&
-      !editingLegacyReview &&
-      !!selectedPackage &&
-      !frameCraftCanvas(selectedPackage),
+      request<SelectionSchema>("framecraft-selection-schema", { packageId: selectedPackage!.id }),
+    enabled: desktop && !editingLegacyReview && !!selectedPackage && (
+      !frameCraftCanvas(selectedPackage) ||
+      (wizardStep >= 2 && selectedPackage.schema?.recommended_items === undefined)
+    ),
     staleTime: Infinity,
     retry: false,
   });
   const framecraftPackages = videoPackages.map((pkg) => {
-    if (frameCraftCanvas(pkg)) return pkg;
-    const canvas =
-      pkg === selectedPackage
-        ? legacyCanvas.data
-        : client.getQueryData<PackageCanvas>([
-            "framecraft-canvas",
-            owner,
-            pkg.id,
-          ]);
-    return canvas ? { ...pkg, schema: { ...pkg.schema, canvas } } : pkg;
+    const inspected = pkg === selectedPackage
+      ? selectionSchema.data
+      : client.getQueryData<SelectionSchema>(selectionSchemaKey(pkg));
+    return inspected ? { ...pkg, schema: { ...pkg.schema, ...inspected } } : pkg;
   });
   const templateSource: "framecraft" | "legacy" = editingLegacyReview
     ? "legacy"
@@ -861,7 +852,7 @@ function StudioWizard({ owner }: { owner: string }) {
       previews,
     };
   });
-  const activeShotLimits = useMemo(() => {
+  const activeShotLimits = useMemo<TemplateShotLimits>(() => {
     if (usingFrameCraft) {
       if (activeFrameCraftPackage) {
         return resolveTemplateShotLimits(activeFrameCraftPackage);
@@ -883,16 +874,17 @@ function StudioWizard({ owner }: { owner: string }) {
     };
   }, [usingFrameCraft, activeFrameCraftPackage, framecraftPackages]);
 
+  const { recommendedShots } = activeShotLimits;
   const step2MinShots =
-    wizardStep === 3 || editingSetup
+    recommendedShots !== undefined || wizardStep === 3 || editingSetup
       ? activeShotLimits.minShots
       : Math.min(DEFAULT_MIN_SHOTS, activeShotLimits.minShots);
-  const step2MaxShots = usingFrameCraft
+  const step2MaxShots = usingFrameCraft && recommendedShots === undefined
     ? framecraftPackages.reduce(
         (acc, pkg) => Math.max(acc, resolveTemplateShotLimits(pkg).maxShots),
         activeShotLimits.maxShots,
       )
-    : DEFAULT_MIN_SHOTS;
+    : activeShotLimits.maxShots;
 
   const selectedPropertyCount = shotProperties.filter(
     ({ id }) => (sceneIdsByProperty[id]?.length ?? 0) >= step2MinShots,
@@ -2181,6 +2173,7 @@ function StudioWizard({ owner }: { owner: string }) {
                 value={sceneIdsByProperty}
                 minShots={step2MinShots}
                 maxShots={step2MaxShots}
+                recommendedShots={recommendedShots}
                 disabled={busy}
                 onChange={(next) => {
                   setSceneIdsByProperty(next);

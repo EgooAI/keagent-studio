@@ -1,3 +1,13 @@
+export const DEFAULT_MIN_SHOTS: number;
+export const DEFAULT_MAX_SHOTS: number;
+export const HARD_MAX_SHOTS: number;
+export type TemplateShotLimits = {
+  minShots: number;
+  maxShots: number;
+  fixed: boolean;
+  recommendedShots?: number;
+};
+export function resolveTemplateShotLimits(templateOrSchema: unknown): TemplateShotLimits;
 export type Face = "front" | "right" | "back" | "left";
 export type Ratio = "3:4" | "9:16" | "16:9";
 export type Shot = {

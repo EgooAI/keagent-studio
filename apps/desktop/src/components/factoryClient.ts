@@ -56,6 +56,8 @@ export interface FactoryFrameCraftPackage {
   schema?: {
     parts?: Record<string, string>;
     templates?: Record<string, string>;
+    recommended_items?: number | null;
+    selection_bounds?: { min_items?: number; max_items?: number } | null;
     cover_source?: {
       mode: "uploaded_image" | "timeline_frame";
       at_ms?: number;

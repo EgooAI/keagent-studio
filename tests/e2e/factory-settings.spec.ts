@@ -707,6 +707,12 @@ async function fixture(
               );
               return null;
             }
+            if (method === "panorama.framecraft-selection-schema")
+              return {
+                canvas: { width_px: 1920, height_px: 1080 },
+                recommended_items: null,
+                ...JSON.parse(sessionStorage.getItem("fixture-selection-schemas") || "{}")[input.packageId],
+              };
             if (method === "panorama.framecraft-canvas")
               return { width_px: 1920, height_px: 1080 };
             if (
@@ -1268,6 +1274,8 @@ test("新版模板目录刷新保留默认选择，草稿恢复封面底图和�
   await page.getByRole("button", { name: "刷新云端模板" }).click();
   await expect(bundle(page, "新上架视频")).toBeVisible();
   await expect(original).toHaveClass(/is-selected/);
+  // The creation URL starts a fresh draft. Reopen the studio to resume this one.
+  await page.goto("/#/studio");
   await page.reload();
   await expect(original).toHaveClass(/is-selected/);
   await expect(page.getByText("客厅底图.jpg", { exact: true })).toBeVisible();
@@ -2170,10 +2178,47 @@ async function submission(page: Page) {
   );
 }
 
-test("每个机位展示四个方向，选满六镜并按顺序提交", async ({ page }) => {
+test("选图页显示模板推荐张数，在允许范围内多选少选都可继续", async ({ page }) => {
   await fixture(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem("fixture-framecraft-packages", JSON.stringify([{
+      id: "fc-guided", name: "讲房模板", version: "1", kind: "pack",
+      schema: { canvas: { width_px: 1080, height_px: 1920 } },
+    }, { id: "fc-unguided", name: "普通讲房", kind: "pack", version: "1" }]));
+    sessionStorage.setItem("fixture-selection-schemas", JSON.stringify({
+      "fc-guided": { recommended_items: 7, selection_bounds: { min_items: 6, max_items: 8 } },
+    }));
+  });
+  await page.goto("/#/studio?propertyId=user-property");
+  const notice = page.getByRole("status", { name: "模板选图建议" });
+  await expect(notice).toContainText("当前模板推荐选 7 张");
+  await expect(notice).toContainText("可在 6～8 张内自由选择");
+  await expect(notice).toContainText("已选 0 张");
+  await expect(nextConfig(page)).toBeDisabled();
+  await selectSixViews(page);
+  await expect(notice).toContainText("已选 6 张");
+  await expect(nextConfig(page)).toBeEnabled();
+  const views = page.locator(".wizard-view-image-btn");
+  await views.nth(2).click();
+  await expect(notice).toContainText("已达到推荐张数");
+  await views.nth(3).click();
+  await expect(notice).toContainText("已选 8 张");
+  await nextConfig(page).click();
+  await bundle(page, "普通讲房").click();
+  await page.getByRole("button", { name: "上一步", exact: true }).click();
+  await expect(nextConfig(page)).toBeEnabled();
+  await expect(notice).toHaveCount(0);
+});
+
+test("每个机位展示四个方向，选满六镜并按顺序提交", async ({ page }) => {
+  await fixture(page, false, false, true);
+  await page.addInitScript(() => sessionStorage.setItem("fixture-framecraft-packages", JSON.stringify([{
+    id: "fc-standard", kind: "pack", name: "标准房源带看", version: "1.0.0",
+    schema: { cover_source: { mode: "timeline_frame" } },
+  }])));
   await page.goto("/#/studio?propertyId=user-property");
   await expect(nextConfig(page)).toBeDisabled();
+  await expect(page.getByRole("status", { name: "模板选图建议" })).toHaveCount(0);
   await selectSixViews(page);
   await page
     .locator(".wizard-film-slot.is-filled")
@@ -2181,7 +2226,7 @@ test("每个机位展示四个方向，选满六镜并按顺序提交", async ({
     .getByTitle("前移")
     .click();
   await nextConfig(page).click();
-  await selectTemplates(page, ["标准房源带看 · 1.0.0"]);
+  await expect(bundle(page, "标准房源带看")).toHaveClass(/is-selected/);
   await submitReview(page);
   expect((await submission(page)).sceneIdsByProperty["user-property"]).toEqual(
     ["1:front", "1:back", "1:left", "1:right", "2:back", "2:front"].map(
