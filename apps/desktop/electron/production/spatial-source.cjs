@@ -3,6 +3,7 @@ const fsSync = require("node:fs");
 const path = require("node:path");
 const domain = require("../panorama/domain.cjs");
 const media = require("../panorama/media.cjs");
+const { isPanorama } = require("./factory.cjs");
 const faces = ["right", "left", "up", "down", "front", "back"];
 const maxSpatialPoints = 200;
 const maxSpatialAssets = 1265; // One shared manifest budget for the model, textures and cubemap faces.
@@ -601,6 +602,7 @@ async function saveSpatialWork(
       asset: pano.asset,
       views: pano.views,
       kind: "panorama",
+      category: "panorama",
       description: "",
       room:
         work.observers.find((o) => o.index === pano.index)?.room ||
@@ -689,10 +691,11 @@ async function importProperty(
     await workflow.ensureCloudProperty(owner, property.id);
     assertCurrent();
     const restored = workflow.store(owner).imports[property.id];
-    if (restored?.scenes?.length)
+    const scenes = restored?.scenes?.filter(isPanorama);
+    if (scenes?.length)
       return {
-        count: restored.scenes.length,
-        scenes: restored.scenes,
+        count: scenes.length,
+        scenes,
         workId: restored.spatial?.workId,
       };
   }
@@ -899,6 +902,7 @@ async function importProperty(
             id: sceneID(["vr-gallery", source, pano.index, cubeFaces]),
             vrPoint: pano.index,
             kind: "panorama",
+            category: "panorama",
             room: station.room,
             description: "",
             asset: station.asset,
@@ -949,16 +953,22 @@ async function importProperty(
     const previousProperties = state.properties;
     signal.throwIfAborted();
     assertCurrent();
-    if (input.onlyIfMissing && previous?.scenes?.length)
+    const existing = previous?.scenes?.filter(isPanorama);
+    if (input.onlyIfMissing && existing?.length)
       return {
-        count: previous.scenes.length,
-        scenes: previous.scenes,
+        count: existing.length,
+        scenes: existing,
         workId: previous.spatial?.workId,
       };
     state.imports[property.id] = {
       ...previous,
       property: structuredClone(property),
-      scenes: scenes.length ? scenes : previous?.scenes || [],
+      scenes: scenes.length
+        ? [
+            ...(previous?.scenes || []).filter((scene) => !isPanorama(scene)),
+            ...scenes,
+          ]
+        : previous?.scenes || [],
       materialMode: "panorama",
       spatial: workId
         ? { workId, source }

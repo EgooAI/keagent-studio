@@ -75,6 +75,8 @@
     "library.restore": "恢复云库资产",
     "panorama.property-vr-import": "启动房源 VR 导入",
     "panorama.property-import": "导入房源素材",
+    "panorama.property-material-update": "编辑房源素材",
+    "panorama.property-material-remove": "移除房源素材",
     "panorama.music-import": "导入个人音乐",
     "panorama.music-category-change": "调整音乐合集",
     "panorama.music-rename": "重命名音乐",
@@ -299,6 +301,10 @@
     "ui.PropertiesPage.粘贴 VR 链接下载": "粘贴 VR 链接下载",
     "ui.PropertiesPage.添加 VR 全景图": "添加 VR 全景图",
     "ui.PropertiesPage.添加户型图／参考图": "添加户型图／参考图",
+    "ui.PropertiesPage.添加户型图": "添加户型图",
+    "ui.PropertiesPage.添加普通实拍图": "添加普通实拍图",
+    "ui.PropertiesPage.编辑素材信息": "编辑素材信息",
+    "ui.PropertiesPage.删除素材": "删除素材",
     "ui.PropertiesPage.制作视频": "制作视频",
     "ui.PropertiesPage.创建视频任务": "创建视频任务",
     "ui.PublishPage.重新加载预览": "重新加载预览",
@@ -723,6 +729,12 @@
     "panorama.property-import": {
       "stage": "assets"
     },
+    "panorama.property-material-update": {
+      "stage": "assets"
+    },
+    "panorama.property-material-remove": {
+      "stage": "assets"
+    },
     "panorama.music-import": {
       "stage": "assets"
     },
@@ -1076,6 +1088,10 @@
     "ui.PropertiesPage.粘贴 VR 链接下载": "assets",
     "ui.PropertiesPage.添加 VR 全景图": "assets",
     "ui.PropertiesPage.添加户型图／参考图": "assets",
+    "ui.PropertiesPage.添加户型图": "assets",
+    "ui.PropertiesPage.添加普通实拍图": "assets",
+    "ui.PropertiesPage.编辑素材信息": "assets",
+    "ui.PropertiesPage.删除素材": "assets",
     "ui.PropertiesPage.制作视频": "assets",
     "ui.PropertiesPage.创建视频任务": "assets",
     "ui.PublishPage.重新加载预览": "publish",

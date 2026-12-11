@@ -1,5 +1,6 @@
 const domain = require("../panorama/domain.cjs");
 const providers = require("../panorama/providers.cjs");
+const { isPanorama, normalizeReferenceCategory } = require("./factory.cjs");
 
 const methods = new Set(["beike-import", "source-restore"]);
 async function handle(
@@ -28,15 +29,15 @@ async function handle(
       ),
       references: (saved.references || []).map((scene) => ({
         ...scene,
+        category: normalizeReferenceCategory(scene),
         url: workflow.url(owner, `assets/${scene.asset}`),
       })),
       materialMode: "panorama",
-      scenes: saved.scenes
-        .filter((scene) => !scene.kind || scene.kind === "panorama")
-        .map((scene) => ({
-          ...scene,
-          url: workflow.url(owner, `assets/${scene.asset}`),
-        })),
+      scenes: (saved.scenes || []).filter(isPanorama).map((scene) => ({
+        ...scene,
+        category: "panorama",
+        url: workflow.url(owner, `assets/${scene.asset}`),
+      })),
     };
   }
   domain.ensure(workflow.remote, "未连接云端素材服务");
@@ -50,13 +51,14 @@ async function handle(
       const result = await workflow.remote("beike-import", input, signal);
       assertCurrent();
       const scenes = [];
-      const images = [
-        ...(result.panoramas || []).map((image) => ({
-          ...image,
-          kind: "panorama",
-        })),
-      ];
-      const referenceImages = result.referenceImages || [];
+      const images = (result.panoramas || []).map((image) => ({
+        ...image,
+        kind: "panorama",
+      }));
+      const referenceImages = (result.referenceImages || []).map((image) => ({
+        ...image,
+        kind: "reference",
+      }));
       const references = [];
       domain.ensure(
         images.length >= 1 && images.length + referenceImages.length <= 20,
@@ -66,14 +68,10 @@ async function handle(
         const bytes = await providers.downloadImage(image.url, signal);
         signal.throwIfAborted();
         assertCurrent();
-        const reference = !image.kind;
+        const reference = image.kind === "reference";
         (reference ? references : scenes).push({
-          ...(await workflow.importBytes(
-            owner,
-            bytes,
-            image.room,
-            image.kind || "reference",
-          )),
+          ...(await workflow.importBytes(owner, bytes, image.room, image.kind)),
+          category: reference ? "floorplan" : "panorama",
           description: image.description || "",
         });
       }
@@ -89,7 +87,13 @@ async function handle(
         materialMode: "panorama",
         panoramaAvailability: result.panoramaAvailability,
       };
-      state.imports[result.property.id] = saved;
+      const archived = (state.imports[result.property.id]?.scenes || []).filter(
+        (scene) => !isPanorama(scene),
+      );
+      state.imports[result.property.id] = {
+        ...saved,
+        scenes: [...archived, ...scenes],
+      };
       workflow.persist(owner);
       return saved;
     }

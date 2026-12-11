@@ -57,8 +57,56 @@ function fixture() {
   return { workflow, bytes, property };
 }
 describe("production sources", () => {
+  it("preserves reference categories and notes across a cloud manifest restore", async () => {
+    const { workflow, property, bytes } = fixture();
+    const owner = workflow.owner("a");
+    const scene = await workflow.importBytes(owner, bytes, "全景", "panorama");
+    const references = ["floorplan", "photo"].map((category) => ({
+      id: category,
+      asset: scene.asset,
+      kind: "reference",
+      room: "入口",
+      description: "已编辑",
+      category,
+    }));
+    const item = { kind: "property", id: property.id, revision: 1 };
+    const manifest = {
+      data: { scenes: [scene], references },
+      files: [
+        {
+          path: "assets/" + scene.asset,
+          hash: scene.asset.split(".")[0],
+          bytes: bytes.length,
+        },
+      ],
+    };
+    const { CloudLibrary } = require("../panorama/cloud-library.cjs");
+    const library = new CloudLibrary(
+      workflow,
+      async (route: string) => {
+        if (route === "/v1/library/list")
+          return { configured: true, items: [item] };
+        if (route === "/v1/library/get") return { revision: 1, manifest };
+        throw Error("Unexpected cloud operation " + route);
+      },
+      () => "a",
+    );
+    await library.ensureProperty("a", property.id);
+    const restored = await workflow.handle("a", "source-restore", {
+      propertyId: property.id,
+    });
+    expect(restored.references).toEqual(
+      references.map((r) => ({
+        ...r,
+        url: workflow.url(owner, "assets/" + r.asset),
+      })),
+    );
+  });
   it("keeps only panoramas and reference images in the owner's cache", async () => {
     const { workflow, property } = fixture();
+    const state = workflow.store(workflow.owner("a"));
+    const archived = { id: "old", kind: "photo", room: "旧照片" };
+    state.imports[property.id] = { property, scenes: [archived] };
     workflow.remote.mockResolvedValue({
       property,
       images: [{ url: "https://p.ljcdn.com/photo.jpg", room: "照片" }],
@@ -69,10 +117,13 @@ describe("production sources", () => {
     });
     const source = await workflow.handle("a", "beike-import", {});
     expect(source.materialMode).toBe("panorama");
+    expect(state.imports[property.id].scenes).toContain(archived);
     expect(source.scenes.map((scene: { kind: string }) => scene.kind)).toEqual([
       "panorama",
     ]);
-    expect(source.references).toHaveLength(1);
+    expect(source.references).toEqual([
+      expect.objectContaining({ kind: "reference", category: "floorplan" }),
+    ]);
     expect(providers.downloadImage).toHaveBeenCalledTimes(2);
     expect(providers.downloadImage.mock.calls[0][0]).toContain("pano.jpg");
     expect(

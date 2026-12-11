@@ -3,6 +3,30 @@ const fs = require("node:fs/promises");
 const domain = require("../panorama/domain.cjs");
 const media = require("../panorama/media.cjs");
 const providers = require("../panorama/providers.cjs");
+
+function isPanorama(scene) {
+  return !scene.kind || scene.kind === "panorama";
+}
+
+function normalizeReferenceCategory(item) {
+  if (item?.category === "floorplan" || item?.category === "photo")
+    return item.category;
+  const room = item?.room || "";
+  return /实拍|外景|小区|花园|园林|阳台|视野|外立面|环境|细节/.test(room) &&
+    !/户型|平面|floor\s*plan/i.test(room)
+    ? "photo"
+    : "floorplan";
+}
+
+function clearedRemotePanoramas(saved, panoramas) {
+  // Keep an explicitly cleared remote gallery empty until its source changes.
+  return (
+    panoramas?.length > 0 &&
+    saved?.remoteSceneIds?.length === 0 &&
+    saved.remoteFingerprint === domain.hash({ panoramas })
+  );
+}
+
 async function load(
   workflow,
   owner,
@@ -20,11 +44,11 @@ async function load(
     await workflow.ensureCloudProperty?.(owner, property.id);
   const saved = state.imports[property.id];
   const panoramas = Array.isArray(property.panoramas) ? property.panoramas : [];
-  const images = panoramas.map((url) => ({ url, kind: "panorama" }));
+  const images = clearedRemotePanoramas(saved, panoramas)
+    ? []
+    : panoramas.map((url) => ({ url, kind: "panorama" }));
   const fingerprint = domain.hash({ panoramas });
-  const savedPanoramas = (saved?.scenes || []).filter(
-    (scene) => !scene.kind || scene.kind === "panorama",
-  );
+  const savedPanoramas = (saved?.scenes || []).filter(isPanorama);
   if (
     savedPanoramas.length &&
     // A completed VR import replaces this property's gallery. Cloud image URLs
@@ -91,8 +115,8 @@ async function load(
       }
     }
     domain.ensure(
-      scenes.length + (saved?.references?.length || 0) <= 20,
-      "每套房源最多使用20张图片（含参考图）",
+      state.imports[property.id] === saved,
+      "房源素材已变更，请重试",
     );
     state.imports[property.id] = {
       ...saved,
@@ -120,8 +144,20 @@ async function scriptImages(
   config,
 ) {
   const images = [];
+  domain.ensure(scenes.length <= 20, "文案视觉模型最多支持20张出镜图片");
   const cwd = workflow.directory(owner);
-  for (const scene of [...scenes, ...references]) {
+  let selected = references;
+  if (scenes.length + references.length > 20) {
+    const plans = [];
+    const photos = [];
+    for (const reference of references) {
+      if (normalizeReferenceCategory(reference) === "floorplan")
+        plans.push(reference);
+      else photos.push(reference);
+    }
+    selected = [...plans, ...photos].slice(0, Math.max(0, 20 - scenes.length));
+  }
+  for (const scene of [...scenes, ...selected]) {
     signal.throwIfAborted();
     const asset = scene.viewAsset || scene.asset;
     domain.ensure(
@@ -146,49 +182,93 @@ async function scriptImages(
   }
   return images;
 }
+function ensureVrIdle(workflow, owner, propertyId) {
+  const phase = workflow.vrImportStatus?.(owner, propertyId)?.phase;
+  domain.ensure(
+    !["downloading", "converting", "saving"].includes(phase),
+    "该房源的 VR 全景图正在获取中，请稍后再操作素材",
+  );
+}
+
+function checkImportCapacity(saved, referenceOnly, adding) {
+  const panoramas = (saved?.scenes || []).filter(isPanorama);
+  const references = saved?.references?.length || 0;
+  if (referenceOnly) {
+    domain.ensure(
+      references + adding <= 40,
+      "每套房源最多保存40张户型图和实拍图",
+    );
+  } else {
+    const spatialPoints = panoramas.filter(
+      (scene) => scene.spatial || Number.isInteger(scene.vrPoint),
+    ).length;
+    const limit = Math.max(spatialPoints, 30);
+    domain.ensure(
+      panoramas.length + adding <= limit,
+      `每套房源最多保存${limit}张全景图`,
+    );
+  }
+  return panoramas.length + references;
+}
+
 async function importProperty(workflow, owner, property, input, assertCurrent) {
   domain.ensure(property, "房源不存在，请重新选择");
-  const kind = input.kind || "panorama";
+  const { kind = "panorama" } = input;
   domain.ensure(
-    ["panorama", "reference"].includes(kind),
-    "制作素材仅支持 VR 全景图；户型图可作为文案参考",
+    ["panorama", "floorplan", "still", "reference"].includes(kind),
+    "制作素材仅支持 VR 全景图、户型图或普通实拍图",
   );
+  let category = kind;
+  if (kind === "still") category = "photo";
+  if (kind === "reference") {
+    category = input.category === undefined ? "floorplan" : input.category;
+    domain.ensure(["floorplan", "photo"].includes(category), "素材分类无效");
+  }
+  const referenceOnly = kind !== "panorama";
+  const storedKind = referenceOnly ? "reference" : "panorama";
+  ensureVrIdle(workflow, owner, property.id);
   const files = await workflow.dialogs.open();
   assertCurrent();
+  ensureVrIdle(workflow, owner, property.id);
   const state = workflow.store(owner);
-  const saved = state.imports[property.id];
-  const previous = saved?.scenes || [];
-  const references = saved?.references || [];
-  const count =
-    previous.filter((s) => !s.kind || s.kind === "panorama").length +
-    references.length;
-  const spatialPoints = previous.filter(
-    (scene) => scene.spatial || Number.isInteger(scene.vrPoint),
-  ).length;
-  const maxImages = spatialPoints > 20 ? spatialPoints + (20 - 6) : 20;
-  domain.ensure(
-    count + files.length <= maxImages,
-    `每套房源最多保存${maxImages}张图片（含参考图）`,
+  const initial = state.imports[property.id];
+  const initialCount = checkImportCapacity(
+    initial,
+    referenceOnly,
+    files.length,
   );
+  if (!files.length) return { count: initialCount };
+  const label = { panorama: "图片", floorplan: "户型图", photo: "实拍图" }[
+    category
+  ];
+  const offset =
+    (referenceOnly ? initial?.references : initial?.scenes)?.length || 0;
   const added = [];
   for (const file of files) {
+    const name = path
+      .basename(file)
+      .replace(/\.[^.]*$/, "")
+      .trim();
     const scene = await workflow.importFile(
       owner,
       file,
-      path.basename(file, path.extname(file)).slice(0, 80) ||
-        `图片 ${previous.length + added.length + 1}`,
-      kind,
+      [...name].slice(0, 80).join("") ||
+        `${label} ${offset + added.length + 1}`,
+      storedKind,
     );
     assertCurrent();
-    added.push(scene);
+    ensureVrIdle(workflow, owner, property.id);
+    added.push({ ...scene, kind: storedKind, category });
   }
-  if (!added.length) return { count };
-  const referenceOnly = kind === "reference";
-  const all = referenceOnly ? previous : [...previous, ...added];
+  // A second material operation may finish while the files are being decoded.
+  const saved = state.imports[property.id];
+  const count = checkImportCapacity(saved, referenceOnly, added.length);
+  const previous = saved?.scenes || [];
+  const references = saved?.references || [];
   state.imports[property.id] = {
     ...saved,
     property,
-    scenes: all,
+    scenes: referenceOnly ? previous : [...previous, ...added],
     references: referenceOnly ? [...references, ...added] : references,
     materialMode: "panorama",
   };
@@ -199,8 +279,148 @@ async function importProperty(workflow, owner, property, input, assertCurrent) {
   workflow.persist(owner);
   return { count: count + added.length };
 }
+
+function propertyMaterial(workflow, owner, property, input) {
+  const propertyId = input?.propertyId;
+  const state = workflow.store(owner);
+  const saved = state.imports[propertyId];
+  domain.ensure(
+    propertyId !== "panorama-cc0-sample" &&
+      !property?.sample &&
+      !saved?.property?.sample,
+    "内置测试素材不可修改，请为真实房源管理素材",
+  );
+  ensureVrIdle(workflow, owner, propertyId);
+  const panorama = saved?.scenes?.find(
+    (s) => isPanorama(s) && s.id === input.id,
+  );
+  const item = panorama || saved?.references?.find((s) => s.id === input.id);
+  domain.ensure(input?.id && item, "未找到该房源素材");
+  return { state, saved, item, panorama };
+}
+
+function updatePropertyMaterial(
+  workflow,
+  owner,
+  property,
+  input,
+  assertCurrent,
+) {
+  assertCurrent();
+  const { state, saved, item, panorama } = propertyMaterial(
+    workflow,
+    owner,
+    property,
+    input,
+  );
+  const updated = {
+    ...item,
+    category: panorama ? "panorama" : normalizeReferenceCategory(item),
+  };
+  if (input.room !== undefined) {
+    const room = typeof input.room === "string" && input.room.trim();
+    domain.ensure(room && [...room].length <= 80, "素材名称需为 1–80 个字");
+    updated.room = room;
+  }
+  if (input.description !== undefined) {
+    domain.ensure(
+      typeof input.description === "string",
+      "素材备注不能超过 300 个字",
+    );
+    const description = input.description.trim();
+    domain.ensure([...description].length <= 300, "素材备注不能超过 300 个字");
+    updated.description = description;
+  }
+  if (input.category !== undefined) {
+    if (panorama)
+      domain.ensure(
+        input.category === "panorama",
+        "VR 全景图不可切换为其他素材分类",
+      );
+    else
+      domain.ensure(
+        ["floorplan", "photo"].includes(input.category),
+        "素材分类无效",
+      );
+    updated.category = input.category;
+  }
+  const key = panorama ? "scenes" : "references";
+  state.imports[input.propertyId] = {
+    ...saved,
+    [key]: saved[key].map((s) => (s === item ? updated : s)),
+  };
+  workflow.persist(owner);
+  return {
+    item: { ...updated, url: workflow.url(owner, "assets/" + updated.asset) },
+  };
+}
+
+function removePropertyMaterial(
+  workflow,
+  owner,
+  property,
+  input,
+  assertCurrent,
+) {
+  assertCurrent();
+  const { state, saved, panorama } = propertyMaterial(
+    workflow,
+    owner,
+    property,
+    input,
+  );
+  const next = {
+    ...saved,
+    scenes: saved.scenes || [],
+    references: saved.references || [],
+  };
+  if (panorama)
+    next.scenes = next.scenes.filter(
+      (s) => !isPanorama(s) || s.id !== input.id,
+    );
+  else next.references = next.references.filter((s) => s.id !== input.id);
+  const remaining = next.scenes.filter(isPanorama);
+  if (panorama) {
+    if (Array.isArray(saved.remoteSceneIds))
+      next.remoteSceneIds = saved.remoteSceneIds.filter(
+        (id) => id !== input.id,
+      );
+    const panoramas = (property ?? saved.property)?.panoramas;
+    if (!remaining.length && Array.isArray(panoramas) && panoramas.length) {
+      next.remoteFingerprint = domain.hash({ panoramas });
+      next.remoteSceneIds = [];
+    }
+    if (
+      saved.spatial?.workId &&
+      !remaining.some((s) => s.spatial?.workId === saved.spatial.workId)
+    )
+      next.spatial = undefined;
+    if (saved.vrGallery) {
+      const count = remaining.filter(
+        (s) => s.spatial || Number.isInteger(s.vrPoint),
+      ).length;
+      next.vrGallery =
+        remaining.length || saved.vrGallery.fragments?.length
+          ? { ...saved.vrGallery, count }
+          : undefined;
+    }
+  }
+  state.imports[input.propertyId] = next;
+  workflow.persist(owner);
+  const empty =
+    !remaining.length &&
+    !next.references.length &&
+    !next.vrGallery?.fragments?.length;
+  return { removedId: input.id, empty };
+}
+
 module.exports = {
+  isPanorama,
   load,
+  clearedRemotePanoramas,
   importProperty,
+  normalizeReferenceCategory,
+  updatePropertyMaterial,
+  removePropertyMaterial,
   scriptImages,
 };

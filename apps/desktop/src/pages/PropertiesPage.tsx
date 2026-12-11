@@ -75,7 +75,10 @@ import {
 } from "../components/PropertyForm";
 import { BeikeImportModal } from "../components/BeikeImportModal";
 import { PropertyInfoTab } from "../components/PropertyInfoTab";
-import { PropertyMaterialsTab } from "../components/PropertyMaterialsTab";
+import {
+  PropertyMaterialsTab,
+  type PropertyMaterialItem,
+} from "../components/PropertyMaterialsTab";
 import { PropertyRelatedTasks } from "../components/PropertyRelatedTasks";
 import { DeletePropertyButton } from "../components/DeletePropertyButton";
 import type { PanoramaScene } from "@keagent/shared-types";
@@ -1128,7 +1131,7 @@ function ImportModal({
   );
 }
 
-type MaterialImportKind = "panorama" | "reference";
+type MaterialImportKind = "panorama" | "floorplan" | "still";
 
 function BrowserVrStatus({ property }: { property: Property }) {
   const { data } = useQuery({
@@ -1188,7 +1191,8 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
       productionRequest<{
         scenes: PanoramaScene[];
         vrFragments?: { index: number; face: string; url: string }[];
-        references?: Pick<PanoramaScene, "id" | "url" | "room">[];
+        references?: PanoramaScene[];
+        remoteSceneIds?: string[];
       }>("source-restore", {
         propertyId,
       }),
@@ -1213,6 +1217,9 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
     }
   }, [job?.phase, propertyId, queryClient]);
   const addMaterial = async (kind: MaterialImportKind) => {
+    const prevSavedCount =
+      (material.data?.scenes.length ?? 0) +
+      (material.data?.references?.length ?? 0);
     setActiveImport(kind);
     try {
       const value = await productionRequest<{ count: number }>(
@@ -1223,7 +1230,16 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
         material.refetch(),
         queryClient.invalidateQueries({ queryKey: ["workspace"] }),
       ]);
-      if (value.count) void message.success(`已保存${value.count}张房源图片`);
+      const addedCount = Math.max(0, value.count - prevSavedCount);
+      if (addedCount > 0) {
+        const kindLabel =
+          kind === "panorama"
+            ? " VR 全景图"
+            : kind === "floorplan"
+              ? "户型图"
+              : "普通实拍图";
+        void message.success(`已添加 ${addedCount} 张${kindLabel}`);
+      }
     } catch (error) {
       void message.error(
         error instanceof Error ? error.message : "导入素材失败",
@@ -1231,6 +1247,34 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
     } finally {
       setActiveImport(null);
     }
+  };
+  const updateMaterial = async (input: {
+    id: string;
+    room: string;
+    description: string;
+    category?: "floorplan" | "photo";
+  }) => {
+    await productionRequest("property-material-update", {
+      propertyId,
+      ...input,
+    });
+    await Promise.all([
+      material.refetch(),
+      queryClient.invalidateQueries({ queryKey: ["workspace"] }),
+    ]);
+    void message.success("已更新素材信息");
+  };
+  const removeMaterial = async (item: PropertyMaterialItem) => {
+    if (!item.id) return;
+    await productionRequest("property-material-remove", {
+      propertyId,
+      id: item.id,
+    });
+    await Promise.all([
+      material.refetch(),
+      queryClient.invalidateQueries({ queryKey: ["workspace"] }),
+    ]);
+    void message.success("已删除该素材");
   };
   async function startSavedVr() {
     setActiveImport("startVr");
@@ -1264,10 +1308,50 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
       </Empty>
     );
   const tasks = data.tasks.filter((t) => t.propertyId === property.id);
-  const panoramas = material.data?.scenes.length
-    ? material.data.scenes.map((scene) => scene.url)
-    : (property.panoramas ?? []);
-  const hasPanoramas = panoramas.length > 0;
+  const canEditMaterials = Boolean(window.desktop && !property.sample);
+  const remoteCleared =
+    Array.isArray(material.data?.remoteSceneIds) &&
+    material.data.remoteSceneIds.length === 0;
+  const panoramaItems: PropertyMaterialItem[] = material.data?.scenes.length
+    ? material.data.scenes.map((scene, index) => ({
+        id: scene.id,
+        url: scene.url,
+        room: scene.room || `房源图片 ${index + 1}`,
+        description: scene.description || "",
+        category: "panorama",
+        editable: canEditMaterials && Boolean(scene.id),
+      }))
+    : remoteCleared
+      ? []
+      : (property.panoramas ?? []).map((url, index) => ({
+          url,
+          room: `房源图片 ${index + 1}`,
+          description: "",
+          category: "panorama",
+          editable: false,
+        }));
+  const allReferences = material.data?.references ?? [];
+  const floorplanItems: PropertyMaterialItem[] = allReferences
+    .filter((ref) => (ref.category ?? "floorplan") !== "photo")
+    .map((ref, index) => ({
+      id: ref.id,
+      url: ref.url,
+      room: ref.room || `户型图 ${index + 1}`,
+      description: ref.description || "",
+      category: "floorplan",
+      editable: canEditMaterials && Boolean(ref.id),
+    }));
+  const photoItems: PropertyMaterialItem[] = allReferences
+    .filter((ref) => ref.category === "photo")
+    .map((ref, index) => ({
+      id: ref.id,
+      url: ref.url,
+      room: ref.room || `实拍图 ${index + 1}`,
+      description: ref.description || "",
+      category: "photo",
+      editable: canEditMaterials && Boolean(ref.id),
+    }));
+  const hasPanoramas = panoramaItems.length > 0;
   const materialReadError =
     material.isError &&
     !material.error.message.includes("没有这套房源的本机素材记录");
@@ -1301,7 +1385,8 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
     );
   }
   let materialNote: ReactNode;
-  let materialActions: ReactNode;
+  let panoramaActions: ReactNode;
+  let fallbackFooterActions: ReactNode;
   if (property.sample) {
     if (hasPanoramas) materialNote = "内置素材已就绪，可直接创建视频任务。";
   } else if (window.desktop) {
@@ -1337,7 +1422,7 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
       progress =
         "正在贝壳浏览器中获取 VR 链接。如需登录或人工验证，请在该窗口中完成。";
     if (progress) materialNote = <span role="status">{progress}</span>;
-    materialActions = (
+    panoramaActions = (
       <>
         <Button
           loading={
@@ -1435,20 +1520,12 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
         >
           添加 VR 全景图
         </Button>
-        <Button
-          data-diag="ui.PropertiesPage.添加户型图／参考图"
-          loading={activeImport === "reference"}
-          disabled={activeImport !== null || vrBusy}
-          onClick={() => void addMaterial("reference")}
-        >
-          添加户型图／参考图
-        </Button>
       </>
     );
   } else if (isLive) {
-    materialNote = "请在桌面端添加 VR 全景原图和户型参考图。";
+    materialNote = "请在桌面端管理 VR 全景原图、户型图与普通实拍图。";
   } else {
-    materialActions = (
+    fallbackFooterActions = (
       <Upload
         accept="image/*,video/*"
         showUploadList={false}
@@ -1541,8 +1618,9 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
             label: "制作素材",
             children: (
               <PropertyMaterialsTab
-                panoramas={panoramas}
-                references={material.data?.references ?? []}
+                panoramas={panoramaItems}
+                floorplans={floorplanItems}
+                photos={photoItems}
                 vrFragments={material.data?.vrFragments}
                 readFeedback={materialReadFeedback}
                 note={
@@ -1552,7 +1630,21 @@ function PropertyDetail({ propertyId }: { propertyId: string }) {
                     materialNote
                   )
                 }
-                actions={materialActions}
+                panoramaActions={panoramaActions}
+                canUploadSupplementary={canEditMaterials}
+                busy={
+                  activeImport !== null ||
+                  vrBusy ||
+                  material.isPending ||
+                  Boolean(materialReadError)
+                }
+                addingFloorplan={activeImport === "floorplan"}
+                addingPhoto={activeImport === "still"}
+                onAddFloorplan={() => void addMaterial("floorplan")}
+                onAddPhoto={() => void addMaterial("still")}
+                onUpdateMaterial={updateMaterial}
+                onRemoveMaterial={removeMaterial}
+                fallbackFooterActions={fallbackFooterActions}
               />
             ),
           },

@@ -1574,6 +1574,8 @@ function registerAuth(
           "panorama.generate",
           "panorama.prepare",
           "panorama.property-import",
+          "panorama.property-material-update",
+          "panorama.property-material-remove",
           "panorama.property-vr-import",
         ].includes(method)
       ) {
@@ -1583,9 +1585,12 @@ function registerAuth(
         );
       }
       if (
-        ["panorama.source-restore", "panorama.property-import"].includes(
-          method,
-        ) &&
+        [
+          "panorama.source-restore",
+          "panorama.property-import",
+          "panorama.property-material-update",
+          "panorama.property-material-remove",
+        ].includes(method) &&
         args[0]?.propertyId !== "panorama-cc0-sample"
       ) {
         const owner = workflow.owner(identity.userId);
@@ -1623,22 +1628,27 @@ function registerAuth(
         selectedFiles,
       );
       if (generation !== identityGeneration) throw new Error("请重新登录");
-      if (
+      const syncError = (error) =>
+        library.errors.set(
+          "sync",
+          formatUserError(error, "云端素材同步失败，请稍后重试"),
+        );
+      if (method === "panorama.property-material-remove" && result?.empty)
+        void library
+          .removeIfSynced(identity.userId, "property", args[0].propertyId)
+          .catch(syncError);
+      else if (
         [
+          "panorama.property-import",
+          "panorama.property-material-update",
+          "panorama.property-material-remove",
           "panorama.opening-video-rename",
           "panorama.music-category-change",
           "panorama.music-rename",
         ].includes(method) ||
         (method === "panorama.music-import" && result?.imported?.length)
       )
-        void library
-          .action(identity.userId, "sync")
-          .catch((error) =>
-            library.errors.set(
-              "sync",
-              formatUserError(error, "云端素材同步失败，请稍后重试"),
-            ),
-          );
+        void library.action(identity.userId, "sync").catch(syncError);
       return result;
     }
     if (method === "logout") {

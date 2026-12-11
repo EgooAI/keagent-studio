@@ -138,6 +138,10 @@ async function fixture(
         retiredParts: [] as string[],
         rows: [] as any[],
         batches: [] as { id: string; createdAt: string; count: number }[],
+        propertyMaterials: {} as Record<
+          string,
+          { scenes: any[]; references: any[] }
+        >,
         openingVideos: JSON.parse(
           sessionStorage.getItem("opening-videos") || "[]",
         ),
@@ -300,19 +304,26 @@ async function fixture(
               };
             if (method === "panorama.property-vr-status")
               return state.vrJobs[args[0].propertyId] ?? null;
-            if (method === "panorama.source-restore")
+            if (method === "panorama.source-restore") {
+              const propId = args[0]?.propertyId;
+              const custom = (state.propertyMaterials ??= {})[propId];
               return {
                 vrFragments: state.vrFragments,
-                scenes: state.spatialImports.has(args[0]?.propertyId)
-                  ? [
-                      {
-                        id: "vr-0",
-                        room: "VR 客厅",
-                        url: "/media/interior-1.jpg",
-                      },
-                    ]
-                  : [],
+                scenes:
+                  custom?.scenes ??
+                  (state.spatialImports.has(propId)
+                    ? [
+                        {
+                          id: "vr-0",
+                          room: "VR 客厅",
+                          category: "panorama",
+                          url: "/media/interior-1.jpg",
+                        },
+                      ]
+                    : []),
+                references: custom?.references ?? [],
               };
+            }
             state.calls.push({ method, input: args[0] });
             const beikeReady = !!(state.beikeResult || state.beikeDetail);
             if (method === "beikeCli.status")
@@ -558,6 +569,95 @@ async function fixture(
               return method === "panorama.music-import"
                 ? { imported: [track], skipped: 0, failed: [] }
                 : track;
+            }
+            if (method === "panorama.property-import") {
+              const propId = input.propertyId;
+              const kind = input.kind ?? "panorama";
+              const store = ((state.propertyMaterials ??= {})[propId] ??= {
+                scenes: state.spatialImports.has(propId)
+                  ? [
+                      {
+                        id: "vr-0",
+                        room: "VR 客厅",
+                        category: "panorama",
+                        url: "/media/interior-1.jpg",
+                      },
+                    ]
+                  : [],
+                references: [],
+              });
+              const seq = store.scenes.length + store.references.length + 1;
+              if (kind === "panorama") {
+                store.scenes.push({
+                  id: `pano-${seq}`,
+                  room: `全景房间 ${seq}`,
+                  description: "",
+                  category: "panorama",
+                  url: "/media/interior-1.jpg",
+                });
+              } else {
+                const category = kind === "still" ? "photo" : "floorplan";
+                store.references.push({
+                  id: `ref-${seq}`,
+                  room:
+                    category === "floorplan"
+                      ? `三室户型图 ${seq}`
+                      : `小区实拍 ${seq}`,
+                  description: "",
+                  category,
+                  url: "/media/interior-2.jpg",
+                });
+              }
+              return {
+                count: store.scenes.length + store.references.length,
+              };
+            }
+            if (method === "panorama.property-material-update") {
+              const store = (state.propertyMaterials ??= {})[input.propertyId];
+              if (!store) throw new Error("未找到该房源素材");
+              let updated: any;
+              store.scenes = store.scenes.map((item: any) => {
+                if (item.id !== input.id) return item;
+                updated = {
+                  ...item,
+                  ...(input.room !== undefined ? { room: input.room } : {}),
+                  ...(input.description !== undefined
+                    ? { description: input.description }
+                    : {}),
+                };
+                return updated;
+              });
+              store.references = store.references.map((item: any) => {
+                if (item.id !== input.id) return item;
+                updated = {
+                  ...item,
+                  ...(input.room !== undefined ? { room: input.room } : {}),
+                  ...(input.description !== undefined
+                    ? { description: input.description }
+                    : {}),
+                  ...(input.category !== undefined
+                    ? { category: input.category }
+                    : {}),
+                };
+                return updated;
+              });
+              if (!updated) throw new Error("未找到该房源素材");
+              return { item: updated };
+            }
+            if (method === "panorama.property-material-remove") {
+              const store = (state.propertyMaterials ??= {})[input.propertyId];
+              if (!store) throw new Error("未找到该房源素材");
+              store.scenes = store.scenes.filter(
+                (item: any) => item.id !== input.id,
+              );
+              store.references = store.references.filter(
+                (item: any) => item.id !== input.id,
+              );
+              return {
+                removedId: input.id,
+                empty:
+                  store.scenes.length === 0 && store.references.length === 0,
+              };
             }
             if (method === "panorama.opening-video-rename") {
               state.openingVideos = state.openingVideos.map((clip: any) =>
@@ -3178,8 +3278,9 @@ test("从制作素材保存 VR 链接后自动导入，已有全景图时入口�
   await expect(
     page.getByRole("button", { name: "添加 VR 全景图" }),
   ).toBeVisible();
+  await expect(page.getByRole("button", { name: "添加户型图" })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "添加户型图／参考图" }),
+    page.getByRole("button", { name: "添加普通实拍图" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "添加房源照片" })).toHaveCount(
     0,
@@ -3222,7 +3323,7 @@ test("从制作素材保存 VR 链接后自动导入，已有全景图时入口�
   await save.click();
   await expect(dialog).toHaveCount(0);
   await expect(
-    page.getByRole("img", { name: "房源图片 1", exact: true }),
+    page.getByRole("img", { name: "VR 客厅", exact: true }),
   ).toHaveAttribute("src", "/media/interior-1.jpg");
   await expect(page.getByText("1 张 VR 全景图", { exact: true })).toBeVisible();
   await expect(addLink).toBeDisabled();
@@ -3256,6 +3357,59 @@ test("从制作素材保存 VR 链接后自动导入，已有全景图时入口�
       input: { propertyId: "user-property" },
     },
   ]);
+});
+
+test("制作素材按全景图、户型图、普通实拍图分类管理，支持筛选、编辑与单张删除", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/#/properties/user-property?tab=materials");
+  await expect(page.getByText("0 张 VR 全景图", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 张户型图", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 张普通实拍图", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "添加 VR 全景图" }).click();
+  await expect(page.getByText("1 张 VR 全景图", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "添加户型图" }).click();
+  await expect(page.getByText("1 张户型图", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "添加普通实拍图" }).click();
+  await expect(page.getByText("1 张普通实拍图", { exact: true })).toBeVisible();
+
+  // 测试顶部分类筛选切换
+  await page.getByText("户型图 (1)", { exact: true }).click();
+  await expect(page.getByRole("heading", { name: "1 张户型图" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "1 张 VR 全景图" }),
+  ).toHaveCount(0);
+  await page.getByText("全部 (3)", { exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "1 张 VR 全景图" }),
+  ).toBeVisible();
+
+  // 编辑普通实拍图名称、备注并切换分类
+  await page.getByRole("button", { name: "编辑 小区实拍 3" }).click();
+  const editDialog = page.getByRole("dialog", { name: "编辑素材信息" });
+  await editDialog
+    .getByRole("textbox", { name: "素材名称" })
+    .fill("南向中心花园");
+  await editDialog
+    .getByRole("textbox", { name: "画面备注" })
+    .fill("下午采光充足，窗外正对园林水系");
+  await editDialog.getByRole("button", { name: "保存修改" }).click();
+  await expect(editDialog).toHaveCount(0);
+  await expect(page.getByText("南向中心花园", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("下午采光充足，窗外正对园林水系", { exact: true }),
+  ).toBeVisible();
+
+  // 单张删除实拍图
+  await page.getByRole("button", { name: "删除 南向中心花园" }).click();
+  const confirmDialog = page.getByRole("dialog");
+  await confirmDialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(page.getByText("0 张普通实拍图", { exact: true })).toBeVisible();
+  await expect(page.getByText("南向中心花园", { exact: true })).toHaveCount(0);
 });
 
 test("制作素材用可见贝壳浏览器取链，失败保留旧链接，重试只导入全景图", async ({
@@ -3306,7 +3460,7 @@ test("制作素材用可见贝壳浏览器取链，失败保留旧链接，重�
   await expect(page.getByText(/链接已保存，全景图导入失败/)).toBeVisible();
   const openOtherAndReturn = async () => {
     await page
-      .getByRole("link", { name: "房源中心", exact: true })
+      .getByRole("link", { name: "房源画册", exact: true })
       .last()
       .click();
     await page
@@ -3317,7 +3471,7 @@ test("制作素材用可见贝壳浏览器取链，失败保留旧链接，重�
       page.getByText("链接已保存，全景图导入失败", { exact: false }),
     ).toHaveCount(0);
     await page
-      .getByRole("link", { name: "房源中心", exact: true })
+      .getByRole("link", { name: "房源画册", exact: true })
       .last()
       .click();
     await page.locator('a[href="#/properties/user-property"]').first().click();

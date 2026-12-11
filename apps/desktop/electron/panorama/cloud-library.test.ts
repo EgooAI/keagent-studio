@@ -29,6 +29,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("preserves the local record after removing the last synced property material", async () => {
+  const { api, library } = setup();
+  const saved = {
+    scenes: [{ id: "archive", kind: "photo" }],
+    references: [] as object[],
+  };
+  const state = { imports: { house: saved }, jobs: [] };
+  library.workflow.store = () => state;
+  library.workflow.persist = vi.fn();
+  const remote = { kind: "property", id: "house", revision: 4, deleted: false };
+  api.mockImplementation(async (route: string) => {
+    if (route === "/v1/library/list")
+      return { configured: true, items: [remote] };
+    if (route === "/v1/library/delete") {
+      remote.deleted = true;
+      return { revision: ++remote.revision };
+    }
+    throw Error("Unexpected cloud operation " + route);
+  });
+  await library.removeIfSynced(user, "property", "house");
+  await library.ensureProperty(user, "house");
+  expect(state.imports.house).toBe(saved);
+  saved.references.push({ id: "new", kind: "reference", category: "photo" });
+  await library.action(user, "sync");
+  expect(library.errors.get("property:house")).toContain("新素材仅保存在本机");
+  await library.ensureProperty(user, "house");
+  expect(state.imports.house).toBe(saved);
+});
+
 it("forces a sync during cooldown and coalesces overlapping wakes", async () => {
   const { api, library, wakeAt } = setup();
   await wakeAt(0);

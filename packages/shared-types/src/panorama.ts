@@ -62,6 +62,8 @@ export interface PanoramaTemplate {
   config: Partial<PanoramaConfig>;
   updatedAt: string;
 }
+export type PropertyMaterialCategory = "panorama" | "floorplan" | "photo";
+
 export interface PanoramaScene {
   spatial?: {
     workId: string;
@@ -69,7 +71,8 @@ export interface PanoramaScene {
     targetPanoIndex: number;
     targets: { index: number; label: string }[];
   };
-  kind?: "panorama" | "photo" | "expanded";
+  kind?: "panorama" | "photo" | "expanded" | "reference";
+  category?: PropertyMaterialCategory;
   approved?: boolean;
   sourceAsset?: string;
   id: string;

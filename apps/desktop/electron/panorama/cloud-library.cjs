@@ -440,6 +440,13 @@ class CloudLibrary {
           detach(c.state, item);
           c.index[key] = { ...known, revision: r.revision, deleted: true };
           c.save();
+        } else if (
+          item.kind === "property" &&
+          (item.data.scenes.some((s) => !s.kind || s.kind === "panorama") ||
+            item.data.references.length ||
+            item.data.vrGallery?.fragments?.length)
+        ) {
+          this.errors.set(key, "此房源的云端素材包已删除，新素材仅保存在本机");
         }
         continue;
       }
@@ -710,6 +717,9 @@ class CloudLibrary {
         (x) => x.kind === "property" && x.id === id,
       );
       if (item?.deleted) {
+        // Acknowledging our own deletion must preserve the local property
+        // record, including any archived photos or subsequently added files.
+        if (known?.deleted && known.revision === item.revision) return;
         detach(c.state, item);
         c.index[keyOf(item)] = { revision: item.revision, deleted: true };
         c.save();

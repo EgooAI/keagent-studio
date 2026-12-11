@@ -241,8 +241,12 @@ class PanoramaWorkflow {
           ? this.url(owner, `assets/${photo.asset}`)
           : property.images?.[0] || property.image;
       const hasPanorama =
-        scenes.some((scene) => !scene.kind || scene.kind === "panorama") ||
-        !!property.panoramas?.length;
+        scenes.some(factory.isPanorama) ||
+        (!!property.panoramas?.length &&
+          !factory.clearedRemotePanoramas(
+            imports?.[property.id],
+            property.panoramas,
+          ));
       const vrImport = this.vrImportStatus(owner, property.id);
       const vrActive =
         vrImport &&
@@ -1093,6 +1097,7 @@ class PanoramaWorkflow {
     this.persist(owner);
     return {
       kind,
+      ...(kind === "panorama" && { category: "panorama" }),
       id: crypto.randomUUID(),
       asset,
       room,
@@ -1282,7 +1287,8 @@ class PanoramaWorkflow {
       const count =
         state.imports[input.propertyId]?.vrGallery?.count ??
         (input.includeExisting
-          ? state.imports[input.propertyId]?.scenes?.length
+          ? state.imports[input.propertyId]?.scenes?.filter(factory.isPanorama)
+              .length
           : 0);
       return (
         status ??
@@ -1723,7 +1729,13 @@ class PanoramaWorkflow {
             if (pureNarrationPreview) {
               await fsp.copyFile(path.resolve(cache, narration.audio), tmp);
             } else {
-              await media.joinTransition(opening, narration, tmp, cache, signal);
+              await media.joinTransition(
+                opening,
+                narration,
+                tmp,
+                cache,
+                signal,
+              );
             }
             await fsp.rename(tmp, file);
           } finally {
@@ -1788,9 +1800,25 @@ class PanoramaWorkflow {
       }
     }
     if (method === "sample") return this.sample(owner);
+    if (method === "property-material-update")
+      return factory.updatePropertyMaterial(
+        this,
+        owner,
+        property,
+        input,
+        assertCurrent,
+      );
+    if (method === "property-material-remove")
+      return factory.removePropertyMaterial(
+        this,
+        owner,
+        property,
+        input,
+        assertCurrent,
+      );
     if (method === "property-import") {
       domain.ensure(
-        input.propertyId !== "panorama-cc0-sample",
+        input.propertyId !== "panorama-cc0-sample" && !property?.sample,
         "内置测试素材不可替换，请为真实房源另外导入素材",
       );
       return factory.importProperty(
@@ -2952,7 +2980,10 @@ class PanoramaWorkflow {
     const current = this.vrImports.get(key);
     if (input.onlyIfMissing && input.background) {
       if (current?.pending) return current.status;
-      const count = saved?.scenes?.length || property.panoramas?.length;
+      const count =
+        saved?.scenes?.filter(factory.isPanorama).length ||
+        (!factory.clearedRemotePanoramas(saved, property.panoramas) &&
+          property.panoramas?.length);
       if (count) {
         const status = {
           phase: "succeeded",

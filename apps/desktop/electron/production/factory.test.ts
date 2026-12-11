@@ -137,6 +137,289 @@ async function fixture() {
   };
 }
 describe("simple video factory", () => {
+  it("imports classified references and restores legacy room names without changing archived photos", async () => {
+    const { workflow, owner, property, scenes, bytes } = await fixture();
+    const saved = workflow.store(owner).imports[property.id];
+    const archived = { ...scenes[0], id: "archived", kind: "photo" };
+    saved.scenes.push(archived);
+    saved.references = ["户型图1", "花园外景", "阳台 Floor Plan", "参考图"].map(
+      (room, i) => ({ ...scenes[0], id: String(i), kind: "reference", room }),
+    );
+    const file = path.join(workflow.root, ".jpg");
+    fs.writeFileSync(file, bytes(5));
+    workflow.dialogs.open = async () => [file];
+    for (const [i, input] of [
+      { kind: "floorplan" },
+      { kind: "still" },
+      { kind: "reference", category: "photo" },
+      { kind: "reference" },
+      {},
+    ].entries()) {
+      await expect(
+        workflow.handle("a", "property-import", input, property),
+      ).resolves.toEqual({ count: 7 + i });
+    }
+    const restored = await workflow.handle("a", "source-restore", {
+      propertyId: property.id,
+    });
+    expect(restored.references.map((s: any) => s.category)).toEqual([
+      "floorplan",
+      "photo",
+      "floorplan",
+      "floorplan",
+      "floorplan",
+      "photo",
+      "photo",
+      "floorplan",
+    ]);
+    expect(restored.references.slice(4, 6).map((s: any) => s.room)).toEqual([
+      "户型图 5",
+      "实拍图 6",
+    ]);
+    for (const s of restored.references) {
+      expect(s.kind).toBe("reference");
+      expect(s.url).toBe(workflow.url(owner, "assets/" + s.asset));
+    }
+    expect(restored.scenes).toHaveLength(3);
+    for (const s of restored.scenes) {
+      expect(s.category).toBe("panorama");
+      expect(s.url).toBe(workflow.url(owner, "assets/" + s.asset));
+    }
+    expect(workflow.store(owner).imports[property.id].scenes).toContain(
+      archived,
+    );
+  });
+
+  it("edits a single material and validates Unicode names, notes and category changes atomically", async () => {
+    const { workflow, owner, scenes, property } = await fixture();
+    const reference = {
+      ...scenes[0],
+      id: "reference",
+      room: "户型图",
+      kind: "reference",
+    };
+    workflow.store(owner).imports[property.id].references = [reference];
+    const edit = (changes: Record<string, unknown>) =>
+      workflow.handle(
+        "a",
+        "property-material-update",
+        { propertyId: property.id, id: reference.id, ...changes },
+        property,
+      );
+    const room = "🏡".repeat(80);
+    const description = "🌳".repeat(300);
+    const { item } = await edit({
+      room: " " + room,
+      description: description + " ",
+      category: "photo",
+    });
+    expect(item).toMatchObject({
+      room,
+      description,
+      category: "photo",
+      kind: "reference",
+      url: workflow.url(owner, "assets/" + reference.asset),
+    });
+    expect(reference.room).toBe("户型图");
+    expect(
+      (await edit({ category: "floorplan", description: " " })).item,
+    ).toMatchObject({ room, description: "", category: "floorplan" });
+    const before = workflow.store(owner).imports[property.id];
+    for (const name of [" ", room + "字"])
+      await expect(edit({ room: name })).rejects.toThrow(
+        "素材名称需为 1–80 个字",
+      );
+    await expect(
+      edit({ room: "新名称", description: description + "字" }),
+    ).rejects.toThrow("素材备注不能超过 300 个字");
+    await expect(edit({ category: "panorama" })).rejects.toThrow(
+      "素材分类无效",
+    );
+    await expect(edit({ id: scenes[0].id, category: "photo" })).rejects.toThrow(
+      "VR 全景图不可切换",
+    );
+    await expect(edit({ id: "missing" })).rejects.toThrow("未找到该房源素材");
+    expect(workflow.store(owner).imports[property.id]).toBe(before);
+    expect(
+      (await edit({ id: scenes[0].id, room: " 新客厅 " })).item,
+    ).toMatchObject({ room: "新客厅", category: "panorama" });
+  });
+
+  it("protects sample materials and blocks material changes throughout VR import", async () => {
+    const { workflow, owner, scenes, property } = await fixture();
+    const input = { propertyId: property.id, id: scenes[0].id };
+    const methods = ["property-material-update", "property-material-remove"];
+    for (const method of methods) {
+      await expect(
+        workflow.handle("a", method, {
+          ...input,
+          propertyId: "panorama-cc0-sample",
+        }),
+      ).rejects.toThrow("内置测试素材不可修改");
+      await expect(
+        workflow.handle("a", method, input, { ...property, sample: true }),
+      ).rejects.toThrow("内置测试素材不可修改");
+    }
+    const dialog = vi.spyOn(workflow.dialogs, "open");
+    for (const phase of ["downloading", "converting", "saving"]) {
+      workflow.vrImports.set(owner + ":" + property.id, { status: { phase } });
+      for (const method of [...methods, "property-import"])
+        await expect(
+          workflow.handle("a", method, input, property),
+        ).rejects.toThrow("该房源的 VR 全景图正在获取中，请稍后再操作素材");
+    }
+    expect(dialog).not.toHaveBeenCalled();
+  });
+
+  it("removes individual materials, keeps archived photos and cleans the last spatial station", async () => {
+    const { workflow, owner, property, scenes } = await fixture();
+    const state = workflow.store(owner);
+    const workId = "work-1";
+    const archived = { ...scenes[0], kind: "photo", id: "archived" };
+    const references = ["floorplan", "photo"].map((category) => ({
+      ...scenes[0],
+      category,
+      id: category,
+      kind: "reference",
+    }));
+    Object.assign(state.imports[property.id], {
+      references,
+      scenes: [...scenes.map((s) => ({ ...s, spatial: { workId } })), archived],
+      spatial: { workId },
+      vrGallery: { count: 2, fragments: [] },
+      remoteSceneIds: scenes.map((s) => s.id),
+    });
+    const remove = (id: string) =>
+      workflow.handle(
+        "a",
+        "property-material-remove",
+        { propertyId: property.id, id },
+        property,
+      );
+    await expect(remove(archived.id)).rejects.toThrow("未找到该房源素材");
+    for (const id of ["floorplan", "photo", scenes[0].id])
+      await expect(remove(id)).resolves.toEqual({
+        removedId: id,
+        empty: false,
+      });
+    expect(state.imports[property.id]).toMatchObject({
+      references: [],
+      remoteSceneIds: [scenes[1].id],
+      spatial: { workId },
+      vrGallery: { count: 1 },
+    });
+    await expect(remove(scenes[1].id)).resolves.toEqual({
+      removedId: scenes[1].id,
+      empty: true,
+    });
+    expect(state.imports[property.id]).toMatchObject({
+      scenes: [archived],
+      references: [],
+      remoteSceneIds: [],
+      spatial: undefined,
+      vrGallery: undefined,
+    });
+    await expect(remove(scenes[1].id)).rejects.toThrow("未找到该房源素材");
+    const fragments = [{ index: 0, face: "front", asset: scenes[0].asset }];
+    Object.assign(state.imports[property.id], {
+      scenes: [scenes[0]],
+      vrGallery: { count: 1, fragments },
+    });
+    await expect(remove(scenes[0].id)).resolves.toEqual({
+      removedId: scenes[0].id,
+      empty: false,
+    });
+    expect(state.imports[property.id].vrGallery).toEqual({
+      count: 0,
+      fragments,
+    });
+  });
+
+  it("applies separate panorama and reference capacities", async () => {
+    const { workflow, owner, property, scenes } = await fixture();
+    const saved = workflow.store(owner).imports[property.id];
+    saved.scenes = Array.from({ length: 29 }, (_, i) => ({
+      ...scenes[0],
+      id: "s" + i,
+    }));
+    saved.references = Array.from({ length: 39 }, (_, i) => ({
+      ...scenes[0],
+      kind: "reference",
+      id: "r" + i,
+    }));
+    workflow.dialogs.open = async () => ["image.jpg"];
+    vi.spyOn(workflow, "importFile").mockResolvedValue(scenes[0]);
+    const add = (kind: string) =>
+      workflow.handle("a", "property-import", { kind }, property);
+    await expect(add("panorama")).resolves.toEqual({ count: 69 });
+    await expect(add("panorama")).rejects.toThrow("30");
+    await expect(add("still")).resolves.toEqual({ count: 70 });
+    await expect(add("floorplan")).rejects.toThrow("40");
+  });
+
+  it("keeps the last deleted remote panorama out of preparation until the listing images change", async () => {
+    const { workflow, owner, property } = await fixture();
+    const state = workflow.store(owner);
+    delete state.imports[property.id];
+    const remote = { ...property, panoramas: ["https://p.ljcdn.com/old.jpg"] };
+    const load = (listing: typeof remote) =>
+      require("./factory.cjs").load(workflow, owner, listing, () => {});
+    const [scene] = await load(remote);
+    await expect(
+      workflow.handle(
+        "a",
+        "property-material-remove",
+        { propertyId: remote.id, id: scene.id },
+        remote,
+      ),
+    ).resolves.toEqual({ removedId: scene.id, empty: true });
+    expect(workflow.withPropertyCovers("a", [remote])[0].importStatus).toBe(
+      "incomplete",
+    );
+    await expect(load(remote)).rejects.toThrow("还没有 VR 全景图");
+    expect(providers.downloadImage).toHaveBeenCalledTimes(1);
+    await expect(
+      load({ ...remote, panoramas: ["https://p.ljcdn.com/new.jpg"] }),
+    ).resolves.toHaveLength(1);
+  });
+
+  it("loads a large gallery and sends six selected views and floorplan-first references within the vision limit", async () => {
+    const { workflow, owner, property, scenes, config } = await fixture();
+    const references = Array.from({ length: 18 }, (_, i) => ({
+      ...scenes[0],
+      id: "r" + i,
+      kind: "reference",
+      room: i < 12 ? "花园实拍" : "户型图",
+    }));
+    workflow.store(owner).imports[property.id].references = references;
+    const remote = {
+      ...property,
+      panoramas: ["https://p.ljcdn.com/another.jpg"],
+    };
+    await require("./factory.cjs").load(workflow, owner, remote, () => {});
+    const draft = await workflow.handle(
+      "a",
+      "prepare",
+      {
+        propertyId: property.id,
+        sceneIds: selectedIds(workflow, property.id),
+        config,
+      },
+      remote,
+    );
+    expect(draft.scenes).toHaveLength(6);
+    const call = workflow.remote.mock.calls.find(
+      ([method]: [string]) => method === "script-vision",
+    );
+    expect(call[1].images.map((s: any) => s.id)).toEqual([
+      ...draft.scenes.map((s: any) => s.id),
+      ...references.slice(12).map((s) => s.id),
+      ...references.slice(0, 8).map((s) => s.id),
+    ]);
+    expect(workflow.store(owner).imports[property.id].references).toEqual(
+      references,
+    );
+  });
   it("requires six owned views and sends only the selection in the selected playback order", async () => {
     const { workflow, owner, property, config, scenes, bytes } =
       await fixture();

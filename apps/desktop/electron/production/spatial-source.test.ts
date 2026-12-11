@@ -716,13 +716,17 @@ describe("Realsee spatial import", () => {
   });
   it("saves four independent direction images without building a merged panorama", async () => {
     const { workflow, owner, property } = fixture();
+    const archived = { id: "old-photo", kind: "photo" };
+    workflow.store(owner).imports.p.scenes = [archived];
     const { scenes, workId } = await spatial.importProperty(
       workflow,
       owner,
       property,
-      { propertyId: "p" },
+      { propertyId: "p", onlyIfMissing: true },
       () => {},
     );
+    expect(workflow.store(owner).imports.p.scenes).toContain(archived);
+    expect(scenes[0]).toMatchObject({ kind: "panorama", category: "panorama" });
     expect(Object.keys(scenes[0].views).sort()).toEqual([
       "back",
       "front",
