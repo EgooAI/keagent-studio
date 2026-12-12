@@ -76,6 +76,7 @@ export interface StudioShotStepProps {
   minShots?: number;
   maxShots?: number;
   recommendedShots?: number;
+  defaultTour?: boolean;
   disabled?: boolean;
   onChange: (value: Record<string, string[]>) => void;
 }
@@ -86,6 +87,7 @@ export function StudioShotStep({
   minShots = DEFAULT_MIN_SHOTS,
   maxShots = DEFAULT_MAX_SHOTS,
   recommendedShots,
+  defaultTour,
   disabled,
   onChange,
 }: StudioShotStepProps) {
@@ -211,6 +213,7 @@ export function StudioShotStep({
   }
 
   const isElastic = maxShots > minShots;
+  const full = defaultTour && selected.length >= maxShots;
 
   function addShot(id: string, slot?: number) {
     if (slot === undefined && selected.length >= maxShots) {
@@ -336,7 +339,15 @@ export function StudioShotStep({
         </div>
       </div>
 
-      {recommendedShots !== undefined && (
+      {defaultTour ? (
+        <div className="optical-shot-recommendation" role="status" aria-label="模板选图建议">
+          <strong>请选择 6 张房源图片</strong>
+          <span>已选 {selected.length}/6 张 · 每张 4 秒，一轮 24 秒</span>
+          <p>{selected.length > 6
+            ? `已保留原有选图，请移除 ${selected.length - 6} 张后继续。`
+            : "配音结束时画面同步结束，超过一轮会从第一张继续播放。真人开场另计。"}</p>
+        </div>
+      ) : recommendedShots !== undefined && (
         <div className="optical-shot-recommendation" role="status" aria-label="模板选图建议">
           <strong>当前模板推荐选 {recommendedShots} 张</strong>
           <span>
@@ -505,7 +516,7 @@ export function StudioShotStep({
                     <button
                       type="button"
                       className="wizard-view-image-btn"
-                      disabled={disabled}
+                      disabled={disabled || (full && !isPicked)}
                       onClick={() => toggleView(view.id)}
                     >
                       <span
@@ -516,7 +527,7 @@ export function StudioShotStep({
                             <Check size={13} /> 第 {pickOrder + 1} 幕
                           </>
                         ) : (
-                          "+ 选入空槽"
+                          full ? "已选满" : "+ 选入空槽"
                         )}
                       </span>
                     </button>
@@ -527,7 +538,7 @@ export function StudioShotStep({
                       <button
                         type="button"
                         className="optical-framing-link"
-                        disabled={disabled}
+                        disabled={disabled || full}
                         onClick={() =>
                           setFraming({ shot: parsed, room: station.room })
                         }

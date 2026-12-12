@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   estimateBodyMs,
+  isDefaultTour,
   panoramaTiming,
 } from "../../electron/production/panorama-sequence.mjs";
 import { PreviewImage, PreviewVideo, thumbnailURL } from "./MediaPreview";
@@ -665,7 +666,9 @@ export function FactoryTaskDetail({
   const voiceMs = timing
     ? Math.round((totalChars / timing.charsPerSecond) * 1000)
     : 0;
-  const bodyMs = timing ? estimateBodyMs(timing, voiceMs) : 0;
+  const defaultTour = isDefaultTour(draft?.templateSnapshot);
+  const bodyMs = timing ? estimateBodyMs(timing, voiceMs, draft?.templateSnapshot) : 0;
+  const openingSeconds = effectiveConfig?.openingVideo ? row.openingDuration : 0;
   const uniformShots = timing?.durations.every(
     (ms) => ms === timing.durations[0],
   );
@@ -1037,6 +1040,7 @@ export function FactoryTaskDetail({
                   >
                     <Clock size={13} aria-hidden="true" />共 {totalChars} 字 ·
                     预计口播约 {totalEstSeconds} 秒
+                    {defaultTour && " · 正文目标 110 字（含标点，开场另计）"}
                   </span>
                   {onRegenerateScript && (
                     <Button
@@ -1194,7 +1198,7 @@ export function FactoryTaskDetail({
                     (isShortTour ? "cover" : "contain")
                   }
                   landscape={effectiveConfig?.aspectRatio === "16:9"}
-                  framecraftListing={engineListing}
+                  framecraftListing={defaultTour ? "tour" : engineListing}
                   coverRows={
                     listingCover
                       ? [
@@ -1343,7 +1347,7 @@ export function FactoryTaskDetail({
             <CoverRenderStage
               property={draft.property}
               config={draft.config}
-              framecraftListing={engineListing}
+              framecraftListing={defaultTour ? "tour" : engineListing}
               coverTemplate={coverTemplate}
               coverReason={coverReason}
               coverTitle={
@@ -1438,7 +1442,25 @@ export function FactoryTaskDetail({
                 <span>预计口播时长</span>
                 <strong>约 {totalEstSeconds} 秒</strong>
               </div>
-              {timing && (
+              {timing && defaultTour ? (
+                <>
+                  <div className="precheck-checklist-row">
+                    <span>房源画面</span>
+                    <strong>{scenes.length} 张 × 4 秒 · 一轮 {timing.roundMs / 1000} 秒</strong>
+                  </div>
+                  <div className="precheck-checklist-row">
+                    <span>预计成片</span>
+                    <strong>
+                      {openingSeconds === undefined
+                        ? `真人开场 + 约 ${totalEstSeconds} 秒正文`
+                        : `约 ${Math.round(openingSeconds + bodyMs / 1000)} 秒`}
+                      {openingSeconds ? `（含真人开场 ${Math.round(openingSeconds)} 秒）` : ""}
+                      {voiceMs > timing.roundMs ? " · 从第一张循环" : ""}
+                      {" · 画面随实际配音结束"}
+                    </strong>
+                  </div>
+                </>
+              ) : timing && (
                 <div className="precheck-checklist-row">
                   <span>后段画面</span>
                   <strong>

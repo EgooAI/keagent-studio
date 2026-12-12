@@ -1,6 +1,8 @@
 const { panDuration } = require("../production/shot-framing.mjs");
 const {
   panoramaTiming,
+  isDefaultTour,
+  bundledTour,
   timedCopyPlan,
 } = require("../production/panorama-sequence.mjs");
 const stationViews = require("../production/station-views.cjs");
@@ -2545,6 +2547,7 @@ class PanoramaWorkflow {
               owner,
               packageId,
               signal,
+              { useBundledTour: isDefaultTour(templateSnapshot) },
             );
             assertCurrent();
             templateSnapshot = { ...templateSnapshot, schema: pkg.schema };
@@ -2562,6 +2565,7 @@ class PanoramaWorkflow {
               copyPlan: timedCopyPlan(
                 templateSnapshot.schema?.copy_plan || {},
                 timing,
+                templateSnapshot,
               ),
               openingText,
               forReview: true,
@@ -2570,7 +2574,8 @@ class PanoramaWorkflow {
           );
           copy = generated.copy ?? generated.reviewCopy;
         } else if (property.sample) {
-          const sampleBody = `一起看看${Array.from(property.title).slice(0, 16).join("")}的实景画面。跟随镜头在几个空间之间走一圈，留意房间的布局和彼此连接的位置。你可以暂停画面，仔细看看窗户的位置、家具的摆放，以及从一个空间走到另一个空间的路线。`;
+          const sampleBody = `一起看看${Array.from(property.title).slice(0, 16).join("")}的实景画面。跟随镜头在几个空间之间走一圈，留意房间的布局和彼此连接的位置。你可以暂停画面，仔细看看窗户的位置、家具的摆放，以及从一个空间走到另一个空间的路线。` +
+            (isDefaultTour(templateSnapshot) ? "再想想一家人日常活动时走动是否方便。" : "");
           copy = {
             cover_title: property.title,
             cover_subtitle: "示例实景看房",
@@ -3360,16 +3365,22 @@ class PanoramaWorkflow {
       job.config.framecraftPackageId ||
         job.templateSnapshot?.framecraftPackageId,
       signal,
+      { useBundledTour: isDefaultTour(job.templateSnapshot) },
     );
   }
-  async resolveFrameCraftPackage(owner, packageId, signal) {
+  async resolveFrameCraftPackage(owner, packageId, signal, { useBundledTour = true } = {}) {
     const dir = this.directory(owner);
     if (
       typeof packageId === "string" &&
       packageId.startsWith("fc-") &&
       this.framecraftCloud
     ) {
-      const filePath = await this.framecraftCloud.resolve(owner, packageId);
+      const original = await this.framecraftCloud.resolve(owner, packageId);
+      const tour = useBundledTour && bundledTour(packageId);
+      const filePath = tour
+        ? framecraft.defaultTemplateDirs().map(dir => path.join(dir, tour + ".zip")).find(file => fs.existsSync(file))
+        : original;
+      domain.ensure(filePath, "未找到内置带看模板，请重新安装温度家");
       const schema = await framecraft.inspectPackage(filePath, { signal });
       domain.ensure(
         schema.kind === "pack",
@@ -3483,6 +3494,7 @@ class PanoramaWorkflow {
       assertCurrent();
       const { inputs, canvas, recommended_items, selection_bounds } = pkg.schema || {};
       return {
+        ...(isDefaultTour(pkg) && { key: pkg.key }),
         ...(inputs && { inputs }), ...(canvas && { canvas }),
         recommended_items: recommended_items ?? null,
         selection_bounds: selection_bounds ?? null,
@@ -3551,12 +3563,16 @@ class PanoramaWorkflow {
       const pkg = await this.resolveFrameCraftPackage(owner, input.packageId);
       assertCurrent();
       domain.ensure(
-        (!input.key || input.key === pkg.key) &&
+        (!input.key || input.key === pkg.key ||
+          (bundledTour(pkg.id) && input.key === state.cloudFramecraftPackages?.find(row => row.id === pkg.id)?.key)) &&
           (!input.targetKind || input.targetKind === "pack") &&
           !Object.keys(input.parts || {}).length,
         "仅支持预览或执行成套全流程模板包",
       );
       if (action === "samples" || action === "attached-samples") {
+        // The old embedded sample shows the previous layout. Use the normal
+        // on-demand renderer for the updated cover, captions and video.
+        if (action === "attached-samples" && bundledTour(pkg.id)) return {};
         const controller = new AbortController();
         this.previews.add(controller);
         try {
@@ -3653,7 +3669,13 @@ class PanoramaWorkflow {
         }
         const payload = framecraft.buildFrameCraftPayload({
           property,
-          shots: await preparePanoramaShots(dir, scenes, controller.signal),
+          shots: await preparePanoramaShots(
+            dir,
+            isDefaultTour(pkg)
+              ? scenes.filter(scene => !scene.kind || scene.kind === "panorama").slice(0, 6)
+              : scenes,
+            controller.signal,
+          ),
           ownerDir: dir,
           coverImagePath,
           openingVideoPath,
@@ -3669,7 +3691,7 @@ class PanoramaWorkflow {
           coverFields: input.coverFields,
           voiceName: input.autoVoice ? "本机中文语音" : undefined,
         });
-        if (scenes.length) payload.complete_panorama_shots = true;
+        if (scenes.length && !isDefaultTour(pkg)) payload.complete_panorama_shots = true;
 
         const runId = crypto.randomUUID();
         if (action === "preview") {

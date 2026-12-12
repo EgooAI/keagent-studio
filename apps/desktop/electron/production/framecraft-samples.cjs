@@ -96,6 +96,8 @@ async function samplePayload(schema, mediaRoot, scratch) {
       );
     }
     if (value !== undefined) payload.inputs[key] = value;
+    if (spec.semantic === "realestate.vr_shots" && Array.isArray(value))
+      payload.input.shots = value;
   }
   return payload;
 }

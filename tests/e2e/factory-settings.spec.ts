@@ -2246,6 +2246,27 @@ async function submission(page: Page) {
   );
 }
 
+test("默认带看只选六张，选满后可取消并替换", async ({ page }) => {
+  await fixture(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem("fixture-framecraft-packages", JSON.stringify([{
+      id: "fc-tour", key: "wdj-tour-voice@1.2.0", name: "竖屏直接看房", version: "1.2.0", kind: "pack",
+    }, { id: "fc-unguided", name: "普通讲房", kind: "pack", version: "1" }]));
+  });
+  await page.goto("/#/studio?propertyId=user-property");
+  const notice = page.getByRole("status", { name: "模板选图建议" });
+  await expect(notice).toContainText("每张 4 秒，一轮 24 秒");
+  await selectSixViews(page);
+  await expect(nextConfig(page)).toBeEnabled();
+  const views = page.locator(".wizard-view-image-btn");
+  await expect(views.nth(2)).toBeDisabled();
+  await views.first().click();
+  await expect(nextConfig(page)).toBeDisabled();
+  await views.nth(2).click();
+  await expect(notice).toContainText("已选 6/6 张");
+  await expect(nextConfig(page)).toBeEnabled();
+});
+
 test("选图页显示模板推荐张数，在允许范围内多选少选都可继续", async ({ page }) => {
   await fixture(page);
   await page.addInitScript(() => {
@@ -3304,6 +3325,38 @@ test("统一核对校验口播字数，离开提醒后可保存并按最新修�
     action: "confirm",
     rows: [{ id: "review-0", revision: 2 }],
   });
+});
+
+test("默认带看审稿按配音结束，真人开场另计，超时只循环画面", async ({ page }) => {
+  await openCopyReviewConfig(page);
+  await page.evaluate(() => {
+    const bridge = (window as any).desktop;
+    const request = bridge.request.bind(bridge);
+    bridge.request = async (method: string, input: unknown) => {
+      const result = await request(method, input);
+      if (method === "panorama.factory-create") {
+        const row = (window as any).factorySettingsTest.rows[0];
+        row.openingDuration = 3;
+        const draft = row.draft;
+        draft.config.openingVideo = "test";
+        draft.templateSnapshot.schema = {
+          key: "wdj-tour-agent@1.2.0", panorama_sequence: { item_duration_ms: 4000 },
+          copy_plan: { body: { fields: [{ key: "body", chars: { min: 100, max: 120 } }] } },
+        };
+        draft.config.rate = 1;
+        draft.config.pace = { baseCps: 4.5, targetCps: 4.5, speaker: "test" };
+        draft.scenes = Array.from({ length: 6 }, (_, i) => ({ ...draft.scenes[0], id: "room-" + i }));
+        draft.segments = [{ id: "narration", kind: "narration", text: "房".repeat(100) }];
+      }
+      return result;
+    };
+  });
+  await submitReview(page);
+  await expect(page.getByText(/正文目标 110 字/)).toBeVisible();
+  await expect(page.getByText(/约 25 秒.*真人开场 3 秒.*画面随实际配音结束/)).toBeVisible();
+  await page.getByLabel("整篇配音口播").fill("房".repeat(120));
+  await expect(page.getByText(/约 30 秒.*从第一张循环/)).toBeVisible();
+  await expect(page.getByText(/仅配乐|无人声/)).toHaveCount(0);
 });
 
 test("十张全景按模板各播四秒，审稿时提示配音留白或从头循环", async ({

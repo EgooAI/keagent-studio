@@ -11,6 +11,8 @@ const {
   panoramaTiming,
   estimateBodyMs,
   timedCopyPlan,
+  isDefaultTour,
+  bundledTour,
 } = require("./panorama-sequence.mjs");
 const { resolveTemplateShotLimits } = require("./shot-framing.mjs");
 const framecraftPackages = require("./framecraft-packages.cjs");
@@ -167,6 +169,59 @@ function writeSilentWav(filePath: string, durationSec = 0.6) {
 }
 
 describe("FrameCraft desktop integration", () => {
+  it("uses the revised public rules for new jobs and keeps existing snapshots pinned", async () => {
+    const { workflow } = cloudQueueFixture();
+    const owner = workflow.owner("user-queue");
+    const id = "fc-f6605f3bcd354a8a0b5185a5ed64c2fef1d249f1e7bdc398b59288fd2092d433.zip";
+    const original = path.resolve("tests/fixtures/framecraft/legacy-short-tour.zip");
+    vi.spyOn(workflow.framecraftCloud, "resolve").mockResolvedValue(original);
+    const revised = await workflow.resolveFrameCraftPackage(owner, id);
+    expect(revised.key).toBe("wdj-tour-voice@1.2.0");
+    const config = { framecraftPackageId: id };
+    const pinned = await workflow.jobFrameCraftPackage(owner, { config, templateSnapshot: { id } });
+    expect(pinned.packagePath).toBe(original);
+    const current = await workflow.jobFrameCraftPackage(owner, { config, templateSnapshot: revised });
+    expect(current.packagePath).toBe(revised.packagePath);
+  }, 20000);
+
+  it("stops at narration end inside a shot and only cycles the visuals after 24 seconds", async () => {
+    const id = "fc-f6605f3bcd354a8a0b5185a5ed64c2fef1d249f1e7bdc398b59288fd2092d433.zip";
+    expect(bundledTour(id)).toBe("wdj-tour-voice");
+    expect(bundledTour("fc-" + "a".repeat(64) + ".zip")).toBeUndefined();
+    const rules = path.resolve("templates/tours/wdj-tour-voice.zip");
+    const schema = await framecraft.inspectPackage(rules);
+    const template = { schema };
+    expect(isDefaultTour(template)).toBe(true);
+    expect(resolveTemplateShotLimits(template)).toMatchObject({ minShots: 6, maxShots: 6, fixed: true });
+    const timing = panoramaTiming(schema.panorama_sequence, 6);
+    expect(timing.roundMs).toBe(24000);
+    for (const ms of [18000, 24000, 24100, 26300, 51000]) {
+      expect(estimateBodyMs(timing, ms, template)).toBe(ms);
+    }
+    const workDir = makeRoot();
+    const scenes = Array.from({ length: 6 }, (_, index) => ({
+      id: "room-" + index,
+      panorama: path.resolve("apps/desktop/public/media/panoramas/lebombo.jpg"),
+    }));
+    for (const seconds of [18, 24, 26.3]) {
+      const file = path.join(workDir, "voice.wav");
+      writeSilentWav(file, seconds);
+      const text = "房".repeat(110);
+      const preview = await framecraft.previewPackage(rules, framecraft.buildFrameCraftPayload({
+        property: { community: "示例小区" }, scenes,
+        copy: { cover_title: "南北通透", cover_subtitle: "建面89㎡", body: text },
+        voiceTrack: { file, text, rate: 1.1, cues: [{ start: 0, end: seconds, text }] },
+      }), { workDir, outFrame: path.join(workDir, "frame.jpg") });
+      expect(preview.frames / preview.fps).toBeCloseTo(seconds, 2);
+      expect(preview.layout).toHaveLength(Math.ceil(seconds / 4));
+      if (seconds > 24) expect(preview.layout.at(-1)).toMatchObject({ shot: "room-0", passIndex: 1 });
+    }
+    const { narrationLength } = require("./narration-length.mjs");
+    for (const count of [99, 100, 110, 120, 121]) {
+      expect(narrationLength({ kind: "narration", text: "房".repeat(count - 1) + "。" }, "zh-CN", template))
+        .toMatchObject({ count, valid: count >= 100 && count <= 120 });
+    }
+  }, 30000);
   it("checks and pins the same property's available floorplan before creating a tour", async () => {
     const { call, dir, input, row, state, workflow } = cloudQueueFixture(false, true);
     const pkg = await workflow.resolveFrameCraftPackage(workflow.owner("user-queue"), row.id);
@@ -344,17 +399,13 @@ describe("FrameCraft desktop integration", () => {
     const owner = workflow.owner("user-queue");
     const pkg = await workflow.resolveFrameCraftPackage(owner, row.id);
     vi.spyOn(workflow, "resolveFrameCraftPackage").mockImplementation(
-      async (_owner, id) =>
-        id === fixedId
-          ? {
-              ...pkg,
-              id,
-              schema: {
-                ...pkg.schema,
-                inputs: { vr: { type: "panorama_list", max_items: 6 } },
-              },
-            }
-          : pkg,
+      async (_owner, id) => ({
+        ...pkg, id, key: "custom@1.0.0",
+        schema: {
+          ...pkg.schema, key: "custom@1.0.0", recommended_items: null, selection_bounds: null,
+          inputs: { vr: { type: "panorama_list", max_items: id === fixedId ? 6 : 16 } },
+        },
+      }),
     );
     input.pairs.push({ ...pair, templateId: fixedId });
     const fixedOnly = await call("factory-create", {
@@ -749,7 +800,7 @@ describe("FrameCraft desktop integration", () => {
     );
   });
 
-  it("retains a narration that still needs editing after the server rewrite and blocks approval", async () => {
+  it("requires exactly six shots, keeps the 110-character target and blocks invalid drafts", async () => {
     const { workflow, state, call, input, remote, copy } = cloudQueueFixture(
       false,
       true,
@@ -766,14 +817,14 @@ describe("FrameCraft desktop integration", () => {
     workflow.remote = async (op: string, payload: any) => {
       if (op !== "framecraft-copy") return remote(op, payload);
       expect(payload.forReview).toBe(true);
+      expect(payload.copyPlan.body.fields[0].chars).toEqual({ min: 100, target: 110, max: 120 });
       return { reviewCopy };
     };
+    expect((await call("factory-create", input)).issues[0].error).toContain("6 张");
+    input.sceneIdsByProperty[propertyId].splice(6);
     expect((await call("factory-create", input)).issues).toEqual([]);
     const [item] = state.production.items;
-    expect(item.scenes).toHaveLength(8);
-    item.templateSnapshot.schema.copy_plan.body.fields = [
-      { key: "body", chars: { min: 80, target: 100, max: 120 } },
-    ];
+    expect(item.scenes).toHaveLength(6);
     await workflow.queue.run(workflow.queue.scope, item, "prepare");
     expect(item.phase, item.error).toBe("review");
     const [draft] = state.drafts;
@@ -785,7 +836,7 @@ describe("FrameCraft desktop integration", () => {
         rows: [{ id: item.id, revision: draft.revision }],
       }),
     ).toMatchObject([
-      { ok: false, error: "配音文案须为 80–120 字，当前 121 字" },
+      { ok: false, error: "配音文案须为 100–120 字，当前 121 字" },
     ]);
     expect(item.phase).toBe("review");
   });
@@ -933,23 +984,17 @@ describe("FrameCraft desktop integration", () => {
       expect(fs.existsSync(pkgPath)).toBe(true);
 
       const schema = await framecraft.inspectPackage(pkgPath);
-      expect(schema.key).toBe(`${name}@1.1.0`);
+      expect(schema.key).toBe(`${name}@1.2.0`);
       expect(schema.inputs.vr_shots).toMatchObject({
         type: "panorama_list",
-        min_items: 1,
-        max_items: 16,
+        min_items: 6,
+        max_items: 6,
+        recommended_items: 6,
       });
-      expect(schema.params.shot_duration_ms).toMatchObject({
-        type: "number",
-        semantic: "video.render.item_duration_ms",
-        default: 4000,
-        min: 1500,
-        max: 6000,
-        step: 100,
-      });
+      expect(schema.panorama_sequence.item_duration_ms).toBe(4000);
       expect(schema.cover_source).toEqual({ mode: "timeline_frame", at_ms: 0 });
       expect(schema.kind).toBe("pack");
-      expect(schema.parts.cover).toBe("wendujia-listing-cover@1.1.0");
+      expect(schema.parts.cover).toBe("wendujia-listing-cover@1.2.0");
       expect(schema.copy_plan.cover.bound_copy_keys).toContain("cover_title");
       expect(schema.copy_plan.cover.bound_copy_keys).toContain(
         "cover_subtitle",
@@ -1028,18 +1073,19 @@ describe("FrameCraft desktop integration", () => {
           coverReason: "看看窗边的采光",
           templateSnapshot: { schema },
           segments,
-          scenes: [
-            {
-              id: "room",
+          scenes: Array.from({ length: 6 }, (_, i) => ({
+              id: "room-" + i,
               room: "客厅",
               panorama: path.resolve(
                 "apps/desktop/public/media/panoramas/lebombo.jpg",
               ),
-            },
-          ],
+          })),
         },
       };
       const result = await framecraft.renderJobWithFrameCraft(options);
+      const body = result.timeline.filter((row: { role: string }) => row.role === "body");
+      expect(body).toHaveLength(1);
+      expect(body[0].end - body[0].start).toBeLessThan(4 * 30);
       if (count === 2) {
         const previewAudio = path.join(jobDir, "excerpt.wav");
         const openingSeconds = await framecraft.renderJobWithFrameCraft({

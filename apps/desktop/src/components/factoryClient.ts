@@ -365,6 +365,7 @@ export type FactoryDetail = FactoryRow & {
   job?: PanoramaJob;
   legacy?: boolean;
   openingVideoUrl?: string;
+  openingDuration?: number;
 };
 export type FactoryList = {
   rows: FactoryRow[];

@@ -1,6 +1,8 @@
 import { coverHooks } from "./cover-hooks.mjs";
+import { isDefaultTour } from "./panorama-sequence.mjs";
 
 export function usesListingCoverRows(snapshot) {
+  if (isDefaultTour(snapshot)) return true;
   const cover = snapshot?.schema?.parts?.cover;
   return typeof cover === "string" && /^(wdj-listing-three-line|wdj-tour-cover-wide)@/.test(cover);
 }

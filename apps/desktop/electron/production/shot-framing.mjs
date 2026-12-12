@@ -1,8 +1,13 @@
+import { selectsDefaultTour } from "./panorama-sequence.mjs";
+
 export const DEFAULT_MIN_SHOTS = 6;
 export const DEFAULT_MAX_SHOTS = 16;
 export const HARD_MAX_SHOTS = 64;
 
 export function resolveTemplateShotLimits(templateOrSchema) {
+  if (selectsDefaultTour(templateOrSchema)) {
+    return { minShots: 6, maxShots: 6, fixed: true, recommendedShots: 6 };
+  }
   const cameraMode =
     templateOrSchema?.cameraMode ||
     templateOrSchema?.config?.cameraMode ||

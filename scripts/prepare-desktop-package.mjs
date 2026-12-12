@@ -95,6 +95,11 @@ if (installer) {
     // Optional in non-installer local packaging until provisioned via scripts/provision-framecraft.mjs
   }
 }
+// Keep the versioned tour rules outside app.asar for the native renderer.
+await cp(path.join(root, "templates", "tours"), bundledTemplates, {
+  recursive: true,
+  force: false,
+});
 await cp(
   path.join(root, "apps/desktop/electron/panorama/speech.ps1"),
   path.join(bundledTools, "speech.ps1"),

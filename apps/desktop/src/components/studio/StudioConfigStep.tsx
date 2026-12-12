@@ -28,6 +28,7 @@ import {
   Upload,
 } from "lucide-react";
 import { ListingCoverPreview } from "@keagent/theme/listing-cover";
+import { selectsDefaultTour } from "../../../electron/production/panorama-sequence.mjs";
 import type { OpeningCaption, Property } from "@keagent/shared-types";
 import {
   factoryRequest,
@@ -665,6 +666,10 @@ export function StudioConfigStep({
           <OpeningPreview
             url={openingClip.url}
             name={`${openingClip.name} 舞台预演`}
+            framecraftListing="tour"
+            coverRows={usingFrameCraft && selectsDefaultTour(activeFrameCraft)
+              ? [previewProperty.community, previewCopy.cover_title, previewCopy.cover_subtitle]
+              : undefined}
             captions={cachedSelectedCaptions}
             landscape={landscapeAvatar}
             fit={previewFit}

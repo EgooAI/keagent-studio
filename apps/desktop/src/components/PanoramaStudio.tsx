@@ -41,6 +41,7 @@ import { PageHeader } from "./common";
 import { openingCaptionQuery } from "./OpeningCaptions";
 import { coverHooks } from "../../electron/production/cover-hooks.mjs";
 import { portraitPanSpeed } from "../../electron/production/shot-framing.mjs";
+import { selectsDefaultTour } from "../../electron/production/panorama-sequence.mjs";
 import {
   QuickMusicListenButton,
   useMusicTracks,
@@ -899,6 +900,7 @@ function StudioWizard({ owner }: { owner: string }) {
   }, [usingFrameCraft, activeFrameCraftPackage, framecraftPackages]);
 
   const { recommendedShots } = activeShotLimits;
+  const defaultTour = selectsDefaultTour(activeFrameCraftPackage);
   const step2MinShots =
     recommendedShots !== undefined || wizardStep === 3 || editingSetup
       ? activeShotLimits.minShots
@@ -911,11 +913,13 @@ function StudioWizard({ owner }: { owner: string }) {
     : activeShotLimits.maxShots;
 
   const selectedPropertyCount = shotProperties.filter(
-    ({ id }) => (sceneIdsByProperty[id]?.length ?? 0) >= step2MinShots,
+    ({ id }) => defaultTour ? sceneIdsByProperty[id]?.length === 6 :
+      (sceneIdsByProperty[id]?.length ?? 0) >= step2MinShots,
   ).length;
   const step3ReadyPropertyCount = shotProperties.filter(
     ({ id }) =>
-      (sceneIdsByProperty[id]?.length ?? 0) >= activeShotLimits.minShots,
+      defaultTour ? sceneIdsByProperty[id]?.length === 6 :
+        (sceneIdsByProperty[id]?.length ?? 0) >= activeShotLimits.minShots,
   ).length;
   const hasTrimmedShotsForActiveTemplate = shotProperties.some(
     ({ id }) =>
@@ -1946,7 +1950,9 @@ function StudioWizard({ owner }: { owner: string }) {
   if (step3ReadyPropertyCount !== shotProperties.length)
     block(
       "blocked_factory_shots",
-      `请先在第 2 步为每套房源选满至少 ${activeShotLimits.minShots} 个镜头（当前 ${step3ReadyPropertyCount}/${shotProperties.length} 套）`,
+      defaultTour
+        ? `请返回第 2 步，每套房源需选择 6 张图片（已满足 ${step3ReadyPropertyCount}/${shotProperties.length} 套）`
+        : `请先在第 2 步为每套房源选满至少 ${activeShotLimits.minShots} 个镜头（当前 ${step3ReadyPropertyCount}/${shotProperties.length} 套）`,
     );
   if (musicId && !selectedMusic)
     block("blocked_factory_music", "所选背景音乐不可用");
@@ -2206,6 +2212,7 @@ function StudioWizard({ owner }: { owner: string }) {
                 minShots={step2MinShots}
                 maxShots={step2MaxShots}
                 recommendedShots={recommendedShots}
+                defaultTour={defaultTour}
                 disabled={busy}
                 onChange={(next) => {
                   setSceneIdsByProperty(next);
@@ -2583,7 +2590,7 @@ function StudioWizard({ owner }: { owner: string }) {
                         </span>
                       ) : (
                         <span className="wizard-footer-free-note">
-                          {hasTrimmedShotsForActiveTemplate
+                          {hasTrimmedShotsForActiveTemplate && !defaultTour
                             ? `当前风格固定采用前 ${activeShotLimits.maxShots} 幕画面合成（草稿保留全部已选） · `
                             : ""}
                           此步仅免费生成文字初稿，下一步确认无误后才预扣积分

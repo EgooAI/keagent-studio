@@ -14,4 +14,6 @@ export function panoramaTiming(
   count: number,
   config?: Partial<PanoramaConfig>,
 ): PanoramaTiming | null;
-export function estimateBodyMs(timing: PanoramaTiming, voiceMs: number): number;
+export function isDefaultTour(template: unknown): boolean;
+export function selectsDefaultTour(template: unknown): boolean;
+export function estimateBodyMs(timing: PanoramaTiming, voiceMs: number, template?: unknown): number;

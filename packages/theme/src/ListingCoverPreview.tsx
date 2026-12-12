@@ -30,7 +30,7 @@ export function ListingCoverPreview({
   videoFit?: "contain" | "cover";
   overlayOnly?: boolean;
   customRows?: [string, string, string];
-  framecraftListing?: boolean;
+  framecraftListing?: boolean | "tour";
   showSafeZone?: boolean;
 }) {
   const [fontMetrics, setFontMetrics] = useState(yaheiMetrics);
@@ -131,7 +131,8 @@ export function ListingCoverPreview({
           if (framecraftListing) {
             // These two cover parts use a 1080x1920 or 1920x1080 canvas.
             // Convert their centered title boxes to this preview's SVG units.
-            const centerY = (landscape ? [196, 293, 378] : [314, 418, 508])[i];
+            const centerY = (landscape ? [196, 293, 378] :
+              framecraftListing === "tour" ? [384, 505, 606] : [314, 418, 508])[i];
             const nominal = [72, 64, 44][i];
             const units = Array.from(text).reduce((n, ch) => n + (/^[ -~]$/.test(ch) ? 0.6 : 1), 0);
             const size = Math.min(nominal, (landscape ? 1280 : 800) / Math.max(1, units));

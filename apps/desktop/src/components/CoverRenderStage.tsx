@@ -22,7 +22,7 @@ export interface CoverRenderStageProps {
   coverReason: string;
   coverTitle: string;
   customRows?: [string, string, string];
-  framecraftListing?: boolean;
+  framecraftListing?: boolean | "tour";
   scenes: PanoramaScene[];
   openingVideoUrl?: string;
   titleValid: boolean;

@@ -48,7 +48,7 @@ export function OpeningPreview({
   landscape?: boolean;
   fit?: "contain" | "cover";
   coverRows?: [string, string, string];
-  framecraftListing?: boolean;
+  framecraftListing?: boolean | "tour";
   coverOverlay?: {
     design: "short-tour" | "standard" | "classic";
     line1: string;

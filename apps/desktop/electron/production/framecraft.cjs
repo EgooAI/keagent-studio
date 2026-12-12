@@ -8,6 +8,7 @@ const domain = require("../panorama/domain.cjs");
 const media = require("../panorama/media.cjs");
 const { needsFloorplan } = require("./floorplan-template.mjs");
 const { listingCoverRows, usesListingCoverRows } = require("./listing-cover-rows.mjs");
+const { isDefaultTour } = require("./panorama-sequence.mjs");
 
 const REPO_ROOT = path.resolve(__dirname, "../../../..");
 const SIDECAR_NAME =
@@ -168,6 +169,7 @@ function defaultTemplateDirs(env = process.env) {
     dirs.push(path.join(resources, "framecraft-templates"));
   }
   dirs.push(
+    path.join(REPO_ROOT, "templates", "tours"),
     path.join(REPO_ROOT, "output", "framecraft-templates"),
     path.resolve(
       REPO_ROOT,
@@ -973,7 +975,7 @@ async function renderJobWithFrameCraft({
     coverFields: job.config?.framecraftCoverFields,
   });
 
-  if (!previewAudio && !spatialClips?.length)
+  if (!previewAudio && !spatialClips?.length && !isDefaultTour(job.templateSnapshot))
     payload.complete_panorama_shots = true;
 
   const outVideo = path.join(jobDir, "final.mp4");

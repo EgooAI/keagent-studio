@@ -1,4 +1,5 @@
 const { openingRate } = require("./opening-rate.mjs");
+const { isDefaultTour } = require("./panorama-sequence.mjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { renderShotFrame, previewShot } = require("./station-projection.cjs");
@@ -923,6 +924,7 @@ class ProductionQueue {
         legacy: item.legacy,
         draft: draft && this.workflow.draftView(owner, draft),
         job: job && this.workflow.jobView(owner, job),
+        openingDuration: state.openingAssets?.[item.config.openingVideo]?.duration,
         openingVideoUrl:
           item.config.openingVideo &&
           this.workflow.openingVideoURL(owner, item.config.openingVideo),
@@ -1007,6 +1009,7 @@ class ProductionQueue {
           legacy: item.legacy,
           draft: created && this.workflow.draftView(owner, created),
           job: job && this.workflow.jobView(owner, job),
+          openingDuration: state.openingAssets?.[item.config.openingVideo]?.duration,
           openingVideoUrl:
             item.config.openingVideo &&
             this.workflow.openingVideoURL(owner, item.config.openingVideo),
@@ -1476,6 +1479,10 @@ class ProductionQueue {
         cameraMode: resolved.cameraMode,
       });
       const rawIds = input.sceneIdsByProperty?.[property.id];
+      if (isDefaultTour(template) && (!Array.isArray(rawIds) || rawIds.length !== 6)) {
+        issue("当前带看模板需要正好 6 张房源图片，请调整选图");
+        continue;
+      }
       const effectiveIds =
         Array.isArray(rawIds) &&
         rawIds.length > shotLimits.maxShots &&
