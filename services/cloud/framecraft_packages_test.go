@@ -487,8 +487,11 @@ func TestFrameCraftPackageLifecycle(t *testing.T) {
 			if version == "" || published["library"] == nil || !ok || len(packages) != 1 || packages[0].ID != id {
 				t.Fatal("published package missing from capabilities", published)
 			}
-			if cached := catalog(version); cached["catalogVersion"] != version || cached["library"] != nil || cached["framecraftPackages"] != nil {
-				t.Fatal("unchanged catalog returned different version or lists", cached)
+			// An upgraded desktop can have the current version and library but no package list.
+			cached := catalog(version)
+			recovered, ok := cached["framecraftPackages"].([]frameCraftPackage)
+			if cached["catalogVersion"] != version || cached["library"] != nil || !ok || len(recovered) != 1 || recovered[0].ID != id {
+				t.Fatal("matching catalog version must still restore published packages", cached)
 			}
 			get := func(owner string, status int) {
 				t.Helper()

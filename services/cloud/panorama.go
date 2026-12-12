@@ -165,9 +165,10 @@ func (s *server) panorama(ctx context.Context, a actor, operation string, body [
 			}
 			version := digestBytes(mustJSON(object{"library": library, "framecraftPackages": fcPackages}))
 			caps["catalogVersion"] = version
+			// Older desktops cached the version and library without saving the package list.
+			caps["framecraftPackages"] = fcPackages
 			if input["catalogVersion"] != version {
 				caps["library"] = library
-				caps["framecraftPackages"] = fcPackages
 			}
 		}
 		return caps, nil
