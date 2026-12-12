@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Alert,
   Button,
@@ -12,7 +13,6 @@ import {
   Select,
   Space,
   Table,
-  Tabs,
   Tag,
   Tooltip,
   Typography,
@@ -552,33 +552,21 @@ export function ChannelDirectory({
   );
 }
 
-export function PartnersPage() {
-  return (
-    <Tabs
-      items={[
-        {
-          key: "partners",
-          label: "代理与招商经理",
-          children: <ChannelDirectory kind="partners" />,
-        },
-        {
-          key: "regions",
-          label: "城市配额",
-          children: <ChannelDirectory kind="regions" />,
-        },
-      ]}
-    />
-  );
+export function PartnersPage({ regions }: { regions: boolean }) {
+  const kind = regions ? "regions" : "partners";
+  return <ChannelDirectory key={kind} kind={kind} />;
 }
-
-export function OrdersPage() {
+export function OrdersPage({ topup }: { topup: boolean }) {
   const [refund, setRefund] = useState<OrderRow | null>(null),
     [reason, setReason] = useState("");
   const [params, setParams] = useState<Record<string, string>>({});
   const patch = (k: string, v?: string) =>
     setParams((p) => ({ ...p, [k]: v || "" }));
   const orders = useChannel<OrderRow[]>(
-    "orders?" + new URLSearchParams(params),
+    "orders?" +
+      new URLSearchParams(
+        topup ? { ...params, orderType: "credit_topup" } : params,
+      ),
   );
   const { save, busy } = useChannelSave();
   const rows = orders.data ?? [];
@@ -592,9 +580,16 @@ export function OrdersPage() {
     <section className="admin-panel admin-table-panel">
       <div className="admin-section-heading">
         <div>
-          <h2>线下收款与实名充值订单</h2>
+          <h2>{topup ? "实名充值订单" : "线下收款与实名充值订单"}</h2>
           <p className="admin-secondary">
-            录入代理费、门店部署费、个人年费及实名充值单；退单将自动生成负数冲红记录。
+            {topup ? (
+              <>
+                仅展示实名充值记录。赠送积分或修正差错请前往
+                <Link to="/admin/credits">余额与调账</Link>。
+              </>
+            ) : (
+              "查询各类收款订单，退单将自动生成负数冲红记录。"
+            )}
           </p>
         </div>
         <Space wrap>
@@ -616,14 +611,16 @@ export function OrdersPage() {
             style={{ width: 240 }}
             onSearch={(v) => patch("q", v)}
           />
-          <Select
-            aria-label="订单类型"
-            placeholder="全部类型"
-            allowClear
-            style={{ width: 130 }}
-            options={choices(orderNames)}
-            onChange={(v) => patch("orderType", v)}
-          />
+          {!topup && (
+            <Select
+              aria-label="订单类型"
+              placeholder="全部类型"
+              allowClear
+              style={{ width: 130 }}
+              options={choices(orderNames)}
+              onChange={(v) => patch("orderType", v)}
+            />
+          )}
           <Select
             placeholder="全部状态"
             allowClear

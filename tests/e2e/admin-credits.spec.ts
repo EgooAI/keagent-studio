@@ -279,8 +279,9 @@ test("全员补偿在人数未知和没有收件人时禁止发放", async ({ pa
 test("后台启用试点积分包并按配置面额生成兑换码", async ({ page }) => {
   await fixture(page);
   await page.goto(adminBase + "/#/admin/credits");
-  await page.getByRole("tab", { name: "兑换码与试用" }).click();
-  const tab = page.getByRole("tabpanel", { name: "兑换码与试用" });
+  await page.getByRole("menuitem", { name: "内容运营" }).click();
+  await page.getByRole("menuitem", { name: "兑换码与试用" }).click();
+  const tab = page.locator("#admin-main");
   await tab.getByText("试点积分包", { exact: true }).click();
   await tab.getByRole("switch", { name: "启用体验包" }).click();
   await tab.getByLabel("面额（积分）", { exact: true }).first().fill("300");
@@ -302,10 +303,28 @@ test("后台启用试点积分包并按配置面额生成兑换码", async ({ pa
   ).toBeVisible();
 });
 
+test("搜索服务积分消耗直达报表，刷新后保留分组和报表", async ({ page }) => {
+  await fixture(page);
+  await page.goto(adminBase + "/#/admin/credits");
+  await page.getByRole("button", { name: "搜索功能、账号或门店" }).click();
+  const search = page.getByRole("combobox", {
+    name: "查找后台功能、账号或门店",
+  });
+  await search.fill("服务积分消耗");
+  await search.press("Enter");
+  await expect(page).toHaveURL(/credits\?tab=usage/);
+  await expect(page.getByLabel("开始日期")).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".ant-menu-item-selected")).toHaveText(
+    "用量与成本",
+  );
+  await expect(page.getByLabel("开始日期")).toBeVisible();
+});
+
 test("价目界面移除旧开场计价，历史服务消耗仍可查看", async ({ page }) => {
   await fixture(page);
   await page.goto(adminBase + "/#/admin/credits");
-  await page.getByRole("tab", { name: "消耗与成本" }).click();
+  await page.getByRole("menuitem", { name: "用量与成本" }).click();
   await page.getByText("服务积分消耗", { exact: true }).click();
   await expect(
     page
@@ -314,8 +333,8 @@ test("价目界面移除旧开场计价，历史服务消耗仍可查看", async
       .getByRole("cell")
       .last(),
   ).toHaveText("0");
-  await page.getByRole("tab", { name: "计费价目" }).click();
-  const pricing = page.getByRole("tabpanel", { name: "计费价目" });
+  await page.getByRole("menuitem", { name: "计费价目" }).click();
+  const pricing = page.locator("#admin-main");
   await expect(
     pricing.getByText("视频制作（每条）", { exact: true }),
   ).toBeVisible();
@@ -328,11 +347,10 @@ test("服务消耗按北京时间默认最近30天，支持范围、空结果和
   const { requests, state } = await fixture(page);
   await page.clock.setFixedTime(new Date("2026-11-12T16:30:00Z"));
   await page.goto(adminBase + "/#/admin/credits");
-  await page.getByRole("tab", { name: "消耗与成本" }).click();
+  await page.getByRole("menuitem", { name: "用量与成本" }).click();
   await page.getByText("服务积分消耗", { exact: true }).click();
-  await expect(page.getByRole("tab", { name: "消耗与成本" })).toHaveAttribute(
-    "aria-selected",
-    "true",
+  await expect(page.locator(".ant-menu-item-selected")).toHaveText(
+    "用量与成本",
   );
   await expect(page.getByLabel("开始日期")).toHaveValue("2026-10-15");
   await expect(page.getByLabel("结束日期")).toHaveValue("2026-11-13");
@@ -420,7 +438,9 @@ test("服务消耗按北京时间默认最近30天，支持范围、空结果和
 test("积分流水分别显示真实消耗和余额变动", async ({ page }) => {
   await fixture(page);
   await page.goto(adminBase + "/#/admin/credits");
-  await page.getByRole("tab", { name: "用户余额", exact: true }).click();
+  await expect(page.locator(".ant-menu-item-selected")).toHaveText(
+    "余额与调账",
+  );
   await page.getByRole("button", { name: /^明\s*细$/ }).click();
   const drawer = page.getByRole("dialog", { name: /积分明细/ });
   await expect(

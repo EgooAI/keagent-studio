@@ -169,7 +169,7 @@ export default function AdminDashboard() {
               聚焦区域代理、企业门店、本月实收充值与待归集分润。
             </p>
           </div>
-          <Link to="/admin/partners">进入招商与渠道 →</Link>
+          <Link to="/admin/partners">查看代理与招商经理 →</Link>
         </div>
         <div className="admin-kpi-grid admin-channel-kpis">
           <Link className="admin-kpi-card" to="/admin/partners">

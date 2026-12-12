@@ -616,11 +616,17 @@ function StoreMembersSubtable({
   );
 }
 
-function StoresAndEnterpriseTab({ ops }: { ops: AccountOps }) {
+function StoresAndEnterpriseTab({
+  ops,
+  initialSearch,
+}: {
+  ops: AccountOps;
+  initialSearch: string;
+}) {
   const dir = useDirectory();
   const storesQuery = useChannel<StoreRow[]>("stores");
   const { save, busy } = useChannelSave();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState("");
   const [editingStore, setEditingStore] = useState<Partial<StoreRow> | null>(
     null,
@@ -722,6 +728,7 @@ function StoresAndEnterpriseTab({ ops }: { ops: AccountOps }) {
       <div className="admin-filter-strip">
         <Space wrap>
           <Input.Search
+            defaultValue={initialSearch}
             placeholder="搜索门店名、城市、店东或成员姓名/手机号/邮箱"
             allowClear
             style={{ width: 290 }}
@@ -1963,7 +1970,7 @@ export default function AdminUsers({
   pendingExit: AdminUser | null;
   setPendingExit: (user: AdminUser | null) => void;
 }) {
-  const { params, setParams } = useAdminParams();
+  const { params } = useAdminParams();
   const rawTab = params.get("tab") || "stores";
   const tab =
     rawTab === "users" ? "all" : validTabs.includes(rawTab) ? rawTab : "stores";
@@ -1976,47 +1983,19 @@ export default function AdminUsers({
 
   return (
     <>
-      <Tabs
-        activeKey={tab}
-        onChange={(key) =>
-          setParams({
-            tab: key === "stores" ? undefined : key,
-            q: undefined,
-            role: undefined,
-            banned: undefined,
-            ownerId: undefined,
-            revoked: undefined,
-          })
-        }
-        items={[
-          {
-            key: "stores",
-            label: "门店与企业用户",
-            children: <StoresAndEnterpriseTab ops={ops} />,
-          },
-          {
-            key: "personal",
-            label: "个人客户",
-            children: <PersonalCustomersTab ops={ops} />,
-          },
-          {
-            key: "all",
-            label: "全部账号与管理员",
-            children: <AllUsersTab ops={ops} />,
-          },
-          {
-            key: "governance",
-            label: "管理员与归档",
-            children: <AccountGovernance currentId={currentUser.userId} />,
-          },
-          {
-            key: "devices",
-            label: "绑定设备",
-            children: <DevicesTable />,
-          },
-        ]}
-        destroyOnHidden
-      />
+      {tab === "stores" && (
+        <StoresAndEnterpriseTab
+          key={params.get("q") || ""}
+          initialSearch={params.get("q") || ""}
+          ops={ops}
+        />
+      )}
+      {tab === "personal" && <PersonalCustomersTab ops={ops} />}
+      {tab === "all" && <AllUsersTab ops={ops} />}
+      {tab === "governance" && (
+        <AccountGovernance currentId={currentUser.userId} />
+      )}
+      {tab === "devices" && <DevicesTable />}
       <UserDetail />
       {ops.renderModals()}
     </>

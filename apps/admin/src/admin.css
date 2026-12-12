@@ -266,18 +266,32 @@ a {
   background: transparent;
 }
 
-.admin-shell .ant-menu-item-group-title {
-  padding: 12px 12px 4px;
-  font-size: 11px;
+.admin-shell .ant-menu-submenu-title,
+.admin-shell .ant-menu-item {
+  width: 100%;
+  margin: 2px 0;
+  padding-inline: 12px !important;
+  color: var(--admin-ink-secondary);
+}
+.admin-shell .ant-menu-submenu-selected > .ant-menu-submenu-title {
+  color: var(--accent);
   font-weight: 600;
-  color: #94a3b8;
-  letter-spacing: 0.04em;
 }
-
-.admin-shell .ant-menu-item-group:first-child .ant-menu-item-group-title {
-  padding-top: 4px;
+.admin-shell .ant-menu-sub .ant-menu-item {
+  padding-inline-start: 40px !important;
+  height: 35px !important;
+  line-height: 35px !important;
+  font-size: 13px;
 }
-
+.admin-shell .ant-menu-inline-collapsed .ant-menu-submenu-title,
+.admin-shell .ant-menu-inline-collapsed > .ant-menu-item {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.admin-shell .ant-menu-inline-collapsed .ant-menu-title-content {
+  display: none;
+}
 .admin-shell .ant-menu-item {
   margin: 2px 0 !important;
   height: 38px !important;
@@ -398,18 +412,159 @@ a {
   line-height: 1.6;
 }
 
-.admin-account-controls {
+.admin-nav-bar,
+.admin-breadcrumb,
+.admin-directory-bar,
+.admin-directory-body > div,
+.admin-directory-body strong,
+.admin-directory-body > div > div {
+  display: flex;
   align-items: center;
+  flex-wrap: wrap;
 }
-
-.admin-account-email {
+.admin-nav-bar {
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.admin-breadcrumb {
+  order: -1;
+  gap: 9px;
+  margin-right: auto;
   color: var(--admin-muted);
   font-size: 13px;
-  padding: 4px 10px;
+}
+.admin-breadcrumb span {
+  color: var(--admin-ink-secondary);
+}
+.admin-breadcrumb a,
+.admin-directory a {
+  text-decoration: none;
+}
+.admin-breadcrumb a:hover,
+.admin-directory a:hover {
+  text-decoration: underline;
+}
+.admin-nav-bar .admin-search-trigger {
+  min-width: 245px;
+  justify-content: flex-start;
+  color: var(--admin-muted);
+  font-size: 13px;
+  padding-inline: 11px;
+}
+.admin-search-trigger kbd {
+  font-family: inherit;
+  font-size: 11px;
+  border: 1px solid var(--admin-line);
+  padding: 1px 5px;
+  background: var(--admin-subtle);
+  border-radius: 4px;
+  margin-left: auto;
+}
+.admin-search-caption,
+.admin-search-help {
+  font-size: 12px;
+  color: var(--admin-muted);
+  padding: 14px 4px 6px;
+}
+.admin-search-help {
+  border-top: 1px solid var(--admin-line);
+  margin-top: 10px;
+}
+.admin-search-list {
+  max-height: min(47vh, 380px);
+  overflow: auto;
+}
+.admin-search-list button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 11px 12px;
+  gap: 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  text-align: left;
+  color: var(--admin-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.admin-search-list button span {
+  overflow-wrap: anywhere;
+}
+.admin-search-list small {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--admin-muted);
+}
+.admin-search-list button:hover {
+  background: var(--admin-subtle-hover);
+}
+.admin-search-list button[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.admin-directory {
   background: var(--admin-surface);
   border: 1px solid var(--admin-line);
-  border-radius: 999px;
-  overflow-wrap: anywhere;
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  box-shadow: var(--admin-shadow-xs);
+}
+.admin-directory-bar,
+.admin-directory-body > div > div {
+  gap: 10px 24px;
+}
+.admin-directory-body {
+  margin-top: 14px;
+}
+.admin-directory-body > div {
+  border-top: 1px solid var(--admin-line);
+  padding: 13px 0;
+  gap: 10px;
+}
+.admin-directory-body > div:last-child {
+  padding-bottom: 2px;
+}
+.admin-directory-body strong {
+  gap: 8px;
+  width: 125px;
+  color: var(--admin-ink);
+  font-weight: 600;
+}
+.admin-directory-body > div > div {
+  flex: 1;
+  min-width: min(290px, 100%);
+}
+.admin-directory a {
+  font-size: 14px;
+  color: var(--admin-ink-secondary);
+}
+.admin-directory a:hover {
+  color: var(--accent);
+}
+@media (max-width: 1100px) {
+  .admin-breadcrumb {
+    width: 100%;
+  }
+  .admin-nav-bar .admin-search-trigger {
+    margin-right: auto;
+  }
+}
+@media (max-width: 700px) {
+  .admin-nav-bar {
+    gap: 8px;
+  }
+  .admin-nav-bar .admin-search-trigger {
+    min-width: 0;
+  }
+  .admin-search-trigger kbd {
+    display: none;
+  }
+  .admin-directory-bar,
+  .admin-directory-body > div > div {
+    gap: 10px 15px;
+  }
 }
 
 /* ==================== Core Surface, Cards & Typography ==================== */
@@ -1467,23 +1622,6 @@ a.admin-kpi-card:hover .admin-kpi-arrow {
 
 /* ==================== Credits & Cost Panels ==================== */
 
-.admin-credits-tabs > .ant-tabs-nav {
-  background: var(--admin-surface);
-  border: 1px solid var(--admin-line);
-  border-radius: 12px;
-  padding: 0 16px;
-  margin-bottom: 18px !important;
-  box-shadow: var(--admin-shadow-xs);
-}
-
-.admin-credits-tabs > .ant-tabs-nav::before {
-  border-bottom: 0 !important;
-}
-
-.admin-credits-tabs > .ant-tabs-nav .ant-tabs-tab {
-  padding-block: 13px;
-}
-
 .admin-subtabs {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1814,8 +1952,7 @@ a.admin-kpi-card:hover .admin-kpi-arrow {
     justify-content: center;
   }
   .admin-brand-text,
-  .admin-sidebar-user,
-  .admin-shell .ant-menu-item-group-title {
+  .admin-sidebar-user {
     display: none;
   }
   .admin-sider-menu {
@@ -1828,16 +1965,13 @@ a.admin-kpi-card:hover .admin-kpi-arrow {
   .admin-content {
     padding: 20px 20px 36px;
   }
-  .admin-account-email {
-    display: none;
-  }
 }
 
 @media (max-width: 700px) {
-  .admin-credits-tabs .ant-segmented {
+  .admin-stack .ant-segmented {
     max-width: 100%;
   }
-  .admin-credits-tabs .ant-segmented-item-label {
+  .admin-stack .ant-segmented-item-label {
     white-space: normal;
   }
   .admin-content {
@@ -1863,10 +1997,7 @@ a.admin-kpi-card:hover .admin-kpi-arrow {
     grid-column: 1 / -1;
     grid-row: 2;
   }
-  .admin-account-controls {
-    grid-column: 2;
-    grid-row: 1;
-  }
+
   .admin-account-controls .ant-btn {
     padding-inline: 10px;
   }
@@ -1950,9 +2081,6 @@ a.admin-kpi-card:hover .admin-kpi-arrow {
   .ai-service-table td {
     padding-inline: 10px;
   }
-  .admin-credits-tabs > .ant-tabs-nav {
-    padding: 0 10px;
-  }
 }
 
 @media (max-width: 480px) {
@@ -1961,10 +2089,6 @@ a.admin-kpi-card:hover .admin-kpi-arrow {
   .admin-pilot-cards,
   .admin-quote-grid {
     grid-template-columns: 1fr;
-  }
-  .admin-credits-tabs > .ant-tabs-nav {
-    flex-wrap: wrap;
-    padding-bottom: 8px;
   }
 }
 

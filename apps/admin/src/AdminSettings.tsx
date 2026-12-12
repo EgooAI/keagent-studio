@@ -1,14 +1,5 @@
 import { Navigate } from "react-router-dom";
-import {
-  Alert,
-  App,
-  Button,
-  Form,
-  Input,
-  InputNumber,
-  Skeleton,
-  Tabs,
-} from "antd";
+import { Alert, App, Button, Form, Input, InputNumber, Skeleton } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { serviceRequest } from "@keagent/api-client";
 import { ThemeSettings } from "@keagent/theme";
@@ -23,40 +14,25 @@ const mailPath = "/v1/admin/douyin/settings";
 const mailKey = ["admin", "douyin", "settings"];
 
 export default function AdminSettings() {
-  const { params, setParams } = useAdminParams();
-  if (params.get("tab") === "policy") {
-    return <Navigate replace to="/admin/commissions?tab=policy" />;
+  const { params } = useAdminParams();
+  switch (params.get("tab")) {
+    case "policy":
+      return <Navigate replace to="/admin/commissions?tab=policy" />;
+    case "publishing":
+      return <PublishLimitSettings />;
+    case "appearance":
+      return (
+        <section className="admin-panel admin-settings-panel">
+          <ThemeSettings />
+          <p className="admin-secondary" style={{ marginTop: 12 }}>
+            配色仅应用于当前浏览器的管理后台。
+          </p>
+        </section>
+      );
+    default:
+      return <MailNotifications />;
   }
-
-  return (
-    <Tabs
-      activeKey={params.get("tab") || "mail"}
-      onChange={(tab) => setParams({ tab }, false)}
-      destroyOnHidden
-      items={[
-        { key: "mail", label: "邮件通知", children: <MailNotifications /> },
-        {
-          key: "publishing",
-          label: "发布频率",
-          children: <PublishLimitSettings />,
-        },
-        {
-          key: "appearance",
-          label: "外观",
-          children: (
-            <section className="admin-panel admin-settings-panel">
-              <ThemeSettings />
-              <p className="admin-secondary" style={{ marginTop: 12 }}>
-                配色仅应用于当前浏览器的管理后台。
-              </p>
-            </section>
-          ),
-        },
-      ]}
-    />
-  );
 }
-
 function PublishLimitSettings() {
   const { message } = App.useApp();
   const client = useQueryClient();

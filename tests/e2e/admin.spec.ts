@@ -264,6 +264,7 @@ async function fixture(page: Page) {
         "stores",
         "regions",
         "orders",
+        "voices",
         "settlements",
         "announcements",
         "music",
@@ -629,7 +630,8 @@ test("旧版云端暂停语音管理并提示更新", async ({ page }) => {
   await expect(scriptDialog).toBeVisible();
   await scriptDialog.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(scriptDialog).not.toBeVisible();
-  await page.getByRole("tab", { name: "公共音色" }).click();
+  await page.getByRole("menuitem", { name: "内容运营" }).click();
+  await page.getByRole("menuitem", { name: "公共音色" }).click();
   await expect(upgrade).toBeVisible();
   await expect(page.getByRole("button", { name: "新增公共音色" })).toHaveCount(
     0,
@@ -1375,23 +1377,78 @@ test("管理员在曲库登记商用授权后可以上传音乐", async ({ page 
   expect(audio.size).toBe(sample.length);
 });
 
+test("跨分组查找功能，旧名称、口语和浏览器返回都指向正确的页面", async ({
+  page,
+}) => {
+  const { requests, users } = await fixture(page);
+  users[0].banned = true;
+  await page.goto(adminBase + "/#/admin/dashboard");
+  await page.getByRole("button", { name: "全部功能" }).click();
+  await page
+    .locator(".admin-directory-body")
+    .getByRole("link", { name: "实名充值" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "实名充值订单" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("订单类型")).toHaveCount(0);
+  await expect
+    .poll(() => requests.includes("/v1/admin/orders?orderType=credit_topup"))
+    .toBe(true);
+  for (const [term, label, path] of [
+    ["换电脑", "绑定设备", "users?tab=devices"],
+    ["公共音色", "公共音色", "ai?tab=voices"],
+    ["云端任务", "制作任务", "tasks"],
+    ["发布频率", "发布频率", "settings?tab=publishing"],
+  ]) {
+    await page.keyboard.press("Control+k");
+    const input = page.getByRole("combobox", {
+      name: "查找后台功能、账号或门店",
+    });
+    await input.fill(term);
+    await input.press("Enter");
+    await expect(page).toHaveURL(adminBase + "/#/admin/" + path);
+    await expect(page.locator(".ant-menu-item-selected")).toHaveText(label);
+    await expect(page.locator(".admin-breadcrumb")).toContainText(label);
+    await expect(input).toBeHidden();
+  }
+  await page.goBack();
+  await expect(page.locator(".ant-menu-item-selected")).toHaveText("制作任务");
+  await page.getByRole("button", { name: "搜索功能、账号或门店" }).click();
+  const input = page.getByRole("combobox", {
+    name: "查找后台功能、账号或门店",
+  });
+  await input.fill("门店 A&B");
+  await input.press("ArrowDown");
+  await input.press("Enter");
+  await expect(page.getByPlaceholder(/搜索门店名/)).toHaveValue("门店 A&B");
+  await expect(input).toBeHidden();
+  await page.keyboard.press("Control+k");
+  await input.fill("broker0@example.test");
+  await input.press("Enter");
+  await expect(page.getByLabel("搜索用户", { exact: true })).toHaveValue(
+    "broker0@example.test",
+  );
+  await expect(page.locator('tr[data-row-key="user-0"]')).toBeVisible();
+  await expect(page).toHaveURL(/banned=all/);
+});
 test("管理入口职责明确，真实路由和旧入口可恢复", async ({ page }) => {
   await fixture(page);
   const menus = [
     ["dashboard", "管理工作台"],
-    ["users", "门店与用户"],
-    ["partners", "区域与代理"],
-    ["orders", "合作与充值"],
-    ["commissions", "分润与结佣"],
+    ["users", "门店与成员"],
+    ["partners", "代理与招商经理"],
+    ["orders", "收款与退单"],
+    ["commissions", "分润明细"],
     ["announcements", "公告管理"],
     ["music", "背景音乐"],
     ["resources", "公共模板"],
-    ["tasks", "云端任务"],
-    ["ai", "AI 服务"],
-    ["publishing", "发布统计"],
-    ["credits", "积分管理"],
+    ["tasks", "制作任务"],
+    ["ai", "AI 服务配置"],
+    ["publishing", "发布记录"],
+    ["credits", "余额与调账"],
     ["audit", "操作记录"],
-    ["settings", "设置"],
+    ["settings", "发布告警"],
   ];
   await page.goto(adminBase);
   await expect(page).toHaveURL(/#\/admin\/dashboard$/);
@@ -1408,9 +1465,15 @@ test("管理入口职责明确，真实路由和旧入口可恢复", async ({ pa
   await expect(
     page.getByRole("heading", { name: "管理工作台", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("menuitem")).toHaveText(
-    menus.map(([, label]) => label),
-  );
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "管理工作台",
+    "客户与门店",
+    "招商与结佣",
+    "订单与积分",
+    "内容运营",
+    "制作与发布",
+    "系统管理",
+  ]);
   for (const [route, label] of menus) {
     await page.goto(adminBase + "/#/admin/" + route);
     await expect(
@@ -1420,9 +1483,7 @@ test("管理入口职责明确，真实路由和旧入口可恢复", async ({ pa
   }
   await page.goto(adminBase + "/#/admin/devices");
   await expect(page).toHaveURL(/admin\/users\?tab=devices/);
-  await expect(
-    page.getByRole("tab", { name: "绑定设备", exact: true }),
-  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".ant-menu-item-selected")).toHaveText("绑定设备");
   await expect(
     page.getByRole("columnheader", { name: /^最近活动/ }),
   ).toBeVisible();
@@ -1479,10 +1540,7 @@ test("旧外观链接进入设置，刷新后保留主题", async ({ page }) => 
   await fixture(page);
   await page.goto(adminBase + "/#/admin/users?appearance=1");
   await expect(page).toHaveURL(/admin\/settings\?tab=appearance/);
-  await expect(page.getByRole("tab", { name: "外观" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await expect(page.locator(".ant-menu-item-selected")).toHaveText("外观");
   await expect(page.getByRole("radio", { name: "经典蓝" })).toBeChecked();
   await expect(page.locator("html")).toHaveAttribute("data-palette", "blue");
   await page.getByText("皇冠紫", { exact: true }).click();
@@ -1607,10 +1665,11 @@ test("快速切页时，迟到的用户查询不会覆盖任务列表", async ({
       ),
     )
     .toBeTruthy();
-  await page.getByRole("menuitem", { name: "云端任务", exact: true }).click();
+  await page.getByRole("menuitem", { name: "制作与发布" }).click();
+  await page.getByRole("menuitem", { name: "制作任务", exact: true }).click();
   await pendingUsers;
   await expect(
-    page.getByRole("heading", { name: "云端任务", exact: true }),
+    page.getByRole("heading", { name: "制作任务", exact: true }),
   ).toBeVisible();
   await expect(page.locator('tr[data-row-key="task-1"]')).toBeVisible();
   await expect(page.locator('tr[data-row-key="user-0"]')).toHaveCount(0);
@@ -1713,7 +1772,9 @@ test("公共模板可独立发布封面并与已上架的剪辑和文案组合",
   const coverSelector = copy.getByRole("combobox", { name: "封面模板" });
   await coverSelector.fill("品牌封面");
   await page
-    .locator('.ant-select-dropdown:visible .ant-select-item-option[title="品牌封面 · v1.0.0"]')
+    .locator(
+      '.ant-select-dropdown:visible .ant-select-item-option[title="品牌封面 · v1.0.0"]',
+    )
     .click();
   await expect(
     copy.locator(".ant-select").filter({
@@ -2124,6 +2185,7 @@ test("密码重置部分成功后跨主页面仍保留提醒，重试不重复�
   expect(
     data.writes.filter((write) => write.path.endsWith("/set-user-password")),
   ).toHaveLength(1);
+  await page.getByRole("menuitem", { name: "内容运营" }).click();
   await page.getByRole("menuitem", { name: "公共模板", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "公共模板", exact: true }),
@@ -2131,8 +2193,8 @@ test("密码重置部分成功后跨主页面仍保留提醒，重试不重复�
   await expect(
     page.getByText("密码已更改，但强制退出未完成", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("menuitem", { name: "门店与用户", exact: true }).click();
-  await page.getByRole("tab", { name: "全部账号与管理员" }).click();
+  await page.getByRole("menuitem", { name: "客户与门店", exact: true }).click();
+  await page.getByRole("menuitem", { name: "全部账号", exact: true }).click();
   await expect(
     page.getByText("密码已更改，但强制退出未完成", { exact: true }),
   ).toBeVisible();

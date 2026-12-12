@@ -1,5 +1,5 @@
 import { RuntimeMonitor, DiagnosticReports } from "./RuntimeMonitor";
-import { Alert, App, Button, Empty, Skeleton, Tabs, Tag } from "antd";
+import { Alert, App, Button, Empty, Skeleton, Tag } from "antd";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -189,234 +189,183 @@ export default function AdminAI() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  function changeTab(tab: string) {
-    const apply = () => {
-      setDirty(false);
-      setDialogId(null);
-      setParams({ tab, service: undefined }, false);
-    };
-    if (dirty)
-      modal.confirm({
-        title: "放弃未保存的修改？",
-        okText: "放弃修改",
-        cancelText: "继续编辑",
-        onOk: apply,
-      });
-    else apply();
-  }
-
+  if (activeTab === "runtime") return <RuntimeMonitor />;
+  if (activeTab === "diagnostics") return <DiagnosticReports />;
+  if (activeTab === "voices")
+    return query.isPending ? (
+      <Skeleton active paragraph={{ rows: 4 }} />
+    ) : query.error || speechUpgradeRequired ? (
+      <Alert
+        type={query.error ? "error" : "warning"}
+        showIcon
+        title={query.error ? "无法读取云端语音状态" : speechUpgradeTitle}
+        description={query.error?.message ?? speechUpgradeMessage}
+        action={
+          <Button
+            loading={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            刷新状态
+          </Button>
+        }
+      />
+    ) : (
+      <AdminPublicVoices />
+    );
   return (
-    <Tabs
-      activeKey={activeTab}
-      onChange={changeTab}
-      destroyOnHidden
-      items={[
-        {
-          key: "services",
-          label: "服务配置",
-          children: (
-            <>
-              <section
-                className="admin-panel ai-service-panel"
-                aria-label="AI 服务配置"
-              >
-                <div className="admin-section-heading">
-                  <div>
-                    <h2>服务配置清单</h2>
-                    <p className="admin-secondary">
-                      查看当前服务状态。更新配置时，验证通过后自动启用。
-                    </p>
-                  </div>
-                  <Button
-                    icon={<RefreshCw size={14} />}
-                    loading={query.isFetching}
-                    onClick={() => void query.refetch()}
-                  >
-                    刷新状态
-                  </Button>
-                </div>
-                {query.error && (
-                  <Alert
-                    className="admin-notice"
-                    type="error"
-                    showIcon
-                    title="无法读取服务状态"
-                    description={query.error.message}
-                  />
-                )}
-                {speechUpgradeRequired && (
-                  <Alert
-                    className="admin-notice"
-                    type="warning"
-                    showIcon
-                    title={speechUpgradeTitle}
-                    description={speechUpgradeMessage}
-                  />
-                )}
-                {query.data && !query.data.writable && (
-                  <Alert
-                    className="admin-notice"
-                    type="warning"
-                    showIcon
-                    title="配置管理暂不可写"
-                    description="请部署人员设置服务端加密密钥，以保存配置和提交需要素材的测试。"
-                  />
-                )}
-                {query.data && management.length === 0 && (
-                  <Empty description="当前服务端未返回配置管理数据" />
-                )}
-                {query.isPending ? (
-                  <Skeleton active paragraph={{ rows: 6 }} />
-                ) : (
-                  rows.length > 0 && (
-                    <div className="ai-service-table-wrap">
-                      <table className="ai-service-table">
-                        <thead>
-                          <tr>
-                            <th scope="col">服务</th>
-                            <th scope="col">配置状态</th>
-                            <th scope="col" className="ai-detail-column">
-                              最近测试
-                            </th>
-                            <th scope="col">操作</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {rows.map((row) => {
-                            const speech = row.summary.id === "tts";
-                            const label = speech
-                              ? bailianSpeechLabel
-                              : row.summary.label;
-                            const test = [
-                              row.active.test,
-                              speech ? voiceClone?.active.test : undefined,
-                            ]
-                              .filter((item): item is AdminAIProbe => !!item)
-                              .sort(
-                                (a, b) =>
-                                  Date.parse(b.createdAt) -
-                                  Date.parse(a.createdAt),
-                              )[0];
-                            return (
-                              <tr key={row.summary.id}>
-                                <th scope="row">
-                                  <strong>{label}</strong>
-                                  <span className="admin-secondary ai-provider">
-                                    {speech
-                                      ? "配音与声音复刻"
-                                      : row.summary.provider}
-                                  </span>
-                                </th>
-                                <td>
-                                  <ConfigState row={row} />
-                                  {speech &&
-                                    voiceClone &&
-                                    !row.active.locked && (
-                                      <span className="admin-secondary ai-test-meta">
-                                        {voiceClone.summary.state ===
-                                        "configured"
-                                          ? "声音复刻已启用"
-                                          : "声音复刻尚未启用"}
-                                      </span>
-                                    )}
-                                  {row.active.activatedAt && (
-                                    <span className="admin-secondary ai-test-meta">
-                                      更新于 {dateTime(row.active.activatedAt)}
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="ai-detail-column">
-                                  <AIProbeState test={test} />
-                                  {test && (
-                                    <span className="admin-secondary ai-test-meta">
-                                      {probeModeLabel(test.mode)} ·{" "}
-                                      {dateTime(
-                                        test.finishedAt ?? test.createdAt,
-                                      )}
-                                    </span>
-                                  )}
-                                </td>
-                                <td>
-                                  <Button
-                                    type="link"
-                                    aria-label={"管理" + label}
-                                    ref={(button) => {
-                                      if (button instanceof HTMLButtonElement)
-                                        serviceButtons.current.set(
-                                          row.summary.id,
-                                          button,
-                                        );
-                                      else
-                                        serviceButtons.current.delete(
-                                          row.summary.id,
-                                        );
-                                    }}
-                                    onClick={() => {
-                                      setParams(
-                                        { service: row.summary.id },
-                                        false,
-                                      );
-                                    }}
-                                  >
-                                    管理
-                                  </Button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )
-                )}
-              </section>
-              {selected && query.data && (
-                <AIConfigDialog
-                  key={selected.summary.id}
-                  row={selected}
-                  voiceClone={
-                    selected.summary.id === "tts" ? voiceClone : undefined
-                  }
-                  voices={query.data.voices}
-                  writable={query.data.writable}
-                  onDirty={setDirty}
-                  onClose={() => setParams({ service: undefined }, false)}
-                />
-              )}
-            </>
-          ),
-        },
-        { key: "runtime", label: "运行监控", children: <RuntimeMonitor /> },
-        {
-          key: "diagnostics",
-          label: "诊断日志",
-          children: <DiagnosticReports />,
-        },
-        {
-          key: "voices",
-          label: "公共音色",
-          children: query.isPending ? (
-            <Skeleton active paragraph={{ rows: 4 }} />
-          ) : query.error || speechUpgradeRequired ? (
-            <Alert
-              type={query.error ? "error" : "warning"}
-              showIcon
-              title={query.error ? "无法读取云端语音状态" : speechUpgradeTitle}
-              description={query.error?.message ?? speechUpgradeMessage}
-              action={
-                <Button
-                  loading={query.isFetching}
-                  onClick={() => void query.refetch()}
-                >
-                  刷新状态
-                </Button>
-              }
-            />
-          ) : (
-            <AdminPublicVoices />
-          ),
-        },
-      ]}
-    />
+    <>
+      <section
+        className="admin-panel ai-service-panel"
+        aria-label="AI 服务配置"
+      >
+        <div className="admin-section-heading">
+          <div>
+            <h2>服务配置清单</h2>
+            <p className="admin-secondary">
+              查看当前服务状态。更新配置时，验证通过后自动启用。
+            </p>
+          </div>
+          <Button
+            icon={<RefreshCw size={14} />}
+            loading={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            刷新状态
+          </Button>
+        </div>
+        {query.error && (
+          <Alert
+            className="admin-notice"
+            type="error"
+            showIcon
+            title="无法读取服务状态"
+            description={query.error.message}
+          />
+        )}
+        {speechUpgradeRequired && (
+          <Alert
+            className="admin-notice"
+            type="warning"
+            showIcon
+            title={speechUpgradeTitle}
+            description={speechUpgradeMessage}
+          />
+        )}
+        {query.data && !query.data.writable && (
+          <Alert
+            className="admin-notice"
+            type="warning"
+            showIcon
+            title="配置管理暂不可写"
+            description="请部署人员设置服务端加密密钥，以保存配置和提交需要素材的测试。"
+          />
+        )}
+        {query.data && management.length === 0 && (
+          <Empty description="当前服务端未返回配置管理数据" />
+        )}
+        {query.isPending ? (
+          <Skeleton active paragraph={{ rows: 6 }} />
+        ) : (
+          rows.length > 0 && (
+            <div className="ai-service-table-wrap">
+              <table className="ai-service-table">
+                <thead>
+                  <tr>
+                    <th scope="col">服务</th>
+                    <th scope="col">配置状态</th>
+                    <th scope="col" className="ai-detail-column">
+                      最近测试
+                    </th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => {
+                    const speech = row.summary.id === "tts";
+                    const label = speech
+                      ? bailianSpeechLabel
+                      : row.summary.label;
+                    const test = [
+                      row.active.test,
+                      speech ? voiceClone?.active.test : undefined,
+                    ]
+                      .filter((item): item is AdminAIProbe => !!item)
+                      .sort(
+                        (a, b) =>
+                          Date.parse(b.createdAt) - Date.parse(a.createdAt),
+                      )[0];
+                    return (
+                      <tr key={row.summary.id}>
+                        <th scope="row">
+                          <strong>{label}</strong>
+                          <span className="admin-secondary ai-provider">
+                            {speech ? "配音与声音复刻" : row.summary.provider}
+                          </span>
+                        </th>
+                        <td>
+                          <ConfigState row={row} />
+                          {speech && voiceClone && !row.active.locked && (
+                            <span className="admin-secondary ai-test-meta">
+                              {voiceClone.summary.state === "configured"
+                                ? "声音复刻已启用"
+                                : "声音复刻尚未启用"}
+                            </span>
+                          )}
+                          {row.active.activatedAt && (
+                            <span className="admin-secondary ai-test-meta">
+                              更新于 {dateTime(row.active.activatedAt)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="ai-detail-column">
+                          <AIProbeState test={test} />
+                          {test && (
+                            <span className="admin-secondary ai-test-meta">
+                              {probeModeLabel(test.mode)} ·{" "}
+                              {dateTime(test.finishedAt ?? test.createdAt)}
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          <Button
+                            type="link"
+                            aria-label={"管理" + label}
+                            ref={(button) => {
+                              if (button instanceof HTMLButtonElement)
+                                serviceButtons.current.set(
+                                  row.summary.id,
+                                  button,
+                                );
+                              else
+                                serviceButtons.current.delete(row.summary.id);
+                            }}
+                            onClick={() => {
+                              setParams({ service: row.summary.id }, false);
+                            }}
+                          >
+                            管理
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
+        )}
+      </section>
+      {selected && query.data && (
+        <AIConfigDialog
+          key={selected.summary.id}
+          row={selected}
+          voiceClone={selected.summary.id === "tts" ? voiceClone : undefined}
+          voices={query.data.voices}
+          writable={query.data.writable}
+          onDirty={setDirty}
+          onClose={() => setParams({ service: undefined }, false)}
+        />
+      )}
+    </>
   );
 }

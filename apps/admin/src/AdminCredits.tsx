@@ -20,7 +20,6 @@ import {
   Space,
   Switch,
   Table,
-  Tabs,
   Tag,
   Tooltip,
   Typography,
@@ -139,8 +138,12 @@ function OwnerBalances({
   onOperate,
 }: {
   onInspect: (ownerId: string) => void;
-  onOperate: (ownerId: string) => void;
+  onOperate: (ownerId?: string) => void;
 }) {
+  const holds = useAdminGet<CreditHoldRow[]>(
+    ["admin", "credits-holds"],
+    "/v1/admin/credits/holds",
+  );
   const [search, setSearch] = useState("");
   const [planType, setPlanType] = useState<string>("");
   const [page, setPage] = useState(1);
@@ -177,7 +180,16 @@ function OwnerBalances({
           </p>
         </div>
         <Space wrap>
+          {!!holds.data?.length && (
+            <Link to="/admin/credits?tab=holds">
+              冻结对账 <Badge count={holds.data.length} size="small" />
+            </Link>
+          )}
           <CreditCompensation />
+          <Button icon={<Gift size={15} />} onClick={() => onOperate()}>
+            赠送 / 差错调账
+          </Button>
+          <TopupButton buttonType="primary" />
           <Button
             icon={<RefreshCw size={14} />}
             loading={balances.isFetching}
@@ -346,8 +358,9 @@ function OwnerBalances({
           },
           {
             title: "操作",
+            fixed: "end",
             align: "right",
-            width: 220,
+            width: 208,
             render: (row: CreditBalanceRow) => (
               <Space className="admin-row-actions" size={2}>
                 <Button type="link" onClick={() => onInspect(row.ownerId)}>
@@ -892,11 +905,11 @@ function CreditOperationDialog({
   );
 }
 
-function OpenHolds({
-  holds,
-}: {
-  holds: ReturnType<typeof useAdminGet<CreditHoldRow[]>>;
-}) {
+function OpenHolds() {
+  const holds = useAdminGet<CreditHoldRow[]>(
+    ["admin", "credits-holds"],
+    "/v1/admin/credits/holds",
+  );
   const { run, busy } = useAdminAction();
   async function settle(holdId: string, action: "capture" | "release") {
     await run(
@@ -1672,118 +1685,49 @@ function AuxiliaryPanel({ initialSub }: { initialSub?: string }) {
   );
 }
 
-const legacyTabRedirect: Record<string, { tab: string; sub?: string }> = {
-  usage: { tab: "analytics", sub: "usage" },
-  "provider-cost": { tab: "analytics", sub: "provider-cost" },
-  codes: { tab: "auxiliary", sub: "codes" },
-  "pilot-packs": { tab: "auxiliary", sub: "pilot-packs" },
-  "lead-trial": { tab: "auxiliary", sub: "lead-trial" },
-};
-
-const validTabs = [
-  "overview",
-  "daily",
-  "entries",
-  "balances",
-  "holds",
-  "pricing",
-  "analytics",
-  "auxiliary",
-];
-
 export default function AdminCredits() {
-  const { params, setParams } = useAdminParams();
+  const { params } = useAdminParams();
+  const tab = params.get("tab") || "balances";
+  switch (tab) {
+    case "overview":
+    case "daily":
+    case "entries":
+      return (
+        <CreditReports
+          key={tab}
+          initialView={tab === "overview" ? "groups" : tab}
+        />
+      );
+    case "holds":
+      return <OpenHolds />;
+    case "pricing":
+      return <PricingAndWelcome />;
+    case "analytics":
+    case "usage":
+    case "provider-cost":
+      return <UsageAndCostPanel key={tab} initialSub={tab} />;
+    case "auxiliary":
+    case "codes":
+    case "pilot-packs":
+    case "lead-trial":
+      return <AuxiliaryPanel key={tab} initialSub={tab} />;
+    default:
+      return <BalancePage />;
+  }
+}
+
+function BalancePage() {
   const [inspected, setInspected] = useState<string | null>(null);
   const [opTarget, setOpTarget] = useState<{
     open: boolean;
     ownerId?: string;
   }>({ open: false });
 
-  const holds = useAdminGet<CreditHoldRow[]>(
-    ["admin", "credits-holds"],
-    "/v1/admin/credits/holds",
-  );
-  const holdCount = holds.data?.length ?? 0;
-
-  const rawTab = params.get("tab") || "balances";
-  const mapped = legacyTabRedirect[rawTab];
-  const activeTab = mapped
-    ? mapped.tab
-    : validTabs.includes(rawTab)
-      ? rawTab
-      : "balances";
-
   return (
     <>
-      <Tabs
-        className="admin-credits-tabs"
-        activeKey={activeTab}
-        onChange={(next) =>
-          setParams({ tab: next === "balances" ? undefined : next }, false)
-        }
-        tabBarExtraContent={
-          <Space wrap size={8}>
-            <Button
-              icon={<Gift size={15} />}
-              onClick={() => setOpTarget({ open: true })}
-            >
-              赠送 / 差错调账
-            </Button>
-            <TopupButton buttonType="primary" />
-          </Space>
-        }
-        items={[
-          {
-            key: "balances",
-            label: "用户余额",
-            children: (
-              <OwnerBalances
-                onInspect={setInspected}
-                onOperate={(ownerId) => setOpTarget({ open: true, ownerId })}
-              />
-            ),
-          },
-          {
-            key: "overview",
-            label: "平台积分概览",
-            children: <CreditReports initialView="groups" />,
-          },
-          {
-            key: "daily",
-            label: "每日流水",
-            children: <CreditReports initialView="daily" />,
-          },
-          {
-            key: "entries",
-            label: "逐笔明细",
-            children: <CreditReports initialView="entries" />,
-          },
-          {
-            key: "holds",
-            label: (
-              <Space size={6}>
-                <span>在途对账</span>
-                {holdCount > 0 && <Badge count={holdCount} size="small" />}
-              </Space>
-            ),
-            children: <OpenHolds holds={holds} />,
-          },
-          {
-            key: "pricing",
-            label: "计费价目",
-            children: <PricingAndWelcome />,
-          },
-          {
-            key: "analytics",
-            label: "消耗与成本",
-            children: <UsageAndCostPanel initialSub={mapped?.sub} />,
-          },
-          {
-            key: "auxiliary",
-            label: "兑换码与试用",
-            children: <AuxiliaryPanel initialSub={mapped?.sub} />,
-          },
-        ]}
+      <OwnerBalances
+        onInspect={setInspected}
+        onOperate={(ownerId) => setOpTarget({ open: true, ownerId })}
       />
       <OwnerDetailDrawer
         ownerId={inspected}

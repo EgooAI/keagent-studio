@@ -10,7 +10,6 @@ import {
   Space,
   Spin,
   Table,
-  Tabs,
   Tag,
 } from "antd";
 import { Download, RefreshCw } from "lucide-react";
@@ -473,30 +472,13 @@ function SettlementWorkbench() {
 }
 
 export function ChannelFinancePage() {
-  const { params, setParams } = useAdminParams();
-  const tab = params.get("tab") || "events";
-  return (
-    <Tabs
-      activeKey={
-        ["events", "settlements", "policy"].includes(tab) ? tab : "events"
-      }
-      onChange={(next) =>
-        setParams({ tab: next === "events" ? undefined : next }, false)
-      }
-      destroyOnHidden
-      items={[
-        { key: "events", label: "分润明细", children: <CommissionsPage /> },
-        {
-          key: "settlements",
-          label: "月度结佣工作台",
-          children: <SettlementWorkbench />,
-        },
-        {
-          key: "policy",
-          label: "招商与分润政策",
-          children: <PolicyPanel />,
-        },
-      ]}
-    />
-  );
+  const { params } = useAdminParams();
+  switch (params.get("tab")) {
+    case "settlements":
+      return <SettlementWorkbench />;
+    case "policy":
+      return <PolicyPanel />;
+    default:
+      return <CommissionsPage />;
+  }
 }

@@ -10,11 +10,9 @@ import {
   Form,
   Input,
   Layout,
-  Menu,
   Modal,
   Space,
   Spin,
-  type MenuProps,
 } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -25,25 +23,9 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import {
-  Boxes,
-  Building2,
-  ClipboardList,
-  Coins,
-  Cpu,
-  Eye,
-  LayoutDashboard,
-  Megaphone,
-  Music2,
-  LogOut,
-  Receipt,
-  Settings,
-  ShieldAlert,
-  ShieldCheck,
-  Store,
-  Video,
-  Wallet,
-} from "lucide-react";
+import { Eye, LogOut, ShieldAlert } from "lucide-react";
+import { AdminMenu, AdminFinder, FunctionDirectory } from "./AdminNavigation";
+import { currentPage } from "./admin-navigation";
 import {
   authRequest,
   serviceRequest,
@@ -64,133 +46,6 @@ import AdminAnnouncements from "./AdminAnnouncements";
 import ResourcesPanel from "./ResourcesPanel";
 import { auth, unwrap, useAdminAction, userLabel } from "./admin-api";
 
-const pages = [
-  {
-    key: "dashboard",
-    label: "管理工作台",
-    group: "总览",
-    icon: <LayoutDashboard size={17} />,
-    description: "掌握平台运行状态与招商渠道核心经营指标。",
-  },
-  {
-    key: "users",
-    label: "门店与用户",
-    group: "招商与渠道",
-    icon: <Store size={17} />,
-    description:
-      "按店东统一管理门店与企业成员，分类查看个人客户、全部账号及绑定设备。",
-  },
-  {
-    key: "partners",
-    label: "区域与代理",
-    group: "招商与渠道",
-    icon: <Building2 size={17} />,
-    description: "管理城市代理保护名额、区域代理与招商经理签约。",
-  },
-  {
-    key: "orders",
-    label: "合作与充值",
-    group: "招商与渠道",
-    icon: <Receipt size={17} />,
-    description: "登记代理费、门店部署、个人年费及实名充值入账与退单冲红。",
-  },
-  {
-    key: "commissions",
-    label: "分润与结佣",
-    group: "招商与渠道",
-    icon: <Wallet size={17} />,
-    description: "查看分润明细、按月生成结佣单与维护招商分润政策。",
-  },
-  {
-    key: "announcements",
-    label: "公告管理",
-    group: "运营与生产",
-    icon: <Megaphone size={17} />,
-    description: "编辑公告，选择接收范围并查看阅读人数。",
-  },
-  {
-    key: "music",
-    label: "背景音乐",
-    group: "运营与生产",
-    icon: <Music2 size={17} />,
-    description: "管理桌面端可试听和选用的公共背景音乐。",
-  },
-  {
-    key: "resources",
-    label: "公共模板",
-    group: "运营与生产",
-    icon: <Boxes size={17} />,
-    description:
-      "上传并上下架 FrameCraft 导出的 .zip / .yaml 模板包，兼容维护旧版历史模板。",
-  },
-  {
-    key: "tasks",
-    label: "云端任务",
-    group: "运营与生产",
-    icon: <ClipboardList size={17} />,
-    description:
-      "按用户和房源定位云端生产任务，查看当前阶段、失败原因与生成配置。",
-  },
-  {
-    key: "ai",
-    label: "AI 服务",
-    group: "运营与生产",
-    icon: <Cpu size={17} />,
-    description: "配置、测试和启用制作服务，维护用户可以选择的公共音色。",
-  },
-  {
-    key: "publishing",
-    label: "发布统计",
-    group: "运营与生产",
-    icon: <Video size={17} />,
-    description: "汇总各平台的发布尝试，查看排期、回执和执行日志。",
-  },
-  {
-    key: "credits",
-    label: "积分管理",
-    group: "计费与审计",
-    icon: <Coins size={17} />,
-    description: "查看积分余额与流水、对账在途扣费、维护价目与供应商成本。",
-  },
-  {
-    key: "audit",
-    label: "操作记录",
-    group: "计费与审计",
-    icon: <ShieldCheck size={17} />,
-    description:
-      "追溯谁在什么时间对哪个对象做了什么，区分业务操作与账号安全记录。",
-  },
-  {
-    key: "settings",
-    label: "设置",
-    group: "系统",
-    icon: <Settings size={17} />,
-    description: "管理告警通知和当前浏览器的后台外观。",
-  },
-];
-
-const menuGroups = [
-  "总览",
-  "招商与渠道",
-  "运营与生产",
-  "计费与审计",
-  "系统",
-] as const;
-
-const menuItems: MenuProps["items"] = menuGroups.map((group) => ({
-  type: "group",
-  key: `group-${group}`,
-  label: group,
-  children: pages
-    .filter((item) => item.group === group)
-    .map(({ key, label, icon }) => ({
-      key,
-      label,
-      icon,
-      "aria-label": label,
-    })),
-}));
-
 export default function LiveAdmin() {
   const client = useQueryClient();
   const { message } = App.useApp();
@@ -206,7 +61,8 @@ export default function LiveAdmin() {
   const mounted = useRef(true);
   const location = useLocation();
   const navigate = useNavigate();
-  const page = pages.find((item) => location.pathname === `/admin/${item.key}`);
+  const page = currentPage(location.pathname, location.search);
+  const [collapsed, setCollapsed] = useState(false);
   function clearAdminState() {
     client.clear();
     setPendingExit(null);
@@ -452,6 +308,7 @@ export default function LiveAdmin() {
         width={224}
         breakpoint="lg"
         collapsedWidth={68}
+        onCollapse={setCollapsed}
       >
         <div className="admin-sider-inner">
           <Link
@@ -477,12 +334,7 @@ export default function LiveAdmin() {
             </div>
           </Link>
           <div className="admin-sider-menu">
-            <Menu
-              mode="inline"
-              selectedKeys={[page?.key || "dashboard"]}
-              items={menuItems}
-              onClick={({ key }) => navigate(`/admin/${key}`)}
-            />
+            <AdminMenu page={page} collapsed={collapsed} />
           </div>
           <div className="admin-sidebar-foot">
             <span className="admin-avatar" aria-hidden="true">
@@ -497,13 +349,8 @@ export default function LiveAdmin() {
       </Layout.Sider>
       <Layout className="admin-workspace">
         <Layout.Content className="admin-content" id="admin-main" tabIndex={-1}>
-          <header className="admin-page-head">
-            {page && (
-              <div className="admin-page-heading">
-                <h1>{page.label}</h1>
-                <p>{page.description}</p>
-              </div>
-            )}
+          <div className="admin-nav-bar">
+            <AdminFinder key={user.userId} page={page} />
             <Space wrap className="admin-account-controls">
               {portal.roles.length > 0 && (
                 <Button
@@ -516,9 +363,6 @@ export default function LiveAdmin() {
                   切换渠道视角
                 </Button>
               )}
-              {user.email && (
-                <span className="admin-account-email">{user.email}</span>
-              )}
               <Button
                 icon={<LogOut size={15} />}
                 loading={busy}
@@ -527,6 +371,12 @@ export default function LiveAdmin() {
                 退出登录
               </Button>
             </Space>
+          </div>
+          <header className="admin-page-head">
+            <div className="admin-page-heading">
+              <h1>{page.label}</h1>
+              <p>{page.description}</p>
+            </div>
           </header>
           {pendingExit && (
             <Alert
@@ -560,14 +410,30 @@ export default function LiveAdmin() {
             />
           )}
           <Routes>
-            <Route path="/admin/partners" element={<PartnersPage />} />
+            <Route
+              path="/admin/partners"
+              element={<PartnersPage regions={page.tab === "regions"} />}
+            />
             <Route
               path="/admin/stores"
               element={<Navigate replace to="/admin/users" />}
             />
-            <Route path="/admin/orders" element={<OrdersPage />} />
+            <Route
+              path="/admin/orders"
+              element={
+                <OrdersPage key={page.href} topup={page.tab === "topup"} />
+              }
+            />
             <Route path="/admin/commissions" element={<ChannelFinancePage />} />
-            <Route path="/admin/dashboard" element={<AdminDashboard />} />
+            <Route
+              path="/admin/dashboard"
+              element={
+                <>
+                  <FunctionDirectory />
+                  <AdminDashboard />
+                </>
+              }
+            />
             <Route
               path="/admin/users"
               element={
@@ -603,7 +469,10 @@ export default function LiveAdmin() {
             />
             <Route path="/admin/ai" element={<AdminAI />} />
             <Route path="/admin/audit" element={<AdminAudit />} />
-            <Route path="/admin/credits" element={<AdminCredits />} />
+            <Route
+              path="/admin/credits"
+              element={<AdminCredits key={page.href} />}
+            />
             <Route
               path="/admin/devices"
               element={<Navigate replace to="/admin/users?tab=devices" />}
