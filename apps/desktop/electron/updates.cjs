@@ -110,4 +110,19 @@ function createUpdates({
     },
   };
 }
-module.exports = { createUpdates };
+
+// NSIS waits for the new renderer to mount before committing the upgrade.
+// A one-time pipe works across UAC without granting write access to Program Files.
+function signalUpdateReady(token) {
+  if (!/^[a-f0-9]{64}$/i.test(token)) return;
+  const ready = require("node:net").createServer((socket) => socket.destroy());
+  ready.once("error", (error) => {
+    console.warn("无法通知安装程序更新已启动", error.code);
+  });
+  ready.listen("\\\\.\\pipe\\wendujia-update-" + token, () => {
+    setTimeout(() => ready.close(), 15000).unref();
+  });
+  ready.unref();
+  return ready;
+}
+module.exports = { createUpdates, signalUpdateReady };

@@ -105,6 +105,15 @@ if (await matches(destination)) {
     ]);
   }
   const dist = path.join(build, "dist");
+  // Freeze the tiny H.264 fixture into the worker. Updating an installed .mp4
+  // can fail when Windows or another program has it open.
+  const probe = await readFile(path.join(vendor, "browser-probe.mp4"));
+  const generatedModules = path.join(build, "modules");
+  await mkdir(generatedModules, { recursive: true });
+  await writeFile(
+    path.join(generatedModules, "browser_probe.py"),
+    `MP4_BASE64 = "${probe.toString("base64")}"\n`,
+  );
   run(python, [
     "-m",
     "PyInstaller",
@@ -121,8 +130,8 @@ if (await matches(destination)) {
     build,
     "--collect-data",
     "playwright",
-    "--add-data",
-    path.join(vendor, "browser-probe.mp4") + ":.",
+    "--paths",
+    generatedModules,
     "--paths",
     vendor,
     path.join(vendor, "worker.py"),

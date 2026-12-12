@@ -1,6 +1,22 @@
-import { EventEmitter } from "node:events";
+import { randomBytes } from "node:crypto";
+import { EventEmitter, once } from "node:events";
 import { expect, it, vi } from "vitest";
-const { createUpdates } = require("./updates.cjs");
+const { createUpdates, signalUpdateReady } = require("./updates.cjs");
+
+it.runIf(process.platform === "win32")(
+  "confirms startup only on the pipe for this update",
+  async () => {
+    expect(signalUpdateReady("invalid")).toBeUndefined();
+    const token = randomBytes(32).toString("hex");
+    const server = signalUpdateReady(token);
+    try {
+      await once(server, "listening");
+      expect(server.address()).toBe("\\\\.\\pipe\\wendujia-update-" + token);
+    } finally {
+      server.close();
+    }
+  },
+);
 
 function setup() {
   const updater = Object.assign(new EventEmitter(), {

@@ -1,0 +1,143 @@
+diff --git a/templates/nsis/include/extractAppPackage.nsh b/templates/nsis/include/extractAppPackage.nsh
+index f5470bf52e923dc47266cea4684c76ef78ced451..33108174973ee6b13d82bb571ccb1ab3cb07e46a 100644
+--- a/templates/nsis/include/extractAppPackage.nsh
++++ b/templates/nsis/include/extractAppPackage.nsh
+@@ -105,6 +105,7 @@
+     IntOp $R1 $R1 + 1
+ 
+     # Attempt to copy files in atomic way
++    ClearErrors
+     CopyFiles /SILENT "$PLUGINSDIR\7z-out\*" $OUTDIR
+     IfErrors 0 DoneExtract7za
+ 
+@@ -112,10 +113,14 @@
+     ${if} $R1 < 5
+       # Try copying a few times before asking for a user action.
+       Goto RetryExtract7za
+-    ${else}
+-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDRETRY IDCANCEL AbortExtract7za
+     ${endIf}
+ 
++  !ifmacrodef customCopyFailed
++    !insertmacro customCopyFailed
++    Goto RetryExtract7za
++  !else
++    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDRETRY IDCANCEL AbortExtract7za
++
+     # As an absolutely last resort after a few automatic attempts and user
+     # intervention - we will just overwrite everything with `Nsis7z::Extract`
+     # even though it is not atomic and will ignore errors.
+@@ -127,8 +132,9 @@
+     Nsis7z::Extract "${FILE}"
+     Goto DoneExtract7za
+ 
+-  AbortExtract7za:
+-    Quit
++    AbortExtract7za:
++      Quit
++  !endif
+ 
+   RetryExtract7za:
+     Sleep 1000
+diff --git a/templates/nsis/include/installUtil.nsh b/templates/nsis/include/installUtil.nsh
+index 47367741632726ba0886ac516461dbe98b7aea58..ae4c0d8cfc797bfb33feaec73fac26dd449281b7 100644
+--- a/templates/nsis/include/installUtil.nsh
++++ b/templates/nsis/include/installUtil.nsh
+@@ -216,7 +216,12 @@ Function uninstallOldVersion
+     IntOp $R5 $R5 + 1
+ 
+     ${if} $R5 > 5
+-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY OneMoreAttempt
++      !ifmacrodef customUninstallFailed
++        !insertmacro customUninstallFailed
++        Goto OneMoreAttempt
++      !else
++        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY OneMoreAttempt
++      !endif
+       Return
+     ${endIf}
+ 
+diff --git a/templates/nsis/include/installer.nsh b/templates/nsis/include/installer.nsh
+index 300ef3dd699d0f5a081b1934fcc22dbe12025bdb..401e9ad941f50efeb0a78616f776559a6c94d12b 100644
+--- a/templates/nsis/include/installer.nsh
++++ b/templates/nsis/include/installer.nsh
+@@ -86,20 +86,25 @@
+         ${endif}
+     !else
+       !insertmacro extractEmbeddedAppPackage
+-      # electron always uses per user app data
+-      ${if} $installMode == "all"
+-        SetShellVarContext current
+-      ${endif}
+-      !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}"
+-      ${if} $installMode == "all"
+-        SetShellVarContext all
+-      ${endif}
++      !ifmacrondef customFinishUpgrade
++        !insertmacro cacheCurrentInstaller
++      !endif
+     !endif
+   !endif
+ 
+   File "/oname=${UNINSTALL_FILENAME}" "${UNINSTALLER_OUT_FILE}"
+ !macroend
+ 
++!macro cacheCurrentInstaller
++  ${if} $installMode == "all"
++    SetShellVarContext current
++  ${endif}
++  !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}"
++  ${if} $installMode == "all"
++    SetShellVarContext all
++  ${endif}
++!macroend
++
+ !macro registryAddInstallInfo
+   WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation "$INSTDIR"
+   WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" KeepShortcuts "true"
+diff --git a/templates/nsis/installSection.nsh b/templates/nsis/installSection.nsh
+index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..80445c75742a463c5de081ce92783488e1510b95 100644
+--- a/templates/nsis/installSection.nsh
++++ b/templates/nsis/installSection.nsh
+@@ -11,6 +11,10 @@ StrCpy $appExe "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+ # must be called before uninstallOldVersion
+ !insertmacro setLinkVars
+ 
++!ifmacrodef customBeforeAppCheck
++  !insertmacro customBeforeAppCheck
++!endif
++
+ !ifdef ONE_CLICK
+   !ifdef HEADER_ICO
+     File /oname=$PLUGINSDIR\installerHeaderico.ico "${HEADER_ICO}"
+@@ -49,6 +53,10 @@ ${if} $isTryToKeepShortcuts == "true"
+   ${endIf}
+ ${endif}
+ 
++!ifmacrodef customPrepareUpgrade
++  !insertmacro customPrepareUpgrade installPreparedFiles
++!endif
++
+ !insertmacro uninstallOldVersion SHELL_CONTEXT
+ !insertmacro handleUninstallResult SHELL_CONTEXT
+ 
+@@ -57,6 +65,9 @@ ${if} $installMode == "all"
+   !insertmacro handleUninstallResult HKEY_CURRENT_USER
+ ${endIf}
+ 
++!ifmacrodef customPrepareUpgrade
++  installPreparedFiles:
++!endif
+ SetOutPath $INSTDIR
+ 
+ !ifdef UNINSTALLER_ICON
+@@ -64,6 +75,9 @@ SetOutPath $INSTDIR
+ !endif
+ 
+ !insertmacro installApplicationFiles
++!ifmacrodef customFinishUpgrade
++  !insertmacro customFinishUpgrade
++!endif
+ !insertmacro registryAddInstallInfo
+ !insertmacro addStartMenuLink $keepShortcuts
+ !insertmacro addDesktopLink $keepShortcuts

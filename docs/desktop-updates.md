@@ -21,6 +21,15 @@ Windows x64 和 Apple 芯片 Mac 使用独立的 HTTPS 静态目录。每次应�
 4. 每次运行结束后打开终端给出的 `结果.md`。每一步列出通过、失败、未运行或含跳过项，并附原始日志。失败后修复并重新运行；跳过项仍需核对。第三方登录、人工验证、真实下载、真实发布等按本次改动验收。上一版安装后的原位升级、旧房源及设置保留，在本机隔离测试用户或虚拟机中验收并记录。
 5. 需要验证无系统 Chrome 的 Windows 安装环境时，在本机的干净 Windows 虚拟机运行 `./scripts/channels-windows-clean-smoke.ps1 -Installer <安装包路径>`。Mac 的整包与差分升级测试在本机 Mac 上运行 `node scripts/verify-mac-upgrade.mjs <旧版目录> <新版目录>`，两个目录分别放入相应的 arm64 更新包和清单。
 
+## Windows 更新故障排查
+
+- 应用内更新在原安装目录的同级目录中准备新版，需要相应的可用空间和创建目录权限。安装器比对主程序、应用包和关键组件的 SHA-256，切换目录后等待工作台或登录界面启动，最长 45 秒。确认前保留原安装记录、快捷方式和旧版文件。手动同目录覆盖安装也先校验文件，由用户选择是否启动，不等待工作台确认。
+- 若未收到启动确认，安装器尝试恢复原目录。若 Windows 拒绝恢复，按弹窗记录 `Wendujia-Update-*\previous` 的完整路径，保留该目录并联系技术支持。若安全软件直接隔离了旧版或终止安装程序，先核查拦截记录，安装器无法保证自动恢复。
+
+- 旧版安装器在进程未退出、旧版卸载失败和复制文件失败时都可能显示“温度家无法关闭”。先保存工作，在系统托盘右键选择“退出 温度家”。点窗口右上角的 × 只会隐藏窗口。
+- 如果重试后显示“不能打开要写入的文件”，记录文件路径，检查安全软件的拦截记录、安装盘剩余空间和写入权限。核对安装包来源和签名后再处理对应的拦截。不要点“忽略”。若中止时已开始复制文件，重新运行完整安装包并检查版本。
+- 安装器通过 pnpm 补丁给 electron-builder 的 NSIS 模板增加卸载前检查和失败处理。升级 app-builder-lib 时同步核对补丁，在 Windows 本机运行 `node --test scripts/desktop-installers-workflow.test.mjs`，再验证从“重启并更新”进入的整机安装和当前用户安装。
+
 ## 安装包构建与发布
 
 1. 使用 Desktop installers 工作流，填写用户可以访问的 HTTPS 服务源。Mac 构建需要 MAC_CSC_LINK（含私钥的 Developer ID Application 证书）、MAC_CSC_KEY_PASSWORD、APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID。Windows 签名使用 WIN_CSC_LINK 和 WIN_CSC_KEY_PASSWORD；正式发布前确认安装包的 Authenticode 发布者。

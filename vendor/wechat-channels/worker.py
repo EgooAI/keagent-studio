@@ -373,8 +373,11 @@ async def verify_browser(playwright, directory, live_login=False):
             if not decoded or await page.locator(".qrcode-wrap .mask.show").first.is_visible():
                 raise RuntimeError("视频号助手未显示可用的登录二维码")
             return {"browser": "bundled", "version": product, "loginPage": True, "qrImageLoaded": True}
-        sample = Path(__file__).with_name("browser-probe.mp4").read_bytes()
-        html = '<title>Channels browser probe</title><video muted loop playsinline preload="auto" src="data:video/mp4;base64,' + base64.b64encode(sample).decode("ascii") + '"></video>'
+        if getattr(sys, "frozen", False):
+            from browser_probe import MP4_BASE64 as sample
+        else:
+            sample = base64.b64encode(Path(__file__).with_name("browser-probe.mp4").read_bytes()).decode("ascii")
+        html = '<title>Channels browser probe</title><video muted loop playsinline preload="auto" src="data:video/mp4;base64,' + sample + '"></video>'
         # WebCodecs requires a secure context. Fulfill the loopback URL entirely in memory.
         url = "http://127.0.0.1/"
         await page.route(url, lambda route: route.fulfill(content_type="text/html", body=html))

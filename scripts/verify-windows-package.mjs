@@ -52,6 +52,8 @@ assert.equal(
   version,
 );
 for (const filename of [
+  "main.cjs",
+  "updates.cjs",
   "window-interactions.cjs",
   "user-errors.cjs",
   "sentry.cjs",
@@ -93,6 +95,11 @@ for (const dirRel of [
 ]) {
   const entries = await readdir(path.join(directory, dirRel));
   assert.ok(entries.length > 0, `安装包运行时目录为空：${dirRel}`);
+  if (dirRel.endsWith("channels-runtime/_internal"))
+    assert.ok(
+      !entries.includes("browser-probe.mp4"),
+      "浏览器自检视频应内嵌在发布组件中",
+    );
 }
 const origin = JSON.parse(
   asar.extractFile(archive, "desktop-release.json"),

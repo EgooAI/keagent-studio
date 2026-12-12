@@ -332,6 +332,13 @@ function returnWindowSetup(window) {
     )
       throw new Error("非法窗口请求");
   }
+  // DesktopChromeTheme sends the first theme after React mounts, including on
+  // the login screen. A failed load or the local recovery page cannot confirm.
+  let updateToken =
+    app.isPackaged &&
+    process.platform === "win32" &&
+    process.argv.includes("--updated") &&
+    app.commandLine.getSwitchValue("wendujia-update");
   ipcMain.handle("window:theme", (event, mode) => {
     assertWindowRequest(event);
     if (mode !== "light" && mode !== "dark") throw Error("未知主题");
@@ -339,6 +346,10 @@ function returnWindowSetup(window) {
       window.setTitleBarOverlay({
         symbolColor: mode === "light" ? "#1e293b" : "#c8d5ee",
       });
+    if (updateToken) {
+      require("./updates.cjs").signalUpdateReady(updateToken);
+      updateToken = "";
+    }
   });
   ipcMain.handle("window:open-external", async (event, rawUrl) => {
     assertWindowRequest(event);
