@@ -50,10 +50,14 @@ it.each([
       ["personal-cloud-library"],
       ["local-render-cache"],
       ["property-production-material"],
+      ["opening-videos"],
+      ["background-music"],
+      ["music-categories"],
     ],
   ],
   ["credits", [creditSummaryQuery.queryKey]],
   ["announcements", [["announcements"]]],
+  ["catalog", [["factory-catalog"], ["framecraft-status"]]],
 ] as const)("invalidates only the query keys for %s", (topic, keys) => {
   const { subscribe, invalidate } = mountBridge();
   subscribe.mock.calls[0][0]({ topics: [topic] });
@@ -63,7 +67,7 @@ it.each([
 it("invalidates shared keys once per batch", () => {
   const { subscribe, invalidate } = mountBridge();
   subscribe.mock.calls[0][0]({ topics: ["vr", "library", "vr", "unknown"] });
-  expect(invalidate).toHaveBeenCalledTimes(6);
+  expect(invalidate).toHaveBeenCalledTimes(9);
 });
 
 it("tracks SSE health and resets on logout and unmount", () => {

@@ -2,6 +2,7 @@ const topics = new Set([
   "production",
   "vr",
   "listing-images",
+  "catalog",
   "library",
   "credits",
   "announcements",

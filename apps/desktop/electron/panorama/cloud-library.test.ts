@@ -109,6 +109,53 @@ it("preserves the local record after removing the last synced property material"
   expect(state.imports.house).toBe(saved);
 });
 
+it("repairs missing opening and music entries even when their sync revisions are current", async () => {
+  const { library, api } = setup();
+  const clip = { id: "a".repeat(64), name: "带看片头" };
+  const details = { ...clip, captions: [{ text: "欢迎看房" }] };
+  const track = { id: "b".repeat(64) + ".mp3", name: "背景音乐" };
+  const openingKey = "opening:" + clip.id;
+  const musicKey = "music:" + track.id;
+  const files = [{ path: "opening/" + clip.id + ".mp4" }];
+  const state = {
+    imports: {},
+    jobs: [],
+    openingVideos: [],
+    musicTracks: [],
+    openingAssets: { [clip.id]: details },
+    cloudLibrary: {
+      [openingKey]: { revision: 3, files },
+      [musicKey]: { revision: 1, evicted: true },
+    },
+  };
+  library.workflow.store = () => state;
+  library.workflow.persist = vi.fn();
+  api.mockResolvedValue({
+    configured: true,
+    items: [
+      { kind: "opening", id: clip.id, revision: 3, preview: clip },
+      { kind: "music", id: track.id, revision: 1, preview: track },
+      {
+        kind: "opening",
+        id: "removed",
+        deleted: true,
+        preview: { id: "removed" },
+      },
+    ],
+  });
+  await library.action(user, "sync");
+  await library.action(user, "sync");
+  expect(state.openingVideos).toEqual([clip]);
+  expect(state.musicTracks).toEqual([track]);
+  expect(state.openingAssets[clip.id]).toEqual(details);
+  expect(state.cloudLibrary[openingKey]).toMatchObject({ revision: 3, files });
+  expect(state.cloudLibrary[musicKey]).toMatchObject({ evicted: true });
+  expect(api.mock.calls.map(([route]) => route)).toEqual([
+    "/v1/library/list",
+    "/v1/library/list",
+  ]);
+});
+
 it("forces a sync during cooldown and coalesces overlapping wakes", async () => {
   const { api, library, wakeAt } = setup();
   await wakeAt(0);
@@ -117,6 +164,18 @@ it("forces a sync during cooldown and coalesces overlapping wakes", async () => 
   await setImmediate();
   expect(api).toHaveBeenCalledTimes(2);
   await wakeAt(1);
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it("rechecks once when another device changes the library during a list request", async () => {
+  const { library, api } = setup();
+  api.mockImplementationOnce(async () => {
+    library.wake(user, true);
+    library.wake(user, true);
+    return { configured: true, items: [] };
+  });
+  library.wake(user);
+  await setImmediate();
   expect(api).toHaveBeenCalledTimes(2);
 });
 

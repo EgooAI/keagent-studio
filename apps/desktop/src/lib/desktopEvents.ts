@@ -24,7 +24,14 @@ const topicKeys = new Map<string, QueryKey[]>([
   ],
   [
     "library",
-    [["personal-cloud-library"], ["local-render-cache"], materialKey],
+    [
+      ["personal-cloud-library"],
+      ["local-render-cache"],
+      materialKey,
+      ["opening-videos"],
+      ["background-music"],
+      ["music-categories"],
+    ],
   ],
   ["credits", [creditSummaryQuery.queryKey]],
   ["announcements", [["announcements"]]],

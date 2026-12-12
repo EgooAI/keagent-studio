@@ -741,6 +741,16 @@ it("skips the panorama precheck only while healthy and keeps publishing checks o
   ]);
 });
 
+it("forwards catalog changes through the live stream and the batched desktop event bus", async () => {
+  const { emit, send } = await streamingIdentity();
+  await emit("catalog.changed");
+  await vi.advanceTimersByTimeAsync(70);
+  expect(send).toHaveBeenCalledWith("desktop:sse-event", {
+    type: "catalog.changed",
+  });
+  expect(send).toHaveBeenCalledWith("desktop:events", { topics: ["catalog"] });
+});
+
 it("routes invalidations and synchronously clears the identity and media cache on revocation", async () => {
   const {
     call,

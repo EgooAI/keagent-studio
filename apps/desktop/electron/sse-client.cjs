@@ -1,5 +1,6 @@
 const retryDelays = [1000, 2000, 4000, 8000, 15000];
 const changeEvents = new Set([
+  "catalog.changed",
   "library.changed",
   "credits.changed",
   "announcements.changed",

@@ -255,6 +255,7 @@ class CloudLibrary {
   }
   stop() {
     this.epoch++;
+    this.queued = false;
     this.abort?.abort();
     this.errors.clear();
     this.remoteItems = [];
@@ -322,6 +323,8 @@ class CloudLibrary {
     const epoch = this.epoch;
     this.workflow.notifyEvent?.("library");
     this.serial(user, async (c) => {
+      // Changes received during this sync need one follow-up behind it.
+      this.queued = false;
       if (
         !cacheBusy(this.workflow) &&
         Date.now() - this.lastCacheTrim > 3600000
@@ -331,14 +334,14 @@ class CloudLibrary {
       }
       return this.sync(c);
     })
-      .catch((e) =>
+      .catch((e) => {
+        if (epoch !== this.epoch) return;
         this.errors.set(
           "sync",
           formatUserError(e, "云端素材同步失败，请检查网络后重试"),
-        ),
-      )
+        );
+      })
       .finally(() => {
-        this.queued = false;
         if (epoch === this.epoch) this.workflow.notifyEvent?.("library");
       });
   }
@@ -415,18 +418,30 @@ class CloudLibrary {
           c.save();
         }
       }
-      if (!present && (!record || record.deleted)) {
+      if (!present) {
+        // A sync record can survive a missing library entry after an upgrade.
+        const sameRevision =
+          record && !record.deleted && record.revision === item.revision;
         attach(
           this.workflow,
           c.owner,
           item,
-          item.kind === "opening" ? { clip: item.preview } : item.preview,
+          item.kind === "opening"
+            ? {
+                clip: item.preview,
+                details: sameRevision
+                  ? c.state.openingAssets?.[item.id]
+                  : undefined,
+              }
+            : item.preview,
           c.state,
         );
         const entry = catalog(c.state).find((i) => keyOf(i) === key);
         c.index[key] = {
+          ...(sameRevision && record.files?.length
+            ? record
+            : { evicted: true }),
           revision: item.revision,
-          evicted: true,
           stamp: stampOf(entry),
         };
         c.save();
