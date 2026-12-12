@@ -36,6 +36,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authRequest } from "@keagent/api-client";
 import { OwnerContext } from "../lib/owner";
+import { StartupNotices } from "./DesktopUpdateNotice";
 import { useSseHealthy } from "../lib/desktopEvents";
 import {
   announcementsQueryKey,
@@ -306,6 +307,7 @@ function NoticeArticle({
 }
 
 export default function AnnouncementInbox() {
+  const { deferAnnouncements, setReading } = useContext(StartupNotices);
   const healthy = useSseHealthy();
   const owner = useContext(OwnerContext);
   const client = useQueryClient();
@@ -318,6 +320,12 @@ export default function AnnouncementInbox() {
   viewRef.current = view;
   const poppedIdsRef = useRef<Set<string>>(new Set());
   const popupInFlightRef = useRef(false);
+
+  useEffect(() => {
+    if (!view) return;
+    setReading(true);
+    return () => setReading(false);
+  }, [view, setReading]);
 
   // Reset per-session popup tracking when switching accounts.
   useEffect(() => {
@@ -377,17 +385,26 @@ export default function AnnouncementInbox() {
 
   // Pop up on startup or when a refresh receives a new unread active notice.
   useEffect(() => {
-    if (!items.length || view !== null || popupInFlightRef.current) return;
+    if (
+      deferAnnouncements ||
+      !items.length ||
+      view !== null ||
+      popupInFlightRef.current
+    )
+      return;
     const candidate = nextPopupCandidate(items, poppedIdsRef.current);
     if (!candidate) return;
     poppedIdsRef.current.add(candidate.id);
     popupInFlightRef.current = true;
+    setReading(true);
     let active = true;
+    let opened = false;
     void authRequest<{ show: boolean }>("announcements.popup", [
       { id: candidate.id },
     ])
       .then(({ show }) => {
         if (active && show && viewRef.current === null) {
+          opened = true;
           openNotice(candidate.id, "auto", "popup");
         }
       })
@@ -397,11 +414,13 @@ export default function AnnouncementInbox() {
       })
       .finally(() => {
         popupInFlightRef.current = false;
+        if (active && !opened) setReading(false);
       });
     return () => {
       active = false;
+      setReading(false);
     };
-  }, [items, view]);
+  }, [items, view, deferAnnouncements, setReading]);
 
   // Allow Dashboard banner or other surfaces to open the dual-column Announcement Center.
   useEffect(() => {

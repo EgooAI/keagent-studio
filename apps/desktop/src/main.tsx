@@ -14,6 +14,7 @@ import {
   RecoveryDiagnostics,
 } from "./DesktopBoundary";
 import LoginGate from "./LoginGate";
+import { DesktopUpdateNotice } from "./components/DesktopUpdateNotice";
 import { isLive } from "@keagent/api-client";
 import { palettes, ThemeProvider, useThemeMode } from "@keagent/theme";
 import "antd/dist/reset.css";
@@ -51,7 +52,11 @@ const router = createHashRouter([
   {
     path: "*",
     errorElement: <DesktopRecovery />,
-    element: isLive ? <LoginGate /> : <App />,
+    element: (
+      <DesktopUpdateNotice>
+        {isLive ? <LoginGate /> : <App />}
+      </DesktopUpdateNotice>
+    ),
   },
 ]);
 ReactDOM.createRoot(document.getElementById("root")!).render(

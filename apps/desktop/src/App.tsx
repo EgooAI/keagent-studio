@@ -51,7 +51,6 @@ import { DesktopBoundary } from "./DesktopBoundary";
 import DouyinBrowserWorkspace from "./components/DouyinBrowserWorkspace";
 import ChannelsVerification from "./components/ChannelsVerification";
 import { DesktopDouyinVerificationNotice } from "./components/DouyinVerificationNotice";
-import { DesktopUpdateNotice } from "./components/DesktopUpdateNotice";
 import AnnouncementInbox from "./components/AnnouncementInbox";
 import "./announcement.css";
 import { useDesktopUpdateState } from "./components/DesktopUpdates";
@@ -152,11 +151,6 @@ const coreNavigation = [
 
 import { DiagnosticUpload } from "./components/DiagnosticUpload";
 import diagnosticCatalog from "../../../services/cloud/diagnostic_catalog.json";
-
-const DesktopUpdateBanner = memo(function DesktopUpdateBanner() {
-  const { data: update } = useDesktopUpdateState(true);
-  return <DesktopUpdateNotice state={update} />;
-});
 
 const SidebarSettingsLink = memo(function SidebarSettingsLink() {
   const { data: update } = useDesktopUpdateState(false);
@@ -415,7 +409,6 @@ export default function App({ onLogout }: { onLogout?: () => Promise<void> }) {
       <a className="skip-link" href="#main-content">
         跳至主要内容
       </a>
-      <DesktopUpdateBanner />
       <DesktopEventBridge />
       <PublishingQueueWatcher />
       <aside className="sidebar">

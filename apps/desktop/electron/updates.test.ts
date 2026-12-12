@@ -47,7 +47,11 @@ it("downloads while busy and installs only after an accepted idle close", () => 
   expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
   updater.emit("update-available", { version: "1.1.0" });
   updater.emit("download-progress", { percent: 41.8 });
-  expect(updates.state()).toMatchObject({ phase: "downloading", percent: 42 });
+  expect(updates.state()).toMatchObject({
+    phase: "downloading",
+    percent: 42,
+    busy: true,
+  });
   updater.emit("update-downloaded", { version: "1.1.0" });
   expect(updates.install()).toMatchObject({ phase: "ready", busy: true });
   expect(closeWindow).not.toHaveBeenCalled();

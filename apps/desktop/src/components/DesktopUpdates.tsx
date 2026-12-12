@@ -11,7 +11,11 @@ export function useDesktopUpdateState(watch = false) {
     queryFn: () => api!.request("state"),
     enabled: !!api,
     refetchInterval: (query) =>
-      watch && query.state.data?.phase === "ready" ? 2000 : false,
+      watch &&
+      (query.state.data?.phase === "ready" ||
+        query.state.data?.phase === "downloading")
+        ? 2000
+        : false,
   });
   const { refetch } = query;
   useEffect(() => {

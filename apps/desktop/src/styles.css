@@ -1854,12 +1854,38 @@ svg {
   }
 }
 
-.desktop-update-notice {
-  position: fixed;
-  z-index: 900;
-  top: 16px;
-  right: 16px;
-  width: min(340px, calc(100vw - 32px));
-  filter: drop-shadow(0 4px 12px rgb(0 0 0 / 12%));
+.desktop-update-modal {
   -webkit-app-region: no-drag;
+}
+.desktop-update-modal .desktop-update-notes {
+  max-height: min(40vh, 380px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 12px 0 16px;
+}
+.desktop-update-notes .announcement-body-line + .announcement-body-line {
+  margin-top: 8px;
+}
+.desktop-update-status,
+.desktop-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.desktop-update-status {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.desktop-update-status svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.desktop-update-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.desktop-update-actions .ant-btn-primary {
+  min-width: 144px;
 }

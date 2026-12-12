@@ -19,7 +19,7 @@ function createUpdates({
     releaseNotes,
     percent,
     failureReason,
-    busy: phase === "ready" && busy(),
+    busy: ["downloading", "ready"].includes(phase) && busy(),
   });
   const set = (value) => {
     phase = value;

@@ -6,10 +6,11 @@ async function openDesktop(
   initial = "online",
   notices: unknown = [],
   workspace = createInitialWorkspace(),
+  updateReady = false,
 ) {
   await page.clock.install();
   await page.addInitScript(
-    ({ workspace, initial, notices }) => {
+    ({ workspace, initial, notices, updateReady }) => {
       const session = {
         userId: "user",
         sessionId: "session",
@@ -20,6 +21,13 @@ async function openDesktop(
       window.desktop = {
         mode: "authenticated",
         platform: "win32",
+        updates: updateReady ? {
+          request: async () => ({
+            phase: "ready", version: "1.0.0", nextVersion: "9.2.0",
+            releaseNotes: "更新测试", busy: false, percent: 100,
+          }),
+          subscribe: () => () => {},
+        } : undefined,
         async setTheme(mode) {
           document.documentElement.dataset.nativeTheme = mode;
         },
@@ -32,6 +40,8 @@ async function openDesktop(
           }
           if (method === "announcements.list")
             return { ok: true, data: notices };
+          if (method === "announcements.popup")
+            return { ok: true, data: { show: true } };
           if (method !== "session") return { ok: true, data: {} };
           const state = document.documentElement.dataset;
           state.polls = String(Number(state.polls || 0) + 1);
@@ -49,7 +59,7 @@ async function openDesktop(
         },
       };
     },
-    { workspace, initial, notices },
+    { workspace, initial, notices, updateReady },
   );
   await page.goto("http://127.0.0.1:5183/#/dashboard");
 }
@@ -125,6 +135,31 @@ test("Windows 标题栏在首次挂载和切换主题时同步更新", async ({ 
     "data-native-theme",
     "dark",
   );
+});
+
+test("登录前也能看到启动更新弹窗", async ({ page }) => {
+  await openDesktop(page, "revoked", [], createInitialWorkspace(), true);
+  await expect(page.locator("#login-title")).toBeVisible();
+  const modal = page.getByRole("dialog", { name: /发现新版本 v9.2.0/ });
+  await expect(modal.getByRole("button", { name: "立即更新" })).toBeEnabled();
+  await modal.getByRole("button", { name: "稍后更新" }).click();
+  await expect(modal).toHaveCount(0);
+});
+
+test("启动时更新与新公告依次弹出，选择稍后后仍能阅读公告", async ({ page }) => {
+  await openDesktop(page, "online", [{
+    id: "first", title: "工作台新公告", body: "查看本周房源动态。",
+    publishedAt: "2026-12-01T08:00:00Z", read: false, muted: false,
+  }], createInitialWorkspace(), true);
+  const dialogs = page.getByRole("dialog");
+  await expect(page.getByRole("button", { name: /公告，有 1 条未读/ })).toBeVisible();
+  await expect(dialogs).toHaveCount(1);
+  await expect(dialogs).toContainText("发现新版本 v9.2.0");
+  await dialogs.getByRole("button", { name: "稍后更新" }).click();
+  await expect(dialogs).toHaveCount(1);
+  await expect(dialogs).toContainText("工作台新公告");
+  await dialogs.getByRole("button", { name: "我知道了" }).click();
+  await expect(dialogs).toHaveCount(0);
 });
 
 test("公告响应格式异常时保留工作台，重试后可阅读恢复的公告", async ({

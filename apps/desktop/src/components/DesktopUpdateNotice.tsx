@@ -1,128 +1,211 @@
-import { useEffect, useRef, useState } from "react";
-import { Alert, App, Button, Space } from "antd";
+import {
+  createContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { App, Button, Modal, Progress } from "antd";
+import { ArrowUpCircle, CheckCircle2, Download, RefreshCw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "react-router-dom";
-import type { useDesktopUpdateState } from "./DesktopUpdates";
+import { useLocation } from "react-router-dom";
+import { useDesktopUpdateState } from "./DesktopUpdates";
 
-type State = ReturnType<typeof useDesktopUpdateState>["data"];
-type Decision = "announced" | "later";
 const key = (version: string) => "keagent.desktop-update.notice." + version;
 
-export function DesktopUpdateNotice({ state }: { state: State }) {
+function deferred(version: string) {
+  try {
+    return localStorage.getItem(key(version)) === "later";
+  } catch {
+    return false;
+  }
+}
+
+// Let the first dialog finish before another startup notice takes focus.
+export const StartupNotices = createContext({
+  deferAnnouncements: false,
+  setReading: (_reading: boolean) => {},
+});
+
+export function DesktopUpdateNotice({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const onUpdatePage = pathname === "/settings/about";
   const client = useQueryClient();
   const { message } = App.useApp();
+  const { data: state, isPending } = useDesktopUpdateState(true);
   const version = state?.nextVersion;
   const phase = state?.phase;
-  const memory = useRef(new Map<string, Decision>());
-  const [announcement, setAnnouncement] = useState<string>();
+  const [reading, setReading] = useState(false);
   const [later, setLater] = useState<string>();
-  const [installing, setInstalling] = useState(false);
+  const [requested, setRequested] = useState<string>();
+  const [checkingStartup, setCheckingStartup] = useState(
+    !!window.desktop?.updates,
+  );
+  const sending = useRef(false);
 
-  function decision(v: string) {
-    try {
-      return memory.current.get(v) ?? localStorage.getItem(key(v));
-    } catch {
-      return memory.current.get(v);
-    }
-  }
-  function remember(v: string, value: Decision) {
-    memory.current.set(v, value);
-    try {
-      localStorage.setItem(key(v), value);
-    } catch {
-      // The reminder still respects the choice for this session.
-    }
-  }
-
+  // A slow or unavailable update server must not hold back announcements.
   useEffect(() => {
-    if (
-      phase === "downloading" &&
-      version &&
-      !onUpdatePage &&
-      !decision(version)
-    ) {
-      remember(version, "announced");
-      setAnnouncement(version);
-    }
-  }, [phase, version, onUpdatePage]);
-  useEffect(() => {
-    if (!announcement) return;
-    const timer = window.setTimeout(() => setAnnouncement(undefined), 5500);
+    if (!checkingStartup) return;
+    const timer = window.setTimeout(() => setCheckingStartup(false), 3000);
     return () => window.clearTimeout(timer);
-  }, [announcement]);
+  }, [checkingStartup]);
 
-  if (
-    !version ||
-    onUpdatePage ||
-    later === version ||
-    decision(version) === "later"
-  )
-    return null;
-  const downloading = phase === "downloading" && announcement === version;
-  const ready = phase === "ready" && !state?.busy;
-  if (!downloading && !ready) return null;
+  const ready = phase === "ready";
+  const failed = phase === "error";
+  const open =
+    !!version &&
+    !reading &&
+    !state?.busy &&
+    pathname !== "/settings/about" &&
+    later !== version &&
+    !deferred(version) &&
+    (phase === "downloading" || ready || failed);
+  const waiting = open && requested === version && !failed;
 
-  async function install() {
+  useEffect(() => {
+    if (!requested) return;
+    // Consent is for this download only. Never restart later after a task
+    // became busy, a download failed, or the target version changed.
+    if (!waiting) {
+      setRequested(undefined);
+      return;
+    }
     const api = window.desktop?.updates;
-    if (!api || installing) return;
-    setInstalling(true);
+    if (!ready || !api || sending.current) return;
+    sending.current = true;
+    void api
+      .request("install")
+      .then((current) => {
+        client.setQueryData(["desktop-update"], current);
+        if (current.busy && current.phase === "ready")
+          void message.info("制作或发布任务结束后，可重新选择更新");
+      })
+      .catch(() => {
+        void message.error("暂时无法重启更新，请稍后再试");
+      })
+      .finally(() => {
+        sending.current = false;
+        setRequested(undefined);
+      });
+  }, [client, message, ready, requested, waiting]);
+
+  function postpone() {
+    if (!version || sending.current) return;
+    setRequested(undefined);
+    setLater(version);
     try {
-      const current = await api.request("install");
-      client.setQueryData(["desktop-update"], current);
-      if (current.busy && current.phase === "ready")
-        message.info("当前有制作或发布任务正在进行，完成后可重启更新");
+      localStorage.setItem(key(version), "later");
     } catch {
-      void message.error("暂时无法重启更新，请稍后再试");
-    } finally {
-      setInstalling(false);
+      // The in-memory choice still applies until the window closes.
     }
   }
 
+  async function retry() {
+    try {
+      const result = await window.desktop?.updates?.request("check");
+      if (result) client.setQueryData(["desktop-update"], result);
+    } catch {
+      void message.error("暂时无法检查更新，请稍后重试");
+    }
+  }
+
+  const deferAnnouncements =
+    open ||
+    phase === "closing" ||
+    (checkingStartup &&
+      (isPending || phase === "idle" || phase === "checking"));
+  const notes = state?.releaseNotes
+    ?.trim()
+    .split(/\r?\n/)
+    .filter((line) => line.trim());
   return (
-    <aside className="desktop-update-notice" aria-label="版本更新提醒">
-      <Alert
-        showIcon
-        type={ready ? "success" : "info"}
-        role="status"
-        title={ready ? `新版 v${version} 已准备好` : `发现新版本 v${version}`}
-        description={
-          ready ? (
-            <Space>
-              <Button
-                data-diag="ui.DesktopUpdateNotice.重启并更新"
-                type="primary"
-                size="small"
-                loading={installing}
-                onClick={() => void install()}
-              >
-                重启并更新
-              </Button>
+    <StartupNotices.Provider value={{ deferAnnouncements, setReading }}>
+      {children}
+      {open && (
+        <Modal
+          open
+          centered
+          width={600}
+          className="announcement-modal is-single desktop-update-modal"
+          mask={{ closable: false }}
+          closable={!waiting || !ready}
+          keyboard={!waiting || !ready}
+          onCancel={postpone}
+          title={
+            <div className="announcement-modal-title">
+              <span className="announcement-modal-icon" aria-hidden="true">
+                <ArrowUpCircle size={21} />
+              </span>
+              <div className="announcement-modal-title-copy">
+                <strong>发现新版本 v{version}</strong>
+                <small>温度家 · 当前版本 v{state.version}</small>
+              </div>
+            </div>
+          }
+          footer={
+            <div className="desktop-update-actions">
               <Button
                 data-diag="ui.DesktopUpdateNotice.稍后"
-                size="small"
-                onClick={() => {
-                  remember(version, "later");
-                  setLater(version);
-                }}
+                disabled={waiting && ready}
+                onClick={postpone}
               >
-                稍后
+                稍后更新
               </Button>
-            </Space>
-          ) : (
-            <Space wrap>
-              <span>正在后台下载。</span>
-              <Link
-                to="/settings/about"
-                onClick={() => setAnnouncement(undefined)}
+              <Button
+                type="primary"
+                size="large"
+                icon={
+                  failed ? <RefreshCw size={16} /> : <ArrowUpCircle size={18} />
+                }
+                loading={waiting}
+                data-diag={
+                  failed ? undefined : "ui.DesktopUpdateNotice.重启并更新"
+                }
+                onClick={() => (failed ? void retry() : setRequested(version))}
               >
-                查看更新内容
-              </Link>
-            </Space>
-          )
-        }
-      />
-    </aside>
+                {failed
+                  ? "重新检查"
+                  : waiting
+                    ? ready
+                      ? "正在重启"
+                      : "下载后自动重启"
+                    : "立即更新"}
+              </Button>
+            </div>
+          }
+        >
+          <h2 className="announcement-article-title">本次更新</h2>
+          <div
+            className="announcement-article-body desktop-update-notes"
+            tabIndex={0}
+          >
+            {notes?.length
+              ? notes.map((line, index) => (
+                  <div key={index} className="announcement-body-line">
+                    {line.trim()}
+                  </div>
+                ))
+              : "此版本未提供更新说明。"}
+          </div>
+          <div className="desktop-update-status" role="status">
+            {failed ? (
+              <span>{state.failureReason || "更新下载失败，请重新检查。"}</span>
+            ) : ready ? (
+              <>
+                <CheckCircle2 size={17} />
+                更新已下载，点击「立即更新」将重启温度家并安装。
+              </>
+            ) : (
+              <>
+                <Download size={17} />
+                {waiting
+                  ? "下载完成后将自动重启安装。选择「稍后更新」可取消自动重启。"
+                  : "正在后台下载，点击「立即更新」后，下载完成将自动重启安装。"}
+              </>
+            )}
+          </div>
+          {phase === "downloading" && <Progress percent={state.percent} />}
+        </Modal>
+      )}
+    </StartupNotices.Provider>
   );
 }
