@@ -164,7 +164,7 @@ export default function Portal({
         view === "store_owner"
           ? "查看本店席位使用、各经纪人积分余额及出片发布统计。"
           : view === "agent"
-            ? "跟踪区域内门店的活跃度预警、本月 600 条产出进度及成员明细。"
+            ? "跟踪区域内门店的活跃度预警、本月出片进度及成员明细。"
             : "查看已拓展的区域代理、企业门店与个人账号清单。",
     },
     {
@@ -658,8 +658,7 @@ export default function Portal({
                               : "名下门店活跃度监控"}
                           </h2>
                           <p className="admin-secondary">
-                            按单店 600
-                            条/月测算基准展示当前自然月进度与零产出预警。
+                            按各店出片目标展示当前自然月进度与零产出预警。
                           </p>
                         </div>
                         <Button

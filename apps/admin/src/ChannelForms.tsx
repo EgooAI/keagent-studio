@@ -112,8 +112,15 @@ export function useDirectory() {
         label:
           (x.displayName ||
             users.find((u) => u.value === x.userId)?.label ||
-            "未知合作方") + (x.status === "disabled" ? "（已停用）" : ""),
-        disabled: x.status === "disabled",
+            "未知合作方") +
+          (x.status === "disabled"
+            ? "（已停用）"
+            : x.expiresAt && Date.parse(x.expiresAt) <= Date.now()
+              ? "（已到期）"
+              : ""),
+        disabled:
+          x.status === "disabled" ||
+          (!!x.expiresAt && Date.parse(x.expiresAt) <= Date.now()),
       }));
   return {
     accounts: accounts.data ?? [],
@@ -134,7 +141,9 @@ export function useDirectory() {
         "/" +
         x.seatLimit +
         " 席）",
-      disabled: x.status !== "active",
+      disabled:
+        x.status !== "active" ||
+        (!!x.expiresAt && Date.parse(x.expiresAt) <= Date.now()),
     })),
     error: accounts.error || partners.error || stores.error || regions.error,
   };
@@ -223,7 +232,11 @@ export function ProfileFields({
           extra={
             previousPlan === "personal" && plan === "enterprise"
               ? "留空将继承所选门店的到期时间。"
-              : undefined
+              : opening
+                ? "留空按套餐开通 " +
+                  (policy.data?.personalValidityYears ?? 1) +
+                  " 年"
+                : "永久有效或跟随门店可在「续费与到期」办理。"
           }
         >
           <Input type="datetime-local" />
@@ -237,7 +250,7 @@ export function ProfileFields({
           </Form.Item>
           <Alert
             type="info"
-            title={`开通后自动赠送 ${policy.data?.accountOpenGrantCredits ?? 1200} 积分，赠送积分不计分润。`}
+            title={`未领取过欢迎积分的账号开通后赠送 ${policy.data?.accountOpenGrantCredits ?? 1200} 积分，赠送积分不计分润。`}
           />
         </>
       ) : (
@@ -401,8 +414,9 @@ function TopupDialog({
   const selected = Form.useWatch("userId", form) ?? userId;
   const account = dir.accounts.find((x) => x.userId === selected);
   const store = dir.storeRows.find((x) => x.id === account?.storeId);
-  const pricing = useChannel<{ creditsPerYuan: number }>("credits/pricing");
+  const offers = useChannel<{ tiers: { yuan: number }[] }>("channel/offers");
   const fen = parseYuan(Form.useWatch("amountYuan", form) || "");
+  const quote = useQuote("user", selected, fen);
   return (
     <Modal
       open
@@ -411,6 +425,9 @@ function TopupDialog({
       onOk={() => form.submit()}
       confirmLoading={busy}
       okText="确认入账"
+      okButtonProps={{
+        disabled: !quote.data?.id || quote.isFetching || !!quote.error,
+      }}
     >
       <Form
         form={form}
@@ -421,6 +438,7 @@ function TopupDialog({
             await save("orders/topup", {
               userId: v.userId,
               amountFen: fen.toString(),
+              quoteId: quote.data?.id,
               requestKey,
               payNote: v.payNote ?? "",
             })
@@ -443,13 +461,32 @@ function TopupDialog({
         >
           <Input inputMode="decimal" />
         </Form.Item>
+        {offers.data?.tiers?.map((t) => (
+          <Button
+            size="small"
+            key={t.yuan}
+            onClick={() => form.setFieldValue("amountYuan", String(t.yuan))}
+          >
+            {t.yuan} 元
+          </Button>
+        ))}
+        {quote.error && <Alert type="error" title={quote.error.message} />}
         <p>
           {account &&
             `${planNames[account.planType]}${store ? " · " + store.name : ""}｜`}
           到账付费积分{" "}
-          {pricing.data
-            ? ((fen * BigInt(pricing.data.creditsPerYuan)) / 100n).toString()
-            : "…"}
+          {quote.data ? (
+            <strong>
+              {quote.data.paid}（每元 {quote.data.rate} 积分）
+              {quote.data.gift > 0 && (
+                <>
+                  ，另赠 {quote.data.gift} 积分，有效 {quote.data.days} 天
+                </>
+              )}
+            </strong>
+          ) : (
+            "…"
+          )}
           {account?.planType === "personal" && "，个人版默认不分润。"}
         </p>
         {account?.planType === "enterprise" && (
@@ -472,6 +509,22 @@ function TopupDialog({
   );
 }
 export const policyLabels: Record<string, string> = {
+  graceDays: "服务到期宽限天数",
+  storeMonthlyTarget: "门店月出片目标（条）",
+  ownerFreeSeat: "店东免占席位",
+  seatPriceFen: "增购单席价格（元）",
+  personalProduce: "个人版 · 视频制作",
+  personalPublish: "个人版 · 平台发布",
+  personalVoice: "个人版 · 声音复刻",
+  personalLead: "个人版 · AI 获客",
+  personalProduceLimit: "个人版 · 每月制作上限",
+  personalPublishLimit: "个人版 · 每月发布上限",
+  enterpriseProduceLimit: "企业版 · 每月制作上限",
+  enterprisePublishLimit: "企业版 · 每月发布上限",
+  enterpriseProduce: "企业版 · 视频制作",
+  enterprisePublish: "企业版 · 平台发布",
+  enterpriseVoice: "企业版 · 声音复刻",
+  enterpriseLead: "企业版 · AI 获客",
   accountOpenGrantCredits: "开号赠送积分",
   accountOpenGrantValidityDays: "开号赠分有效天数",
   agentFeeFen: "代理签约费（元）",
@@ -507,6 +560,10 @@ const policyGroups = [
       "storeDeployFeeFen",
       "storeValidityYears",
       "storeDefaultSeatLimit",
+      "seatPriceFen",
+      "ownerFreeSeat",
+      "storeMonthlyTarget",
+      "graceDays",
       "personalAnnualFeeFen",
       "personalValidityYears",
       "accountOpenGrantCredits",
@@ -538,9 +595,32 @@ const policyGroups = [
       "referralGrantValidityDays",
     ],
   },
+  {
+    title: "套餐功能权限",
+    description:
+      "关闭后不再允许发起对应的新业务，已有作品和记录保留。每个账号按北京时间自然月统计，冻结中的任务占用额度，填 0 不限量。",
+    keys: [
+      "personalProduce",
+      "personalPublish",
+      "personalVoice",
+      "personalLead",
+      "enterpriseProduce",
+      "enterprisePublish",
+      "enterpriseVoice",
+      "enterpriseLead",
+      "personalProduceLimit",
+      "personalPublishLimit",
+      "enterpriseProduceLimit",
+      "enterprisePublishLimit",
+    ],
+  },
 ] as const;
 
-export function PolicyPanel() {
+export function PolicyPanel({
+  scope = "commission",
+}: {
+  scope?: "commission" | "fees" | "features";
+}) {
   const p = useChannel<Record<string, number>>("channel/policy");
   const { save, busy } = useChannelSave();
   if (p.error) {
@@ -566,11 +646,19 @@ export function PolicyPanel() {
     (k) => !known.has(k) && !k.endsWith("TopupShareBps"),
   );
   const groups = [
-    ...policyGroups.map((g) => ({
-      ...g,
-      keys: g.keys.filter((k) => k in p.data!),
-    })),
-    ...(extraKeys.length
+    ...policyGroups
+      .filter((_, i) =>
+        scope === "fees"
+          ? i === 0
+          : scope === "features"
+            ? i === 3
+            : i === 1 || i === 2,
+      )
+      .map((g) => ({
+        ...g,
+        keys: g.keys.filter((k) => k in p.data!),
+      })),
+    ...(scope === "commission" && extraKeys.length
       ? [{ title: "其他政策项", description: "", keys: extraKeys }]
       : []),
   ];
@@ -629,6 +717,17 @@ export function PolicyPanel() {
                 >
                   <Input inputMode="decimal" />
                 </Form.Item>
+              ) : /^(personal|enterprise)(Produce|Publish|Voice|Lead)$|^ownerFreeSeat$/.test(
+                  k,
+                ) ? (
+                <Form.Item key={k} name={k} label={policyLabels[k]}>
+                  <Select
+                    options={[
+                      { value: 1, label: "开启" },
+                      { value: 0, label: "关闭" },
+                    ]}
+                  />
+                </Form.Item>
               ) : (
                 <Form.Item
                   key={k}
@@ -652,12 +751,42 @@ export function PolicyPanel() {
       ))}
       <div className="admin-policy-actions">
         <Button loading={busy} htmlType="submit" type="primary" size="large">
-          保存招商与分润政策
+          {scope === "fees"
+            ? "保存套餐与收费"
+            : scope === "features"
+              ? "保存功能权益"
+              : "保存招商与分润政策"}
         </Button>
         <span className="admin-secondary">
-          新政策用于之后的签约、开号和视频扣费结算，历史分润保留入账时的金额。
+          {scope === "features"
+            ? "保存后对相应版本的所有账号生效。"
+            : scope === "fees"
+              ? "新开通的客户按此收费，已办理的期限保持不变。单席价格为 0 时暂停增购。"
+              : "新分润政策在之后的签约、开号和视频结算时生效。"}
         </span>
       </div>
     </Form>
+  );
+}
+
+export function useQuote(
+  kind: "user" | "store",
+  id: string | undefined,
+  fen: bigint,
+) {
+  return useChannel<{
+    id: string;
+    rate: number;
+    paid: number;
+    gift: number;
+    days: number;
+  }>(
+    "channel/quote?" +
+      kind +
+      "=" +
+      encodeURIComponent(id || "") +
+      "&fen=" +
+      String(fen),
+    !!id && fen > 0n,
   );
 }

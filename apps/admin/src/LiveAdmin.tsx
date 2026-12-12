@@ -36,6 +36,8 @@ import type { AdminUser, PortalMe } from "@keagent/shared-types";
 import AdminUsers from "./AdminUsers";
 import AdminTasks from "./AdminTasks";
 import AdminPublishing from "./AdminPublishing";
+import { BusinessSettings, StoreBenefits } from "./BusinessSettings";
+import { Renewals } from "./Renewals";
 import AdminDashboard from "./AdminDashboard";
 import AdminAI from "./AdminAI";
 import AdminAudit from "./AdminAudit";
@@ -410,6 +412,12 @@ export default function LiveAdmin() {
             />
           )}
           <Routes>
+            <Route
+              path="/admin/business"
+              element={<BusinessSettings key={page.href} tab={page.tab} />}
+            />
+            <Route path="/admin/renewals" element={<Renewals />} />
+            <Route path="/admin/store-benefits" element={<StoreBenefits />} />
             <Route
               path="/admin/partners"
               element={<PartnersPage regions={page.tab === "regions"} />}

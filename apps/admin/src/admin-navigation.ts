@@ -4,6 +4,7 @@ import {
   Library,
   Clapperboard,
   Settings,
+  SlidersHorizontal,
   Wallet,
   LayoutDashboard,
 } from "lucide-react";
@@ -15,6 +16,7 @@ export const sections = {
   订单与积分: Wallet,
   内容运营: Library,
   制作与发布: Clapperboard,
+  经营设置: SlidersHorizontal,
   系统管理: Settings,
 };
 type Section = keyof typeof sections;
@@ -47,6 +49,48 @@ export const dashboard = page(
 );
 export const pages = [
   dashboard,
+  page(
+    "客户与门店",
+    "renewals",
+    "续费与到期",
+    "核对实际有效期，办理线下续费、批量延期和合同调整。",
+    "到期提醒 续期 有效期 店东 代理",
+  ),
+  page(
+    "经营设置",
+    "business",
+    "套餐与收费",
+    "管理开通费用、默认期限、门店席位和赠送积分。",
+    "账号有效期 门店有效期 开号赠分 年费",
+  ),
+  page(
+    "经营设置",
+    "business?tab=features",
+    "功能权益",
+    "按版本管理制作、发布、声音复刻和 AI 获客权限。",
+    "权限 额度 宽限期",
+  ),
+  page(
+    "经营设置",
+    "business?tab=offers",
+    "充值活动",
+    "设置协议兑换比例、首充和限时阶梯赠分。",
+    "充值套餐 充值优惠 首充 门店协议价",
+  ),
+  page(
+    "经营设置",
+    "business?tab=history",
+    "政策变更记录",
+    "核对经营规则的修改人、时间和生效内容。",
+    "修改记录",
+  ),
+  page(
+    "客户与门店",
+    "store-benefits",
+    "门店权益",
+    "管理席位增购、出片目标和门店共享积分。",
+    "离职 共享积分池",
+  ),
   page(
     "客户与门店",
     "users",
@@ -105,7 +149,7 @@ export const pages = [
     "分润与结佣 结算 月度结佣工作台",
   ),
   page(
-    "招商与结佣",
+    "经营设置",
     "commissions?tab=policy",
     "分润政策",
     "维护招商、开户和视频制作的奖励规则。",
@@ -148,11 +192,11 @@ export const pages = [
     "在途对账 积分管理",
   ),
   page(
-    "订单与积分",
+    "经营设置",
     "credits?tab=pricing",
-    "计费价目",
+    "充值与计费",
     "设置制作、发布和声音复刻的积分价格。",
-    "扣费标准 定价 积分管理",
+    "计费价目 扣费标准 定价 积分管理 充值比例 换算比例 个人版倍率",
   ),
   page(
     "订单与积分",

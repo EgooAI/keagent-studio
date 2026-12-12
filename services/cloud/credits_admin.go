@@ -540,7 +540,7 @@ ORDER BY MAX(created_at) DESC LIMIT 100`)
 
 func (s *server) adminCreditPricingUpdate(ctx context.Context, a actor, input object) (any, error) {
 	pricesInput := obj(input["prices"])
-	if pricesInput == nil {
+	if pricesInput == nil && input["creditsPerYuan"] == nil && input["personalMultiplier"] == nil {
 		return nil, fail(422, "价目配置必须包含 prices")
 	}
 	patch := make(map[string]int64, len(pricesInput))
@@ -584,7 +584,25 @@ func (s *server) adminCreditPricingUpdate(ctx context.Context, a actor, input ob
 		}
 		delete(patch, "opening")
 	}
-	if len(patch) == 0 {
+	if v, ok := input["version"]; ok && v != fmt.Sprintf("v%d", stored.Version) {
+		return nil, fail(409, "价目已更新，请刷新后再修改")
+	}
+	extra := object{}
+	if rawRate, ok := input["creditsPerYuan"]; ok {
+		n, valid := rawRate.(float64)
+		if !valid || n < 1 || n > 1000000 || float64(int64(n)) != n {
+			return nil, fail(422, "每元积分须为 1 至 1000000 的整数")
+		}
+		extra["creditsPerYuan"] = int64(n)
+	}
+	if rawMultiplier, ok := input["personalMultiplier"]; ok {
+		n, valid := rawMultiplier.(float64)
+		if !valid || n < 0.01 || n > 100 || float64(int64(n*100+0.5))/100 != n {
+			return nil, fail(422, "个人版倍率须为 0.01 至 100，最多两位小数")
+		}
+		extra["personalMultiplier"] = n
+	}
+	if len(patch) == 0 && len(extra) == 0 {
 		prices, version, err := readCreditPricing(ctx, tx)
 		return object{"prices": prices, "version": version}, err
 	}
@@ -592,10 +610,13 @@ func (s *server) adminCreditPricingUpdate(ctx context.Context, a actor, input ob
 		stored.Prices[key] = price
 	}
 	next := object{"version": stored.Version + 1, "prices": stored.Prices}
+	for k, v := range extra {
+		next[k] = v
+	}
 	if _, err = tx.ExecContext(ctx, `UPDATE keagent_setting SET payload=payload || $1::jsonb WHERE id='credit_pricing'`, mustJSON(next)); err != nil {
 		return nil, err
 	}
-	if err = writeCreditAudit(ctx, tx, a.UserID, "credit.pricing.update", "credit_pricing", next); err != nil {
+	if err = writeCreditAudit(ctx, tx, a.UserID, "credit.pricing.update", "credit_pricing", object{"before": json.RawMessage(raw), "after": next}); err != nil {
 		return nil, err
 	}
 	prices, version, err := readCreditPricing(ctx, tx)

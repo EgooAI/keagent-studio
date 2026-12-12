@@ -19,9 +19,16 @@ type channelInput struct {
 	Note, PayNote, RequestKey, Reason                         string
 	ExpiresAt                                                 *time.Time
 	RecordOrder                                               bool
-	inheritStoreExpiry                                        bool
-	MaxAgents, SeatLimit                                      int
-	AmountFen                                                 int64
+	ExpiryMode                                                string
+	OwnerExpiresAt                                            *time.Time
+	MonthlyTarget                                             int
+	PoolEnabled                                               bool
+	QuoteID, Operation                                        string
+	Count                                                     int
+
+	inheritStoreExpiry   bool
+	MaxAgents, SeatLimit int
+	AmountFen            int64
 }
 
 func (in *channelInput) UnmarshalJSON(data []byte) error {
@@ -67,6 +74,9 @@ func loadChannelPolicy(ctx context.Context, q rowQuerier) (channelPolicy, error)
 		return nil, err
 	}
 	var p channelPolicy
+	if err := json.Unmarshal([]byte(benefitsDefaults), &p); err != nil {
+		return nil, err
+	}
 	err := json.Unmarshal(raw, &p)
 	return p, err
 }
@@ -80,6 +90,18 @@ func changeChannelPolicy(ctx context.Context, tx *sql.Tx, p channelPolicy, body 
 			return fail(422, "政策参数无效")
 		}
 		switch {
+		case key == "graceDays":
+			if n > 365 {
+				return fail(422, "宽限期最多 365 天")
+			}
+		case key == "ownerFreeSeat" || strings.HasSuffix(key, "Produce") || strings.HasSuffix(key, "Publish") || strings.HasSuffix(key, "Voice") || strings.HasSuffix(key, "Lead"):
+			if n > 1 {
+				return fail(422, "开关仅支持开启或关闭")
+			}
+		case key == "storeMonthlyTarget":
+			if n < 1 || n > 1000000 {
+				return fail(422, "月目标须为 1–1000000")
+			}
 		case strings.HasSuffix(key, "Bps"):
 			if n > 10000 {
 				return fail(422, "比例不能超过 100%")
@@ -87,6 +109,15 @@ func changeChannelPolicy(ctx context.Context, tx *sql.Tx, p channelPolicy, body 
 		case strings.HasSuffix(key, "Days"), strings.HasSuffix(key, "Years"), key == "storeDefaultSeatLimit", key == "agentTierThreshold":
 			if n < 1 || n > 36500 || key == "storeDefaultSeatLimit" && n > 200 || strings.HasSuffix(key, "Years") && n > 100 {
 				return fail(422, "有效期或数量超出范围")
+			}
+		}
+		if key == "ownerFreeSeat" && n == 0 && p[key] == 1 {
+			var overflow bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM keagent_store s WHERE (SELECT count(*) FROM keagent_account_profile WHERE store_id=s.id AND plan_type='enterprise')>s.seat_limit)`).Scan(&overflow); err != nil {
+				return err
+			}
+			if overflow {
+				return fail(409, "有门店已用满席位，请先扩容后再关闭店东免占席位")
 			}
 		}
 		p[key] = n
@@ -124,12 +155,31 @@ func (s *server) channelAdmin(r *http.Request, a actor, path string, body []byte
 	if len(body) > 0 && json.Unmarshal(body, &in) != nil {
 		return nil, fail(422, "请求参数无效，金额请使用整数分")
 	}
+	beforePolicy := json.RawMessage(mustJSON(p))
 	originalID := in.ID
 	if in.ID == "" {
 		in.ID = id()
 	}
 	target := in.ID
+	var offerAudit object
 	switch {
+	case path == "channel/offers" && r.Method == "POST":
+		offerAudit, err = saveOffers(ctx, tx, body)
+		target = "commercial_offers"
+	case (path == "channel/terms" || path == "channel/benefits") && r.Method == "POST":
+		replay, e := claimServiceRequest(ctx, tx, a, path, in.RequestKey, body)
+		if e != nil {
+			return nil, e
+		}
+		if replay {
+			return object{"id": in.RequestKey}, nil
+		}
+		target = in.RequestKey
+		if path == "channel/terms" {
+			err = changeTerms(ctx, tx, a, in, body)
+		} else {
+			err = changeBenefits(ctx, tx, a, in, p)
+		}
 	case path == "channel/policy" && r.Method == "POST":
 		err = changeChannelPolicy(ctx, tx, p, body)
 		target = "channel_policy"
@@ -138,7 +188,7 @@ func (s *server) channelAdmin(r *http.Request, a actor, path string, body []byte
 			return nil, fail(422, "请输入城市与 1–20 的配额")
 		}
 		var count int
-		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM keagent_partner WHERE city_code=$1 AND partner_type='agent' AND status='active'`, in.CityCode).Scan(&count); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM keagent_partner WHERE city_code=$1 AND partner_type='agent' AND status='active' AND (expires_at IS NULL OR expires_at>now())`, in.CityCode).Scan(&count); err != nil {
 			return nil, err
 		}
 		if count > in.MaxAgents {
@@ -190,6 +240,12 @@ func (s *server) channelAdmin(r *http.Request, a actor, path string, body []byte
 		return nil, err
 	}
 	details := object{"input": json.RawMessage(bodyOrObject(body))}
+	if offerAudit != nil {
+		details = offerAudit
+	}
+	if path == "channel/policy" {
+		details = object{"before": beforePolicy, "after": p}
+	}
 	if path == "accounts/open" {
 		details = object{"planType": in.PlanType, "storeId": in.StoreID}
 	}
@@ -268,7 +324,20 @@ func readChannelInput(ctx context.Context, tx *sql.Tx, table, column, key string
 	if err = json.Unmarshal(mustJSON(fields), in); err != nil {
 		return err
 	}
-	return json.Unmarshal(patch, in)
+	if err := json.Unmarshal(patch, in); err != nil {
+		return err
+	}
+	var changed map[string]json.RawMessage
+	if err := json.Unmarshal(patch, &changed); err != nil {
+		return err
+	}
+	if _, ok := changed["expiresAt"]; ok && changed["expiryMode"] == nil {
+		in.ExpiryMode = "fixed"
+	}
+	if in.inheritStoreExpiry && changed["expiryMode"] == nil {
+		in.ExpiryMode = "store"
+	}
+	return nil
 }
 func checkChannelRefs(ctx context.Context, tx *sql.Tx, in channelInput) error {
 	for _, user := range []string{in.OwnerUserID, in.ReferrerUserID, in.UserID} {
@@ -281,7 +350,7 @@ func checkChannelRefs(ctx context.Context, tx *sql.Tx, in channelInput) error {
 	for _, ref := range [][2]string{{in.AgentID, "agent"}, {in.BDID, "bd"}, {in.ParentBDID, "bd"}} {
 		if ref[0] != "" {
 			var ok bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM keagent_partner WHERE id=$1 AND partner_type=$2 AND status='active')`, ref[0], ref[1]).Scan(&ok); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM keagent_partner WHERE id=$1 AND partner_type=$2 AND status='active' AND (expires_at IS NULL OR expires_at>now()))`, ref[0], ref[1]).Scan(&ok); err != nil {
 				return err
 			}
 			if !ok {
@@ -303,7 +372,7 @@ func savePartner(ctx context.Context, tx *sql.Tx, a actor, in channelInput, p ch
 	}
 	if in.PartnerType == "agent" && in.Status == "active" {
 		var available bool
-		err := tx.QueryRowContext(ctx, `SELECT max_agents>(SELECT count(*) FROM keagent_partner WHERE city_code=$1 AND partner_type='agent' AND status='active' AND id<>$2) FROM keagent_region_quota WHERE city_code=$1 FOR UPDATE`, in.CityCode, in.ID).Scan(&available)
+		err := tx.QueryRowContext(ctx, `SELECT max_agents>(SELECT count(*) FROM keagent_partner WHERE city_code=$1 AND partner_type='agent' AND status='active' AND (expires_at IS NULL OR expires_at>now()) AND id<>$2) FROM keagent_region_quota WHERE city_code=$1 FOR UPDATE`, in.CityCode, in.ID).Scan(&available)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fail(422, "请先设置城市配额")
 		}
@@ -344,8 +413,18 @@ func saveStore(ctx context.Context, tx *sql.Tx, a actor, in channelInput, p chan
 	}
 	if in.RecordOrder {
 		in.Status = "active"
-		in.SeatLimit = int(p["storeDefaultSeatLimit"])
+	}
+	if in.ExpiryMode == "permanent" {
 		in.ExpiresAt = nil
+	} else if in.ExpiresAt != nil {
+		in.ExpiryMode = "fixed"
+	} else if !editing {
+		in.ExpiryMode = "fixed"
+	} else {
+		in.ExpiryMode = "unset"
+	}
+	if in.MonthlyTarget < 0 || in.MonthlyTarget > 1000000 {
+		return fail(422, "出片目标超出范围")
 	}
 	if in.SeatLimit == 0 {
 		in.SeatLimit = int(p["storeDefaultSeatLimit"])
@@ -364,15 +443,18 @@ func saveStore(ctx context.Context, tx *sql.Tx, a actor, in channelInput, p chan
 	var err error
 	if editing {
 		var n int
-		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM keagent_account_profile WHERE store_id=$1 AND plan_type='enterprise'`, in.ID).Scan(&n); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM keagent_account_profile WHERE store_id=$1 AND plan_type='enterprise' AND NOT ($2 AND user_id=$3)`, in.ID, p["ownerFreeSeat"] == 1, in.OwnerUserID).Scan(&n); err != nil {
 			return err
 		}
 		if n > in.SeatLimit {
 			return fail(409, "席位低于在店账号数")
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE keagent_store SET name=$2,city_code=$3,owner_user_id=$4,agent_id=$5,bd_id=$6,referrer_user_id=$7,expires_at=$8,status=$9,note=$10,seat_limit=$11,updated_at=now() WHERE id=$1`, in.ID, in.Name, in.CityCode, in.OwnerUserID, in.AgentID, in.BDID, in.ReferrerUserID, in.ExpiresAt, in.Status, in.Note, in.SeatLimit)
+		_, err = tx.ExecContext(ctx, `UPDATE keagent_store SET name=$2,city_code=$3,owner_user_id=$4,agent_id=$5,bd_id=$6,referrer_user_id=$7,expires_at=$8,status=$9,note=$10,seat_limit=$11,expiry_mode=$12,owner_expires_at=CASE WHEN owner_user_id<>$4 THEN NULL ELSE owner_expires_at END,monthly_target=$13,pool_enabled=$14,updated_at=now() WHERE id=$1`, in.ID, in.Name, in.CityCode, in.OwnerUserID, in.AgentID, in.BDID, in.ReferrerUserID, in.ExpiresAt, in.Status, in.Note, in.SeatLimit, in.ExpiryMode, in.MonthlyTarget, in.PoolEnabled)
 	} else {
-		_, err = tx.ExecContext(ctx, `INSERT INTO keagent_store(id,name,city_code,owner_user_id,agent_id,bd_id,referrer_user_id,seat_limit,status,note,expires_at,activated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11::timestamptz,now()+make_interval(years=>$12)),now())`, in.ID, in.Name, in.CityCode, in.OwnerUserID, in.AgentID, in.BDID, in.ReferrerUserID, in.SeatLimit, in.Status, in.Note, in.ExpiresAt, p["storeValidityYears"])
+		_, err = tx.ExecContext(ctx, `INSERT INTO keagent_store(id,name,city_code,owner_user_id,agent_id,bd_id,referrer_user_id,seat_limit,status,note,expires_at,activated_at,expiry_mode,monthly_target,pool_enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $13='permanent' THEN NULL ELSE COALESCE($11::timestamptz,now()+make_interval(years=>$12)) END,now(),$13,$14,$15)`, in.ID, in.Name, in.CityCode, in.OwnerUserID, in.AgentID, in.BDID, in.ReferrerUserID, in.SeatLimit, in.Status, in.Note, in.ExpiresAt, p["storeValidityYears"], in.ExpiryMode, in.MonthlyTarget, in.PoolEnabled)
+	}
+	if err == nil && editing {
+		err = syncStoreExpiry(ctx, tx, in.ID)
 	}
 	if err == nil && in.RecordOrder {
 		err = signupOrder(ctx, tx, a, in, p, "store_deploy")
@@ -400,34 +482,46 @@ func saveProfile(ctx context.Context, tx *sql.Tx, a actor, in channelInput, p ch
 	case "enterprise":
 		var seats, used int
 		var expiry *time.Time
-		var active bool
-		err := tx.QueryRowContext(ctx, `SELECT seat_limit,expires_at,status='active' AND (expires_at IS NULL OR expires_at>now()),(SELECT count(*) FROM keagent_account_profile WHERE store_id=s.id AND plan_type='enterprise' AND user_id<>$2) FROM keagent_store s WHERE id=$1 FOR UPDATE`, in.StoreID, in.UserID).Scan(&seats, &expiry, &active, &used)
+		var active, free bool
+		err := tx.QueryRowContext(ctx, `SELECT seat_limit,expires_at,status='active' AND (expires_at IS NULL OR expires_at>now()),(SELECT count(*) FROM keagent_account_profile WHERE store_id=s.id AND plan_type='enterprise' AND user_id<>$2 AND NOT($3 AND user_id=s.owner_user_id)),($3 AND s.owner_user_id=$2) FROM keagent_store s WHERE id=$1 FOR UPDATE`, in.StoreID, in.UserID, p["ownerFreeSeat"] == 1).Scan(&seats, &expiry, &active, &used, &free)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fail(422, "请选择有效门店")
 		}
 		if err != nil {
 			return err
 		}
-		if !active || used >= seats {
+		if !active || (!free && used >= seats) {
 			return fail(409, "门店未启用、已到期或席位已满")
 		}
-		if (provision || in.inheritStoreExpiry) && in.ExpiresAt == nil {
+		if in.ExpiryMode == "store" || (in.ExpiresAt == nil && in.ExpiryMode != "permanent" && (provision || in.inheritStoreExpiry || in.ExpiryMode == "fixed")) {
+			in.ExpiryMode = "store"
 			in.ExpiresAt = expiry
 		}
 	case "personal":
 		in.StoreID = ""
-		if provision && in.RecordOrder {
+		if provision && in.ExpiresAt == nil && in.ExpiryMode != "permanent" {
 			expiry := time.Now().AddDate(int(p["personalValidityYears"]), 0, 0)
 			in.ExpiresAt = &expiry
 		}
 	default:
 		return fail(422, "请选择账号版本")
 	}
+	if in.PlanType != "enterprise" || in.ExpiryMode != "store" {
+		if in.ExpiryMode == "suspended" && in.ExpiresAt != nil {
+			// Editing unrelated customer fields must not re-enable a suspended service.
+		} else if in.ExpiryMode == "permanent" {
+			in.ExpiresAt = nil
+		} else if in.ExpiresAt != nil {
+			in.ExpiryMode = "fixed"
+		} else {
+			in.ExpiryMode = "unset"
+		}
+	}
 	var oldStore string
 	if e := tx.QueryRowContext(ctx, "SELECT store_id FROM keagent_account_profile WHERE user_id=$1 FOR UPDATE", in.UserID).Scan(&oldStore); e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return e
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO keagent_account_profile(user_id,plan_type,store_id,agent_id,bd_id,referrer_user_id,expires_at,open_grant_done,note) VALUES($1,$2,$3,$4,$5,$6,$7,true,$8) ON CONFLICT(user_id) DO UPDATE SET plan_type=$2,store_id=$3,agent_id=$4,bd_id=$5,referrer_user_id=$6,expires_at=$7,open_grant_done=keagent_account_profile.open_grant_done OR $9,note=$8,updated_at=now()`, in.UserID, in.PlanType, in.StoreID, in.AgentID, in.BDID, in.ReferrerUserID, in.ExpiresAt, in.Note, provision)
+	_, err := tx.ExecContext(ctx, `INSERT INTO keagent_account_profile(user_id,plan_type,store_id,agent_id,bd_id,referrer_user_id,expires_at,open_grant_done,note,expiry_mode) VALUES($1,$2,$3,$4,$5,$6,$7,true,$8,$10) ON CONFLICT(user_id) DO UPDATE SET expiry_mode=$10,plan_type=$2,store_id=$3,agent_id=$4,bd_id=$5,referrer_user_id=$6,expires_at=$7,open_grant_done=keagent_account_profile.open_grant_done OR $9,note=$8,updated_at=now()`, in.UserID, in.PlanType, in.StoreID, in.AgentID, in.BDID, in.ReferrerUserID, in.ExpiresAt, in.Note, provision, in.ExpiryMode)
 	if err == nil && !provision && oldStore != in.StoreID {
 		reason := strings.TrimSpace(in.Reason)
 		if reason == "" {

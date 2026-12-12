@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math"
 	"strings"
 	"time"
 )
@@ -25,7 +24,7 @@ func partnerUser(ctx context.Context, tx *sql.Tx, key string) (string, error) {
 		return "", nil
 	}
 	var user string
-	err := tx.QueryRowContext(ctx, `SELECT user_id FROM keagent_partner WHERE id=$1 AND status='active'`, key).Scan(&user)
+	err := tx.QueryRowContext(ctx, `SELECT user_id FROM keagent_partner WHERE id=$1 AND status='active' AND (expires_at IS NULL OR expires_at>now())`, key).Scan(&user)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -52,7 +51,20 @@ func signupOrder(ctx context.Context, tx *sql.Tx, a actor, in channelInput, p ch
 		o.store = ""
 		referral = p["referralPersonalCredits"]
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO keagent_order(id,order_type,target_type,target_id,amount_fen,pay_note,operator_id,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, o.id, kind, typ, target, fen, in.PayNote, a.UserID, mustJSON(object{"agentId": in.AgentID, "storeId": o.store}))
+	meta := object{"agentId": in.AgentID, "storeId": o.store}
+	if kind != "agent_fee" {
+		t := termTarget{Kind: "store", ID: target}
+		if typ == "user" {
+			t.Kind = "personal"
+		}
+		snap, e := currentTerm(ctx, tx, t)
+		if e != nil {
+			return e
+		}
+		meta["target"] = t
+		meta["after"] = snap
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO keagent_order(id,order_type,target_type,target_id,amount_fen,pay_note,operator_id,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, o.id, kind, typ, target, fen, in.PayNote, a.UserID, mustJSON(meta))
 	if err != nil {
 		return err
 	}
@@ -95,13 +107,7 @@ func signupOrder(ctx context.Context, tx *sql.Tx, a actor, in channelInput, p ch
 	return nil
 }
 func recordTopup(ctx context.Context, tx *sql.Tx, a actor, in channelInput) (string, error) {
-	tariff, err := loadCreditTariff(ctx, tx)
-	if err != nil {
-		return "", err
-	}
-	if in.AmountFen <= 0 || in.AmountFen > math.MaxInt64/tariff.CreditsPerYuan {
-		return "", fail(422, "充值金额超出范围")
-	}
+	var err error
 	if err := requireCreditUser(ctx, tx, in.UserID); err != nil {
 		return "", err
 	}
@@ -125,12 +131,25 @@ func recordTopup(ctx context.Context, tx *sql.Tx, a actor, in channelInput) (str
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	credits := in.AmountFen * tariff.CreditsPerYuan / 100
+	quote, err := topupQuote(ctx, tx, in.UserID, "", in.AmountFen)
+	if err != nil {
+		return "", err
+	}
+	if in.QuoteID != "" && in.QuoteID != quote.ID {
+		return "", fail(409, "充值规则或客户权益已更新，请重新确认到账积分")
+	}
+	credits := quote.Paid
+	if quote.Gift > 0 {
+		until := time.Now().AddDate(0, 0, quote.Days)
+		if _, err = grantCredits(ctx, tx, in.UserID, "granted", quote.Gift, "campaign", o.id, &until, a.UserID, "充值活动赠分"); err != nil {
+			return "", err
+		}
+	}
 	lot, err := grantCredits(ctx, tx, in.UserID, "purchased", credits, "topup_order", o.id, nil, a.UserID, in.PayNote)
 	if err != nil {
 		return "", err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO keagent_order(id,order_type,target_type,target_id,amount_fen,credits_granted,credit_lot_id,pay_note,operator_id,metadata) VALUES($1,'credit_topup','user',$2,$3,$4,$5,$6,$7,$8)`, o.id, in.UserID, in.AmountFen, credits, lot, in.PayNote, a.UserID, mustJSON(object{"storeId": o.store, "agentId": agent, "bdId": bd, "ownerUserId": owner}))
+	_, err = tx.ExecContext(ctx, `INSERT INTO keagent_order(id,order_type,target_type,target_id,amount_fen,credits_granted,credit_lot_id,pay_note,operator_id,metadata) VALUES($1,'credit_topup','user',$2,$3,$4,$5,$6,$7,$8)`, o.id, in.UserID, in.AmountFen, credits, lot, in.PayNote, a.UserID, mustJSON(object{"storeId": o.store, "agentId": agent, "bdId": bd, "ownerUserId": owner, "quote": quote}))
 	if err == nil {
 		err = writeCreditAudit(ctx, tx, a.UserID, "channel.order.activate", o.id, object{"ownerId": in.UserID, "orderId": o.id, "amountFen": in.AmountFen, "amount": credits, "lotId": lot, "storeId": o.store, "reason": in.PayNote, "result": "succeeded"})
 	}
@@ -168,12 +187,12 @@ SELECT gen_random_uuid()::text,$1,'video_rev_share',b.user_id,b.role,`+billingMo
        b.fen,s.id,p.user_id,$2::jsonb
 FROM keagent_account_profile p
 JOIN keagent_store s ON s.id=p.store_id
-LEFT JOIN keagent_partner agent ON agent.id=s.agent_id AND agent.status='active'
-LEFT JOIN keagent_partner bd ON bd.id=s.bd_id AND bd.status='active'
+LEFT JOIN keagent_partner agent ON agent.id=s.agent_id AND agent.status='active' AND (agent.expires_at IS NULL OR agent.expires_at>now())
+LEFT JOIN keagent_partner bd ON bd.id=s.bd_id AND bd.status='active' AND (bd.expires_at IS NULL OR bd.expires_at>now())
 CROSS JOIN policy
 CROSS JOIN LATERAL (VALUES
   ('agent',agent.user_id,(rates->>'agentVideoShareFen')::bigint),
-  ('store_owner',s.owner_user_id,(rates->>'storeOwnerVideoShareFen')::bigint),
+  ('store_owner',CASE WHEN s.owner_expires_at IS NULL OR s.owner_expires_at>now() THEN s.owner_user_id END,(rates->>'storeOwnerVideoShareFen')::bigint),
   ('bd',bd.user_id,(rates->>'bdVideoShareFen')::bigint)
 ) AS b(role,user_id,fen)
 WHERE p.user_id=$3 AND p.plan_type='enterprise' AND b.user_id<>'' AND b.fen>0
@@ -199,16 +218,29 @@ func refundOrder(ctx context.Context, tx *sql.Tx, a actor, key string, reasons .
 	if err != nil || status == "refunded" {
 		return err
 	}
+	if err = rollbackService(ctx, tx, key, kind, user); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO keagent_commission_event(id,order_id,event_type,beneficiary_user_id,beneficiary_role,billing_month,amount_fen,credit_amount,rate_bps,store_id,source_user_id,metadata)
  SELECT 'refund-'||id,order_id,'refund_clawback',beneficiary_user_id,beneficiary_role,`+billingMonthSQL+`,-amount_fen,-credit_amount,rate_bps,store_id,source_user_id,jsonb_build_object('originalEventId',id) FROM keagent_commission_event WHERE order_id=$1 AND event_type NOT IN ('refund_clawback','video_rev_share')`, key)
 	if err != nil {
 		return err
 	}
-	if kind == "credit_topup" {
+	if err = reverseBonus(ctx, tx, key, a.UserID); err != nil {
+		return err
+	}
+	if kind == "store_topup" {
+		user = "pool:" + user
+	}
+	if kind == "credit_topup" || kind == "store_topup" {
+		var held int64
 		var available int64
-		err = tx.QueryRowContext(ctx, `SELECT remaining FROM keagent_credit_lot WHERE id=$1 FOR UPDATE`, lot).Scan(&available)
+		err = tx.QueryRowContext(ctx, `SELECT remaining,held FROM keagent_credit_lot WHERE id=$1 FOR UPDATE`, lot).Scan(&available, &held)
 		if err != nil {
 			return err
+		}
+		if held > 0 {
+			return fail(409, "仍有在途冻结，请结算后再退单")
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE keagent_credit_lot SET remaining=0 WHERE id=$1`, lot); err != nil {
 			return err
@@ -226,5 +258,19 @@ func refundOrder(ctx context.Context, tx *sql.Tx, a actor, key string, reasons .
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE keagent_order SET status='refunded',refunded_at=now(),metadata=metadata||jsonb_build_object('refundOperator',$2::text,'refundReason',$3::text) WHERE id=$1`, key, a.UserID, reason)
+	return err
+}
+
+func reverseBonus(ctx context.Context, tx *sql.Tx, key, operator string) error {
+	var pending bool
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(bool_or(held>0),false) FROM (SELECT held FROM keagent_credit_lot WHERE source_ref=$1 AND source IN ('campaign','referral_grant') ORDER BY id FOR UPDATE) locked`, key).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		return fail(409, "关联赠分仍有冻结，请先完成对账")
+	}
+	_, err := tx.ExecContext(ctx, `WITH prior AS (SELECT id,owner_id,remaining FROM keagent_credit_lot WHERE source_ref=$1 AND source IN ('campaign','referral_grant') AND remaining>0 FOR UPDATE),
+ changed AS(UPDATE keagent_credit_lot l SET remaining=0 FROM prior p WHERE l.id=p.id AND l.held=0 RETURNING p.*)
+ INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,ref_id,operator_id) SELECT gen_random_uuid()::text,owner_id,'adjust',id,-remaining,$1,$2 FROM changed`, key, operator)
 	return err
 }

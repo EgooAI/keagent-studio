@@ -43,6 +43,10 @@ import {
 } from "./StoreActivity";
 
 export const orderNames: Record<OrderRow["orderType"], string> = {
+  personal_renew: "个人续费",
+  store_renew: "门店续费",
+  store_topup: "共享积分充值",
+  seat_purchase: "席位增购",
   agent_fee: "代理签约费",
   store_deploy: "门店部署费",
   personal_annual: "个人年费",
@@ -50,6 +54,10 @@ export const orderNames: Record<OrderRow["orderType"], string> = {
 };
 
 const orderColors: Record<OrderRow["orderType"], string> = {
+  personal_renew: "cyan",
+  store_renew: "blue",
+  store_topup: "green",
+  seat_purchase: "purple",
   agent_fee: "purple",
   store_deploy: "blue",
   personal_annual: "cyan",
@@ -125,6 +133,7 @@ export function ChannelDirectory({
   kind: "partners" | "stores" | "regions";
 }) {
   const dir = useDirectory();
+  const policy = useChannel<Record<string, number>>("channel/policy");
   const query = useChannel<(RegionQuota & PartnerRow & StoreRow)[]>(kind);
   const [editing, setEditing] = useState<Partial<
     PartnerRow & StoreRow & RegionQuota
@@ -137,10 +146,10 @@ export function ChannelDirectory({
     partner = kind === "partners";
   const noun = region ? "城市配额" : partner ? "合作方" : "门店";
   const subtitle = region
-    ? "控制每城区域保护上限（1–3 家），签约代理时自动校验剩余名额。"
+    ? "控制每城区域保护上限（1–20 家），签约代理时自动校验剩余名额。"
     : partner
-      ? "管理区域代理与招商经理签约关系，支持登记 12,888 元代理费收款单。"
-      : "管理 3,499 元企业门店席位、归属代理/招商、本月产出进度与服务有效期。";
+      ? "管理区域代理与招商经理签约关系。合同期限可在「续费与到期」调整。"
+      : "管理企业门店席位、归属代理/招商、本月产出进度与服务有效期。";
   const label = (opts: { label: string; value: string }[], v?: string) =>
     (v && opts.find((x) => x.value === v)?.label) || (
       <span className="admin-empty-val">—</span>
@@ -240,11 +249,16 @@ export function ChannelDirectory({
             title: "状态",
             dataIndex: "status",
             width: 96,
-            render: (v: "active" | "disabled") => (
-              <Tag color={v === "active" ? "green" : "default"}>
-                {v === "active" ? "有效" : "已停用"}
-              </Tag>
-            ),
+            render: (v: "active" | "disabled", row: PartnerRow) =>
+              v === "active" &&
+              row.expiresAt &&
+              Date.parse(row.expiresAt) <= Date.now() ? (
+                <Tag color="red">已到期</Tag>
+              ) : (
+                <Tag color={v === "active" ? "green" : "default"}>
+                  {v === "active" ? "有效" : "已停用"}
+                </Tag>
+              ),
           },
           {
             title: "签约账号",
@@ -538,7 +552,15 @@ export function ChannelDirectory({
               {!existing && (!partner || type === "agent") && (
                 <>
                   <Form.Item name="recordOrder" valuePropName="checked">
-                    <Checkbox>同步登记线下收款并发放奖励</Checkbox>
+                    <Checkbox>
+                      同步登记{" "}
+                      {money(
+                        partner
+                          ? (policy.data?.agentFeeFen ?? 1288800)
+                          : (policy.data?.storeDeployFeeFen ?? 349900),
+                      )}{" "}
+                      线下收款并发放奖励
+                    </Checkbox>
                   </Form.Item>
                   {textField("payNote", "收款备注")}
                 </>
@@ -708,12 +730,23 @@ export function OrdersPage({ topup }: { topup: boolean }) {
             dataIndex: "creditsGranted",
             align: "right" as const,
             width: 110,
-            render: (v: number) =>
-              v > 0 ? (
-                <span className="admin-num">{v.toLocaleString("zh-CN")}</span>
+            render: (v: number, r: OrderRow) => {
+              const quote = r.metadata?.quote as
+                { gift: number; rate: number } | undefined;
+              return v > 0 ? (
+                <>
+                  <span className="admin-num">{v.toLocaleString("zh-CN")}</span>
+                  {quote && (
+                    <div className="admin-secondary">
+                      每元 {quote.rate} 分
+                      {quote.gift > 0 && <> · 另赠 {quote.gift}</>}
+                    </div>
+                  )}
+                </>
               ) : (
                 <span className="admin-empty-val">—</span>
-              ),
+              );
+            },
           },
           {
             title: "状态",
@@ -779,9 +812,12 @@ export function OrdersPage({ topup }: { topup: boolean }) {
         }}
       >
         <p>
-          {refund?.orderType === "credit_topup"
-            ? "将收回该单剩余积分，并冲红该单分润。"
-            : "将冲红该单分润。"}{" "}
+          {refund?.orderType === "credit_topup" ||
+          refund?.orderType === "store_topup"
+            ? "将收回本单剩余付费和赠送积分，并冲红相关分润。有冻结积分时需先完成结算。"
+            : refund?.orderType === "agent_fee"
+              ? "本单关联分润将冲红，代理签约状态需单独调整。"
+              : "将冲红相关分润，按订单记录恢复续费前的期限或席位。开通订单退单会终止相应服务。"}{" "}
           订单 {refund?.id}
         </p>
         <label>

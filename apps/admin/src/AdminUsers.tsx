@@ -465,7 +465,7 @@ function StoreMembersSubtable({
         <Space wrap size={10}>
           <strong>「{store.name}」企业成员</strong>
           <Tag color={isFull ? "red" : "blue"} className="admin-num">
-            席位 {members.length} / {store.seatLimit}
+            席位 {store.seatsUsed} / {store.seatLimit}
           </Tag>
           {ownerProfile && (
             <span className="admin-secondary" style={{ marginTop: 0 }}>
@@ -499,7 +499,7 @@ function StoreMembersSubtable({
             size="small"
             type="primary"
             icon={<UserPlus size={14} />}
-            disabled={isFull || store.status !== "active"}
+            disabled={isFull || effectiveStatus(store) !== "active"}
             onClick={() =>
               ops.openCreate({
                 planType: "enterprise",
@@ -566,7 +566,13 @@ function StoreMembersSubtable({
             title: "到期时间",
             width: 112,
             render: (_, m) => (
-              <ExpiryBadge expiresAt={m.expiresAt || store.expiresAt} />
+              <ExpiryBadge
+                expiresAt={
+                  [m.expiresAt, store.expiresAt]
+                    .filter((v): v is string => !!v)
+                    .sort((x, y) => Date.parse(x) - Date.parse(y))[0]
+                }
+              />
             ),
           },
           {
@@ -624,6 +630,7 @@ function StoresAndEnterpriseTab({
   initialSearch: string;
 }) {
   const dir = useDirectory();
+  const policy = useChannel<Record<string, number>>("channel/policy");
   const storesQuery = useChannel<StoreRow[]>("stores");
   const { save, busy } = useChannelSave();
   const [search, setSearch] = useState(initialSearch);
@@ -659,7 +666,7 @@ function StoresAndEnterpriseTab({
   const filteredStores = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (storesQuery.data ?? []).filter((s) => {
-      if (statusFilter && s.status !== statusFilter) return false;
+      if (statusFilter && effectiveStatus(s) !== statusFilter) return false;
       if (!q) return true;
       const owner = accountById.get(s.ownerUserId);
       const members = membersByStore.get(s.id) ?? [];
@@ -704,7 +711,9 @@ function StoresAndEnterpriseTab({
         <div>
           <h2>门店与企业用户（按店东聚合）</h2>
           <p className="admin-secondary">
-            点击任意门店左侧展开箭头，即可直接查看该店东名下全部企业账号，并在店内开号、充值、改密或停用。
+            展开门店可管理成员、开户和充值。
+            <Link to="/admin/renewals?kind=store">办理续费</Link> ·{" "}
+            <Link to="/admin/store-benefits">席位与共享积分</Link>
           </p>
         </div>
         <Space wrap>
@@ -803,7 +812,7 @@ function StoresAndEnterpriseTab({
                   >
                     {row.name}
                   </strong>
-                  <StoreStatusTag status={row.status} />
+                  <StoreStatusTag status={effectiveStatus(row)} />
                 </div>
                 <span className="admin-secondary">
                   {row.cityName || row.cityCode || "未填城市"}
@@ -873,7 +882,9 @@ function StoresAndEnterpriseTab({
           {
             title: "到期时间",
             width: 90,
-            render: (_, row) => <ExpiryBadge expiresAt={row.expiresAt} />,
+            render: (_, row) => (
+              <ExpiryBadge mode={row.expiryMode} expiresAt={row.expiresAt} />
+            ),
           },
           {
             title: "操作",
@@ -887,7 +898,8 @@ function StoresAndEnterpriseTab({
                 <Button
                   type="link"
                   disabled={
-                    row.seatsUsed >= row.seatLimit || row.status !== "active"
+                    row.seatsUsed >= row.seatLimit ||
+                    effectiveStatus(row) !== "active"
                   }
                   onClick={() =>
                     ops.openCreate({
@@ -925,6 +937,11 @@ function StoresAndEnterpriseTab({
                 ? new Date(v.expiresAt).toISOString()
                 : null,
             };
+            if (
+              isExisting &&
+              v.expiresAt === localDate(editingStore?.expiresAt)
+            )
+              delete body.expiresAt;
             for (const k of [
               "agentId",
               "bdId",
@@ -956,7 +973,17 @@ function StoresAndEnterpriseTab({
           <Choice name="bdId" label="招商经理" options={dir.managers} />
           <Choice name="referrerUserId" label="转介绍人" options={dir.users} />
           <Choice name="cityCode" label="城市" options={dir.cities} />
-          <Form.Item name="expiresAt" label="到期时间">
+          <Form.Item
+            name="expiresAt"
+            label="到期时间"
+            extra={
+              !isExisting
+                ? "留空按套餐开通 " +
+                  (policy.data?.storeValidityYears ?? 2) +
+                  " 年"
+                : "永久有效及批量延期可在「续费与到期」办理"
+            }
+          >
             <Input type="datetime-local" />
           </Form.Item>
           {isExisting && (
@@ -977,7 +1004,10 @@ function StoresAndEnterpriseTab({
           {!isExisting && (
             <>
               <Form.Item name="recordOrder" valuePropName="checked">
-                <Checkbox>同步登记 3,499 门店部署收款并发放奖励</Checkbox>
+                <Checkbox>
+                  同步登记 {money(policy.data?.storeDeployFeeFen ?? 349900)}{" "}
+                  门店部署收款并发放奖励
+                </Checkbox>
               </Form.Item>
               <Form.Item name="payNote" label="收款备注">
                 <Input />
@@ -1031,6 +1061,8 @@ function AccountStatusFilter({
 
 function PersonalCustomersTab({ ops }: { ops: AccountOps }) {
   const { setParams } = useAdminParams();
+  const policy = useChannel<Record<string, number>>("channel/policy");
+  const pricing = useChannel<{ personalMultiplier: number }>("credits/pricing");
   const accountsQuery = useChannel<AccountProfile[]>("accounts");
   const [search, setSearch] = useState("");
   const [filterState, setFilterState] = useState("");
@@ -1075,10 +1107,15 @@ function PersonalCustomersTab({ ops }: { ops: AccountOps }) {
     <section className="admin-panel admin-table-panel">
       <div className="admin-section-heading">
         <div>
-          <h2>个人客户（449 元/年 · 独立账号）</h2>
+          <h2>
+            个人客户（{money(policy.data?.personalAnnualFeeFen ?? 44900)}/年 ·
+            独立账号）
+          </h2>
           <p className="admin-secondary">
-            独立管理的个人版经纪人账号（单价为企业版
-            ×1.5，充值默认不分润）；可随时点击「转入门店/调整」将其划入企业门店。
+            独立管理的个人版经纪人账号（单价为企业版 ×
+            {pricing.data?.personalMultiplier ?? 1.5}
+            ，充值默认不分润）。
+            <Link to="/admin/renewals?kind=personal">查看到期名单与续费</Link>
           </p>
         </div>
         <Space wrap>
@@ -1196,7 +1233,9 @@ function PersonalCustomersTab({ ops }: { ops: AccountOps }) {
           {
             title: "到期时间",
             width: 195,
-            render: (_, a) => <ExpiryBadge expiresAt={a.expiresAt} />,
+            render: (_, a) => (
+              <ExpiryBadge mode={a.expiryMode} expiresAt={a.expiresAt} />
+            ),
           },
           {
             title: "状态",
@@ -2000,4 +2039,12 @@ export default function AdminUsers({
       {ops.renderModals()}
     </>
   );
+}
+
+function effectiveStatus(s: StoreRow) {
+  return s.status === "active" &&
+    s.expiresAt &&
+    Date.parse(s.expiresAt) <= Date.now()
+    ? "expired"
+    : s.status;
 }

@@ -40,9 +40,24 @@ export function StoreActivityTag({
   return <Tag color="green">活跃正常</Tag>;
 }
 
-export function ExpiryBadge({ expiresAt }: { expiresAt?: string | null }) {
-  if (!expiresAt) return <span className="admin-empty-val">—</span>;
-  const dateText = expiresAt.slice(0, 10);
+export function ExpiryBadge({
+  expiresAt,
+  mode,
+}: {
+  expiresAt?: string | null;
+  mode?: string;
+}) {
+  if (!expiresAt)
+    return (
+      <span className="admin-empty-val">
+        {mode === "permanent"
+          ? "永久有效"
+          : mode === "store"
+            ? "跟随门店"
+            : "未设置"}
+      </span>
+    );
+  const dateText = new Date(expiresAt).toLocaleDateString("sv-SE");
   const remaining = Date.parse(expiresAt) - Date.now();
   return (
     <div className="admin-expiry-cell">
@@ -61,13 +76,15 @@ export const storeActivityCompactColumn = {
   width: 152,
   render: (_: unknown, row: PortalStore) => {
     const count = row.producedThisMonth ?? 0;
-    const pct = Math.floor((count * 100) / 600);
+    const pct = Math.floor((count * 100) / (row.outputTarget || 600));
     return (
       <div className="admin-progress-cell admin-progress-cell-compact">
         <div className="admin-progress-meta">
           <span className="admin-progress-numbers">
             <strong className="admin-num">{count}</strong>
-            <span className="admin-muted">/600 ({pct}%)</span>
+            <span className="admin-muted">
+              /{row.outputTarget || 600} ({pct}%)
+            </span>
           </span>
           <StoreActivityTag row={row} compact />
         </div>
@@ -95,16 +112,18 @@ export const storeActivityColumns = [
     ),
   },
   {
-    title: "本月出片 / 600 条目标",
+    title: "本月出片 / 目标",
     width: 210,
     render: (_: unknown, row: PortalStore) => {
       const count = row.producedThisMonth ?? 0;
-      const pct = Math.floor((count * 100) / 600);
+      const pct = Math.floor((count * 100) / (row.outputTarget || 600));
       return (
         <div className="admin-progress-cell">
           <div className="admin-progress-meta">
             <strong className="admin-num">{count}</strong>
-            <span className="admin-muted">/ 600 条（{pct}%）</span>
+            <span className="admin-muted">
+              / {row.outputTarget || 600} 条（{pct}%）
+            </span>
           </div>
           <Progress
             percent={Math.min(100, pct)}

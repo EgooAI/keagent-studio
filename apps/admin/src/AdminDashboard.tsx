@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { serviceRequest } from "@keagent/api-client";
 import { stageLabels, type AdminOverview } from "@keagent/shared-types";
+import { ExpiryNotice } from "./Renewals";
 import { money } from "./ChannelForms";
 import { dateTime, userLabel } from "./admin-api";
 import {
@@ -70,6 +71,7 @@ export default function AdminDashboard() {
   const hasFailures = data.failedTasks > 0;
   return (
     <div className="admin-workbench-layout">
+      <ExpiryNotice />
       <section className="admin-kpi-grid" aria-label="业务指标">
         <Link className="admin-kpi-card" to="/admin/users?tab=all">
           <div className="admin-kpi-top">

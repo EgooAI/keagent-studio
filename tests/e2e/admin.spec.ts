@@ -271,6 +271,36 @@ async function fixture(page: Page) {
       ].some((name) => url.pathname === "/v1/admin/" + name)
     )
       return json([]);
+    if (url.pathname === "/v1/admin/channel/terms") {
+      if (route.request().method() === "POST") {
+        writes.push({
+          path: url.pathname,
+          body: route.request().postDataJSON(),
+        });
+        return json({});
+      }
+      return json([
+        {
+          id: "branch",
+          name: "测试门店",
+          kind: "store",
+          expiryMode: "fixed",
+          expiresAt: new Date(Date.now() + 3 * 86400000).toISOString(),
+          followers: 1,
+          status: "active",
+        },
+        {
+          id: "member",
+          name: "测试成员",
+          kind: "enterprise",
+          expiryMode: "store",
+          storeName: "测试门店",
+          storeUntil: new Date(Date.now() + 3 * 86400000).toISOString(),
+          status: "active",
+          storeStatus: "active",
+        },
+      ]);
+    }
     if (url.pathname === "/v1/admin/channel/policy") {
       if (route.request().method() === "POST") {
         const body = route.request().postDataJSON();
@@ -1472,6 +1502,7 @@ test("管理入口职责明确，真实路由和旧入口可恢复", async ({ pa
     "订单与积分",
     "内容运营",
     "制作与发布",
+    "经营设置",
     "系统管理",
   ]);
   for (const [route, label] of menus) {
@@ -2299,7 +2330,7 @@ test("设备解绑先确认，失败保留对话框并允许重试", async ({ pa
 
 test("分润政策以元填写金额，积分保持原单位", async ({ page }) => {
   const { writes } = await fixture(page);
-  await page.goto(adminBase + "/#/admin/commissions?tab=policy");
+  await page.goto(adminBase + "/#/admin/business");
   const fee = page.getByLabel("门店部署费（元）");
   const reward = page.getByLabel("每条付费视频代理分润（元）");
   const credits = page.getByLabel("开号赠送积分");
@@ -2308,14 +2339,16 @@ test("分润政策以元填写金额，积分保持原单位", async ({ page }) 
     writes.filter((v) => v.path === "/v1/admin/channel/policy");
 
   await expect(fee).toHaveValue("3499.00");
-  await expect(reward).toHaveValue("0.40");
   await expect(credits).toHaveValue("1200");
+  await fee.fill("3499.29");
+  await page.getByRole("button", { name: "保存套餐与收费" }).click();
+  await expect.poll(() => saved().length).toBe(1);
+  await page.goto(adminBase + "/#/admin/commissions?tab=policy");
+  await expect(reward).toHaveValue("0.40");
   await reward.fill("0.001");
   await save.click();
   await expect(page.getByText("请输入非负金额，最多两位小数")).toBeVisible();
-  expect(saved()).toHaveLength(0);
-
-  await fee.fill("3499.29");
+  expect(saved()).toHaveLength(1);
   await reward.fill("0");
   await save.click();
   await expect
@@ -2323,13 +2356,14 @@ test("分润政策以元填写金额，积分保持原单位", async ({ page }) 
     .toEqual([
       {
         storeDeployFeeFen: 349929,
-        agentVideoShareFen: 0,
         accountOpenGrantCredits: 1200,
       },
+      { agentVideoShareFen: 0 },
     ]);
   await page.reload();
-  await expect(fee).toHaveValue("3499.29");
   await expect(reward).toHaveValue("0.00");
+  await page.goto(adminBase + "/#/admin/business");
+  await expect(fee).toHaveValue("3499.29");
 });
 
 test("贝壳正常返回的启动失败优先于后台轮询，并保留用户所见结果", async ({
@@ -2548,3 +2582,28 @@ for (const destination of ["成套模板", "片段库"] as const) {
     expect(calls).toEqual([...names, names[1]]);
   });
 }
+
+test("工作台提醒进入到期名单，跟随门店的成员不重复续费", async ({ page }) => {
+  const { writes } = await fixture(page);
+  await page.goto(adminBase + "/#/admin/dashboard");
+  await page.getByRole("link", { name: "7 天内 2 项", exact: true }).click();
+  await expect(page).toHaveURL(/renewals.*period=7/);
+  await expect(
+    page.getByRole("row").filter({ hasText: "测试成员" }).getByRole("checkbox"),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "续费", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("实收金额（元）").fill("49.09");
+  await dialog.getByLabel("收款备注 / 凭证编号").fill("线下续费");
+  await dialog.getByRole("button", { name: "确认收款并续费" }).click();
+  await expect
+    .poll(() => writes.find((x) => x.path.endsWith("/channel/terms"))?.body)
+    .toMatchObject({
+      targets: [{ kind: "store", id: "branch" }],
+      mode: "renew",
+      unit: "year",
+      count: 1,
+      amountFen: "4909",
+      reason: "线下续费",
+    });
+});

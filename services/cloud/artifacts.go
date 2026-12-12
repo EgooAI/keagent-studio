@@ -375,7 +375,7 @@ func (s *server) createExchangeArtifact(ctx context.Context, a actor, body []byt
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err = requireActiveAccount(ctx, tx, a); err != nil {
+	if err = requireFeature(ctx, tx, a, "Produce"); err != nil {
 		return nil, err
 	}
 	if _, err = readArtifactAssets(ctx, tx, a, input.Assets, false); err != nil {

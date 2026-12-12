@@ -100,6 +100,7 @@ const sourceLabels: Record<string, string> = {
   account_open_grant: "开号赠送",
   referral_grant: "转介绍奖励",
   topup_order: "实名充值",
+  campaign: "充值活动赠分",
   code: "兑换码",
   order: "在线支付",
   release: "扣费退回",
@@ -140,6 +141,10 @@ function OwnerBalances({
   onInspect: (ownerId: string) => void;
   onOperate: (ownerId?: string) => void;
 }) {
+  const pricing = useAdminGet<PricingPayload>(
+    ["admin", "credits-pricing"],
+    "/v1/admin/credits/pricing",
+  );
   const holds = useAdminGet<CreditHoldRow[]>(
     ["admin", "credits-holds"],
     "/v1/admin/credits/holds",
@@ -301,15 +306,32 @@ function OwnerBalances({
             width: 120,
             render: (row: CreditBalanceRow) => {
               const total = row.purchasedAvailable + row.grantedAvailable;
-              const unitCost = row.planType === "enterprise" ? 240 : 360;
-              const estVideos = Math.floor(total / unitCost);
+              const tariff = pricing.data;
+              const unitCost = tariff
+                ? ["video_produce", "video_publish"].reduce(
+                    (sum, k) =>
+                      sum +
+                      personalPriceOf(
+                        tariff.prices[k] ?? 0,
+                        row.planType === "enterprise"
+                          ? 1
+                          : Number(tariff.personalMultiplier ?? 1.5),
+                      ),
+                    0,
+                  )
+                : 0;
+              const estVideos = unitCost ? Math.floor(total / unitCost) : null;
               return (
                 <div style={{ textAlign: "right" }}>
                   <strong className="admin-num">
                     {total.toLocaleString("zh-CN")}
                   </strong>
                   <div className="admin-secondary" style={{ fontSize: 11 }}>
-                    约 {estVideos} 条全流程
+                    {estVideos !== null
+                      ? `约 ${estVideos} 条全流程`
+                      : tariff
+                        ? "当前免费"
+                        : "—"}
                   </div>
                 </div>
               );
@@ -1085,14 +1107,30 @@ function PricingAndWelcome() {
   const { run, busy } = useAdminAction();
   const [draft, setDraft] = useState<Record<string, number>>({});
 
+  const [rate, setRate] = useState<number | null>();
+  const [factor, setFactor] = useState<number | null>();
+  const [editingVersion, setEditingVersion] = useState<string>();
   useEffect(() => {
-    if (pricing.data?.prices) {
+    if (!editingVersion && pricing.data?.prices) {
       setDraft({ ...pricing.data.prices });
     }
-  }, [pricing.data]);
+  }, [pricing.data, editingVersion]);
 
-  const multiplier = Number(pricing.data?.personalMultiplier ?? 1.5) || 1.5;
-  const creditsPerYuan = pricing.data?.creditsPerYuan ?? 120;
+  const multiplier =
+    factor === undefined
+      ? Number(pricing.data?.personalMultiplier ?? 1.5)
+      : (factor ?? 0);
+  const creditsPerYuan =
+    rate === undefined ? (pricing.data?.creditsPerYuan ?? 120) : (rate ?? 0);
+  function reset() {
+    setRate(undefined);
+    setFactor(undefined);
+    setEditingVersion(undefined);
+    setDraft({ ...pricing.data?.prices });
+  }
+  function edit() {
+    setEditingVersion((v) => v ?? pricing.data?.version);
+  }
 
   const changedPatch: Record<string, number> = {};
   if (pricing.data?.prices) {
@@ -1106,15 +1144,32 @@ function PricingAndWelcome() {
       }
     }
   }
-  const hasPriceChanges = Object.keys(changedPatch).length > 0;
+  const hasPriceChanges =
+    !!pricing.data &&
+    multiplier > 0 &&
+    creditsPerYuan > 0 &&
+    (Object.keys(changedPatch).length > 0 ||
+      multiplier !== Number(pricing.data.personalMultiplier ?? 1.5) ||
+      creditsPerYuan !== (pricing.data.creditsPerYuan ?? 120));
 
   async function saveAllPricing() {
     if (!hasPriceChanges) return;
-    await run(
-      () =>
-        serviceRequest("/v1/admin/credits/pricing", { prices: changedPatch }),
-      "计费价目已保存，新任务立即生效",
-    );
+    if (
+      await run(
+        () =>
+          serviceRequest("/v1/admin/credits/pricing", {
+            prices: changedPatch,
+            creditsPerYuan,
+            personalMultiplier: multiplier,
+            version: editingVersion,
+          }),
+        "计费价目已保存，新订单和新任务生效",
+      )
+    ) {
+      setEditingVersion(undefined);
+      setRate(undefined);
+      setFactor(undefined);
+    }
   }
 
   async function saveWelcome(
@@ -1155,28 +1210,68 @@ function PricingAndWelcome() {
             </p>
           </div>
           <Space>
-            <Button
-              disabled={!hasPriceChanges || busy}
-              onClick={() =>
-                pricing.data?.prices && setDraft({ ...pricing.data.prices })
-              }
-            >
+            <Button disabled={!hasPriceChanges || busy} onClick={reset}>
               还原
             </Button>
-            <Button
-              type="primary"
+            <Popconfirm
+              title="保存充值比例与计费价目？"
+              description="仅影响新充值和新任务，原余额、历史订单和已冻结积分不重算。"
               disabled={!hasPriceChanges}
-              loading={busy}
-              onClick={() => void saveAllPricing()}
+              onConfirm={saveAllPricing}
+              okText="确认生效"
+              cancelText="取消"
             >
-              保存全部价目
-            </Button>
+              <Button type="primary" disabled={!hasPriceChanges} loading={busy}>
+                保存全部价目
+              </Button>
+            </Popconfirm>
           </Space>
         </div>
 
+        {pricing.error && (
+          <Alert
+            type="error"
+            title="无法加载计费规则"
+            description={pricing.error.message}
+          />
+        )}
+        {pricing.data && (
+          <Form layout="vertical" className="admin-policy-grid">
+            <Form.Item
+              label="充值换算比例（积分 / 元）"
+              extra="按实收金额向下取整。企业和门店协议价可在充值活动中设置。"
+            >
+              <InputNumber
+                aria-label="每元充值积分"
+                value={rate === undefined ? creditsPerYuan : rate}
+                min={1}
+                max={1000000}
+                precision={0}
+                onChange={(v) => {
+                  edit();
+                  setRate(v);
+                }}
+              />
+            </Form.Item>
+            <Form.Item label="个人版扣费倍率" extra="每个收费项单独向上取整">
+              <InputNumber
+                aria-label="个人版扣费倍率"
+                value={factor === undefined ? multiplier : factor}
+                min={0.01}
+                max={100}
+                precision={2}
+                step={0.1}
+                onChange={(v) => {
+                  edit();
+                  setFactor(v);
+                }}
+              />
+            </Form.Item>
+          </Form>
+        )}
         <div className="admin-event-summary">
           <div className="admin-event-summary-item">
-            <span>充值换算比例</span>
+            <span>基础充值比例</span>
             <strong className="admin-num">1 元 = {creditsPerYuan} 积分</strong>
           </div>
           <div className="admin-event-summary-item">
@@ -1221,9 +1316,10 @@ function PricingAndWelcome() {
                     max={1000000}
                     precision={0}
                     value={row.enterprise}
-                    onChange={(next) =>
-                      setDraft((prev) => ({ ...prev, [row.key]: next ?? 0 }))
-                    }
+                    onChange={(next) => {
+                      edit();
+                      setDraft((prev) => ({ ...prev, [row.key]: next ?? 0 }));
+                    }}
                     style={{ width: 140 }}
                   />
                 ),
@@ -1285,12 +1381,13 @@ function PricingAndWelcome() {
                           max={1000000}
                           precision={0}
                           value={draft[item.key] ?? 0}
-                          onChange={(next) =>
+                          onChange={(next) => {
+                            edit();
                             setDraft((prev) => ({
                               ...prev,
                               [item.key]: next ?? 0,
-                            }))
-                          }
+                            }));
+                          }}
                           style={{ width: 140 }}
                         />
                       </div>
@@ -1308,8 +1405,8 @@ function PricingAndWelcome() {
           <div>
             <h2 id="credits-welcome-title">历史项：首次进工作区欢迎赠送</h2>
             <p className="admin-secondary">
-              当前管理员新开号已自动发放 1,200 赠送积分（可在「分润与结佣 →
-              招商与分润政策」修改）。此处建议保持关闭，以免重复送分。
+              开号赠分在「经营设置 →
+              套餐与收费」中管理。此处保留旧版欢迎赠送配置。
             </p>
           </div>
         </div>
@@ -1361,7 +1458,7 @@ function WelcomeForm({
         <Alert
           type="warning"
           showIcon
-          title="已开启工作区欢迎赠送：请确认不会与开号默认赠送 1,200 积分叠加导致双倍发放。"
+          title="已开启工作区欢迎赠送：请确认不会与开号赠分叠加导致双倍发放。"
         />
       )}
       <div className="admin-form-columns">

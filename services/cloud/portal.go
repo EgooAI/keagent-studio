@@ -61,23 +61,33 @@ func channelList(ctx context.Context, db channelQuerier, query string, args ...a
 	return result, rr.Err()
 }
 
-const commercialStores = `SELECT s.*,coalesce(nullif(rq.city_name,''),s.city_code) city_name,stats.seats_used,stats.produced_7,stats.produced_30,stats.produced_this_month,stats.published_7,stats.published_30,coalesce(topup.month_topup_fen,0) month_topup_fen FROM keagent_store s
+const commercialStores = `SELECT s.*,coalesce(nullif(s.monthly_target,0),(SELECT (payload->>'storeMonthlyTarget')::int FROM keagent_setting WHERE id='channel_policy'),600) output_target,
+ (SELECT coalesce(sum(remaining),0) FROM keagent_credit_lot WHERE owner_id='pool:'||s.id) pool_available,
+ (SELECT coalesce(sum(held),0) FROM keagent_credit_lot WHERE owner_id='pool:'||s.id) pool_held,coalesce(nullif(rq.city_name,''),s.city_code) city_name,stats.seats_used,stats.produced_7,stats.produced_30,stats.produced_this_month,stats.published_7,stats.published_30,coalesce(topup.month_topup_fen,0) month_topup_fen FROM keagent_store s
  LEFT JOIN keagent_region_quota rq ON rq.city_code=s.city_code
- CROSS JOIN LATERAL (SELECT count(*) seats_used,
+ CROSS JOIN LATERAL (SELECT count(*) FILTER(WHERE NOT (p.user_id=s.owner_user_id AND coalesce((SELECT payload->>'ownerFreeSeat' FROM keagent_setting WHERE id='channel_policy'),'0')='1')) seats_used,
  COALESCE(sum(v.last_week),0) produced_7,COALESCE(sum(v.last_month),0) produced_30,COALESCE(sum(v.this_month),0) produced_this_month,
  COALESCE(sum(d.last_week),0) published_7,COALESCE(sum(d.last_month),0) published_30 FROM keagent_account_profile p
  CROSS JOIN LATERAL(SELECT count(*) FILTER(WHERE (payload->>'createdAt')::timestamptz>=now()-interval '7 days') AS last_week,count(*) FILTER(WHERE (payload->>'createdAt')::timestamptz>=now()-interval '30 days') AS last_month, count(*) FILTER(WHERE (payload->>'createdAt')::timestamptz>=date_trunc('month',now(),'Asia/Shanghai')) this_month FROM keagent_video_artifact WHERE owner_id=p.user_id AND (payload->>'createdAt')::timestamptz BETWEEN least(now()-interval '30 days',date_trunc('month',now(),'Asia/Shanghai')) AND now())v
  CROSS JOIN LATERAL(SELECT count(*) FILTER(WHERE created_at>=now()-interval '7 days') AS last_week,count(*) AS last_month FROM keagent_douyin_publish WHERE owner_id=p.user_id AND state='accepted' AND created_at>=now()-interval '30 days')d
  WHERE p.store_id=s.id AND p.plan_type='enterprise')stats
- LEFT JOIN LATERAL (SELECT coalesce(sum(o.amount_fen),0) month_topup_fen FROM keagent_order o WHERE o.status='activated' AND o.order_type='credit_topup' AND o.metadata->>'storeId'=s.id AND to_char(o.activated_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM')=` + billingMonthSQL + `)topup ON true`
-const scopeStore = `(($2='store_owner' AND s.owner_user_id=$1) OR EXISTS(SELECT 1 FROM keagent_partner k WHERE k.user_id=$1 AND k.status='active' AND k.partner_type=$2 AND k.id=CASE $2 WHEN 'agent' THEN s.agent_id WHEN 'bd' THEN s.bd_id END))`
+ LEFT JOIN LATERAL (SELECT coalesce(sum(o.amount_fen),0) month_topup_fen FROM keagent_order o WHERE o.status='activated' AND o.order_type IN ('credit_topup','store_topup') AND o.metadata->>'storeId'=s.id AND to_char(o.activated_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM')=` + billingMonthSQL + `)topup ON true`
+const scopeStore = `(($2='store_owner' AND s.owner_user_id=$1 AND s.status='active' AND (s.expires_at IS NULL OR s.expires_at>now()) AND (s.owner_expires_at IS NULL OR s.owner_expires_at>now())) OR EXISTS(SELECT 1 FROM keagent_partner k WHERE k.user_id=$1 AND k.status='active' AND (k.expires_at IS NULL OR k.expires_at>now()) AND k.partner_type=$2 AND k.id=CASE $2 WHEN 'agent' THEN s.agent_id WHEN 'bd' THEN s.bd_id END))`
 
 func (s *server) channelRead(ctx context.Context, path string, q url.Values) (any, error) {
 	switch path {
+	case "channel/offers":
+		return offers(ctx, s.db)
+	case "channel/quote":
+		return readQuote(ctx, s.db, q.Get("user"), q.Get("store"), q.Get("fen"))
+	case "channel/terms":
+		return channelList(ctx, s.db, termList)
+	case "channel/history":
+		return channelList(ctx, s.db, `SELECT a.id,a.action,coalesce(nullif(u.name,''),a.actor_id) operator,a.metadata,a.created_at FROM keagent_audit a LEFT JOIN "user" u ON u.id=a.actor_id WHERE a.action IN ('channel.POST.channel/policy','credit.pricing.update','channel.POST.channel/offers','credit.welcome.update') ORDER BY a.created_at DESC LIMIT 200`)
 	case "channel/policy":
 		return loadChannelPolicy(ctx, s.db)
 	case "regions":
-		return channelList(ctx, s.db, `SELECT r.*,active_agents,max_agents-active_agents remaining_slots FROM keagent_region_quota r CROSS JOIN LATERAL(SELECT count(*) active_agents FROM keagent_partner WHERE city_code=r.city_code AND partner_type='agent' AND status='active')n ORDER BY city_name`)
+		return channelList(ctx, s.db, `SELECT r.*,active_agents,max_agents-active_agents remaining_slots FROM keagent_region_quota r CROSS JOIN LATERAL(SELECT count(*) active_agents FROM keagent_partner WHERE city_code=r.city_code AND partner_type='agent' AND status='active' AND (expires_at IS NULL OR expires_at>now()))n ORDER BY city_name`)
 	case "partners":
 		return channelList(ctx, s.db, `SELECT * FROM keagent_partner ORDER BY created_at DESC`)
 	case "stores":
@@ -89,11 +99,11 @@ func (s *server) channelRead(ctx context.Context, path string, q url.Values) (an
  coalesce(p.store_id,'') store_id,coalesce(s.name,'') store_name,
  coalesce(p.agent_id,'') agent_id,coalesce(p.bd_id,'') bd_id,
  coalesce(nullif(bdp.display_name,''),coalesce(bdu.name,'')) bd_name,
- coalesce(p.referrer_user_id,'') referrer_user_id,p.expires_at,p.created_at,
+ coalesce(p.referrer_user_id,'') referrer_user_id,p.expires_at,p.expiry_mode,s.expires_at store_until,p.created_at,
  coalesce(bal.purchased,0) purchased,coalesce(bal.granted,0) granted,
  EXISTS(SELECT 1 FROM keagent_store os WHERE os.owner_user_id=u.id) is_store_owner,
- EXISTS(SELECT 1 FROM keagent_partner kp WHERE kp.user_id=u.id AND kp.partner_type='agent' AND kp.status='active') is_agent,
- EXISTS(SELECT 1 FROM keagent_partner kp WHERE kp.user_id=u.id AND kp.partner_type='bd' AND kp.status='active') is_bd
+ EXISTS(SELECT 1 FROM keagent_partner kp WHERE kp.user_id=u.id AND kp.partner_type='agent' AND kp.status='active' AND (kp.expires_at IS NULL OR kp.expires_at>now())) is_agent,
+ EXISTS(SELECT 1 FROM keagent_partner kp WHERE kp.user_id=u.id AND kp.partner_type='bd' AND kp.status='active' AND (kp.expires_at IS NULL OR kp.expires_at>now())) is_bd
  FROM "user" u
  LEFT JOIN keagent_account_profile p ON p.user_id=u.id
  LEFT JOIN keagent_store s ON s.id=p.store_id
@@ -135,7 +145,7 @@ type PortalMe struct {
 
 func (s *server) portalMe(ctx context.Context, a actor) (PortalMe, error) {
 	me := PortalMe{IsAdmin: strings.Contains(","+a.Role+",", ",admin,"), Roles: []string{}}
-	stores, err := channelList(ctx, s.db, `SELECT id,name,seat_limit,expires_at FROM keagent_store WHERE owner_user_id=$1 ORDER BY name`, a.UserID)
+	stores, err := channelList(ctx, s.db, `SELECT id,name,seat_limit,expires_at FROM keagent_store WHERE owner_user_id=$1 AND status='active' AND (expires_at IS NULL OR expires_at>now()) AND (owner_expires_at IS NULL OR owner_expires_at>now()) ORDER BY name`, a.UserID)
 	if err != nil {
 		return me, err
 	}
@@ -147,7 +157,7 @@ func (s *server) portalMe(ctx context.Context, a actor) (PortalMe, error) {
 	if len(stores) > 0 {
 		me.Roles = append(me.Roles, "store_owner")
 	}
-	partners, err := channelList(ctx, s.db, `SELECT * FROM keagent_partner WHERE user_id=$1 AND status='active' ORDER BY partner_type`, a.UserID)
+	partners, err := channelList(ctx, s.db, `SELECT * FROM keagent_partner WHERE user_id=$1 AND status='active' AND (expires_at IS NULL OR expires_at>now()) ORDER BY partner_type`, a.UserID)
 	if err != nil {
 		return me, err
 	}
@@ -209,7 +219,7 @@ func (s *server) portal(r *http.Request, a actor) (any, error) {
 	}
 	switch path {
 	case "stores":
-		return channelList(ctx, s.db, "SELECT id,name,city_code,city_name,seat_limit,seats_used,status,expires_at,produced_7,produced_30,produced_this_month,published_7,published_30,month_topup_fen FROM ("+commercialStores+" WHERE "+scopeStore+") visible ORDER BY name", a.UserID, view)
+		return channelList(ctx, s.db, "SELECT id,name,city_code,city_name,output_target,seat_limit,seats_used,status,expires_at,produced_7,produced_30,produced_this_month,published_7,published_30,month_topup_fen FROM ("+commercialStores+" WHERE "+scopeStore+") visible ORDER BY name", a.UserID, view)
 	case "developments":
 		if view != "bd" {
 			return nil, fail(403, "无权查看招商拓展清单")
@@ -250,7 +260,7 @@ func (s *server) portal(r *http.Request, a actor) (any, error) {
   coalesce(sum(published_7),0) published_7,
   coalesce(sum(published_30),0) published_30,
   count(*) FILTER(WHERE produced_7=0) zero_output_stores_7d,
-  (SELECT coalesce(sum(amount_fen),0) FROM keagent_order o WHERE status='activated' AND order_type='credit_topup' AND (CASE $2 WHEN 'store_owner' THEN metadata->>'ownerUserId'=$1 ELSE EXISTS (SELECT 1 FROM keagent_partner k WHERE k.user_id=$1 AND k.status='active' AND k.partner_type=$2 AND k.id=o.metadata->>(CASE $2 WHEN 'bd' THEN 'bdId' ELSE 'agentId' END)) END) AND to_char(activated_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM')=`+billingMonthSQL+`) month_topup_fen,
+  (SELECT coalesce(sum(amount_fen),0) FROM keagent_order o WHERE status='activated' AND order_type='credit_topup' AND (CASE $2 WHEN 'store_owner' THEN metadata->>'ownerUserId'=$1 ELSE EXISTS (SELECT 1 FROM keagent_partner k WHERE k.user_id=$1 AND k.status='active' AND (k.expires_at IS NULL OR k.expires_at>now()) AND k.partner_type=$2 AND k.id=o.metadata->>(CASE $2 WHEN 'bd' THEN 'bdId' ELSE 'agentId' END)) END) AND to_char(activated_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM')=`+billingMonthSQL+`) month_topup_fen,
   (SELECT coalesce(sum(amount_fen),0) FROM keagent_commission_event WHERE beneficiary_user_id=$1 AND beneficiary_role=$2 AND billing_month=`+billingMonthSQL+`) month_commission_fen,
   (SELECT coalesce(sum(amount_fen),0) FROM keagent_commission_event WHERE beneficiary_user_id=$1 AND beneficiary_role=$2 AND billing_month=`+billingMonthSQL+` AND event_type IN ('agent_tier_bonus','bd_signup_bonus')) month_signup_bonus_fen,
   (SELECT coalesce(sum(amount_fen),0) FROM keagent_commission_event WHERE beneficiary_user_id=$1 AND beneficiary_role=$2 AND billing_month=`+billingMonthSQL+` AND event_type IN ('video_rev_share','topup_rev_share')) month_rev_share_fen,

@@ -69,6 +69,9 @@ func (s *server) consumeLeadTrial(ctx context.Context, ownerID string, op leadTr
 }
 
 func consumeLeadTrial(ctx context.Context, q rowQuerier, ownerID string, op leadTrialOperation) error {
+	if err := requireFeature(ctx, q, actor{UserID: ownerID}, "Lead"); err != nil {
+		return err
+	}
 	key, fallback := "analysisLimit", defaultLeadAnalysisLimit
 	if op == leadTrialDraft {
 		key, fallback = "draftLimit", defaultLeadDraftLimit

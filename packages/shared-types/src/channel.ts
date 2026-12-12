@@ -22,10 +22,18 @@ export interface PartnerRow {
   status: "active" | "disabled";
   note: string;
   joinedAt: string;
+  expiresAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 export interface StoreRow {
+  expiryMode?: string;
+  outputTarget?: number;
+  monthlyTarget?: number;
+  poolEnabled?: boolean;
+  poolAvailable?: number;
+  poolHeld?: number;
+  ownerExpiresAt?: string | null;
   id: string;
   name: string;
   cityCode: string;
@@ -50,6 +58,8 @@ export interface StoreRow {
   updatedAt: string;
 }
 export interface AccountProfile {
+  expiryMode?: string;
+  storeUntil?: string | null;
   userId: string;
   name: string;
   email: string;
@@ -73,7 +83,15 @@ export interface AccountProfile {
 }
 export interface OrderRow {
   id: string;
-  orderType: "credit_topup" | "agent_fee" | "store_deploy" | "personal_annual";
+  orderType:
+    | "personal_renew"
+    | "store_renew"
+    | "store_topup"
+    | "seat_purchase"
+    | "credit_topup"
+    | "agent_fee"
+    | "store_deploy"
+    | "personal_annual";
   targetType: "user" | "store" | "partner";
   targetId: string;
   targetName: string;
@@ -178,6 +196,7 @@ export type PortalStore = Pick<
   | "expiresAt"
   | "produced7"
   | "produced30"
+  | "outputTarget"
   | "producedThisMonth"
   | "published7"
   | "published30"

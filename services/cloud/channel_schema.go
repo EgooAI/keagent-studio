@@ -7,6 +7,7 @@ const defaultChannelPolicy = `{"accountOpenGrantCredits":1200,"accountOpenGrantV
 
 const commissionEventTypesSQL = `'agent_tier_bonus', 'bd_signup_bonus', 'topup_rev_share', 'video_rev_share', 'referral_credits', 'refund_clawback'`
 
+const benefitsDefaults = `{"graceDays":0,"storeMonthlyTarget":600,"seatPriceFen":0,"ownerFreeSeat":0,"personalProduceLimit":0,"personalPublishLimit":0,"enterpriseProduceLimit":0,"enterprisePublishLimit":0,"personalProduce":1,"personalPublish":1,"personalVoice":1,"personalLead":1,"enterpriseProduce":1,"enterprisePublish":1,"enterpriseVoice":1,"enterpriseLead":1}`
 const channelCommercialSchema = `
 -- 1. 城市区域保护配额（每城 1-3 家）
 CREATE TABLE IF NOT EXISTS keagent_region_quota (
@@ -205,4 +206,24 @@ ON CONFLICT (id) DO UPDATE SET payload=excluded.payload || jsonb_build_object('p
  jsonb_strip_nulls(jsonb_build_object('voice_clone',keagent_setting.payload->'prices'->'voice_clone')))
  WHERE NOT COALESCE(keagent_setting.payload->'prices' ? 'video_produce',false) RETURNING id)
 INSERT INTO keagent_audit(id,actor_id,action,target_id) SELECT gen_random_uuid()::text,'system','credit.pricing.migrate',id FROM upgraded;
+
+ALTER TABLE keagent_store ADD COLUMN IF NOT EXISTS expiry_mode text NOT NULL DEFAULT 'unset',
+ ADD COLUMN IF NOT EXISTS owner_expires_at timestamptz,
+ ADD COLUMN IF NOT EXISTS monthly_target integer NOT NULL DEFAULT 0,
+ ADD COLUMN IF NOT EXISTS pool_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE keagent_partner ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+ALTER TABLE keagent_account_profile ADD COLUMN IF NOT EXISTS expiry_mode text NOT NULL DEFAULT 'unset';
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM keagent_setting WHERE id='benefits_v1') THEN
+  UPDATE keagent_store SET expiry_mode='fixed' WHERE expires_at IS NOT NULL;
+  UPDATE keagent_account_profile SET expiry_mode='fixed' WHERE expires_at IS NOT NULL;
+  UPDATE keagent_account_profile p SET expiry_mode='store' FROM keagent_store s
+   WHERE p.plan_type='enterprise' AND p.store_id=s.id AND p.expires_at IS NOT DISTINCT FROM s.expires_at;
+  ALTER TABLE keagent_order DROP CONSTRAINT IF EXISTS keagent_order_order_type_check;
+  ALTER TABLE keagent_order ADD CONSTRAINT keagent_order_order_type_check CHECK(order_type IN ('agent_fee','personal_annual','store_deploy','credit_topup','store_renew','personal_renew','seat_purchase','store_topup'));
+  INSERT INTO keagent_setting VALUES('benefits_v1','true');
+ END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS keagent_service_receipt(
+ request_key text PRIMARY KEY, actor_id text NOT NULL, operation text NOT NULL, request jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 `

@@ -31,6 +31,17 @@ func effectivePricingForUser(ctx context.Context, q rowQuerier, ownerID string) 
 	if err != nil {
 		return p, err
 	}
+	if p.PlanType == "enterprise" {
+		var store string
+		if err = q.QueryRowContext(ctx, "SELECT store_id FROM keagent_account_profile WHERE user_id=$1", ownerID).Scan(&store); err != nil {
+			return p, err
+		}
+		o, e := offers(ctx, q)
+		if e != nil {
+			return p, e
+		}
+		p.CreditsPerYuan = o.rate(store, p.CreditsPerYuan)
+	}
 	if p.PlanType == "personal" {
 		ratio, ok := new(big.Rat).SetString(t.PersonalMultiplier.String())
 		if !ok || ratio.Sign() <= 0 {
@@ -52,22 +63,36 @@ func effectivePricingForUser(ctx context.Context, q rowQuerier, ownerID string) 
 	return
 }
 func requireActiveAccount(ctx context.Context, q rowQuerier, a actor) error {
+	return requireFeature(ctx, q, a, "")
+}
+func requireFeature(ctx context.Context, q rowQuerier, a actor, feature string) error {
 	if strings.Contains(","+a.Role+",", ",admin,") {
 		return nil
 	}
-	var expired bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM keagent_account_profile p LEFT JOIN keagent_store s ON s.id=p.store_id WHERE p.user_id=$1 AND
- (p.expires_at<=now() OR (p.plan_type='enterprise' AND (s.status IS DISTINCT FROM 'active' OR s.expires_at<=now()))))`, a.UserID).Scan(&expired)
+	var expired, allowed bool
+	err := q.QueryRowContext(ctx, `WITH rules AS(SELECT coalesce((SELECT payload FROM keagent_setting WHERE id='channel_policy'),'{}'::jsonb) cfg),
+ customer AS(SELECT cfg,coalesce(p.plan_type,'personal') plan,p.expiry_mode,p.expires_at account_exp,s.status,s.expires_at store_exp,
+ now()-make_interval(days=>CASE WHEN $2='' THEN 0 ELSE coalesce((cfg->>'graceDays')::int,0) END) cutoff
+ FROM rules LEFT JOIN keagent_account_profile p ON p.user_id=$1 LEFT JOIN keagent_store s ON s.id=p.store_id)
+ SELECT coalesce(expiry_mode='suspended',false) OR coalesce(account_exp<=cutoff,false) OR (plan='enterprise' AND(status IS DISTINCT FROM 'active' OR coalesce(store_exp<=cutoff,false))),
+ coalesce((cfg->>(plan||$2))::int,1)=1 FROM customer`, a.UserID, feature).Scan(&expired, &allowed)
 	if err != nil {
 		return err
 	}
 	if expired {
 		return creditFail(403, "ACCOUNT_EXPIRED", "账号服务已到期，请联系管理员续费")
 	}
+	if !allowed {
+		return fail(403, "当前套餐未开通此功能，请联系管理员")
+	}
 	return nil
 }
 func pricedVideoHold(ctx context.Context, tx *sql.Tx, a actor, op, ref, key string, meta object) (creditHold, error) {
-	if err := requireActiveAccount(ctx, tx, a); err != nil {
+	feature := "Produce"
+	if op == "video_publish" {
+		feature = "Publish"
+	}
+	if err := requireFeature(ctx, tx, a, feature); err != nil {
 		return creditHold{}, err
 	}
 	if op == "video_produce" {
@@ -98,7 +123,7 @@ func pricedVideoHold(ctx context.Context, tx *sql.Tx, a actor, op, ref, key stri
 
 // Script calls share the task's AI allowance but do not touch the wallet.
 func (s *server) requireDraftScript(ctx context.Context, a actor) error {
-	if err := requireActiveAccount(ctx, s.db, a); err != nil {
+	if err := requireFeature(ctx, s.db, a, "Produce"); err != nil {
 		return err
 	}
 	task := billingTaskFromContext(ctx)
@@ -173,7 +198,7 @@ func (s *server) reserveVideoHold(ctx context.Context, a actor, body []byte) (an
 func (s *server) ensureVideoProduceHold(ctx context.Context, a actor) error {
 	task := billingTaskFromContext(ctx)
 	if task.TaskID == "" {
-		return requireActiveAccount(ctx, s.db, a)
+		return requireFeature(ctx, s.db, a, "Produce")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -263,4 +288,32 @@ func (s *server) releaseVideoHold(ctx context.Context, a actor, body []byte) (an
 		}
 	}
 	return object{"ok": true}, tx.Commit()
+}
+
+// Serialize new holds for one member and operation. Replays return before this check.
+func checkMonthlyLimit(ctx context.Context, tx *sql.Tx, user, op string) error {
+	suffix := "ProduceLimit"
+	if op == "video_publish" {
+		suffix = "PublishLimit"
+	}
+	var limit int64
+	err := tx.QueryRowContext(ctx, `SELECT coalesce((payload->>(coalesce((SELECT plan_type FROM keagent_account_profile WHERE user_id=$1),'personal')||$2))::bigint,0) FROM keagent_setting WHERE id='channel_policy'`, user, suffix).Scan(&limit)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil || limit == 0 {
+		return err
+	}
+	if err = channelLock(ctx, tx, "monthly:"+user+":"+op); err != nil {
+		return err
+	}
+	var used int64
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM keagent_credit_hold WHERE owner_id=$1 AND op=$2 AND state<>'released' AND metadata->>'stage'=$2 AND created_at>=date_trunc('month',now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai'`, user, op).Scan(&used)
+	if err != nil {
+		return err
+	}
+	if used >= limit {
+		return fail(403, "本月套餐额度已用完，请联系管理员")
+	}
+	return nil
 }

@@ -76,7 +76,7 @@ const (
 
 var creditOps = map[string]bool{"opening": true, "voice_clone": true, "script": true, "tts": true, "video_produce": true, "video_publish": true}
 
-var creditSources = map[string]bool{"welcome": true, "admin_grant": true, "code": true, "order": true, "release": true, "account_open_grant": true, "referral_grant": true, "topup_order": true}
+var creditSources = map[string]bool{"welcome": true, "admin_grant": true, "code": true, "order": true, "release": true, "account_open_grant": true, "referral_grant": true, "topup_order": true, "campaign": true}
 
 var defaultCreditPrices = map[string]int64{"opening": 0, "voice_clone": 0, "script": 0, "tts_per_kilo_char": 0, "video_produce": 180, "video_publish": 60}
 
@@ -84,6 +84,7 @@ var creditCodePattern = regexp.MustCompile(`^[A-Z0-9][A-Z0-9-]{7,63}$`)
 
 type creditAllocation struct {
 	LotID  string `json:"lotId"`
+	Pool   string `json:"pool,omitempty"`
 	Amount int64  `json:"amount"`
 }
 
@@ -175,6 +176,19 @@ func grantCredits(ctx context.Context, tx *sql.Tx, ownerID, kind string, amount 
 	}
 	if kind == creditKindGranted && (expires == nil || !expires.After(time.Now())) {
 		return "", fail(422, "赠送积分必须设置未来的过期时间")
+	}
+	if source == "welcome" || source == "account_open_grant" {
+		if err := channelLock(ctx, tx, "opening-credit:"+ownerID); err != nil {
+			return "", err
+		}
+		var prior string
+		err := tx.QueryRowContext(ctx, "SELECT id FROM keagent_credit_lot WHERE owner_id=$1 AND source IN ('welcome','account_open_grant') LIMIT 1", ownerID).Scan(&prior)
+		if err == nil {
+			return prior, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
 	}
 	if !creditSources[source] {
 		return "", fail(422, "积分来源无效")
@@ -449,19 +463,25 @@ func splitAllocation(allocation []creditAllocation, actual int64) (captured, rel
 			take = left
 		}
 		if take > 0 {
-			captured = append(captured, creditAllocation{LotID: a.LotID, Amount: take})
+			captured = append(captured, creditAllocation{LotID: a.LotID, Amount: take, Pool: a.Pool})
 			left -= take
 		}
 		if a.Amount > take {
-			released = append(released, creditAllocation{LotID: a.LotID, Amount: a.Amount - take})
+			released = append(released, creditAllocation{LotID: a.LotID, Amount: a.Amount - take, Pool: a.Pool})
 		}
 	}
 	return captured, released
 }
 
 // releaseAllocation 把未消耗的冻结额度退回原批次；赠送批次已过期的，退回金额转为充值积分。
+func (a creditAllocation) payer(owner string) string {
+	if a.Pool != "" {
+		return a.Pool
+	}
+	return owner
+}
 func deductHeld(ctx context.Context, tx *sql.Tx, owner string, a creditAllocation) error {
-	res, err := tx.ExecContext(ctx, `UPDATE keagent_credit_lot SET held=held-$2 WHERE id=$1 AND owner_id=$3 AND held>=$2`, a.LotID, a.Amount, owner)
+	res, err := tx.ExecContext(ctx, `UPDATE keagent_credit_lot SET held=held-$2 WHERE id=$1 AND owner_id=$3 AND held>=$2`, a.LotID, a.Amount, a.payer(owner))
 	if err != nil {
 		return err
 	}
@@ -473,17 +493,22 @@ func deductHeld(ctx context.Context, tx *sql.Tx, owner string, a creditAllocatio
 }
 
 func releaseAllocation(ctx context.Context, tx *sql.Tx, ownerID, holdID string, allocation []creditAllocation, releaseReason string) error {
+	sweep := false
 	for _, a := range allocation {
-		var kind string
+		var kind, source string
 		var expires sql.NullTime
-		if err := tx.QueryRowContext(ctx, `SELECT kind, expires_at FROM keagent_credit_lot WHERE id=$1 AND owner_id=$2 FOR UPDATE`, a.LotID, ownerID).Scan(&kind, &expires); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT kind, expires_at,source FROM keagent_credit_lot WHERE id=$1 AND owner_id=$2 FOR UPDATE`, a.LotID, a.payer(ownerID)).Scan(&kind, &expires, &source); err != nil {
 			return err
 		}
 		if err := deductHeld(ctx, tx, ownerID, a); err != nil {
 			return err
 		}
 		ledgerLot := a.LotID
-		if kind == creditKindGranted && expires.Valid && expires.Time.Before(time.Now()) {
+		expired := kind == creditKindGranted && expires.Valid && expires.Time.Before(time.Now())
+		if expired && (source == "campaign" || source == "referral_grant") {
+			sweep = true
+		}
+		if expired && source != "campaign" && source != "referral_grant" {
 			ledgerLot = id()
 			if _, err := tx.ExecContext(ctx, `INSERT INTO keagent_credit_lot(id,owner_id,kind,initial_amount,remaining,expires_at,source,source_ref) VALUES($1,$2,$3,$4,$4,NULL,'release',$5)`, ledgerLot, ownerID, creditKindPurchased, a.Amount, holdID); err != nil {
 				return err
@@ -493,9 +518,13 @@ func releaseAllocation(ctx context.Context, tx *sql.Tx, ownerID, holdID string, 
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,ref_id,metadata) VALUES($1,$2,'release',$3,$4,$5,$6)`, id(), ownerID, ledgerLot, a.Amount, holdID, mustJSON(object{"releaseReason": releaseReason})); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,ref_id,metadata) VALUES($1,$2,'release',$3,$4,$5,$6)`, id(), a.payer(ownerID), ledgerLot, a.Amount, holdID, mustJSON(object{"releaseReason": releaseReason})); err != nil {
 			return err
 		}
+	}
+	if sweep {
+		_, err := expireCreditsTx(ctx, tx, ownerID)
+		return err
 	}
 	return nil
 }
@@ -546,18 +575,29 @@ func holdCreditsTx(ctx context.Context, tx *sql.Tx, ownerID, op, refID string, a
 		return creditHold{}, err
 	}
 	// 先扣将过期的赠送积分，再扣充值积分；FOR UPDATE 保证并发下批次按同一顺序锁定。
-	rows, err := tx.QueryContext(ctx, `SELECT id, remaining FROM keagent_credit_lot WHERE owner_id=$1 AND remaining>0 AND (expires_at IS NULL OR expires_at>now()) ORDER BY expires_at ASC NULLS LAST, created_at ASC,id FOR UPDATE`, ownerID)
+	pool := ""
+	if (op == "video_produce" || op == "video_publish") && meta["stage"] == op {
+		if err := checkMonthlyLimit(ctx, tx, ownerID, op); err != nil {
+			return creditHold{}, err
+		}
+		err := tx.QueryRowContext(ctx, `SELECT 'pool:'||s.id FROM keagent_account_profile p JOIN keagent_store s ON p.store_id=s.id WHERE p.user_id=$1 AND p.plan_type='enterprise' AND s.pool_enabled AND s.status='active' AND (s.expires_at IS NULL OR s.expires_at>now()) FOR SHARE OF p,s`, ownerID).Scan(&pool)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return creditHold{}, err
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,remaining,CASE WHEN owner_id=$1 THEN '' ELSE owner_id END FROM keagent_credit_lot WHERE (owner_id=$1 OR ($2<>'' AND owner_id=$2)) AND remaining>0 AND (expires_at IS NULL OR expires_at>now()) ORDER BY (owner_id=$1) DESC,expires_at ASC NULLS LAST,created_at ASC,id FOR UPDATE`, ownerID, pool)
 	if err != nil {
 		return creditHold{}, err
 	}
 	type lotAmount struct {
+		pool      string
 		id        string
 		remaining int64
 	}
 	var lots []lotAmount
 	for rows.Next() {
 		var l lotAmount
-		if err = rows.Scan(&l.id, &l.remaining); err != nil {
+		if err = rows.Scan(&l.id, &l.remaining, &l.pool); err != nil {
 			rows.Close()
 			return creditHold{}, err
 		}
@@ -587,7 +627,7 @@ func holdCreditsTx(ctx context.Context, tx *sql.Tx, ownerID, op, refID string, a
 		if _, err = tx.ExecContext(ctx, `UPDATE keagent_credit_lot SET remaining=remaining-$2, held=held+$2 WHERE id=$1`, l.id, take); err != nil {
 			return creditHold{}, err
 		}
-		allocation = append(allocation, creditAllocation{LotID: l.id, Amount: take})
+		allocation = append(allocation, creditAllocation{LotID: l.id, Amount: take, Pool: l.pool})
 		remaining -= take
 	}
 	holdID := id()
@@ -595,7 +635,7 @@ func holdCreditsTx(ctx context.Context, tx *sql.Tx, ownerID, op, refID string, a
 		return creditHold{}, err
 	}
 	for _, a := range allocation {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,op,ref_id,idem_key,price_version,metadata) VALUES($1,$2,'hold',$3,$4,$5,$6,$7,$8,$9)`, id(), ownerID, a.LotID, -a.Amount, op, refID, idemKey, priceVersion, mustJSON(meta)); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,op,ref_id,idem_key,price_version,metadata) VALUES($1,$2,'hold',$3,$4,$5,$6,$7,$8,$9)`, id(), a.payer(ownerID), a.LotID, -a.Amount, op, refID, idemKey, priceVersion, mustJSON(meta)); err != nil {
 			return creditHold{}, err
 		}
 	}
@@ -661,7 +701,7 @@ func captureLockedHold(ctx context.Context, tx *sql.Tx, hold creditHold, actual 
 		if err = deductHeld(ctx, tx, hold.OwnerID, a); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,op,ref_id,idem_key,price_version,metadata) VALUES($1,$2,'capture',$3,0,$4,$5,$6,$7,$8)`, id(), hold.OwnerID, a.LotID, hold.Op, hold.RefID, hold.IdemKey, hold.PriceVersion, mustJSON(object{"spent": a.Amount})); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO keagent_credit_ledger(id,owner_id,kind,lot_id,amount,op,ref_id,idem_key,price_version,metadata) VALUES($1,$2,'capture',$3,0,$4,$5,$6,$7,$8)`, id(), a.payer(hold.OwnerID), a.LotID, hold.Op, hold.RefID, hold.IdemKey, hold.PriceVersion, mustJSON(object{"spent": a.Amount})); err != nil {
 			return err
 		}
 	}
@@ -868,6 +908,11 @@ func (s *server) creditSummary(ctx context.Context, ownerID string) (object, err
 	if err = balanceRows.Err(); err != nil {
 		return nil, err
 	}
+	var shared int64
+	if err = tx.QueryRowContext(ctx, `SELECT coalesce(sum(l.remaining),0) FROM keagent_account_profile p JOIN keagent_store s ON p.store_id=s.id JOIN keagent_credit_lot l ON l.owner_id='pool:'||s.id WHERE p.user_id=$1 AND p.plan_type='enterprise' AND s.pool_enabled AND s.status='active' AND (s.expires_at IS NULL OR s.expires_at>now())`, ownerID).Scan(&shared); err != nil {
+		return nil, err
+	}
+	summary["storeAvailable"] = shared
 	granted := summary[creditKindGranted].(object)
 	var nextExpiry sql.NullTime
 	if err = tx.QueryRowContext(ctx, `SELECT MIN(expires_at) FROM keagent_credit_lot WHERE owner_id=$1 AND kind='granted' AND remaining>0 AND expires_at>now()`, ownerID).Scan(&nextExpiry); err != nil {

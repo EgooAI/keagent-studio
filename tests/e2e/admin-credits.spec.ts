@@ -4,6 +4,7 @@ const adminBase = process.env.KEAGENT_ADMIN_TEST_URL || "http://127.0.0.1:5174";
 
 async function fixture(page: Page) {
   const requests: URL[] = [];
+  const pricingWrites: unknown[] = [];
   const state = {
     failUsage: false,
     empty: false,
@@ -95,6 +96,13 @@ async function fixture(page: Page) {
       if (route.request().method() === "POST")
         pilot = route.request().postDataJSON();
       return json(pilot);
+    }
+    if (
+      url.pathname === "/v1/admin/credits/pricing" &&
+      route.request().method() === "POST"
+    ) {
+      pricingWrites.push(route.request().postDataJSON());
+      return json({});
     }
     if (url.pathname === "/v1/admin/credits/pricing")
       return json({
@@ -191,7 +199,7 @@ async function fixture(page: Page) {
     }
     return json({});
   });
-  return { requests, state, grantRequests, grants };
+  return { requests, state, grantRequests, grants, pricingWrites };
 }
 
 test.use({ timezoneId: "America/Los_Angeles" });
@@ -333,7 +341,8 @@ test("价目界面移除旧开场计价，历史服务消耗仍可查看", async
       .getByRole("cell")
       .last(),
   ).toHaveText("0");
-  await page.getByRole("menuitem", { name: "计费价目" }).click();
+  await page.getByRole("menuitem", { name: "经营设置" }).click();
+  await page.getByRole("menuitem", { name: "充值与计费" }).click();
   const pricing = page.locator("#admin-main");
   await expect(
     pricing.getByText("视频制作（每条）", { exact: true }),
@@ -461,4 +470,28 @@ test("积分流水分别显示真实消耗和余额变动", async ({ page }) => 
     fullPage: true,
     animations: "disabled",
   });
+});
+
+test("修改积分换算比例与个人版倍率时需确认，保留原价目版本", async ({
+  page,
+}) => {
+  const { pricingWrites } = await fixture(page);
+  await page.goto(adminBase + "/#/admin/credits?tab=pricing");
+  const rate = page.getByLabel("每元充值积分");
+  await expect(rate).toHaveValue("120");
+  await rate.fill("150");
+  await page.getByLabel("个人版扣费倍率").fill("1.25");
+  await page.getByRole("button", { name: "保存全部价目" }).click();
+  expect(pricingWrites).toHaveLength(0);
+  await page.getByRole("button", { name: "确认生效" }).click();
+  await expect
+    .poll(() => pricingWrites)
+    .toEqual([
+      {
+        prices: {},
+        creditsPerYuan: 150,
+        personalMultiplier: 1.25,
+        version: "default",
+      },
+    ]);
 });
